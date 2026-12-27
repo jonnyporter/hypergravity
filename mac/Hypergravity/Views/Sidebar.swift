@@ -1064,10 +1064,12 @@ struct HoleOfThisMac: View {
 
     var body: some View {
         if app.isConnected || app.status != nil {
-            if let loading = app.loading {
-                LoadingHole(progress: loading.progress, size: size, touch: touch)
+            if app.isConnected, let loading = app.loading {
+                ModelLoadingHole(progress: loading.progress, size: size, touch: touch)
             } else {
+                let now = app.modelsWork != nil ? app.modelsWork?.now : app.status?.model
                 MemoryHole(share: app.memory, state: state, size: size, lineWidth: size > 200 ? 5 : 3, touch: touch)
+                    .modelFlow(app.isConnected ? now : nil)
             }
         } else {
             QuietHole(size: size)
@@ -1075,6 +1077,7 @@ struct HoleOfThisMac: View {
     }
 
     private var state: BlackHoleState {
+        guard app.isConnected else { return .idle }
         if !app.groups[.working].isEmpty { return .running }
         return app.groups.waiting.isEmpty ? .idle : .waiting
     }

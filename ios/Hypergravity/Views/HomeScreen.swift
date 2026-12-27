@@ -2127,15 +2127,17 @@ private struct MacHero: View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
             : AnyLayout(HStackLayout(spacing: 16))
+        let now = appState.modelsWork != nil ? appState.modelsWork?.now : appState.serverStatus?.model
         layout {
             MemoryHole(
                 share: MemoryShare(status: appState.serverStatus, models: appState.models),
-                state: state,
+                state: appState.isConnected ? state : .idle,
                 size: 88,
                 touch: .turn,
                 isCovered: isCovered,
                 onTap: { navigator.open(.mac) }
             )
+            .modelFlow(appState.isConnected ? now : nil)
             Button { navigator.open(.mac) } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(Copy.List.yourMac(MacWords.kind(appState.connectionConfig?.macName ?? "")))
