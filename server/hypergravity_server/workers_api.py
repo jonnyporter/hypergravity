@@ -20,7 +20,7 @@ from .agents.adapters import ADAPTERS
 from .clients import is_this_mac
 from .config import ConfigError, ServerConfig, normalize_worker_settings, update_saved_config
 from .models import ModelInfo, is_valid_agent_id
-from .pacing import Advice, Piece
+from .pacing import USED_UP, Advice, Piece
 from .rights import allow
 from .work_details import clock
 
@@ -95,7 +95,7 @@ def _advice_line(
 ) -> str | None:
     if advice.because == "plenty" and advice.plan:
         return words.advice_plenty(names.get(advice.plan, advice.plan))
-    if advice.because not in ("saving", "used up") or not advice.plan:
+    if advice.because not in ("saving", USED_UP) or not advice.plan:
         return None
     plan_name = names.get(advice.plan, advice.plan)
     until = _clock_at(advice.until)
@@ -106,7 +106,7 @@ def _advice_line(
         if advice.worker == LOCAL_AGENT
         else names.get(advice.worker, advice.worker)
     )
-    if advice.because == "used up":
+    if advice.because == USED_UP:
         return words.advice_used_up(recommended, plan_name, until)
     return words.advice_saving(recommended, plan_name, until)
 

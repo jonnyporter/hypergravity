@@ -26,7 +26,7 @@ import os
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 __all__ = ["Advice", "Outlook", "Pacer", "Piece"]
 
@@ -67,6 +67,9 @@ class Outlook:
     runs_out_at: float | None
     # When it was read. It can have been used outside of this app since then.
     seen_at: float
+
+
+USED_UP: Final = "used up"
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,7 +220,7 @@ class Pacer:
             return because("chosen", worker, back.get(piece.choice))
         if back and (not there or plans[0] in back and worker != plans[0]):
             plan = plans[0] if there else min(back, key=lambda plan: back[plan])
-            return because("used up", plan, back[plan])
+            return because(USED_UP, plan, back[plan])
         if not there:
             return because("nothing", None)
         plan = there[0]
