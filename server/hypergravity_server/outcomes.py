@@ -315,6 +315,14 @@ def _add_opt(left: int | None, right: int | None) -> int | None:
     return max(0, int(left or 0)) + max(0, int(right or 0))
 
 
+def _run_total(saved: int | None, final: int | None) -> int | None:
+    # Drivers record each step. Closing the run reports their cumulative total.
+    # A cancelled step can reach the ledger before it reaches the live counters.
+    if saved is None or final is None:
+        return final if saved is None else saved
+    return max(saved, final)
+
+
 def _clean_opt_int(value: int | None) -> int | None:
     if value is None:
         return None
@@ -612,9 +620,9 @@ class Outcomes:
                             ),
                         )
                     else:
-                        new_in = _add_opt(existing["tokens_in"], add_in)
-                        new_cached = _add_opt(existing["tokens_cached"], add_cached)
-                        new_out = _add_opt(existing["tokens_out"], add_out)
+                        new_in = _run_total(existing["tokens_in"], add_in)
+                        new_cached = _run_total(existing["tokens_cached"], add_cached)
+                        new_out = _run_total(existing["tokens_out"], add_out)
                         if new_in is not None and new_cached is not None and new_cached > new_in:
                             new_cached = new_in
                         existing_model = str(existing["model_id"] or "")

@@ -1625,3 +1625,22 @@ async def test_usage_crosses_utc_midnight(tmp_path: Path) -> None:
     cost = await runner.outcomes.cost_for("local", project_path=str(repo), days=7)
     assert [(d.tokens_in, d.by_model[0].tokens_out) for d in cost.by_day] == [(1, 2), (2, 4)]
     assert all(d.by_model[0].estimated_usd == 0.0 for d in cost.by_day)
+
+
+async def test_finishing_reports_the_run_total_once(tmp_path: Path) -> None:
+    db, runner = await _make_runner(tmp_path)
+    ledger = runner.outcomes
+    for _ in range(2):
+        await ledger.record_usage(
+            session_id="s", run_id="r", project_path=str(tmp_path), agent_id="claude",
+            model_id="sonnet", tokens_in=970, tokens_cached=850, tokens_out=60,
+        )
+    for _ in range(2):
+        await ledger.finish_run(
+            session_id="s", run_id="r", project_path=str(tmp_path), agent_id="claude",
+            model_id="default", outcome="completed", tokens_in=1940, tokens_cached=1700, tokens_out=120,
+        )
+        row, = await _raw_outcomes(db)
+        assert (row["tokens_in"], row["tokens_cached"], row["tokens_out"]) == (1940, 1700, 120)
+        assert row["model_id"] == "sonnet"
+        assert row["estimated_usd"] == estimate_cost_usd("claude", "sonnet", 1940, 1700, 120)
