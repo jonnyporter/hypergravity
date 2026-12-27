@@ -86,7 +86,7 @@ struct MenuBarPanel: View {
             .onChange(of: preferences.keepsAwake) { _, _ in app.updateKeepAwake() }
             Rule()
             HStack(spacing: 18) {
-                Button(Copy.Screen.labelNewSession) { Desk.shared.startNew() }
+                Button(Copy.Screen.labelNewSession, .new) { Desk.shared.startNew() }
                 Button(Copy.Screen.labelOpenWindow) { Desk.shared.openMain() }
                 Spacer(minLength: 0)
                 Button(Copy.Screen.labelQuit) { NSApplication.shared.terminate(nil) }
@@ -370,14 +370,12 @@ private struct MenuBarSession: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityHint(Copy.Screen.labelOpensTheSession)
 
-                if trailingStop && (isOver || isStopping) {
-                    Button(isStopping ? Copy.List.stopping : Copy.Row.stop) {
-                        stopSession()
-                    }
-                    .buttonStyle(.macQuiet(HG.bad, .macNote, height: 18))
-                    .disabled(isStopping)
-                    .fixedSize()
-                    .accessibilityLabel(Copy.Row.stopSpoken)
+                if isStopping {
+                    Text(Copy.List.stopping).type(.macNote).foregroundStyle(HG.muted).fixedSize()
+                } else if trailingStop && isOver {
+                    IconButton(.stop, Copy.Row.stopSpoken, size: Sized.iconSmall) { stopSession() }
+                        .padding(.vertical, -5)
+                        .padding(.trailing, -6)
                 } else {
                     SessionTime(session: session)
                         .allowsHitTesting(false)

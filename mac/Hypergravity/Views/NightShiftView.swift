@@ -143,7 +143,7 @@ struct NightShiftView: View {
     @ViewBuilder private func buttons(_ now: NightQueueState) -> some View {
         HStack {
             if now.contentState == .running {
-                Button(Copy.Night.pause) {
+                Button(Copy.Night.pause, .pause) {
                     run { _ = try await client.pauseNight(); app.releaseNight() }
                 }.buttonStyle(.macPill())
             } else if now.contentState == .paused || now.contentState == .ready {
@@ -154,7 +154,7 @@ struct NightShiftView: View {
                 .disabled(plan?.hasPlanHash != true || (!now.canStart && now.contentState != .paused))
             }
             if now.contentState == .running || now.contentState == .paused {
-                Button(Copy.Night.stop) { stop() }
+                Button(Copy.Night.stop, .stop) { stop() }
             } else if now.contentState == .stopping {
                 Text(Copy.Night.stopping)
             } else {

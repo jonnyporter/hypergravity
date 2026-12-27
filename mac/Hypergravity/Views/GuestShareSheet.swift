@@ -28,7 +28,7 @@ struct GuestShareSheet: View {
                     .type(.macMonoSmall)
                     .foregroundStyle(HG.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                Button(Copy.Screen.labelCopyLink) { // words: draft
+                Button(Copy.Screen.labelCopyLink, .copy) { // words: draft
                     let board = NSPasteboard.general
                     board.clearContents()
                     board.setString(created.url, forType: .string)
@@ -126,7 +126,7 @@ struct SessionPlacesMenu: View {
         // A stack, not a group: a group with nothing in it never runs the task that would fill it.
         VStack(spacing: 0) {
             if supported || canShare {
-                Menu(Copy.Places.title) {
+                MoreMenu(icon: .share, label: supported ? Copy.Places.title : Copy.Places.share) {
                     if canShare { Button(Copy.Places.share) { window.isSharing = true } }
                     if committed || session.move?.moveState == .committed {
                         Button(Copy.Places.forkHere) { transfer(to: nil) }
@@ -138,11 +138,6 @@ struct SessionPlacesMenu: View {
                         }.disabled(destinations.isEmpty || session.isActive)
                     }
                 }
-                // Set like the names beside it, not as a button of the system.
-                .menuStyle(.button)
-                .buttonStyle(.macQuiet())
-                .menuIndicator(.hidden)
-                .fixedSize()
                 .disabled(moving || !app.isConnected)
             }
         }

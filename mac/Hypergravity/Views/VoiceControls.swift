@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Quiet text button for reading an answer, change summary, or morning report aloud.
+/// Reads an answer, the summary of the changes or the morning report aloud. It stays lit while it does.
 struct ReadAloudButton: View {
     let title: String
     let isReading: Bool
@@ -9,10 +9,7 @@ struct ReadAloudButton: View {
 
     var body: some View {
         let active = isReading || isPreparing
-        Button(active ? Copy.Speaking.stopReading : title, action: action)
-            .buttonStyle(.macQuiet(active ? HG.accentText : HG.muted))
-            .accessibilityLabel(active ? Copy.Speaking.stopReading : title)
-            .fixedSize()
+        IconButton(.speak, active ? Copy.Speaking.stopReading : title, isActive: active, action: action)
     }
 }
 
@@ -162,13 +159,14 @@ struct VoiceMicControl: View {
                     }
                 } label: {
                     Chevron(direction: .down, width: 7, lineWidth: 1.3)
-                        .accessibilityLabel(Copy.Speaking.micMode)
                         .foregroundStyle(HG.dim)
-                        .frame(width: 18, height: 24)
+                        .frame(width: 18, height: 28)
                         .contentShape(Rectangle())
+                        .menuName(Copy.Speaking.micMode)
                 }
                 .disabled(voice.isBusy || isPressed)
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help(canRecordAudio ? Copy.Speaking.modeRecordAudio : Copy.Speaking.audioUnsupported)
@@ -239,7 +237,7 @@ struct VoiceStatusRow: View {
             if voice.state.canUndoCleanup {
                 HStack(spacing: 12) {
                     Spacer(minLength: 0)
-                    Button(Copy.Speaking.undoCleanup) {
+                    Button(Copy.Speaking.undoCleanup, .undo) {
                         _ = voice.undoCleanup(currentDraft: currentDraft) { currentDraft = $0 }
                     }
                     .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 22))

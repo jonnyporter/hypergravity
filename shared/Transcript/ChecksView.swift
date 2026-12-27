@@ -456,7 +456,7 @@ struct ChecksView: View {
                 // The same word above the message box can also stop the agent.
                 if work?.reason != .checking || !elsewhere.contains(.stop) {
                     WorkButtons {} main: {
-                        Button(Copy.Checks.stop) { Task { await checks.stop() } }.mainButton(isFilled: false).disabled(checks.isSending)
+                        Button(Copy.Checks.stop, .stop) { Task { await checks.stop() } }.mainButton(isFilled: false).disabled(checks.isSending)
                     }
                 }
             case .notRun, .old:
@@ -510,9 +510,7 @@ private struct LiveOutput: View {
         .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
             if !end.isAtEnd {
-                Button(Copy.Checks.toEnd) { end.go(animated: !reduceMotion) }
-                    .mainButton(isFilled: false, size: .small)
-                    .background { Capsule(style: .circular).fill(HG.background) }
+                RoundButton(.toEnd, Copy.Checks.toEnd, isFilled: false) { end.go(animated: !reduceMotion) }
                     .padding(.bottom, 10)
             }
         }

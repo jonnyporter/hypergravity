@@ -69,15 +69,30 @@ struct SidePanel: View {
             hasRace: now.work?.race != nil, hasPreview: true,
             hasWorkList: socket.computer.workList != nil
         )
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 18) {
-                ForEach(shown, id: \.self) { side in
+        let title = { (side: WindowModel.Side) in side.title(now.work?.main?.branch, requestNumber: requestNumber) }
+        // Where it gets narrow, only the open page keeps its word.
+        return ViewThatFits(in: .horizontal) {
+            tabRow(shown, open, words: true, title)
+            tabRow(shown, open, words: false, title)
+            ScrollView(.horizontal, showsIndicators: false) { tabRow(shown, open, words: false, title) }
+        }
+    }
+
+    private func tabRow(_ shown: [WindowModel.Side], _ open: WindowModel.Side, words: Bool, _ title: @escaping (WindowModel.Side) -> String) -> some View {
+        HStack(spacing: words ? 16 : 4) {
+            ForEach(shown, id: \.self) { side in
+                let isOpen = side == open
+                if words || isOpen {
                     Button { window.open(side) } label: {
-                        Text(side.title(now.work?.main?.branch, requestNumber: requestNumber))
-                            .lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
+                        // Only a very long name is cut. Without the fixed size all would get the same share.
+                        IconLabel(icon: side.icon, title: title(side)).frame(maxWidth: 200).fixedSize(horizontal: true, vertical: false)
                     }
-                    .buttonStyle(.macQuiet(open == side ? HG.ink : HG.muted, .macRow))
-                    .accessibilityAddTraits(open == side ? .isSelected : [])
+                    .buttonStyle(.macQuiet(isOpen ? HG.ink : HG.muted, .macRow))
+                    .tip(title(side), side.keys)
+                    .accessibilityAddTraits(isOpen ? .isSelected : [])
+                    .padding(.trailing, words ? 0 : 8)
+                } else {
+                    IconButton(side.icon, title(side), keys: side.keys) { window.open(side) }
                 }
             }
         }
@@ -313,6 +328,7 @@ struct ChangesName: View {
 
     var body: some View {
         HStack(spacing: 7) {
+            IconView(WindowModel.Side.changes.icon)
             Text(WindowModel.Side.changes.title())
             if let totals { ChangeCounts(added: totals.added, removed: totals.removed, style: .macMono) }
         }
@@ -725,37 +741,45 @@ struct ChangesPage: View {
                             .plainButton(HG.muted)
                             .disabled(!app.isConnected || conversation.isReviewActionInFlight)
                     }
-                    if changes.isGitRepo, count > 0 {
-                        Button(Copy.Changes.find) { openFind() }
-                            .plainButton(HG.muted)
-                    }
-                    MoreMenu(label: Copy.Places.moreActions) {
-                        if count > 0 { readSummaryButton(changes) }
-                        if changes.isGitRepo {
+                    HStack(spacing: 2) {
+                        if changes.isGitRepo, count > 0 {
+                            IconButton(.search, Copy.Changes.find, keys: "⌘F") { openFind() }
+                        }
+                        // While it reads, the way to stop is in sight.
+                        if readsSummary {
+                            IconButton(.speak, Copy.Speaking.stopReading, isActive: true) { readSummary(changes) }
+                        }
+                        MoreMenu(label: Copy.Places.moreActions) {
                             if count > 0 {
-                                Button(Copy.Multi.askAboutChanges) { ask() }
-                                Button(Copy.Screen.labelCopyChanges) { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
+                                Button(readsSummary ? Copy.Speaking.stopReading : Copy.Speaking.readSummary) { readSummary(changes) }
                             }
-                        }
-                        if showsSpaceToggle {
-                            Button(conversation.ignoreSpace ? Copy.Changes.showSpaces : Copy.Changes.hideSpaces) {
-                                Task { await conversation.toggleIgnoreSpace() }
+                            if changes.isGitRepo {
+                                if count > 0 {
+                                    Button(Copy.Multi.askAboutChanges) { ask() }
+                                    Button(Copy.Screen.labelCopyChanges) { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
+                                }
                             }
-                            .disabled(!app.isConnected || conversation.isLoadingChanges)
-                        }
-                        if changes.isGitRepo, count > 0, widest >= Self.splitWidth {
-                            let shows = isSplit && width >= Self.splitWidth
-                            Button(shows ? Copy.Screen.labelSingleColumn : Copy.Screen.labelSideBySide) {
-                                isSplit = !shows
-                                if !shows, width < Self.splitWidth { onWidth(Self.splitWidth) }
+                            if showsSpaceToggle {
+                                Button(conversation.ignoreSpace ? Copy.Changes.showSpaces : Copy.Changes.hideSpaces) {
+                                    Task { await conversation.toggleIgnoreSpace() }
+                                }
+                                .disabled(!app.isConnected || conversation.isLoadingChanges)
                             }
-                        }
-                        if changes.isGitRepo {
-                            Divider()
-                            Button(Copy.Screen.labelRestore) { window.ask = .restore(session.id, before: nil) }
-                                .help(Copy.Screen.labelRestoreFilesToHowTheyWereBefore)
+                            if changes.isGitRepo, count > 0, widest >= Self.splitWidth {
+                                let shows = isSplit && width >= Self.splitWidth
+                                Button(shows ? Copy.Screen.labelSingleColumn : Copy.Screen.labelSideBySide) {
+                                    isSplit = !shows
+                                    if !shows, width < Self.splitWidth { onWidth(Self.splitWidth) }
+                                }
+                            }
+                            if changes.isGitRepo {
+                                Divider()
+                                Button(Copy.Screen.labelRestore) { window.ask = .restore(session.id, before: nil) }
+                                    .help(Copy.Screen.labelRestoreFilesToHowTheyWereBefore)
+                            }
                         }
                     }
+                    .atEdge(canReview && recipient != nil ? [] : .leading)
                 }
                 .padding(.top, 2)
 
@@ -773,19 +797,20 @@ struct ChangesPage: View {
         }
     }
 
-    private func readSummaryButton(_ changes: WorkspaceChangesResponse) -> some View {
+    private var readsSummary: Bool {
         let target = MacSpeechPlayback.Target.changes(sessionID: session.id)
-        let isActive = MacSpeechPlayback.shared.isReading(target)
+        return MacSpeechPlayback.shared.isReading(target)
             || (MacSpeechPlayback.shared.activeTarget == target && MacSpeechPlayback.shared.isPreparing)
-        return Button(isActive ? Copy.Speaking.stopReading : Copy.Speaking.readSummary) {
-            speechError = nil
-            let started = MacSpeechPlayback.shared.toggleChanges(
-                files: VoiceControlsModel.fileChanges(from: changes),
-                sessionID: session.id
-            )
-            if !started, let error = MacSpeechPlayback.shared.error {
-                speechError = error.message
-            }
+    }
+
+    private func readSummary(_ changes: WorkspaceChangesResponse) {
+        speechError = nil
+        let started = MacSpeechPlayback.shared.toggleChanges(
+            files: VoiceControlsModel.fileChanges(from: changes),
+            sessionID: session.id
+        )
+        if !started, let error = MacSpeechPlayback.shared.error {
+            speechError = error.message
         }
     }
 
@@ -814,8 +839,7 @@ struct ChangesPage: View {
                             .type(Sized.note)
                             .foregroundStyle(HG.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Button(Copy.Review.stop) { Task { await conversation.cancelReview() } }
-                            .plainButton(HG.bad)
+                        IconButton(.stop, Copy.Review.stop, size: Sized.iconSmall) { Task { await conversation.cancelReview() } }
                             .disabled(!app.isConnected || conversation.isReviewActionInFlight)
                     }
                 } else {
@@ -962,8 +986,7 @@ struct ChangesPage: View {
                 .focused($isFindFocused)
                 .accessibilityLabel(Copy.Changes.findPlaceholder)
                 .onExitCommand { closeFind() }
-            Button(Copy.Changes.close) { closeFind() }
-                .plainButton(HG.muted)
+            CloseButton(label: Copy.Changes.close) { closeFind() }
         }
     }
 
@@ -981,7 +1004,7 @@ struct ChangesPage: View {
                 .type(Sized.note)
                 .foregroundStyle(HG.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(Copy.Changes.undoPart, action: onUndo)
+            Button(Copy.Changes.undoPart, .undo, action: onUndo)
                 .plainButton(HG.accentText, isStrong: true)
                 .disabled(!app.isConnected || isDisabled)
             CloseButton(label: Copy.Changes.dismiss, action: onDismiss)

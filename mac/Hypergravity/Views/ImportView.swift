@@ -1257,11 +1257,7 @@ private struct ImportSheetBody: View {
                     .fixedSize()
             }
             if !model.searchText.isEmpty {
-                Button(Copy.Review.clear) {
-                    model.updateSearch("")
-                }
-                .buttonStyle(.macQuiet(HG.dim, .macNote, height: 22))
-                .fixedSize()
+                IconButton(.close, Copy.Review.clear, size: Sized.iconSmall) { model.updateSearch("") }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1285,7 +1281,8 @@ private struct ImportSheetBody: View {
                     .foregroundStyle(HG.dim)
             }
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel(title)

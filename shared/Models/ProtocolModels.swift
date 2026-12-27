@@ -16,14 +16,6 @@ enum ActiveRoute: String, Codable, Sendable, CaseIterable {
         case .wormhole: return Copy.Screen.labelRelay
         }
     }
-
-    var systemImage: String {
-        switch self {
-        case .lan: return "wifi"
-        case .tailscale: return "network.badge.shield.half.filled"
-        case .wormhole: return "hurricane"
-        }
-    }
 }
 
 struct ConnectionConfig: Codable, Equatable, Sendable {
@@ -619,16 +611,6 @@ enum AgentMode: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var systemImage: String {
-        switch self {
-        case .ask: return "bubble.left.and.bubble.right"
-        case .plan: return "list.bullet.clipboard"
-        case .agent: return "sparkles"
-        case .auto: return "bolt.fill"
-        case .bypass: return "bolt.trianglebadge.exclamationmark.fill"
-        }
-    }
-
     var shortDescription: String {
         switch self {
         case .ask: return Copy.Screen.labelReadsAndAnswersMakesNoChanges
@@ -651,14 +633,6 @@ enum SandboxPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
         case .workspace: return Copy.Screen.labelProject
         case .readOnly: return Copy.Screen.labelReadOnly
         case .unrestricted: return Copy.Screen.labelUnrestricted
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .workspace: return "lock.shield"
-        case .readOnly: return "eye.fill"
-        case .unrestricted: return "bolt.shield"
         }
     }
 

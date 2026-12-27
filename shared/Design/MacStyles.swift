@@ -33,9 +33,11 @@ struct MacQuietStyle: ButtonStyle {
         @State private var isOver = false
 
         var body: some View {
+            let tone = isOver && isEnabled ? HG.ink : style.color
             configuration.label
                 .type(style.style)
-                .foregroundStyle(isOver && isEnabled ? HG.ink : style.color)
+                .foregroundStyle(tone)
+                .icons(tone, isPressed: configuration.isPressed)
                 .frame(minWidth: typeSize.isAccessibilitySize ? 44 : nil,
                        minHeight: typeSize.isAccessibilitySize ? max(44, style.height) : style.height)
                 .contentShape(Rectangle())
@@ -69,10 +71,12 @@ struct MacPillStyle: ButtonStyle {
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
+            let tone = style.removes ? HG.background : style.isFilled ? (isEnabled ? HG.onAccent : HG.muted) : HG.ink
             configuration.label
                 .type(.macRowStrong)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                .foregroundStyle(style.removes ? HG.background : style.isFilled ? (isEnabled ? HG.onAccent : HG.muted) : HG.ink)
+                .foregroundStyle(tone)
+                .icons(tone, isPressed: configuration.isPressed, isInset: (style.isFilled || style.removes) && isEnabled)
                 .padding(.horizontal, 16)
                 .frame(minWidth: typeSize.isAccessibilitySize ? 44 : nil,
                        minHeight: typeSize.isAccessibilitySize ? max(44, style.height) : style.height)

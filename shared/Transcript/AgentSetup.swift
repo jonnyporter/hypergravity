@@ -74,10 +74,10 @@ struct AgentSetup: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .codeSurface()
             }
-            Button(copied == command ? Copy.Agents.copied : Copy.Agents.copyCommand) { copy(command) }
+            Button(copied == command ? Copy.Agents.copied : Copy.Agents.copyCommand, copied == command ? .check : .copy) { copy(command) }
                 .mainButton(isFilled: isFilled, size: .small)
         case let .get(page):
-            Button(Copy.Agents.get) { openURL(page) }.mainButton(isFilled: isFilled, size: .small)
+            Button(Copy.Agents.get, .outside) { openURL(page) }.mainButton(isFilled: isFilled, size: .small)
         case nil:
             if !agent.looksByItself, agent.state != .checking {
                 Button(isBusy ? Copy.Screen.labelChecking2 : Copy.Screen.labelCheckAgain) {
@@ -115,7 +115,7 @@ struct AgentSetup: View {
     }
 
     private func copyButton(_ title: String, _ text: String) -> some View {
-        Button(copied == text ? Copy.Agents.copied : title) { copy(text) }.plainButton(HG.ink)
+        Button(copied == text ? Copy.Agents.copied : title, copied == text ? .check : .copy) { copy(text) }.plainButton(HG.ink)
     }
 
     private func act(_ call: @escaping () async -> String?) {

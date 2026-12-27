@@ -244,34 +244,6 @@ struct FileActions: View {
     }
 }
 
-/// Three dots that open a menu.
-struct MoreMenu<Content: View>: View {
-    var label = Copy.Files.more
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        Menu { content } label: {
-            Image(nsImage: Self.dots).renderingMode(.template)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.macQuiet())
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .accessibilityLabel(label)
-        .help(label)
-    }
-
-    private static var dots: NSImage {
-        let image = NSImage(size: NSSize(width: 28, height: 28), flipped: false) { _ in
-            NSColor.black.setFill()
-            for index in 0..<3 { NSBezierPath(ovalIn: NSRect(x: 7.4 + Double(index) * 5.2, y: 12.7, width: 2.6, height: 2.6)).fill() }
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }
-}
-
 extension FileText {
     /// The text itself, or why there is none.
     struct Page: View {
@@ -313,7 +285,7 @@ extension FileText {
                 } else {
                     let path = (folder as NSString).appendingPathComponent(work.key.path)
                     Words(text: work.file?.kind == .large ? Copy.Files.tooLarge : Copy.Files.noText) {
-                        Button(Copy.Files.openOutside) { Outside.openInEditor(path) }
+                        Button(Copy.Files.openOutside, .outside) { Outside.openInEditor(path) }
                         Button(Copy.Files.showInFinder) { Outside.showInFinder(path) }
                     }
                 }
@@ -354,7 +326,7 @@ extension FileText {
                     .accessibilityElement(children: .combine)
                     .padding(20)
                 } else if isRead {
-                    Words(text: Copy.Files.noPicture) { Button(Copy.Files.openOutside) { Outside.openInEditor(path) } }
+                    Words(text: Copy.Files.noPicture) { Button(Copy.Files.openOutside, .outside) { Outside.openInEditor(path) } }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

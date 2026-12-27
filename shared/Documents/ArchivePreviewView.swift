@@ -254,7 +254,7 @@ struct ArchivePreviewView: View {
                         .mainButton(isFilled: false, size: .small)
                     }
                     if let onOpenOutside {
-                        Button(Copy.Docs.openInDefaultApp, action: onOpenOutside)
+                        Button(Copy.Docs.openInDefaultApp, .outside, action: onOpenOutside)
                             .plainButton(HG.accentText, isStrong: true)
                     }
                 }

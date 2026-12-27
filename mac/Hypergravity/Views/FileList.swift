@@ -47,7 +47,7 @@ struct FileList: View {
             .frame(height: 44)
             .overlay(alignment: .bottom) { Rule() }
             if let naming { NameField(naming: naming) { finish(naming, $0) } onCancel: { self.naming = nil }.id(naming) }
-            if let problem { FileNotice(text: problem, isBad: true) { Button(Copy.Files.letGo) { self.problem = nil } } }
+            if let problem { FileNotice(text: problem, isBad: true) { CloseButton(label: Copy.Files.letGo) { self.problem = nil } } }
             ForEach(files.dropped[place] ?? []) { lines in
                 if let path = lines.path {
                     FileNotice(text: Copy.Files.dropped(lines.lines.count, lines.who, in: (path as NSString).lastPathComponent)) {
@@ -80,8 +80,8 @@ struct FileList: View {
             }
             if let trashed {
                 FileNotice(text: Copy.Files.trashed(trashed.name)) {
-                    Button(Copy.Files.undo) { putBack(trashed.id) }
-                    Button(Copy.Files.letGo) { self.trashed = nil }
+                    Button(Copy.Files.undo, .undo) { putBack(trashed.id) }
+                    CloseButton(label: Copy.Files.letGo) { self.trashed = nil }
                 }
                 .overlay(alignment: .top) { Rule() }
             }

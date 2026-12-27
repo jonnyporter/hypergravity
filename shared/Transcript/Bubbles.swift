@@ -418,13 +418,13 @@ struct QueuedMessage: View {
                     .disabled(edit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !KeyFinder.keys(in: edit).isEmpty)
                 } else {
                     if canChange {
-                        Button(Copy.Screen.labelEdit) {
+                        Button(Copy.Screen.labelSendNow) { Task { _ = await onChange(text, nil) } }
+                        IconButton(.edit, Copy.Screen.labelEdit, size: Sized.iconSmall) {
                             edit = text
                             original = text
                         }
-                        Button(Copy.Screen.labelSendNow) { Task { _ = await onChange(text, nil) } }
                     }
-                    Button(Copy.Screen.labelRemove, action: onRemove)
+                    IconButton(.close, Copy.Screen.labelRemove, size: Sized.iconSmall, action: onRemove)
                 }
             }
             .buttonStyle(.quiet(HG.muted, .label))
@@ -568,12 +568,10 @@ struct PasteFiles: View {
         ForEach(PastedDraft(draft).files) { file in
             HStack {
                 Button { editing = file } label: {
-                    Label(file.name, systemImage: "doc.text").lineLimit(1)
+                    IconLabel(icon: .file, title: file.name, size: Sized.iconSmall)
                 }
                 Button(Copy.Env.asText) { update { $0.inline(file.id) } }
-                Button { update { $0.files.removeAll { $0.id == file.id } } } label: {
-                    Image(systemName: "xmark").accessibilityLabel(Copy.Env.remove)
-                }
+                IconButton(.close, Copy.Env.remove, size: Sized.iconSmall) { update { $0.files.removeAll { $0.id == file.id } } }
             }
             .buttonStyle(.plain).font(.callout).padding(.bottom, 6)
         }
@@ -627,22 +625,26 @@ struct SideQuestionSheet: View {
             HStack {
                 Text(Copy.Screen.sideQuestion).font(.headline)
                 Spacer()
-                Button(Copy.List.done) { dismiss() }
+                IconButton(.close, Copy.Screen.labelClose) { dismiss() }
             }
             Text(Copy.Screen.sideHint).foregroundStyle(HG.muted)
-            TextField(Copy.Screen.sideQuestion, text: $question, axis: .vertical)
-                .lineLimit(1...6).textFieldStyle(.roundedBorder).disabled(request != nil)
-            HStack {
-                Button(Copy.Screen.labelSend) {
-                    answer = ""
-                    error = nil
-                    if let name = SideQuestion.keyName(in: question) {
-                        error = Copy.Env.keyInMessage(name, isStopped: true)
-                        return
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(Copy.Screen.sideQuestion, text: $question, axis: .vertical)
+                    .lineLimit(1...6).textFieldStyle(.roundedBorder).disabled(request != nil)
+                if request != nil {
+                    ProgressView().controlSize(.small).frame(width: Sized.round, height: Sized.round)
+                } else {
+                    SendButton {
+                        answer = ""
+                        error = nil
+                        if let name = SideQuestion.keyName(in: question) {
+                            error = Copy.Env.keyInMessage(name, isStopped: true)
+                            return
+                        }
+                        request = question
                     }
-                    request = question
-                }.disabled(request != nil || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if request != nil { ProgressView().controlSize(.small) }
+                    .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
             if let error { Text(error).foregroundStyle(HG.muted) }
             ScrollView {

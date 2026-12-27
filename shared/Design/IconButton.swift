@@ -57,16 +57,23 @@ private struct IconPicture: View {
 
 /// An icon and its word on one line. Where there is no room the icon stands alone.
 struct IconLabel: View {
-    let icon: Icon
+    let icon: Icon?
     let title: String
     var size: CGFloat = Sized.icon
     var showsTitle = true
 
     var body: some View {
         HStack(spacing: 7) {
-            IconView(icon, size: size)
+            if let icon { IconView(icon, size: size) }
             if showsTitle { Text(title).lineLimit(1) }
         }
+    }
+}
+
+extension Button where Label == IconLabel {
+    /// An icon before its word, where there is room for both.
+    init(_ title: String, _ icon: Icon?, size: CGFloat = Sized.iconSmall, action: @escaping () -> Void) {
+        self.init(action: action) { IconLabel(icon: icon, title: title, size: size) }
     }
 }
 
@@ -92,24 +99,98 @@ struct IconButton: View {
         self.action = action
     }
 
+    @State private var turns = 0
+
     var body: some View {
-        Button(action: action) { IconView(icon, size: size) }
-            .buttonStyle(.icon(color, isActive: isActive))
-            .accessibilityLabel(label)
-            .accessibilityAddTraits(isActive ? .isSelected : [])
-            .tip(label, keys)
+        Button {
+            if icon == .refresh { turns += 1 }
+            action()
+        } label: {
+            ChangingIcon(icon: icon, size: size, turns: turns)
+        }
+        .buttonStyle(.icon(color, isActive: isActive))
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .tip(label, keys)
+    }
+}
+
+/// One icon gives way to the next in the same place. Refreshing turns it round once.
+private struct ChangingIcon: View {
+    let icon: Icon
+    let size: CGFloat
+    let turns: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            IconView(icon, size: size)
+                .id(icon)
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.7).combined(with: .opacity))
+        }
+        .animation(.easeOut(duration: 0.16), value: icon)
+        .rotationEffect(.degrees(reduceMotion ? 0 : Double(turns) * 360))
+        .animation(.easeInOut(duration: 0.6), value: turns)
+    }
+}
+
+/// Copies something, and shows a check for a moment.
+struct CopyButton: View {
+    let label: String
+    var size = Sized.icon
+    var color: Color?
+    let copy: () -> Void
+    @State private var copies = 0
+    @State private var isDone = false
+
+    var body: some View {
+        IconButton(isDone ? .check : .copy, isDone ? Copy.Screen.labelCopied : label, size: size, color: isDone ? HG.ink : color) {
+            copy()
+            copies += 1
+        }
+        .sensoryFeedback(.success, trigger: copies)
+        .task(id: copies) {
+            guard copies > 0 else { return }
+            isDone = true
+            AccessibilityNotification.Announcement(Copy.Screen.labelCopied).post()
+            try? await Task.sleep(for: .seconds(1.4))
+            if !Task.isCancelled { isDone = false }
+        }
+    }
+}
+
+/// Three dots, or another icon, that open a menu.
+struct MoreMenu<Content: View>: View {
+    var icon = Icon.more
+    var label = Copy.Files.more
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Menu { content } label: { IconView(icon).menuName(label) }
+            .menuStyle(.button)
+            .buttonStyle(.icon())
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .tip(label)
     }
 }
 
 extension View {
     /// Icons in here have the colour of the words around them and are pressed together with them.
-    func icons(_ color: Color, isPressed: Bool = false) -> some View {
-        environment(\.iconColor, color).environment(\.iconLie, isPressed ? .pressed : .resting)
+    /// On a filled button they are set into it.
+    func icons(_ color: Color, isPressed: Bool = false, isInset: Bool = false) -> some View {
+        environment(\.iconColor, color).environment(\.iconLie, isInset ? .inset : isPressed ? .pressed : .resting)
     }
 
     /// The drawing stands at the edge of the text above and below, not the place around it that can be pressed.
     func atEdge(_ edge: Edge.Set, of width: CGFloat = Sized.icon) -> some View {
         padding(edge, -max(0, (Sized.iconSide - width) / 2))
+    }
+
+    /// The name of a menu that is only drawn. It has to be on the drawing itself:
+    /// VoiceOver passes by a menu with nothing to read in its label, whatever the menu is called.
+    func menuName(_ words: String) -> some View {
+        accessibilityElement().accessibilityLabel(words)
     }
 
     /// The name of something without words, under the pointer. A finger has no such place.
@@ -173,6 +254,9 @@ struct IconPlace: ViewModifier {
                 .padding(Sized.iconInset)
             }
             .contentShape(Rectangle())
+            // In a line of text the drawing stands in the middle of the letters.
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Sized.iconBaseline }
+            .alignmentGuide(.lastTextBaseline) { $0[VerticalAlignment.center] + Sized.iconBaseline }
             #if os(macOS)
             .contentShape(.focusEffect, shape)
             .onHover { isOver = $0 }
@@ -189,18 +273,30 @@ extension Sized {
     static let icon: CGFloat = 18
     /// Beside a small line of text.
     static let iconSmall: CGFloat = 16
+    /// In a row of tabs.
+    static let iconTiny: CGFloat = 12
     static let iconSide: CGFloat = 28
     static let iconInset: CGFloat = 0
     static let iconCorner: CGFloat = 7
+    /// From the middle of an icon down to the line the letters beside it stand on.
+    static let iconBaseline: CGFloat = 4.5
+    /// Above and below the line over a piece of code.
+    static let codeHead: CGFloat = 4
     /// The round body in a message box.
     static let round: CGFloat = 30
+    /// The same in a row of a list.
+    static let roundSmall: CGFloat = 24
     #else
     static let icon: CGFloat = 22
     static let iconSmall: CGFloat = 18
+    static let iconTiny: CGFloat = 14
     static let iconSide: CGFloat = 44
     static let iconInset: CGFloat = 4
     static let iconCorner: CGFloat = 10
+    static let iconBaseline: CGFloat = 5.5
+    static let codeHead: CGFloat = 0
     static let round: CGFloat = 36
+    static let roundSmall: CGFloat = 32
     #endif
 }
 
@@ -226,20 +322,22 @@ struct RoundButton: View {
     let icon: Icon
     let label: String
     var keys: String?
+    var size: CGFloat
     var isFilled: Bool
     let action: () -> Void
 
-    init(_ icon: Icon, _ label: String, keys: String? = nil, isFilled: Bool = true, action: @escaping () -> Void) {
+    init(_ icon: Icon, _ label: String, keys: String? = nil, size: CGFloat = Sized.round, isFilled: Bool = true, action: @escaping () -> Void) {
         self.icon = icon
         self.label = label
         self.keys = keys
+        self.size = size
         self.isFilled = isFilled
         self.action = action
     }
 
     var body: some View {
         Button(action: action) { Color.clear }
-            .buttonStyle(RoundStyle(icon: icon, isFilled: isFilled))
+            .buttonStyle(RoundStyle(icon: icon, size: size, isFilled: isFilled))
             .fixedSize()
             .accessibilityLabel(label)
             .tip(label, keys)
@@ -248,15 +346,17 @@ struct RoundButton: View {
 
 private struct RoundStyle: ButtonStyle {
     let icon: Icon
+    let size: CGFloat
     let isFilled: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        RoundFace(icon: icon, isFilled: isFilled, isPressed: configuration.isPressed)
+        RoundFace(icon: icon, size: size, isFilled: isFilled, isPressed: configuration.isPressed)
     }
 }
 
 struct RoundFace: View {
     let icon: Icon
+    var size: CGFloat = Sized.round
     let isFilled: Bool
     let isPressed: Bool
     @Environment(\.isEnabled) private var isEnabled
@@ -267,14 +367,14 @@ struct RoundFace: View {
     @ScaledMetric(relativeTo: .callout) private var type: CGFloat = 1
 
     var body: some View {
-        let side = (Sized.round * min(type, 1.6)).rounded()
+        let side = (size * min(type, 1.6)).rounded()
         let isLit = isFilled && isEnabled, isDown = isPressed && isEnabled
         let lie: IconBody.Lie = contrast == .increased ? .flat : isDown ? .pressed : .resting
         ZStack {
             IconPicture(form: .disc, side: side, color: HG.glass, lie: lie, scale: scale)
             IconPicture(form: .disc, side: side, color: HG.accent, lie: lie, scale: scale).opacity(isLit ? 1 : 0)
             ZStack {
-                IconView(icon, size: Sized.round * (icon == .send ? 0.66 : 0.6),
+                IconView(icon, size: size * (icon == .send ? 0.66 : 0.6),
                          color: isLit ? HG.onAccent : isEnabled ? HG.ink : HG.dim, lie: isLit ? .inset : .resting)
                     .id(icon)
                     .transition(change(side))

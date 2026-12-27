@@ -81,6 +81,35 @@ final class WindowModel {
             }
         }
 
+        var icon: Icon {
+            switch self {
+            case .changes: return .changes
+            case .preview: return .preview
+            case .checks: return .checks
+            case .files: return .folder
+            case .env: return .key
+            case .plan: return .plan
+            case .clash: return .clash
+            case .main: return .branch
+            case .request: return .request
+            case .race: return .race
+            case .workList: return .tasks
+            }
+        }
+
+        /// The keys that open it, for those that have some.
+        var keys: String? {
+            switch self {
+            case .changes: return AppCommand.changes.keys
+            case .preview: return AppCommand.preview.keys
+            case .checks: return AppCommand.checks.keys
+            case .files: return AppCommand.files.keys
+            case .env: return AppCommand.env.keys
+            case .plan: return AppCommand.plan.keys
+            case .clash, .main, .request, .race, .workList: return nil
+            }
+        }
+
         /// The tabs of the panel. Plan, checks, race, and pull request tabs only appear when available.
         static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasRequest: Bool = false, hasRace: Bool = false, hasPreview: Bool = false, hasWorkList: Bool = false) -> [Side] {
             var order: [Side] = []

@@ -21,41 +21,15 @@ struct CloseButton: View {
     let label: String
     let action: () -> Void
 
-    var body: some View {
-        Button(action: action) {
-            Path { path in
-                path.move(to: .zero)
-                path.addLine(to: CGPoint(x: 10, y: 10))
-                path.move(to: CGPoint(x: 10, y: 0))
-                path.addLine(to: CGPoint(x: 0, y: 10))
-            }
-            .stroke(style: StrokeStyle(lineWidth: 1.5))
-            .frame(width: 10, height: 10)
-            .frame(width: 28, height: 28)
-        }
-        .buttonStyle(.macQuiet())
-        .accessibilityLabel(label)
-        .help(label)
-    }
+    var body: some View { IconButton(.close, label, action: action) }
 }
 
-/// The list at the left, as a drawing: a frame with a line where the list ends.
 struct SidebarButton: View {
     let isOpen: Bool
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 3).strokeBorder(lineWidth: 1.4)
-                Rectangle().frame(width: 1.4).offset(x: -3)
-            }
-            .frame(width: 17, height: 13)
-            .frame(width: 28, height: 28)
-        }
-        .buttonStyle(.macQuiet())
-        .accessibilityLabel(isOpen ? Copy.Screen.labelHideSidebar : Copy.Screen.labelShowSidebar)
-        .help(isOpen ? Copy.Screen.labelHideSidebar : Copy.Screen.labelShowSidebar)
+        IconButton(.sidebar, isOpen ? Copy.Screen.labelHideSidebar : Copy.Screen.labelShowSidebar, keys: AppCommand.sidebar.keys, action: action)
     }
 }
 
@@ -215,8 +189,8 @@ struct BackBarButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Chevron(direction: .back, width: 5, lineWidth: 1.5)
+            HStack(spacing: 1) {
+                IconView(.back, size: Sized.iconSmall).padding(.leading, -4)
                 Text(title)
             }
         }

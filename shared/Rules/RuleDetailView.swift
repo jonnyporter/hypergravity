@@ -15,12 +15,6 @@ struct RuleDetailView: View {
     @State private var expandedRunIDs: Set<String> = []
     @State private var confirmingDelete = false
     @State private var removeFileOnDelete = false
-    @State private var copiedItem: CopiedItem?
-
-    private struct CopiedItem: Equatable {
-        let label: String
-        let value: String
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -60,9 +54,6 @@ struct RuleDetailView: View {
                 await model.load()
             }
         }
-        .onChange(of: model.oneTimeSecret) { _, _ in
-            copiedItem = nil
-        }
         .onDisappear {
             model.clearOneTimeSecret()
         }
@@ -73,23 +64,7 @@ struct RuleDetailView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
-            #if os(iOS)
-            Button(action: onBack) {
-                Chevron(direction: .back, width: 8, lineWidth: 1.8)
-                    .foregroundStyle(HG.ink)
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.row)
-            .accessibilityLabel(Copy.Rules.back)
-            #else
-            Button(action: onBack) {
-                HStack(spacing: 6) {
-                    Chevron(direction: .back)
-                    Text(Copy.Rules.back)
-                }
-            }
-            .buttonStyle(.quiet(HG.muted, .row, alignment: .leading))
-            #endif
+            IconButton(.back, Copy.Rules.back, color: HG.ink, action: onBack).atEdge(.leading)
             if let title = title {
                 Text(title)
                     .type(.bar)
@@ -317,7 +292,7 @@ struct RuleDetailView: View {
                     .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
             }
             ButtonPair(spacing: 12) {
-                Button(Copy.Rules.edit) { onEdit(detail) }
+                Button(Copy.Rules.edit, .edit) { onEdit(detail) }
                     .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
                     .disabled(!model.isReachable)
 
@@ -484,11 +459,7 @@ struct RuleDetailView: View {
                     .foregroundStyle(HG.dim)
                 Spacer()
                 if let onCopy {
-                    Button(copiedItem == CopiedItem(label: label, value: value) ? Copy.Rules.copied : Copy.Rules.copy) {
-                        onCopy(value)
-                        copiedItem = CopiedItem(label: label, value: value)
-                    }
-                    .buttonStyle(.quiet(HG.accentText, .label))
+                    CopyButton(label: Copy.Rules.copy, size: Sized.iconSmall) { onCopy(value) }
                 }
             }
             ScrollView(.horizontal) {

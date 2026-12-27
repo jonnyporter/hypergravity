@@ -113,11 +113,12 @@ struct DecisionCards: View {
                 choice(item.options[i], filled: i == 0) { model.reply(item.options[i], on: item) }
             }
             if item.allowCustom {
-                TextField(Copy.Screen.labelAnswer, text: $model.answer, axis: .vertical) // words: draft
-                    .focused($enteringAnswer)
-                choice(Copy.Screen.labelSend, filled: item.options.isEmpty) { // words: draft
-                    model.reply(model.answer, on: item, custom: true)
-                }.disabled(model.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField(Copy.Screen.labelAnswer, text: $model.answer, axis: .vertical) // words: draft
+                        .focused($enteringAnswer)
+                    SendButton(isFilled: item.options.isEmpty) { model.reply(model.answer, on: item, custom: true) }
+                        .disabled(model.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
         } else {
             #if os(macOS)
@@ -132,8 +133,8 @@ struct DecisionCards: View {
             VStack(alignment: .leading) { navigation(item) }
         }
         HStack(spacing: 16) {
-            Button(model.reading ? Copy.Speaking.stopReading : Copy.Speaking.readAloud) { model.read() }
-            Button(model.listening ? Copy.Speaking.listeningForAnswer : Copy.Decisions.voiceAnswer) { model.voice() }
+            Button(model.reading ? Copy.Speaking.stopReading : Copy.Speaking.readAloud, .speak) { model.read() }
+            Button(model.listening ? Copy.Speaking.listeningForAnswer : Copy.Decisions.voiceAnswer, .dictate) { model.voice() }
         }
     }
 

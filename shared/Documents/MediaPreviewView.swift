@@ -623,7 +623,7 @@ struct MediaPreviewView: View {
                 }
                 Spacer(minLength: 0)
                 if let onOpenOutside {
-                    Button(Copy.Docs.openInDefaultApp, action: onOpenOutside)
+                    Button(Copy.Docs.openInDefaultApp, .outside, action: onOpenOutside)
                         .plainButton(HG.accentText, isStrong: true)
                 }
             }
@@ -648,7 +648,7 @@ struct MediaPreviewView: View {
             Text(Copy.Docs.pressPlay)
                 .type(Sized.row)
                 .foregroundStyle(HG.muted)
-            Button(Copy.Docs.play) { model.startPlayback() }
+            Button(Copy.Docs.play, .play) { model.startPlayback() }
                 .mainButton(isFilled: false, size: .small)
         }
         .padding(16)

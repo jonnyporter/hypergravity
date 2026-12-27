@@ -239,7 +239,7 @@ struct ModelPage: View {
         if !offers.isEmpty {
             HStack(spacing: 14) {
                 ForEach(offers, id: \.self) { offer in
-                    Button(ModelRowWords.offerTitle(offer, helperBytes: helper.sizeBytes)) {
+                    Button(ModelRowWords.offerTitle(offer, helperBytes: helper.sizeBytes), ModelRowWords.offerIcon(offer)) {
                         run(offer)
                     }
                     .buttonStyle(.macQuiet(HG.accentText, .macRow))

@@ -53,7 +53,7 @@ struct EnvNotices: View {
             if case .stopped(let why) = env.saving {
                 FileNotice(text: why, isBad: true) { Button(Copy.Files.tryAgain) { env.retry() } }
             }
-            if let note = env.note { FileNotice(text: note, isBad: true) { Button(Copy.Files.letGo) { env.forgetNote() } } }
+            if let note = env.note { FileNotice(text: note, isBad: true) { IconButton(.close, Copy.Files.letGo, size: Sized.iconSmall) { env.forgetNote() } } }
             if let new = env.replacement {
                 FileNotice(text: Copy.Env.replace(new.names.filter { !new.risky.contains($0) }, risky: new.risky)) {
                     let isNew = new.risky.count == new.names.count
@@ -154,7 +154,7 @@ private struct EnvSection: View {
                 }
                 if !isBlank { SavingWord(saving: env.saving, alsoIn: env.alsoIn, isEdited: env.isEdited) }
                 if let before = env.before, before.file == file.path {
-                    Button(Copy.Files.undo) { env.undo() }.plainButton().accessibilityLabel(Copy.Env.undo(before.name))
+                    Button(Copy.Files.undo, .undo) { env.undo() }.plainButton().accessibilityLabel(Copy.Env.undo(before.name))
                 }
                 Spacer(minLength: 0)
                 if !missing.isEmpty { Text(Copy.Env.missing(missing.count)).type(Sized.note).foregroundStyle(HG.accentText).fixedSize() }
@@ -223,14 +223,14 @@ private struct EnvColumns<Name: View, Value: View, Signs: View>: View {
     @ViewBuilder let value: Value
     @ViewBuilder let signs: Signs
 
-    private var signWidth: CGFloat { Sized.sign * 2 }
+    private var signWidth: CGFloat { Sized.iconSide * 2 }
 
     var body: some View {
         if let nameWidth {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 name.frame(width: nameWidth, alignment: .leading)
                 value.frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 0) { signs }.frame(width: signWidth, alignment: .trailing)
+                HStack(spacing: 0) { signs }.frame(width: signWidth, alignment: .trailing).atEdge(.trailing, of: Sized.iconSmall)
             }
             .frame(minHeight: Sized.rowHeight)
         } else {
@@ -239,7 +239,7 @@ private struct EnvColumns<Name: View, Value: View, Signs: View>: View {
                 // By the middle: a hidden value is an empty field, which has no baseline to stand on.
                 HStack(alignment: .center, spacing: 8) {
                     value.frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 0) { signs }
+                    HStack(spacing: 0) { signs }.atEdge(.trailing, of: Sized.iconSmall)
                 }
             }
             .padding(.vertical, 6)
@@ -267,12 +267,11 @@ private struct EnvRow: View {
                 ) { env.save(row, $0) }
             } signs: {
                 if isSecret {
-                    SignButton(name: env.seen[row.id] == nil ? Copy.Env.show(name.name) : Copy.Env.hide(name.name)) { env.look(row) } sign: { EyeSign(isCrossed: env.seen[row.id] != nil) }
+                    let isSeen = env.seen[row.id] != nil
+                    IconButton(isSeen ? .eyeOff : .eye, isSeen ? Copy.Env.hide(name.name) : Copy.Env.show(name.name), size: Sized.iconSmall) { env.look(row) }
                 }
                 if visible != "" {
-                    SignButton(name: Copy.Env.copy(name.name)) { env.copy(row) } sign: {
-                        if env.copied == row.id { DoneSign() } else { CopySign() }
-                    }
+                    IconButton(env.copied == row.id ? .check : .copy, Copy.Env.copy(name.name), size: Sized.iconSmall) { env.copy(row) }
                 }
             }
             if name.isPublic { note(Copy.Env.isPublic, HG.bad) }
@@ -687,75 +686,6 @@ private struct KeptValues: View {
         .padding(.horizontal, Sized.side)
         .padding(.vertical, 6)
         .overlay(alignment: .bottom) { Rule() }
-    }
-}
-
-// MARK: - Signs
-
-private struct SignButton<Sign: View>: View {
-    let name: String
-    let action: () -> Void
-    @ViewBuilder let sign: Sign
-
-    var body: some View {
-        Button(action: action) { sign.frame(width: Sized.sign, height: Sized.rowHeight).contentShape(Rectangle()) }
-            .buttonStyle(.row)
-            .foregroundStyle(HG.muted)
-            .accessibilityLabel(name)
-            #if os(macOS)
-            .help(name)
-            #endif
-    }
-}
-
-/// Drawn like all signs of the app.
-private struct EyeSign: View {
-    let isCrossed: Bool
-
-    var body: some View {
-        Path { path in
-            path.move(to: CGPoint(x: 0, y: 5.5))
-            path.addQuadCurve(to: CGPoint(x: 16, y: 5.5), control: CGPoint(x: 8, y: -4.5))
-            path.addQuadCurve(to: CGPoint(x: 0, y: 5.5), control: CGPoint(x: 8, y: 15.5))
-            path.addEllipse(in: CGRect(x: 5.7, y: 3.2, width: 4.6, height: 4.6))
-            if isCrossed {
-                path.move(to: CGPoint(x: 2.5, y: 12))
-                path.addLine(to: CGPoint(x: 13.5, y: -1))
-            }
-        }
-        .stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
-        .frame(width: 16, height: 11)
-        .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
-    }
-}
-
-private struct CopySign: View {
-    var body: some View {
-        Path { path in
-            path.addRoundedRect(in: CGRect(x: 4, y: 0, width: 9, height: 9), cornerSize: CGSize(width: 2, height: 2))
-            path.move(to: CGPoint(x: 2, y: 4))
-            path.addQuadCurve(to: CGPoint(x: 0, y: 6), control: CGPoint(x: 0, y: 4))
-            path.addLine(to: CGPoint(x: 0, y: 11))
-            path.addQuadCurve(to: CGPoint(x: 2, y: 13), control: CGPoint(x: 0, y: 13))
-            path.addLine(to: CGPoint(x: 7, y: 13))
-            path.addQuadCurve(to: CGPoint(x: 9, y: 11), control: CGPoint(x: 9, y: 13))
-        }
-        .stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
-        .frame(width: 13, height: 13)
-        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
-    }
-}
-
-private struct DoneSign: View {
-    var body: some View {
-        Path { path in
-            path.move(to: CGPoint(x: 0, y: 5))
-            path.addLine(to: CGPoint(x: 4, y: 9))
-            path.addLine(to: CGPoint(x: 12, y: 0))
-        }
-        .stroke(HG.added, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-        .frame(width: 12, height: 9)
-        .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
     }
 }
 

@@ -95,7 +95,6 @@ private struct MacOverview: View {
     @State private var search = ""
     @State private var showsFoldersSheet = false
     @State private var agentsRouteReturned404 = false
-    @State private var copiedUpdateCommand: String?
     @State private var showsGuardSettings = false
     @State private var expandedWorkerIDs: Set<String> = []
     @State private var runsTarget: RunsTarget?
@@ -446,13 +445,12 @@ private struct MacOverview: View {
     }
 
     private var lookAgainLink: some View {
-        Button(Copy.Screen.labelLookAgain) { // words: draft
+        IconButton(.refresh, Copy.Screen.labelLookAgain, size: Sized.iconSmall) { // words: draft
             Task {
                 await app.lookForAgents()
                 await app.loadWorkers(days: 7, useCurrentFilter: true)
             }
         }
-        .buttonStyle(.macQuiet(HG.accentText))
         .disabled(!app.isConnected || app.isLoadingWorkers)
         .fixedSize()
     }
@@ -640,15 +638,7 @@ private struct MacOverview: View {
                             .foregroundStyle(HG.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Button(copiedUpdateCommand == updateCommand ? Copy.Agents.copied : Copy.Agents.copyCommand) {
-                        Clipboard.copy(updateCommand)
-                        copiedUpdateCommand = updateCommand
-                        Task {
-                            try? await Task.sleep(for: .seconds(2))
-                            if copiedUpdateCommand == updateCommand { copiedUpdateCommand = nil }
-                        }
-                    }
-                    .buttonStyle(.macPill(isFilled: false, height: 28))
+                    CopyButton(label: Copy.Agents.copyCommand) { Clipboard.copy(updateCommand) }
                 }
             }
         }

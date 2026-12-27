@@ -112,11 +112,7 @@ struct ComposerReferences: View {
                         }
                         .type(Sized.note)
                     }
-                    Button { socket.turnWorker = nil } label: {
-                        Image(systemName: "xmark.circle.fill").frame(width: 32, height: 36)
-                    }
-                    .accessibilityLabel(Copy.Setup.dismiss)
-                    .buttonStyle(.plain)
+                    IconButton(.close, Copy.Setup.dismiss, size: Sized.iconSmall) { socket.turnWorker = nil }
                 }
                 .padding(.horizontal, 12)
                 .background(HG.accentText.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))

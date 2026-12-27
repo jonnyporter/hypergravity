@@ -4,11 +4,11 @@ import CoreGraphics
 /// grid: 24 units with 20 in use, one line, one corner, round ends.
 enum Icon: String, CaseIterable, Sendable {
     // The message box
-    case send, stop, dictate, wave, attach, picture, capture
+    case send, stop, dictate, wave, attach, picture, capture, intoField
     // Everywhere
-    case search, new, close, check, more, back, forward, up, down
+    case search, new, close, check, more, back, forward, up, down, toEnd
     case copy, share, undo, redo, refresh, outside, download
-    case settings, tune, filter, edit, trash, pin, archive, moon, bell
+    case settings, tune, filter, edit, trash, pin, archive, moon, bell, info
     case speak, play, pause, zoomIn, zoomOut, expand, shrink, point, quote
     case sidebar, panel, drawer, phone, mac, eye, eyeOff, key, lock, link, clock, talk, ask, bookmark
     // Pages beside a conversation
@@ -183,10 +183,10 @@ extension Icon {
         let corner = Self.corner
         switch self {
         // MARK: The message box
-        case .send:
-            let a = on(7.5), h = on(6.25)
+        case .send, .toEnd:
+            let h = on(6.25), side: CGFloat = self == .send ? 1 : -1, a = on(7.5) * side
             pen.stroke([(0, a), (0, -a)])
-            pen.stroke([(-h, h - a), (0, -a), (h, h - a)])
+            pen.stroke([(-h, h * side - a), (0, -a), (h, h * side - a)])
         case .stop:
             let a = pen.edge(6.75)
             pen.block(-a, -a, a, a, corner: 2.6)
@@ -299,6 +299,10 @@ extension Icon {
             pen.stroke([(on(-1.75), top), (left, top), (left, low), (right, low), (right, on(1.75))], corner: corner)
             pen.stroke([(on(-1), on(1)), (tip, -tip)])
             pen.stroke([(tip - h, -tip), (tip, -tip), (tip, h - tip)])
+        case .intoField:
+            let a = on(6.25), h = on(8.25)
+            pen.stroke([(a, -a), (-a, a)])
+            pen.stroke([(-a, a - h), (-a, a), (h - a, a)])
         case .download:
             let tip = on(3.25), h = on(5), x = on(8.25), low = on(8.75)
             pen.stroke([(0, on(-9)), (0, tip)])
@@ -529,6 +533,10 @@ extension Icon {
                 p.move(x, r - y)
                 p.curve(x, 0.9, 2.2, 2, -x, 2)
             }
+        case .info:
+            pen.ring(0, 0, on(9))
+            pen.dot(0, on(-4.25), width: 1.6)
+            pen.stroke([(0, on(-0.5)), (0, on(4.75))])
         case .talk, .ask:
             let x = on(9), top = on(-8.75), low = on(5.75), tip = on(9.25)
             pen.path(pane: true) { p in

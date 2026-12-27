@@ -331,7 +331,7 @@ struct TerminalSetup: View {
                             Button(Copy.Setup.retry) { retry(nil) }
                         }
                     }
-                    Button(Copy.Setup.dismiss) { terminal.setup.dismiss() }
+                    CloseButton(label: Copy.Setup.dismiss) { terminal.setup.dismiss() }
                 }.padding(8).disabled(retrying || !app.isConnected)
                 Rule()
             }
@@ -339,7 +339,7 @@ struct TerminalSetup: View {
                 HStack {
                     Text(verbatim: notice).lineLimit(4).textSelection(.enabled)
                     Spacer()
-                    Button(Copy.Setup.dismiss) { terminal.notice = nil }
+                    CloseButton(label: Copy.Setup.dismiss) { terminal.notice = nil }
                 }.padding(8)
             }
         }

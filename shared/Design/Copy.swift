@@ -10756,7 +10756,6 @@ extension Copy {
         static var labelNewBranchName: String { tr("Screen.labelNewBranchName", "New branch name") }
         static var labelNewLine: String { tr("Screen.labelNewLine", "New line") }
         static var labelNewSession: String { tr("Screen.labelNewSession", "New session") }
-        static func labelNewSession2(_ value1: String) -> String { tr("Screen.labelNewSession2", "New session ({1})", value1) }
         static var labelNewSessionInAChosenFolder: String { tr("Screen.labelNewSessionInAChosenFolder", "New session in a chosen folder") }
         static var labelNewSessionInFolder: String { tr("Screen.labelNewSessionInFolder", "New session in folder…") }
         static var labelNextInQueue: String { tr("Screen.labelNextInQueue", "Next in queue") }
@@ -10979,9 +10978,7 @@ extension Copy {
         static var labelScanPairingCode: String { tr("Screen.labelScanPairingCode", "Scan pairing code") }
         static var labelScope: String { tr("Screen.labelScope", "Scope") }
         static var labelScripts: String { tr("Screen.labelScripts", "Scripts") }
-        static var labelSearch: String { tr("Screen.labelSearch", "Search") }
         static var labelSearchAndOpenASession: String { tr("Screen.labelSearchAndOpenASession", "Search and open a session") }
-        static func labelSearchAndOpenASession2(_ value1: String) -> String { tr("Screen.labelSearchAndOpenASession2", "Search and open a session ({1})", value1) }
         static var labelSearchModels: String { tr("Screen.labelSearchModels", "Search models") }
         static var labelSearchSessions: String { tr("Screen.labelSearchSessions", "Search sessions") }
         static var labelSearchTheWeb: String { tr("Screen.labelSearchTheWeb", "Search the web?") }

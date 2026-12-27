@@ -66,22 +66,7 @@ struct RulesListView: View {
         return layout {
             HStack(spacing: 10) {
                 if let onBack {
-                    Button(action: onBack) {
-                        #if os(iOS)
-                        Chevron(direction: .back, width: 8, lineWidth: 1.8)
-                            .foregroundStyle(HG.ink)
-                            .frame(width: 44, height: 44)
-                        #else
-                        Chevron(direction: .back)
-                            .foregroundStyle(HG.muted)
-                        #endif
-                    }
-                    #if os(iOS)
-                    .buttonStyle(.row)
-                    #else
-                    .buttonStyle(.quiet(HG.muted, .row, alignment: .leading))
-                    #endif
-                    .accessibilityLabel(Copy.Rules.back)
+                    IconButton(.back, Copy.Rules.back, color: HG.ink, action: onBack).atEdge(.leading)
                 }
                 Text(Copy.Rules.title)
                     #if os(iOS)
@@ -257,8 +242,7 @@ struct RulesListView: View {
                 #endif
                 .padding(.vertical, 10)
             if !model.query.isEmpty {
-                Button(Copy.Rules.clearSearch) { model.query = "" }
-                    .buttonStyle(.quiet(HG.muted, .label))
+                IconButton(.close, Copy.Rules.clearSearch, size: Sized.iconSmall) { model.query = "" }
             }
         }
         .overlay(alignment: .bottom) { Rule() }
@@ -487,7 +471,7 @@ struct RulesListView: View {
     private func primaryButton(_ view: RulesOverview, fillsWidth: Bool, height: CGFloat) -> some View {
         switch view.primaryAction {
         case .newRule:
-            Button(Copy.Rules.newRule, action: onNewRule)
+            Button(Copy.Rules.newRule, .new, action: onNewRule)
                 .buttonStyle(.pill(.filled, height: height, fillsWidth: fillsWidth))
         case .tryAgain:
             Button(Copy.Rules.tryAgain) { Task { await model.load() } }

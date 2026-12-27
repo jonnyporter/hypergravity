@@ -802,10 +802,8 @@ struct WorkersGuardsSection: View {
     }
 
     private var settingsButton: some View {
-        Button(Copy.Screen.labelSettings, action: onOpenSettings) // words: draft
-            .buttonStyle(.macQuiet(HG.accentText))
+        IconButton(.settings, Copy.Screen.labelSettings, size: Sized.iconSmall, action: onOpenSettings) // words: draft
             .disabled(!app.isConnected)
-            .fixedSize()
     }
 }
 
@@ -858,14 +856,13 @@ struct GuardSettingsSheet: View {
                                         .type(.macRow)
                                         .foregroundStyle(HG.ink)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                    Button(Copy.Screen.labelUp) { draft.moveFallback(from: index, by: -1) } // words: draft
-                                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
-                                        .disabled(index == 0)
-                                    Button(Copy.Screen.labelDown) { draft.moveFallback(from: index, by: 1) } // words: draft
-                                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
-                                        .disabled(index == draft.fallbackOrder.count - 1)
-                                    Button(Copy.Screen.labelRemove) { draft.removeFallback(at: index) } // words: draft
-                                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
+                                    HStack(spacing: 2) {
+                                        IconButton(.up, Copy.Screen.labelUp, size: Sized.iconSmall) { draft.moveFallback(from: index, by: -1) } // words: draft
+                                            .disabled(index == 0)
+                                        IconButton(.down, Copy.Screen.labelDown, size: Sized.iconSmall) { draft.moveFallback(from: index, by: 1) } // words: draft
+                                            .disabled(index == draft.fallbackOrder.count - 1)
+                                        IconButton(.close, Copy.Screen.labelRemove, size: Sized.iconSmall) { draft.removeFallback(at: index) } // words: draft
+                                    }
                                 }
                                 .padding(.vertical, 6)
                                 .overlay(alignment: .top) { if index > 0 { Rule() } }
@@ -1201,7 +1198,8 @@ struct StartRaceSheet: View {
                 .background { RoundedRectangle(cornerRadius: 8).fill(HG.code) }
                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(HG.rule, lineWidth: 1) }
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .disabled(options.isEmpty)
         }
@@ -1517,10 +1515,9 @@ struct PlanGroupSection: View {
                             Chevron(direction: .down, width: 6, lineWidth: 1.3)
                         }
                     }
-                    .menuStyle(.borderlessButton)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
                     .menuIndicator(.hidden)
-                    // The native menu label follows the system appearance on this dark card.
-                    .environment(\.colorScheme, .dark)
                     .foregroundStyle(HG.accentText)
                     .type(.macNote)
                 }

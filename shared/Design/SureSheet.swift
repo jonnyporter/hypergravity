@@ -264,7 +264,7 @@ struct SureSheet: View {
         }
         .sheet(isPresented: $reviewing) {
             VStack(alignment: .leading) {
-                Button(Copy.Sure.back) { reviewing = false }.keyboardShortcut(.cancelAction).frame(minHeight: 44)
+                IconButton(.back, Copy.Sure.back, color: HG.ink) { reviewing = false }.atEdge(.leading).keyboardShortcut(.cancelAction)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         ForEach(Array((facts.comparison ?? []).enumerated()), id: \.offset) { _, finding in
@@ -495,7 +495,8 @@ private struct SureChanges: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Button(Copy.Sure.back) { dismiss() }
+            IconButton(.back, Copy.Sure.back, color: HG.ink) { dismiss() }
+                .atEdge(.leading)
                 .keyboardShortcut(.cancelAction)
             Text(verbatim: item.title).type(.sheetTitle)
             if let value {

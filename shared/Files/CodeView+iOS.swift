@@ -440,8 +440,8 @@ struct KeyRow: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
                     key(Copy.Files.tab, .tab) { Text(Copy.Files.tab).type(.small) }
-                    key(Copy.Files.undo, .undo) { TurnSign(isBack: true) }.disabled(!now.canUndo)
-                    key(Copy.Files.redo, .redo) { TurnSign(isBack: false) }.disabled(!now.canRedo)
+                    key(Copy.Files.undo, .undo) { IconView(.undo, size: Sized.iconSmall) }.disabled(!now.canUndo)
+                    key(Copy.Files.redo, .redo) { IconView(.redo, size: Sized.iconSmall) }.disabled(!now.canRedo)
                     ForEach(Self.signs, id: \.self) { sign in key(sign, .sign(sign)) { Text(verbatim: sign).type(Sized.mono) } }
                 }
                 .padding(.horizontal, 6)
@@ -450,6 +450,7 @@ struct KeyRow: View {
             key(Copy.Files.done, .done) { Text(Copy.Files.done).type(.smallStrong).foregroundStyle(HG.accentText) }.padding(.horizontal, 6)
         }
         .foregroundStyle(HG.ink)
+        .icons(HG.ink)
         .frame(height: Self.height)
         .background(HG.raised)
         .overlay(alignment: .top) { Rule() }
@@ -460,25 +461,6 @@ struct KeyRow: View {
         Button { onKey(key) } label: { label().padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
             .buttonStyle(.row)
             .accessibilityLabel(name)
-    }
-}
-
-private struct TurnSign: View {
-    let isBack: Bool
-
-    var body: some View {
-        Path { path in
-            path.move(to: CGPoint(x: 5, y: 0))
-            path.addLine(to: CGPoint(x: 0, y: 5))
-            path.addLine(to: CGPoint(x: 5, y: 10))
-            path.move(to: CGPoint(x: 0, y: 5))
-            path.addLine(to: CGPoint(x: 11, y: 5))
-            path.addQuadCurve(to: CGPoint(x: 16, y: 10), control: CGPoint(x: 16, y: 5))
-            path.addLine(to: CGPoint(x: 16, y: 13))
-        }
-        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-        .frame(width: 16, height: 13)
-        .scaleEffect(x: isBack ? 1 : -1)
     }
 }
 

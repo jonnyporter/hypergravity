@@ -282,23 +282,43 @@ struct ConversationView: View {
                 })
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if isWorking {
-                Button { conversation.sideQuestion = SideQuestion() } label: {
-                    Image(systemName: "questionmark.bubble").accessibilityLabel(Copy.Screen.sideQuestion)
-                }.buttonStyle(.plain).help(Copy.Screen.sideQuestion)
-            }
-            SessionPlacesMenu(session: session).id(session.id)
-            // Once the panel shows one of them, it has the same names at its own top.
-            if window.side == nil || window.openApproval != nil {
-                HStack(spacing: 18) {
-                    // The facts have the numbers already.
-                    Button { window.toggle(.changes) } label: { ChangesName(totals: facts.isEmpty ? conversation.changeTotals : nil) }
-                    Button(WindowModel.Side.files.title()) { window.toggle(.files) }
+            HStack(spacing: 4) {
+                if isWorking {
+                    IconButton(.ask, Copy.Screen.sideQuestion) { conversation.sideQuestion = SideQuestion() }
                 }
-                .buttonStyle(.macQuiet())
-                .fixedSize()
+                SessionPlacesMenu(session: session).id(session.id)
+            }
+            pages(hasFacts: !facts.isEmpty)
+        }
+    }
+
+    /// What opens beside or below the conversation: with words where there is room for them.
+    private func pages(hasFacts: Bool) -> some View {
+        // Once the panel shows one of them, it has the same names at its own top.
+        let isShut = window.side == nil || window.openApproval != nil
+        let terminal = IconButton(.terminal, Copy.Terminal.title, keys: AppCommand.terminal.keys, isActive: window.terminal.visible) { window.terminal.toggle() }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 18) {
+                if isShut {
+                    let changes = WindowModel.Side.changes, files = WindowModel.Side.files
+                    // The facts have the numbers already.
+                    Button { window.toggle(.changes) } label: { ChangesName(totals: hasFacts ? nil : conversation.changeTotals) }
+                        .tip(changes.title(), changes.keys)
+                    Button { window.toggle(.files) } label: { IconLabel(icon: files.icon, title: files.title()) }
+                        .tip(files.title(), files.keys)
+                }
+                terminal.atEdge(.leading)
+            }
+            .buttonStyle(.macQuiet())
+            .fixedSize()
+            HStack(spacing: 4) {
+                ForEach(isShut ? [WindowModel.Side.changes, .files] : [], id: \.self) { side in
+                    IconButton(side.icon, side.title(), keys: side.keys) { window.toggle(side) }
+                }
+                terminal
             }
         }
+        .atEdge(.trailing)
     }
 
     private var plan: PlanProgress? {
@@ -594,8 +614,7 @@ struct ConversationView: View {
             }
             .overlay(alignment: .bottom) {
                 if !end.isAtEnd, !items.isEmpty {
-                    Button(Copy.Screen.labelGoToEnd) { end.go(animated: !reduceMotion) }
-                        .buttonStyle(.macPill(isFilled: false, height: 28))
+                    RoundButton(.toEnd, Copy.Screen.labelGoToEnd, isFilled: false) { end.go(animated: !reduceMotion) }
                         // On a strip of its own, so that it never lies on a line of the text.
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)
@@ -1051,8 +1070,7 @@ private struct AgreedStrip: View {
             .accessibilityElement(children: .combine)
             .accessibilityHint(isExpanded ? Copy.Asked.closes : Copy.Asked.opens)
 
-            Button(isExpanded ? Copy.Agreed.hide : Copy.Agreed.edit) { toggle(agreed) }
-                .plainButton(HG.muted)
+            IconButton(isExpanded ? .close : .edit, isExpanded ? Copy.Agreed.hide : Copy.Agreed.edit, size: Sized.iconSmall) { toggle(agreed) }
                 .disabled(!isExpanded && !isInReach)
         }
         .padding(.vertical, 6)
@@ -1087,7 +1105,7 @@ private struct AgreedStrip: View {
                 .disabled(!isInReach || agreedWork.isSaving || !hasChanges || hasConflict)
 
                 if agreedWork.problem != nil || hasConflict {
-                    Button(Copy.Agreed.reload) {
+                    Button(Copy.Agreed.reload, .refresh) {
                         Task {
                             await agreedWork.look()
                             if agreedWork.problem == nil, let refreshed = agreedWork.agreed {
@@ -1213,7 +1231,7 @@ private struct AgreedStrip: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(Copy.Agreed.clearFailed) {
+                    IconButton(.close, Copy.Agreed.clearFailed, size: Sized.iconSmall) {
                         guard let expectedRevision = draft?.baseRevision else { return }
                         Task {
                             let didClear = await agreedWork.clearFailedTry(id: item.id)
@@ -1226,7 +1244,6 @@ private struct AgreedStrip: View {
                             )
                         }
                     }
-                    .plainButton(HG.muted)
                     .disabled(!isInReach || agreedWork.isSaving)
                 }
                 .padding(.top, item.id == items.first?.id ? 0 : 6)
@@ -1492,7 +1509,7 @@ struct OpeningSession: View {
     }
 }
 
-/// Reads the last answer. It shows under the pointer, and stays while it reads.
+/// Copies the last answer or reads it. It shows under the pointer, and stays while it reads.
 private struct AnswerVoice: View {
     let text: String
     let sessionID: String
@@ -1505,12 +1522,16 @@ private struct AnswerVoice: View {
         let isReading = MacSpeechPlayback.shared.isReading(target)
         let isPreparing = MacSpeechPlayback.shared.activeTarget == target && MacSpeechPlayback.shared.isPreparing
         VStack(alignment: .leading, spacing: 4) {
-            ReadAloudButton(title: Copy.Speaking.readAloud, isReading: isReading, isPreparing: isPreparing) {
-                problem = nil
-                if !MacSpeechPlayback.shared.toggleAnswer(text, sessionID: sessionID) {
-                    problem = MacSpeechPlayback.shared.error?.message
+            HStack(spacing: 2) {
+                CopyButton(label: Copy.Screen.labelCopyAnswer) { Clipboard.copy(text) }
+                ReadAloudButton(title: Copy.Speaking.readAloud, isReading: isReading, isPreparing: isPreparing) {
+                    problem = nil
+                    if !MacSpeechPlayback.shared.toggleAnswer(text, sessionID: sessionID) {
+                        problem = MacSpeechPlayback.shared.error?.message
+                    }
                 }
             }
+            .atEdge(.leading)
             .opacity(isOver || isReading || isPreparing ? 1 : 0)
             if let problem {
                 ProblemLine(text: problem) { self.problem = nil }

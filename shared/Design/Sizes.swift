@@ -107,8 +107,6 @@ enum Sized {
     static let mono = TypeStyle.macMono
     static let rowHeight: CGFloat = 32
     static let side: CGFloat = 20
-    /// A sign that can be clicked, such as the eye beside a key.
-    static let sign: CGFloat = 30
     /// Above and below the letters of a field.
     static let fieldPadding: CGFloat = 5
     /// Above the title of a page.
@@ -129,7 +127,6 @@ enum Sized {
     static let note = TypeStyle.label
     static let mono = TypeStyle.monoInline
     static let rowHeight: CGFloat = 44
-    static let sign: CGFloat = 44
     static let fieldPadding: CGFloat = 11
     static let side = Space.side
     static let top: CGFloat = 12

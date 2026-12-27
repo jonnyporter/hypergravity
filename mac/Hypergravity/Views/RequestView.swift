@@ -229,7 +229,7 @@ struct PullRequestPanelView: View {
                     Button(Copy.Changes.tryAgain) { Task { await prWork.load() } }
                         .buttonStyle(.macPill(isFilled: false, height: 44))
                     if let fallbackURL {
-                        Button(Copy.PullRequest.openOn(PullRequestPanelPolicy.hostName(for: prWork.detail))) {
+                        Button(Copy.PullRequest.openOn(PullRequestPanelPolicy.hostName(for: prWork.detail)), .outside) {
                             onOpenURL(fallbackURL)
                         }
                         .buttonStyle(.macQuiet(HG.accentText))
@@ -253,7 +253,7 @@ struct PullRequestPanelView: View {
                     .foregroundStyle(HG.ink)
                     .accessibilityAddTraits(.isHeader)
             }
-            Button(Copy.PullRequest.openOn(host)) { onOpenURL(url) }
+            Button(Copy.PullRequest.openOn(host), .outside) { onOpenURL(url) }
                 .buttonStyle(.macPill(isFilled: !isQuiet))
         }
     }
@@ -298,7 +298,7 @@ struct PullRequestPanelView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             if let url = request.safeURL {
-                Button(Copy.PullRequest.openOn(PullRequestPanelPolicy.hostName(for: detail))) {
+                Button(Copy.PullRequest.openOn(PullRequestPanelPolicy.hostName(for: detail)), .outside) {
                     onOpenURL(url)
                 }
                 .buttonStyle(.macQuiet(HG.accentText))

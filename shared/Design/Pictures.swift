@@ -252,11 +252,10 @@ struct ProjectIcon: View {
                     if image != nil {
                         Button(Copy.Project.removeIcon, role: .destructive) { removing = true }
                     }
-                } label: { mark }
+                } label: { mark.menuName(Copy.Project.chooseIcon) }
                 #if os(macOS)
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                 #endif
-                .accessibilityLabel(Copy.Project.chooseIcon)
                 .fixedSize()
                 .disabled(client == nil)
             } else { mark.accessibilityHidden(true) }

@@ -618,7 +618,7 @@ struct ProjectCheckpointsView: View {
                         Button(Copy.Files.done) { close() }
                     }
                 } main: {
-                    Button(Copy.Files.undo) {
+                    Button(Copy.Files.undo, .undo) {
                         Task { await project.undoLastRestore() }
                     }
                     .mainButton(isFilled: false)

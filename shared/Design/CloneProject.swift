@@ -44,7 +44,7 @@ struct CloneChoice: View {
             if let id = running {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Button(Copy.Row.stop) { stop(id) }
+                    Button(Copy.Row.stop, .stop) { stop(id) }
                 }
             } else if expanded {
                 TextField(Copy.Project.repoAddress, text: $address)

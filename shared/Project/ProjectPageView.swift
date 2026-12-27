@@ -541,18 +541,18 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
     ) -> some View {
         if let onOpenURL {
             if portLinks.count == 1 {
-                Button(Copy.Project.openInBrowser) { onOpenURL(portLinks[0].url) }
+                Button(Copy.Project.openInBrowser, .outside) { onOpenURL(portLinks[0].url) }
                     .plainButton()
                     .fixedSize()
             } else {
                 ForEach(portLinks) { link in
-                    Button(Copy.Project.openPort(link.port)) { onOpenURL(link.url) }
+                    Button(Copy.Project.openPort(link.port), .outside) { onOpenURL(link.url) }
                         .plainButton()
                         .fixedSize()
                 }
             }
         }
-        Button(isStopping ? Copy.Project.stopping : (needsForceStop ? Copy.Project.forceStop : Copy.Row.stop)) {
+        Button(isStopping ? Copy.Project.stopping : (needsForceStop ? Copy.Project.forceStop : Copy.Row.stop), .stop) {
             Task { await work.stopProgram(program, force: needsForceStop) }
         }
         .plainButton(needsForceStop ? HG.bad : HG.muted)
@@ -565,14 +565,14 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 0) {
                     WorkLine(title: name, hasRule: false)
-                    Button(Copy.Project.openInBrowser) { onOpenURL?(url) }
+                    Button(Copy.Project.openInBrowser, .outside) { onOpenURL?(url) }
                         .plainButton()
                         .fixedSize()
                 }
             } else {
                 HStack(alignment: .center, spacing: 12) {
                     WorkLine(title: name, hasRule: false)
-                    Button(Copy.Project.openInBrowser) { onOpenURL?(url) }
+                    Button(Copy.Project.openInBrowser, .outside) { onOpenURL?(url) }
                         .plainButton()
                         .fixedSize()
                 }

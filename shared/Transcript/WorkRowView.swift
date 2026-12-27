@@ -241,7 +241,7 @@ struct WorkRowView: View {
         }
         if let next = row.next, row.filled == nil, !(stopsBelow && next.action == .stop) {
             if next.action == .stop {
-                stop(next)
+                stop(next).padding(.trailing, Self.overRound)
             } else {
                 button(next).plainButton(HG.accentText, isStrong: true)
             }
@@ -264,9 +264,16 @@ struct WorkRowView: View {
         .disabled(!isInReach || running != nil || !isReady(choice))
     }
 
+    /// Right above the round button of the message box, which it comes from.
+    #if os(macOS)
+    private static let overRound: CGFloat = 13
+    #else
+    private static let overRound: CGFloat = 15
+    #endif
+
     /// Stopping can do no harm, so it needs no moment to arm.
     private func stop(_ choice: WorkRow.Choice) -> some View {
-        IconButton(.stop, Copy.Row.stopSpoken, size: Sized.iconSmall) { onChoose(choice) }
+        RoundButton(.stop, Copy.Row.stopSpoken, size: Sized.roundSmall, isFilled: false) { onChoose(choice) }
             .disabled(!isInReach || running != nil || !isReady(choice))
     }
 }

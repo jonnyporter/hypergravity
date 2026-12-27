@@ -144,7 +144,7 @@ struct QuickView: View {
                 }
                 Spacer()
                 if quick.sessionID != nil {
-                    Button(Copy.Screen.labelOpenInWindow, action: quick.openInWindow).buttonStyle(.macQuiet())
+                    Button(Copy.Screen.labelOpenInWindow, .outside, action: quick.openInWindow).buttonStyle(.macQuiet())
                 }
             }
             .padding(.horizontal, 22)

@@ -101,11 +101,10 @@ struct HomeScreen: View {
                         Button(MacWords.kind(appState.connectionConfig?.macName ?? "")) { navigator.open(.mac) }
                             .buttonStyle(.quiet())
                     } else {
-                        HStack(spacing: 12) {
-                            Button(Copy.Screen.labelSearch) { showsSearch = true } // words: draft
-                                .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
-                                .accessibilityLabel(Copy.Screen.labelSearchSessions) // words: draft
-                            PlusButton(label: Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft(mode: appState.startMode))) }
+                        HStack(spacing: 6) {
+                            IconButton(.search, Copy.Screen.labelSearchSessions) { showsSearch = true } // words: draft
+                            RoundButton(.new, Copy.Screen.labelNewSession, isFilled: false) { navigator.open(.newSession(NewSessionDraft(mode: appState.startMode))) }
+                                .atEdge(.trailing, of: Sized.round)
                         }
                     }
                 }

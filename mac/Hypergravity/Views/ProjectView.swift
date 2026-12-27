@@ -201,7 +201,7 @@ struct ProjectView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
 
-            Button(Copy.Project.newSession) {
+            Button(Copy.Project.newSession, .new) {
                 window.startNew(folder: work?.picture?.path ?? path)
             }
             .buttonStyle(.macQuiet())

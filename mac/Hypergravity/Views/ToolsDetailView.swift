@@ -413,7 +413,7 @@ struct ToolServerDetailView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Button(Copy.Tools.stop) {
+                Button(Copy.Tools.stop, .stop) {
                     Task { await store.stopServer(id: server.id) }
                 }
                 .buttonStyle(.macPill(isFilled: false, height: 28))
