@@ -173,6 +173,28 @@ async def test_work_is_followed_into_main_after_a_question_about_it(office: Offi
     assert (await office.settled(session)).why == "in_main"
 
 
+async def test_what_the_system_never_told_shows_to_the_one_who_has_it_in_front(office: Office) -> None:
+    session = await office.copy()
+    await office.writes(session)
+    await office.settled(session)
+    keeper = office.keeper
+    keeper._engine.on_change = lambda path: None  # From here on macOS tells nothing.
+    live, record = keeper.live(session.id), keeper.record_of(session.id)
+    assert record is not None and record.facts is not None
+    before = record.facts.files
+    put(Path(session.workspace_path), 5, "from another program")
+
+    looked = live.looked_at
+    keeper.is_in_front(session.id)
+    assert live.later is None or live.later.done(), "A fresh picture is not made again"
+    live.looked_at -= 60
+    keeper.is_in_front(session.id)
+    await office.desk.until(lambda: live.looked_at > looked and record.facts.files == before + 1, "the other file")
+    live.looked_at, live.look_took = live.looked_at - 60, 1.0
+    keeper.is_in_front(session.id)
+    assert live.later is None or live.later.done(), "A large project is looked at less often"
+
+
 async def test_a_commit_that_comes_before_the_first_look_is_followed_into_main(office: Office) -> None:
     session = await office.copy()
     copy = Path(session.workspace_path)

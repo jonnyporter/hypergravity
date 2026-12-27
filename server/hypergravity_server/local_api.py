@@ -298,6 +298,8 @@ def register_local_routes(
         notifications.report_presence(
             who, active=body.active, session_id=body.session_id, idle_seconds=body.idle_seconds
         )
+        if body.active and body.session_id:
+            request.app.state.work.is_in_front(body.session_id)
         return {"ok": True, "ttl_seconds": PRESENCE_TTL_SECONDS}
 
     @app.delete("/api/devices/me", dependencies=look_guards)
