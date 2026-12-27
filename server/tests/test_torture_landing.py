@@ -322,6 +322,12 @@ class Story:
             self.fate[mark] = "forgotten" if mark in forgot else by
         for mark in now:
             self.fate.pop(mark, None)
+        # Once main has the exact change, a later edit back to the original
+        # value is no longer an omission by the merge that first left it out.
+        for piece in self.landed:
+            for unit in list(piece.left_out):
+                if files.get(unit) == piece.files[unit]:
+                    del piece.left_out[unit]
         old_main = self.main
         self.main, self.tip = files, await do(self.repo, "rev-parse", "main")
         self.told.append(f"{what} ({self.tip[:8]})")
@@ -997,3 +1003,21 @@ async def test_revert_keeps_later_files_and_counts_a_shared_mode(tmp_path: Path)
     assert not story.problems
     assert (story.repo / "lib/new").read_bytes() == b"keep"
     assert second.may_lack
+
+
+async def test_repaired_mode_is_no_longer_left_out(tmp_path: Path) -> None:
+    story = Story(tmp_path, 3, None, Counter())
+    await story.begin()
+    unit = ("mode", "cart")
+    before = story.main
+    wanted = before | {unit: _PROGRAM}
+    piece = Piece(story.repo, before, wanted, story.tip, story.tip)
+    story.pieces.append(piece)
+    story.has_landed(piece, before, is_merge=True)
+    assert piece.left_out == {unit: _TEXT}
+    for files in (wanted, before):
+        story.write(story.repo, story.main, files)
+        await do(story.repo, "commit", "-qam", "Change permissions")
+        await story.is_now(files, "changed", "a person changes permissions")
+    assert not story.problems
+    assert not piece.left_out
