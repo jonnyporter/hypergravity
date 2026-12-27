@@ -34,6 +34,9 @@ struct MenuBarPanel: View {
             model
 
             ComputerStopBar()
+
+            limits
+
             pendingBar(liveGroups)
 
             VStack(spacing: 0) {
@@ -142,6 +145,19 @@ struct MenuBarPanel: View {
         }
         .frame(height: 24)
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var limits: some View {
+        let table = PlanLimits(agents: app.agents, workers: app.workers?.agents ?? [])
+        if !table.isEmpty {
+            Button { Desk.shared.showMac() } label: {
+                PlanLimitsTable(limits: table, text: .macRow, note: .macNote, isShort: true, isNarrow: true)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(Copy.Places.thisMac)
+            .padding(.top, 14)
+        }
     }
 
     private var model: some View {

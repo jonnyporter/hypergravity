@@ -1,0 +1,51 @@
+"""`hyg limits`: one row for each plan, and never a number that no longer counts."""
+from __future__ import annotations
+
+from hypergravity_server.hyg import limits
+
+NOW = 1_798_000_000.0
+
+
+def agent(id: str, *usage: dict, **more) -> dict:
+    return {"id": id, "name": id.title(), "state": "ready", "kind": "builtin", "usage": list(usage), **more}
+
+
+def usage(name: str, used: float, resets: float | None = None) -> dict:
+    return {"name": name, "used": used, "resets_at": resets}
+
+
+def test_one_row_for_each_signed_in_plan() -> None:
+    found = limits.rows(
+        [
+            agent("codex", usage("5 hours", 0.12), usage("Week", 0.03, NOW + 900)),
+            agent("claude", state="signed_out"),
+            agent("mine", kind="api"),
+            agent("grok"),
+            agent("antigravity"),
+        ],
+        [],
+        NOW,
+    )
+    assert [row["id"] for row in found] == ["codex", "antigravity"]
+    assert limits.column(found[0]["main"]) == "3%"
+    assert limits.column(found[1]["main"]) == "No numbers"
+
+
+def test_old_and_passed_numbers_are_said() -> None:
+    workers = [{"id": "claude", "usage": [], "outlook": {"seen_at": NOW - 3600, "resets_at": NOW + 900, "runs_out_at": NOW + 300}}]
+    old = limits.rows([agent("claude", usage("Week", 0.8, NOW + 900))], workers, NOW)[0]
+    assert old["as_of"] == NOW - 3600 and old["lasts_until"] == NOW + 300
+    passed = limits.rows([agent("claude", usage("Week", 0.8, NOW - 1))], workers, NOW)[0]
+    assert limits.column(passed["main"]) == "Started over" and passed["as_of"] is None
+    assert "Not checked again yet" in limits.notes(passed, NOW, False)
+
+
+def test_the_table_fits_78_columns() -> None:
+    found = limits.rows(
+        [agent("claude", usage("Week", 1, NOW + 500_000), usage("seven day opus", 0.5, NOW + 500_000), label="a long account name " * 3)],
+        [],
+        NOW,
+    )
+    lines = limits.table(found, NOW, False)
+    assert all(len(text) <= 78 for _, text in lines)
+    assert lines[1][0] == "full" and "Used up" in lines[1][1]

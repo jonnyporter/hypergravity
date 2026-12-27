@@ -3737,6 +3737,55 @@ enum Copy {
 
     // MARK: - Limits, hand-over, guards, races, and split work
 
+    enum Limits {
+        // words: draft
+        static var thisWeek: String { tr("Limits.thisWeek", "This week") } // words: draft
+        // words: draft
+        static func todayAt(_ time: String) -> String { tr("Limits.todayAt", "today at {1}", "\(time)") } // words: draft
+        // words: draft
+        static func tomorrowAt(_ time: String) -> String { tr("Limits.tomorrowAt", "tomorrow at {1}", "\(time)") } // words: draft
+        // words: draft
+        static func todaySince(_ time: String) -> String { tr("Limits.todaySince", "today, {1}", "\(time)") } // words: draft
+        // words: draft
+        static var heading: String { tr("Limits.heading", "Plan limits") } // words: draft
+        // words: draft
+        static var usedThisWeek: String { tr("Limits.usedThisWeek", "Used this week") } // words: draft
+        // words: draft
+        static var resets: String { tr("Limits.resets", "Resets") } // words: draft
+        // words: draft
+        static var week: String { tr("Limits.week", "Week") } // words: draft
+        // words: draft
+        static func weekOf(_ model: String) -> String { tr("Limits.weekOf", "Week, {1}", "\(model)") } // words: draft
+        // words: draft
+        static func percent(_ percent: Int) -> String { tr("Limits.percent", "{1}%", "\(CountWords.number(percent))") } // words: draft
+        // words: draft
+        static func used(_ percent: Int) -> String { tr("Limits.used", "{1}% used", "\(CountWords.number(percent))") } // words: draft
+        // words: draft
+        static var usedUp: String { tr("Limits.usedUp", "Used up") } // words: draft
+        // words: draft
+        static var usedUpInLine: String { tr("Limits.usedUpInLine", "used up") } // words: draft
+        // words: draft
+        static var startedOver: String { tr("Limits.startedOver", "Started over") } // words: draft
+        // words: draft
+        static var startedOverUnchecked: String { tr("Limits.startedOverUnchecked", "started over, not checked again yet") } // words: draft
+        // words: draft
+        static var notCheckedYet: String { tr("Limits.notCheckedYet", "Not checked again yet") } // words: draft
+        // words: draft
+        static var noNumbers: String { tr("Limits.noNumbers", "No numbers") } // words: draft
+        // words: draft
+        static func named(_ name: String, _ value: String) -> String { tr("Limits.named", "{1}: {2}", "\(name)", "\(value)") } // words: draft
+        // words: draft
+        static func resetsAfter(_ line: String, _ moment: String) -> String { tr("Limits.resetsAfter", "{1}, resets {2}", "\(line)", "\(moment)") } // words: draft
+        // words: draft
+        static func lastsUntil(_ moment: String) -> String { tr("Limits.lastsUntil", "At this pace it lasts until {1}", "\(moment)") } // words: draft
+        // words: draft
+        static func asOf(_ moment: String) -> String { tr("Limits.asOf", "Numbers from {1}", "\(moment)") } // words: draft
+        // words: draft
+        static func today(_ time: String) -> String { tr("Limits.today", "Today, {1}", "\(time)") } // words: draft
+        // words: draft
+        static func tomorrow(_ time: String) -> String { tr("Limits.tomorrow", "Tomorrow, {1}", "\(time)") } // words: draft
+    }
+
     enum Workers {
         // words: draft
         static var heading: String { tr("Workers.heading", "Agents and limits") }

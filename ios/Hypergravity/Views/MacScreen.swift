@@ -40,6 +40,10 @@ struct MacScreen: View {
         "\(watchesLive)-\(agentsWatchToken)-\(appState.networkGeneration)-\(appState.pairingGeneration)"
     }
     private var displayedAgents: [AgentInfo] { appState.agents }
+
+    private var planLimits: PlanLimits {
+        PlanLimits(agents: appState.agents, workers: workersResponse?.agents ?? [])
+    }
     private var effectiveAgentsState: AgentsLoadState {
         if appState.agentsUnsupported && displayedAgents.isEmpty { return .unsupported }
         if case .checking = agentsState, !displayedAgents.isEmpty { return .loaded }
@@ -257,6 +261,14 @@ struct MacScreen: View {
         ScreenPage {
             VStack(spacing: 0) {
                 memory
+                if !planLimits.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionLabel(Copy.Limits.heading)
+                        PlanLimitsTable(limits: planLimits, text: .small, note: .label, isNarrow: true)
+                    }
+                    .padding(.horizontal, Space.side)
+                    .padding(.top, 24)
+                }
                 MorningLink(active: watchesLive, unreadOnly: false)
                     .id(appState.pairingGeneration)
                     .padding(.horizontal, Space.side)
@@ -629,9 +641,9 @@ struct MacScreen: View {
                             suggestLocal: suggestLocal,
                             isAgentChecking: agent.state == .checking
                         )
-                    } else if !agent.usage.isEmpty || !agent.notes.isEmpty {
+                    } else if !usageRows(agent).isEmpty || !agent.notes.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
+                            ForEach(Array(usageRows(agent).enumerated()), id: \.offset) { _, usage in
                                 Text(usage.words())
                             }
                             ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, item in
@@ -658,9 +670,15 @@ struct MacScreen: View {
         .contentShape(Rectangle())
     }
 
+    /// What the row itself still says about the limits: nothing when the table above says it.
+    private func usageRows(_ agent: AgentInfo) -> [AgentInfo.Usage] {
+        planLimits.rows.contains { $0.id == agent.id } ? [] : agent.usage
+    }
+
     private func workerEntryDetails(_ entry: WorkerEntry, agent: AgentInfo, suggestLocal: Bool, isAgentChecking: Bool = false) -> some View {
         let isChecking = isAgentChecking || entry.state == .checking
-        let extraUsages = Array(entry.usage.dropFirst())
+        let isInTable = planLimits.rows.contains { $0.id == agent.id }
+        let extraUsages = isInTable ? [] : Array(entry.usage.dropFirst())
         let advice = WorkersScreenState.adviceLine(
             for: entry,
             advice: workersResponse?.advice,
@@ -672,7 +690,7 @@ struct MacScreen: View {
                 Text(Copy.Workers.checkingStatus)
                     .foregroundStyle(HG.muted)
             }
-            if let usageLine = entry.usageLine() {
+            if !isInTable, let usageLine = entry.usageLine() {
                 Text(usageLine)
                     .opacity(isChecking ? 0.6 : 1)
             }

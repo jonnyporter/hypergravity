@@ -119,6 +119,10 @@ private struct MacOverview: View {
         return PathWords.name(filtered)
     }
 
+    private var planLimits: PlanLimits {
+        PlanLimits(agents: app.agents, workers: app.workers?.agents ?? [])
+    }
+
     private var workersLoadKey: String {
         let running = app.supervisor.running
         return "\(app.connectionGeneration)|\(app.isConnected)|\(app.isOldHelper)|\(running?.port ?? 0)|\(running?.serverID ?? "")"
@@ -148,6 +152,14 @@ private struct MacOverview: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 28)
+
+                    if !planLimits.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            MacLabel(Copy.Limits.heading)
+                            PlanLimitsTable(limits: planLimits, text: .macRow, note: .macNote)
+                        }
+                        .padding(.bottom, 28)
+                    }
 
                     if let helperNotice {
                         NoticeView(notice: helperNotice)
@@ -455,6 +467,7 @@ private struct MacOverview: View {
             return line
         }()
         let record = workerEntry?.record
+        let isInTable = planLimits.rows.contains { $0.id == agent.id }
         let showsWorkerLines = app.workersSupported && agent.state == .ready
         let checkingWorkers = app.isLoadingWorkers && app.workers == nil && !app.agents.isEmpty && app.workersSupport != .unsupported
 
@@ -501,7 +514,7 @@ private struct MacOverview: View {
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if checkingWorkers && !agent.usage.isEmpty {
+            if checkingWorkers && !agent.usage.isEmpty && !isInTable {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(Copy.Workers.checkingStatus)
                     ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
@@ -514,7 +527,9 @@ private struct MacOverview: View {
                 .fixedSize(horizontal: false, vertical: true)
             } else if showsWorkerLines {
                 VStack(alignment: .leading, spacing: 4) {
-                    if let usageLine = workerEntry?.usageLine() {
+                    if isInTable {
+                        EmptyView()
+                    } else if let usageLine = workerEntry?.usageLine() {
                         Text(usageLine)
                     } else {
                         ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
@@ -548,7 +563,7 @@ private struct MacOverview: View {
                             Text.marked(note, code: Sized.mono, HG.muted)
                         }
                     }
-                    if (workerEntry?.usage.count ?? 0) > 1 || workerEntry?.cost != nil || !agent.notes.isEmpty {
+                    if (!isInTable && (workerEntry?.usage.count ?? 0) > 1) || workerEntry?.cost != nil || !agent.notes.isEmpty {
                         Button {
                             if isExpanded { expandedWorkerIDs.remove(agent.id) } else { expandedWorkerIDs.insert(agent.id) }
                         } label: {
@@ -558,7 +573,7 @@ private struct MacOverview: View {
                             }
                         }
                         .buttonStyle(.macQuiet(HG.dim, .macNote, height: 20))
-                        if isExpanded, let extras = workerEntry?.usage.dropFirst(), !extras.isEmpty {
+                        if isExpanded, !isInTable, let extras = workerEntry?.usage.dropFirst(), !extras.isEmpty {
                             ForEach(Array(extras.enumerated()), id: \.offset) { _, usage in
                                 Text(usage.remainingWords())
                             }
@@ -570,7 +585,7 @@ private struct MacOverview: View {
                 .fixedSize(horizontal: false, vertical: true)
             } else if summary.showsUsage {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
+                    ForEach(Array((isInTable ? [] : agent.usage).enumerated()), id: \.offset) { _, usage in
                         Text(usage.words())
                     }
                     if !agent.notes.isEmpty {

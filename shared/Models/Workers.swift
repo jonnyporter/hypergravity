@@ -39,6 +39,188 @@ enum WorkerFormatting {
     }
 }
 
+// MARK: - One small table with the limits of every plan
+
+/// How much of each signed-in plan is used and when it starts over. It never claims what it doesn't know.
+struct PlanLimits: Equatable, Sendable {
+    /// Numbers older than this say from when they are.
+    static let freshFor: Double = 15 * 60
+    /// Agents that always come with a plan, even before they have named a number.
+    static let planAgents: Set<String> = ["claude", "codex", "antigravity"]
+
+    enum Amount: Equatable, Sendable {
+        case used(Int)
+        case usedUp
+        /// Its time to start over has passed and there is no newer number.
+        case startedOver
+        case noNumbers
+    }
+
+    struct Span: Equatable, Sendable {
+        /// "Week", "5 hours", or whatever the agent calls it.
+        var name: String
+        var amount: Amount
+        var resetsAt: Double? = nil
+
+        var isWeek: Bool { name == "Week" }
+
+        /// "seven day opus" reads as "Week, Opus".
+        var title: String {
+            let words = name.split(separator: " ")
+            guard words.count > 2, words[0] == "seven", words[1] == "day" else { return isWeek ? Copy.Limits.week : name }
+            return Copy.Limits.weekOf(words.dropFirst(2).map { $0.capitalized }.joined(separator: " "))
+        }
+
+        /// The longer, the higher.
+        fileprivate var rank: Int {
+            let lower = name.lowercased()
+            if isWeek { return 6 }
+            if lower.contains("month") { return 5 }
+            if lower.hasPrefix("seven day") || lower.contains("week") { return 4 }
+            if lower.contains("day") { return 3 }
+            if lower.contains("hour") { return 2 }
+            if lower.contains("minute") { return 1 }
+            return 0
+        }
+    }
+
+    struct Row: Equatable, Sendable, Identifiable {
+        var id: String
+        var name: String
+        /// The number that stands in the column.
+        var main: Span
+        /// The other spans of the same plan.
+        var others: [Span] = []
+        /// When the numbers were read, if that is long ago.
+        var asOf: Double? = nil
+        /// At this pace the plan runs out here, before it starts over.
+        var lastsUntil: Double? = nil
+    }
+
+    var rows: [Row]
+
+    var isEmpty: Bool { rows.isEmpty }
+
+    init(agents: [AgentInfo], workers: [WorkerEntry] = [], now: Date = .now) {
+        let time = now.timeIntervalSince1970
+        rows = agents.compactMap { agent in
+            guard agent.kind == .builtin || agent.kind == .account,
+                  agent.id != Worker.local, agent.id != Worker.phone, agent.placeID == nil || agent.placeID == PlaceInfo.localID else { return nil }
+            let entry = workers.first { $0.id == agent.id }
+            let usage = agent.usage.isEmpty ? entry?.usage ?? [] : agent.usage
+            // While one that was ready is looked at again, its row stays.
+            guard agent.state == .ready || (agent.state == .checking && !usage.isEmpty) else { return nil }
+            let outlook = entry?.outlook
+            let hasPlan = !usage.isEmpty || agent.plan != nil || outlook != nil
+                || Self.planAgents.contains(agent.parentID ?? agent.id)
+            guard hasPlan else { return nil }
+
+            var spans = usage.map { Self.span($0, now: time) }
+            let stopped = outlook?.usedUpUntil.flatMap { $0 > time ? $0 : nil }
+            if spans.isEmpty {
+                if let stopped {
+                    spans = [Span(name: "Week", amount: .usedUp, resetsAt: stopped)]
+                } else if (outlook?.seenAt ?? 0) > 0 {
+                    // Numbers were read once, and the helper drops those whose time has passed.
+                    spans = [Span(name: "Week", amount: .startedOver)]
+                } else {
+                    spans = [Span(name: "Week", amount: .noNumbers)]
+                }
+            }
+            var best = 0
+            for index in spans.indices where spans[index].rank > spans[best].rank { best = index }
+            let main = spans.remove(at: best)
+            var row = Row(id: agent.id, name: agent.displayName, main: main, others: spans)
+            let counts = ([main] + spans).contains {
+                switch $0.amount {
+                case .used, .usedUp: return true
+                case .startedOver, .noNumbers: return false
+                }
+            }
+            if counts, let seen = outlook?.seenAt, seen > 0, time - seen > Self.freshFor { row.asOf = seen }
+            if stopped == nil, main.amount != .usedUp, let out = outlook?.runsOutAt, out > time,
+               let ends = outlook?.resetsAt, out < ends {
+                row.lastsUntil = out
+            }
+            return row
+        }
+    }
+
+    private static func span(_ usage: AgentInfo.Usage, now: Double) -> Span {
+        if let ends = usage.resetsAt, ends <= now { return Span(name: usage.name, amount: .startedOver) }
+        // Only a full one says "Used up", so 99.6 percent stays 99.
+        let amount: Amount = usage.used >= 1 ? .usedUp : .used(min(99, max(0, Int((usage.used * 100).rounded()))))
+        return Span(name: usage.name, amount: amount, resetsAt: usage.resetsAt)
+    }
+
+    // MARK: Words
+
+    enum MomentForm {
+        /// Alone in its column: "Today, 4:00 PM".
+        case column
+        /// After "resets" or "until": "today at 4:00 PM".
+        case sentence
+        /// After "Numbers from": "today, 4:00 PM".
+        case since
+    }
+
+    /// "Today, 4:00 PM", "Tomorrow, 4:00 AM", or "Tue, Dec 29, 4:00 AM", with the clock the person chose.
+    static func moment(_ timestamp: Double, now: Date = .now, calendar: Calendar = .current, locale: Locale? = nil, form: MomentForm = .column) -> String {
+        let date = Date(timeIntervalSince1970: timestamp)
+        var parts = Locale.Components(locale: locale ?? AppLanguage.locale)
+        if locale == nil { parts.hourCycle = Locale.current.hourCycle }
+        let style = Date.FormatStyle(locale: Locale(components: parts), calendar: calendar, timeZone: calendar.timeZone)
+        let clock = date.formatted(style.hour().minute())
+        if calendar.isDate(date, inSameDayAs: now) {
+            switch form {
+            case .column: return Copy.Limits.today(clock)
+            case .sentence: return Copy.Limits.todayAt(clock)
+            case .since: return Copy.Limits.todaySince(clock)
+            }
+        }
+        if let next = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: next) {
+            return form == .column ? Copy.Limits.tomorrow(clock) : Copy.Limits.tomorrowAt(clock)
+        }
+        return date.formatted(style.weekday(.abbreviated).month(.abbreviated).day()) + ", " + clock
+    }
+
+    /// What stands in the column. A span that is not the week says its name.
+    static func column(_ span: Span) -> String {
+        let value: String
+        switch span.amount {
+        case let .used(percent): value = Copy.Limits.percent(percent)
+        case .usedUp: value = Copy.Limits.usedUp
+        case .startedOver: value = Copy.Limits.startedOver
+        case .noNumbers: value = Copy.Limits.noNumbers
+        }
+        return span.isWeek || span.amount == .noNumbers ? value : Copy.Limits.named(span.title, value)
+    }
+
+    /// "5 hours: 12% used, resets Today, 4:00 PM"
+    static func line(_ span: Span, now: Date = .now, calendar: Calendar = .current, locale: Locale? = nil) -> String {
+        let value: String
+        switch span.amount {
+        case let .used(percent): value = Copy.Limits.used(percent)
+        case .usedUp: value = Copy.Limits.usedUpInLine
+        case .startedOver: value = Copy.Limits.startedOverUnchecked
+        case .noNumbers: value = Copy.Limits.noNumbers
+        }
+        let line = Copy.Limits.named(span.title, value)
+        guard let resets = span.resetsAt else { return line }
+        return Copy.Limits.resetsAfter(line, moment(resets, now: now, calendar: calendar, locale: locale, form: .sentence))
+    }
+
+    /// The quiet lines under a row.
+    static func notes(_ row: Row, now: Date = .now, calendar: Calendar = .current, locale: Locale? = nil) -> [String] {
+        var lines: [String] = []
+        if row.main.amount == .startedOver { lines.append(Copy.Limits.notCheckedYet) }
+        lines += row.others.map { line($0, now: now, calendar: calendar, locale: locale) }
+        if let out = row.lastsUntil { lines.append(Copy.Limits.lastsUntil(moment(out, now: now, calendar: calendar, locale: locale, form: .sentence))) }
+        if let seen = row.asOf { lines.append(Copy.Limits.asOf(moment(seen, now: now, calendar: calendar, locale: locale, form: .since))) }
+        return lines
+    }
+}
+
 // MARK: - Pacing (matches server Pacer.Outlook and Pacer.Advice)
 
 /// Pacing outlook for a subscription plan, matching `Pacer.Outlook`.

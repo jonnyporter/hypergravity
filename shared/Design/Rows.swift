@@ -448,3 +448,146 @@ struct SessionReason: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 }
+
+/// How much of each plan is used, and when it starts over. The numbers stand right under each other.
+struct PlanLimitsTable: View {
+    let limits: PlanLimits
+    var text: TypeStyle
+    var note: TypeStyle
+    /// Without the second lines, as in the menu bar.
+    var isShort = false
+    /// A phone or the menu bar, where the heading is shorter.
+    var isNarrow = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        // Read again every minute, so that a time that has passed does not stay as a claim.
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            table(now: context.date)
+        }
+    }
+
+    private var stacks: Bool { typeSize.isAccessibilitySize }
+
+    @ViewBuilder private func table(now: Date) -> some View {
+        if stacks {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(limits.rows) { row in
+                    stacked(row, now: now)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay(alignment: .top) { Rule() }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(spoken(row, now: now))
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            columns(now: now)
+        }
+    }
+
+    /// The two columns of numbers are as wide as the widest thing that stands in them, and the name takes what is left.
+    private func columns(now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .lastTextBaseline, spacing: 10) {
+                Spacer(minLength: 0)
+                usedColumn { heading }
+                resetsColumn(now: now) { Text(Copy.Limits.resets).type(note) }
+            }
+            .foregroundStyle(HG.dim)
+            .padding(.bottom, 6)
+            .accessibilityHidden(true)
+            ForEach(limits.rows) { row in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(verbatim: row.name).type(text).foregroundStyle(HG.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if hasNoNumber(row) {
+                            // A few words run over both columns.
+                            ZStack(alignment: .leading) {
+                                HStack(spacing: 10) {
+                                    usedColumn { EmptyView() }
+                                    resetsColumn(now: now) { EmptyView() }
+                                }
+                                value(row).fixedSize()
+                            }
+                        } else {
+                            usedColumn { value(row) }
+                            resetsColumn(now: now) { time(row, now: now) }
+                        }
+                    }
+                    ForEach(Array((isShort ? [] : PlanLimits.notes(row, now: now)).enumerated()), id: \.offset) { _, item in
+                        Text(verbatim: item).type(note).foregroundStyle(HG.muted)
+                    }
+                }
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .top) { Rule() }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken(row, now: now))
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var heading: some View {
+        Text(isNarrow ? Copy.Limits.thisWeek : Copy.Limits.usedThisWeek).type(note)
+    }
+
+    private func hasNoNumber(_ row: PlanLimits.Row) -> Bool {
+        row.main.amount == .startedOver || row.main.amount == .noNumbers
+    }
+
+    private func time(_ row: PlanLimits.Row, now: Date) -> some View {
+        Text(verbatim: row.main.resetsAt.map { PlanLimits.moment($0, now: now) } ?? "")
+            .type(note).monospacedDigit().foregroundStyle(HG.ink)
+    }
+
+    /// Everything that could stand in the column lies unseen under what does, so all rows get one width.
+    private func usedColumn(@ViewBuilder _ content: () -> some View) -> some View {
+        ZStack(alignment: .trailing) {
+            heading.hidden()
+            ForEach(limits.rows.filter { !hasNoNumber($0) }) { value($0).hidden() }
+            content()
+        }
+        .fixedSize()
+    }
+
+    private func resetsColumn(now: Date, @ViewBuilder _ content: () -> some View) -> some View {
+        ZStack(alignment: .leading) {
+            Text(Copy.Limits.resets).type(note).hidden()
+            ForEach(limits.rows) { time($0, now: now).hidden() }
+            content()
+        }
+        .fixedSize()
+    }
+
+    private func value(_ row: PlanLimits.Row) -> some View {
+        Text(verbatim: PlanLimits.column(row.main)).type(text).monospacedDigit()
+            .foregroundStyle(row.main.amount == .usedUp ? HG.bad : HG.ink)
+    }
+
+    private func stacked(_ row: PlanLimits.Row, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: row.name).type(text).foregroundStyle(HG.ink)
+            value(row)
+            if let resets = row.main.resetsAt {
+                Text(verbatim: Copy.Limits.resetsAfter(Copy.Limits.usedThisWeek, PlanLimits.moment(resets, now: now, form: .sentence)))
+                    .type(note).foregroundStyle(HG.muted)
+            }
+            ForEach(Array((isShort ? [] : PlanLimits.notes(row, now: now)).enumerated()), id: \.offset) { _, item in
+                Text(verbatim: item).type(note).foregroundStyle(HG.muted)
+            }
+        }
+    }
+
+    private func spoken(_ row: PlanLimits.Row, now: Date) -> String {
+        var parts = [row.name]
+        parts.append(row.main.isWeek && row.main.amount != .noNumbers ? Copy.Limits.named(Copy.Limits.usedThisWeek, PlanLimits.column(row.main)) : PlanLimits.column(row.main))
+        if let resets = row.main.resetsAt { parts.append(Copy.Limits.named(Copy.Limits.resets, PlanLimits.moment(resets, now: now))) }
+        if !isShort { parts += PlanLimits.notes(row, now: now) }
+        return parts.joined(separator: ". ")
+    }
+}

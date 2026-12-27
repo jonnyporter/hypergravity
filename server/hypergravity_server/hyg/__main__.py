@@ -139,6 +139,7 @@ This Mac
   hyg report           preview diagnostics, --save FILE to save after review
   hyg status           model, memory, relay, and running sessions
   hyg agents           list available agents, sign-in NAME to sign in
+  hyg limits           used this week and reset time of every plan
   hyg mcp              connect external agents over MCP, --skill for guide
   hyg models           list models on this Mac
   hyg load NAME        {load_context}
@@ -260,6 +261,7 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
 
     from . import actions, decisions, docs, files, imports, keys, link, mcp, move, night, places
     from . import preview, proof, rules, setup, share, space, terminal, week, widget, work, workers
+    from . import limits
 
     for mode in _STARTS[1:]:
         parser = add(mode, c.run)
@@ -377,6 +379,7 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     agents.add_argument("what", nargs="*")
     agents.add_argument("--code", action="store_true")
     add("models", c.models)
+    limits.add_parser(add("limits", limits.limits))
     load = add("load", c.load)
     load.add_argument("name", nargs="+")
     # 0 is as much as there is room for.
