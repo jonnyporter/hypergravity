@@ -25,7 +25,10 @@ final class MainWork: ObservableObject {
             let next: Incoming = try await client.send(method: "GET", path: "/api/sessions/\(id)/git/incoming", timeout: 40)
             if !Task.isCancelled { incoming = next }
         } catch {
-            if !error.isCancellation, (error as? APIError)?.statusCode != 404 { problem = error.localizedDescription }
+            // 409: no copy of its own, or the server of the project can't be asked. Then there is nothing to offer.
+            if !error.isCancellation, ![404, 409].contains((error as? APIError)?.statusCode ?? 0) {
+                problem = error.localizedDescription
+            }
         }
     }
 

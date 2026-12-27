@@ -28,7 +28,7 @@ def test_one_row_for_each_signed_in_plan() -> None:
     )
     assert [row["id"] for row in found] == ["codex", "antigravity"]
     assert limits.column(found[0]["main"]) == "3%"
-    assert limits.column(found[1]["main"]) == "No numbers"
+    assert limits.column(found[1]["main"]) == "No data"
 
 
 def test_old_and_passed_numbers_are_said() -> None:
@@ -36,8 +36,8 @@ def test_old_and_passed_numbers_are_said() -> None:
     old = limits.rows([agent("claude", usage("Week", 0.8, NOW + 900))], workers, NOW)[0]
     assert old["as_of"] == NOW - 3600 and old["lasts_until"] == NOW + 300
     passed = limits.rows([agent("claude", usage("Week", 0.8, NOW - 1))], workers, NOW)[0]
-    assert limits.column(passed["main"]) == "Started over" and passed["as_of"] is None
-    assert "Not checked again yet" in limits.notes(passed, NOW, False)
+    assert limits.column(passed["main"]) == "Limit reset" and passed["as_of"] is None
+    assert "Not checked since reset" in limits.notes(passed, NOW, False)
 
 
 def test_the_table_fits_78_columns() -> None:

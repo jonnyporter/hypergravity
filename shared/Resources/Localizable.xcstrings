@@ -7,7 +7,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Numbers from {1}"
+            "value": "Updated {1}"
           }
         }
       }
@@ -29,7 +29,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "At this pace it lasts until {1}"
+            "value": "At this pace, it lasts until {1}"
           }
         }
       }
@@ -51,7 +51,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No numbers"
+            "value": "No data"
           }
         }
       }
@@ -62,7 +62,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not checked again yet"
+            "value": "Not checked since reset"
           }
         }
       }
@@ -106,7 +106,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Started over"
+            "value": "Limit reset"
           }
         }
       }
@@ -117,7 +117,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "started over, not checked again yet"
+            "value": "limit reset, not checked yet"
           }
         }
       }
@@ -12139,7 +12139,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You can remove the new folder in Finder."
+            "value": "You can delete the new folder in Finder."
           }
         }
       }
@@ -12161,7 +12161,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "One project path per line. This choice is saved for future checkpoints. Leave out private files."
+            "value": "One path per line, inside this project. Saved for future checkpoints. Leave out private files."
           }
         }
       }
@@ -12172,7 +12172,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Private files and ignored files outside the checkpoint cannot be restored."
+            "value": "Private files and ignored files outside the checkpoint can’t be restored."
           }
         }
       }
@@ -12183,7 +12183,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cannot restore these ignored files"
+            "value": "Can’t restore these ignored files"
           }
         }
       }
@@ -13025,7 +13025,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Hypergravity on your Mac and choose Pair a phone to show a code."
+            "value": "Open Hypergravity on your Mac and choose Pair a device to show a code."
           }
         }
       },
@@ -17241,7 +17241,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This server lists {1} tools. Only the first 64 are loaded here."
+            "value": "This MCP server lists {1} tools. Only the first 64 are loaded here."
           }
         }
       }
@@ -17252,7 +17252,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add your Bitbucket Cloud token in Trackers on the Mac."
+            "value": "Add your Bitbucket Cloud key in Trackers on your Mac."
           }
         }
       }
@@ -17263,7 +17263,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Changes to secret files don’t mark this result as old."
+            "value": "Changes to secret files don’t mark this result as out of date."
           }
         }
       }
@@ -29611,7 +29611,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The night can run."
+            "value": "Night shift can run."
           }
         }
       }
@@ -31317,7 +31317,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not a Hypergravity QR code or pairing link. Open Hypergravity on your Mac and choose Pair a phone."
+            "value": "Not a Hypergravity QR code or pairing link. Open Hypergravity on your Mac and choose Pair a device."
           }
         }
       },
@@ -51314,7 +51314,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t check the details. Nothing changed."
+            "value": "Couldn’t check the details. Nothing was changed."
           }
         }
       }
@@ -51501,7 +51501,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You can change this setting again. Work already done will remain."
+            "value": "You can change this setting back. Work already done will remain."
           }
         }
       }
@@ -51600,7 +51600,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A run missed while the Mac slept"
+            "value": "A run missed while the Mac was asleep"
           }
         }
       }
@@ -51611,7 +51611,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Set it up by hand"
+            "value": "Set up manually"
           }
         }
       }
@@ -51622,7 +51622,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What got into main, what waits and what checks caught"
+            "value": "What merged into main, what’s waiting, and what checks caught"
           }
         }
       }
@@ -51655,7 +51655,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What agents may use"
+            "value": "What agents can use"
           }
         }
       }
@@ -51666,7 +51666,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nothing is allowed yet."
+            "value": "Nothing is allowed yet"
           }
         }
       }
@@ -51677,7 +51677,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The agent can list apps. In apps you allow, it can read and use windows. With Screen Recording, it can also see pictures."
+            "value": "The agent can list apps. In apps you allow, it can read and use windows. With Screen Recording, it can also see images of windows."
           }
         }
       }
@@ -51820,7 +51820,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You can only give this at the Mac."
+            "value": "You can only allow this on your Mac."
           }
         }
       }
@@ -51853,7 +51853,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not prepare or save the report."
+            "value": "Couldn’t prepare or save the report."
           }
         }
       }
@@ -51919,7 +51919,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use VS Code theme colours"
+            "value": "Use VS Code theme colors"
           }
         }
       }
@@ -51930,7 +51930,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a VS Code colour theme file up to 2 MB."
+            "value": "Choose a VS Code color theme file up to 2 MB."
           }
         }
       }

@@ -90,6 +90,8 @@ COMMIT_HOOKS = ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit",
 MERGE_HOOKS = ("pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-merge", *_EXTRA_HOOKS)
 PUSH_HOOKS = ("pre-push", *_EXTRA_HOOKS)
 _NO_HOOKS: tuple[str, ...] = ("-c", "core.hooksPath=/dev/null")
+# Somebody waits for the new session: longer than this no server is worth.
+_BEFORE_A_COPY = 8
 _HOOK_HEAD_BYTES = 4096
 # Match only simple full-line setup statements with no chaining, pipes, or expansion.
 _SHELL_SETUP = re.compile(
@@ -322,11 +324,30 @@ async def fetch_target(folder: str, branch: str) -> str | None:
 
 
 async def copy_source(folder: str) -> tuple[str | None, str | None]:
-    """A remote's main can be different from the branch open in the person's folder."""
-    branch = await _main_branch(folder) or await current_branch(folder)
-    if not branch or await _remote_of(folder, branch) is None:
-        return None, None
-    return branch, await fresh_base(folder, branch)
+    """A copy starts from the branch that is open in the person's folder and goes back into it."""
+    branch = await current_branch(folder)
+    return (branch, await newest_known(folder, branch)) if branch else (None, None)
+
+
+async def newest_known(folder: str, branch: str | None = None) -> str | None:
+    """Where a new copy starts: at what the server has when that is ahead of the branch here, else at
+    the branch here. Work that exists only here is never left out. A server that cannot be reached, asks
+    for a password or has nothing yet never keeps anybody from working."""
+    branch = branch or await current_branch(folder)
+    if not branch:
+        return None
+    here, server = await tip_of(folder, f"refs/heads/{branch}"), await _remote_of(folder, branch)
+    if server is None:
+        return here
+    known = f"refs/remotes/{server}/{branch}"
+    # A branch that was never sent to the server is not asked for, that would only cost time.
+    if branch == await _main_branch(folder) or await tip_of(folder, known):
+        await fetch(folder, branch, limit=_BEFORE_A_COPY)
+    there = await tip_of(folder, known)
+    if there and here:
+        code, _, _ = await _run(["git", "merge-base", "--is-ancestor", here, there], folder)
+        return there if code == 0 else here
+    return here or there
 
 
 async def fresh_base(folder: str, branch: str | None = None) -> str | None:

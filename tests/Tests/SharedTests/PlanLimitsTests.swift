@@ -66,7 +66,7 @@ struct PlanLimitsTests {
     @Test func aPassedTimeNeverShowsTheOldNumber() {
         let row = PlanLimits(agents: [AgentInfo(id: "claude", name: "Claude", usage: [usage("Week", 0.8, at - 1)])], now: now).rows[0]
         #expect(row.main == PlanLimits.Span(name: "Week", amount: .startedOver))
-        #expect(PlanLimits.notes(row, now: now) == ["Not checked again yet"])
+        #expect(PlanLimits.notes(row, now: now) == ["Not checked since reset"])
     }
 
     @Test func numbersTheHelperDroppedCountAsStartedOver() {

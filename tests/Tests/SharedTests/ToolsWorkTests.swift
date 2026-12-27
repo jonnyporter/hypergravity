@@ -10,7 +10,7 @@ struct ToolsWorkTests {
         detail["listed_tool_count"] = 83
         let current = try Made.decode(ToolServer.self, detail)
         #expect(current.toolCount == 64)
-        #expect(current.toolLimitNotice == "This server lists 83 tools. Only the first 64 are loaded here.")
+        #expect(current.toolLimitNotice == "This MCP server lists 83 tools. Only the first 64 are loaded here.")
     }
 
     // MARK: - Decoding GET /api/tools and details

@@ -352,7 +352,7 @@ async def make_multi_copy(
                         await _restore_module_worktree(real_project, module_dir, saved_worktree)
                 created.append((module_dir, real_project, str(dest), branch))
             else:
-                commit_ref = await git_work.fresh_base(repo_abs, _repo_target(repo)) if fetch_first else None
+                commit_ref = await git_work.newest_known(repo_abs, _repo_target(repo)) if fetch_first else None
                 commit_ref = commit_ref or await tip_of(repo_abs, "HEAD")
                 if commit_ref is None:
                     raise GitProblem(f"Creating a copy of {_repo_name(repo)} requires at least 1 commit.")  # words: draft

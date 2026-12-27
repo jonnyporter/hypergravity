@@ -102,16 +102,16 @@ Changes
   hyg merge            merge a copy back into its project
   hyg pr               open a pull request, --title, --body, --draft
   hyg pr --list        list open pull requests, --show for the current one
-  hyg theme FILE       print VS Code colours, --use to apply, --reset to undo
-  hyg views            --issues QUERY or --requests mine|review|open
-                       --filter WORDS, --forget, --open NUMBER, --page N, --json
+  hyg theme FILE       print VS Code colors, --use to apply, --reset to undo
+  hyg views            --issues QUERY or --requests mine, review, or open
+                       --filter WORDS, --forget, --open N, --page N, --json
   hyg issue [WORDS]    search issues in this project
   hyg why FILE:LINE    see where a line came from
   hyg land --all       merge ready sessions in order
                        --no-resolve to leave clashes
   hyg back             restore files before a message, --before ID or --undo
-  /ref @name           in chat find @items, #issues, /commands or $skills,
-                       then /ref NUMBER or /unref
+  /ref @name           in a session, find @items, #issues, /commands,
+                       or $skills, then /ref NUMBER or /unref
 {fork_help}
 
 {finished}
@@ -165,8 +165,8 @@ like a command, run: hyg run "stop the timer when the page closes".
         "hyg.help", template,
         fork_help=i18n.t(
             "hyg.help.fork",
-            "  hyg fork [SESSION]   list messages and forks, --at ID to fork after a message\n"  # words: draft
-            "  hyg rewind [SESSION] --before ID to go back, add --files to restore edits too"  # words: draft
+            "  hyg fork [SESSION]   list messages and forks, --at ID to fork after one\n"  # words: draft
+            "  hyg rewind [SESSION] --before ID to go back, --files to restore edits too"  # words: draft
         ),
         computer_help=i18n.t("hyg.help.computer", computer.HELP),
         finished=_finished_help(), load_context=i18n.t("hyg.help.context", _LOAD_CONTEXT_HELP), files=hyg_words.HELP_WITH_FILES,
@@ -687,7 +687,7 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         for index, (label, value) in enumerate(refs, start=1):
             screen.say(f"{index}  {label}  {value}")
         if not refs:
-            screen.say(i18n.t("hyg.ref.none", "No matches in this session."))  # words: draft
+            screen.say(i18n.t("hyg.ref.none", "No matches in this session"))  # words: draft
         return c.DONE
 
     async def quote(desk: c.Desk) -> int:

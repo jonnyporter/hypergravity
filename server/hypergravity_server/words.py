@@ -4605,13 +4605,13 @@ SOLVE_WAITING = _i.Word("SOLVE_WAITING", "Undo paused. Review the changes in the
 
 
 CLONE_ADDRESS = _i.Word("CLONE_ADDRESS", "Enter owner/name or a Git address using HTTPS or SSH.")  # words: draft
-CLONE_FAILED = _i.Word("CLONE_FAILED", "Git could not fetch this project. Check the address and your Git sign-in on the Mac.")  # words: draft
+CLONE_FAILED = _i.Word("CLONE_FAILED", "Git couldn’t fetch this project. Check the address and your Git sign-in on your Mac.")  # words: draft
 CLONE_TAKEN = _i.Word("CLONE_TAKEN", "That folder already exists. Choose another location.")  # words: draft
 CLONE_STOPPED = _i.Word("CLONE_STOPPED", "Stopped fetching the project.")  # words: draft
 CHECKPOINT_IGNORED: Sentence = _i.Word("CHECKPOINT_IGNORED", "Choose individual ignored files inside this project. Leave out links and private files.")  # words: draft
-CHECKPOINT_MISSING: Sentence = _i.Word("CHECKPOINT_MISSING", "Could not save all chosen files. Check the files and the engine version.")  # words: draft
-CHECKPOINT_LIMIT: Sentence = _i.Word("CHECKPOINT_LIMIT", "Private files and ignored files outside the checkpoint cannot be restored.")  # words: draft
-CHECKPOINT_SKIPPED: Sentence = _i.Word("CHECKPOINT_SKIPPED", "Cannot restore these ignored files.")  # words: draft
+CHECKPOINT_MISSING: Sentence = _i.Word("CHECKPOINT_MISSING", "Couldn’t save all chosen files. Check the files, or update Hypergravity on your Mac.")  # words: draft
+CHECKPOINT_LIMIT: Sentence = _i.Word("CHECKPOINT_LIMIT", "Private files and ignored files outside the checkpoint can’t be restored.")  # words: draft
+CHECKPOINT_SKIPPED: Sentence = _i.Word("CHECKPOINT_SKIPPED", "Can’t restore these ignored files.")  # words: draft
 
 # Conversation forks. Each line is a draft.
 MESSAGE_GONE = _i.Word("MESSAGE_GONE", "That message is no longer here. Refresh the conversation.")  # words: draft

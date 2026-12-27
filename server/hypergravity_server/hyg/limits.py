@@ -117,8 +117,8 @@ def _value(span: dict[str, Any]) -> str:
         case "used_up":
             return i18n.t("hyg.limits.used_up", "Used up") # words: draft
         case "started_over":
-            return i18n.t("hyg.limits.started_over", "Started over") # words: draft
-    return i18n.t("hyg.limits.no_numbers", "No numbers") # words: draft
+            return i18n.t("hyg.limits.started_over", "Limit reset") # words: draft
+    return i18n.t("hyg.limits.no_numbers", "No data") # words: draft
 
 
 def column(span: dict[str, Any]) -> str:
@@ -134,7 +134,7 @@ def _line(span: dict[str, Any], now: float, military: bool) -> str:
         case "used_up":
             value = i18n.t("hyg.limits.used_up_in_line", "used up") # words: draft
         case _:
-            value = i18n.t("hyg.limits.unchecked", "started over, not checked again yet") # words: draft
+            value = i18n.t("hyg.limits.unchecked", "limit reset, not checked yet") # words: draft
     line = f"{_title(span['name'])}: {value}"
     if span["resets_at"]:
         line = i18n.t("hyg.limits.resets_after", "{line}, resets {moment}", line=line, moment=moment(span["resets_at"], now, military, "sentence")) # words: draft
@@ -144,12 +144,12 @@ def _line(span: dict[str, Any], now: float, military: bool) -> str:
 def notes(row: dict[str, Any], now: float, military: bool) -> list[str]:
     lines = []
     if row["main"]["state"] == "started_over":
-        lines.append(i18n.t("hyg.limits.not_checked", "Not checked again yet")) # words: draft
+        lines.append(i18n.t("hyg.limits.not_checked", "Not checked since reset")) # words: draft
     lines += [_line(span, now, military) for span in row["others"]]
     if row["lasts_until"]:
-        lines.append(i18n.t("hyg.limits.lasts", "At this pace it lasts until {moment}", moment=moment(row["lasts_until"], now, military, "sentence"))) # words: draft
+        lines.append(i18n.t("hyg.limits.lasts", "At this pace, it lasts until {moment}", moment=moment(row["lasts_until"], now, military, "sentence"))) # words: draft
     if row["as_of"]:
-        lines.append(i18n.t("hyg.limits.as_of", "Numbers from {moment}", moment=moment(row["as_of"], now, military, "since"))) # words: draft
+        lines.append(i18n.t("hyg.limits.as_of", "Updated {moment}", moment=moment(row["as_of"], now, military, "since"))) # words: draft
     return lines
 
 
