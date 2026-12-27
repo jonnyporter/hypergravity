@@ -232,6 +232,7 @@
 		935F254AFE1EF1E8D914CEDD /* Bundle+module.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1019B8768D27C5729EA4512C /* Bundle+module.swift */; };
 		9400A32531DF37A41C6E0397 /* ComposerReferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 357AA222370D088E4E2DDE38 /* ComposerReferences.swift */; };
 		9609ADC2CEEC2C5FAB253FD9 /* SlideArea.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC833558E9FA718B5045E534 /* SlideArea.swift */; };
+		96887CA7E8839515C2B6EE2A /* SuggestionLine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0CF3AF28B7CA8E68042918 /* SuggestionLine.swift */; };
 		971705E4FA5D020082C404EB /* MathImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA2D88E120D1D7152460BFAB /* MathImage.swift */; };
 		97931BF551DC9195598D81B9 /* FirstStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C1B4910A8D495C79CC1D6E /* FirstStart.swift */; };
 		98388FE3F8570308B8926160 /* Geist-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = E503FAF46FA0AD2D5C3E4363 /* Geist-Regular.ttf */; };
@@ -693,6 +694,7 @@
 		B92EA4F90055BDCDFAE0FDD5 /* AnswerQuote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerQuote.swift; sourceTree = "<group>"; };
 		BA2D88E120D1D7152460BFAB /* MathImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathImage.swift; sourceTree = "<group>"; };
 		BAE9BE4D9F3873A3A9B2877F /* FilesSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesSocket.swift; sourceTree = "<group>"; };
+		BC0CF3AF28B7CA8E68042918 /* SuggestionLine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionLine.swift; sourceTree = "<group>"; };
 		BCDAAEE570DC634B13DDA6F7 /* Workers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workers.swift; sourceTree = "<group>"; };
 		BD27357EE75C86EC21E47D8E /* MarkBody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkBody.swift; sourceTree = "<group>"; };
 		BD61B0FF0C7195B789579AA3 /* AppIcon-Dark.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon-Dark.png"; sourceTree = "<group>"; };
@@ -1371,6 +1373,7 @@
 				1540AFE8FAFA0187B055D109 /* Question.swift */,
 				F7871666B42D9D719DBD7BC7 /* RunState.swift */,
 				D138C5A5D452197213D498FE /* Steps.swift */,
+				BC0CF3AF28B7CA8E68042918 /* SuggestionLine.swift */,
 				FE4C34313D6CBD1EED389FB6 /* SwiftMathView.swift */,
 				D680877C279CE0B307AFFF6F /* Timeline.swift */,
 				51E8A23815675E430A21B611 /* WaitingMessages.swift */,
@@ -1938,6 +1941,7 @@
 				10A3E720A60D9C24A97F9C23 /* SpeechScript.swift in Sources */,
 				B70364359AD69CD3616C3265 /* SpotlightIndex.swift in Sources */,
 				4C77E9FAFDEA8ED9724F7ED2 /* Steps.swift in Sources */,
+				96887CA7E8839515C2B6EE2A /* SuggestionLine.swift in Sources */,
 				5F97A23A9525ABC55A288E6B /* SupportReport.swift in Sources */,
 				18AF0360852A8B2D2D2EAE0F /* Sure.swift in Sources */,
 				367A429D1B888335CB40D14B /* SureSheet.swift in Sources */,

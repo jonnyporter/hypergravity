@@ -551,6 +551,12 @@ import XCTest
                 StepList(steps: steps)
                 MessageText(text: answer)
             }),
+            ("suggestion", panel {
+                SuggestionLine(text: "Continue with: Verify weekend delivery") {}
+                SuggestionLine(text: "Please clarify this question: Should parcels that leave on a Friday evening arrive on Monday or on Saturday?") {}
+                QueuedMessage(text: "Also check the holiday calendar.", place: Copy.Screen.labelNextInQueue, canChange: true, onChange: { _, _ in true }, onRemove: {})
+                QueuedMessage(text: "Then_a_very_long_word_without_any_space_in_it_at_all_that_has_to_break_somewhere.", pictureCount: 3, place: Copy.Screen.labelNextInQueue, canChange: true, onChange: { _, _ in true }, onRemove: {})
+            }),
             ("icons", panel { AppIconRow() }),
             ("changes", panel {
                 WorkHead(title: "Harbor", note: "Two changes")
@@ -779,13 +785,13 @@ import XCTest
         let sizes = duo ? [
             ("outer", 466, 678), ("outer-wide", 678, 466), ("inner", 669, 951),
             ("inner-wide", 951, 669), ("bent", 951, 669), ("bent-tall", 669, 951)
-        ] : [("390", 390, 844), ("1000", 1000, 640), ("1440", 1440, 900)]
+        ] : [("320", 320, 690), ("390", 390, 844), ("820", 820, 640), ("1000", 1000, 640), ("1440", 1440, 900)]
         for (label, width, height) in sizes {
             let size = CGSize(width: width, height: height)
             let fit = label.hasPrefix("bent") ? WindowFit.halfOpen(size) : WindowFit(size: size)
             var groups = [("shared", shared), ("questions", confirmations), ("tools", tools)]
             if duo { groups.append(("reading", reading)) }
-            if !duo && width != 390 {
+            if !duo && width > 700 {
                 groups += [("mac", desktop), ("pairing", pairing), ("workers", workers), ("starts", starts), ("states", states)]
             }
             func scene(_ name: String, _ page: AnyView, large: Bool = false) -> AnyView {
@@ -799,7 +805,7 @@ import XCTest
             }
             for (group, pages) in groups {
                 guard let output else {
-                    let sizes: [DynamicTypeSize] = duo ? [.accessibility5] : width == 390 ? [.accessibility3, .accessibility4, .accessibility5] : [.large]
+                    let sizes: [DynamicTypeSize] = duo ? [.accessibility5] : width < 700 ? [.accessibility3, .accessibility4, .accessibility5] : [.large]
                     for (name, page) in pages {
                         for size in sizes {
                             let content = scene(name, page, large: size.isAccessibilitySize).environment(app).environment(window).environment(keymap)
@@ -815,8 +821,8 @@ import XCTest
                     }
                     continue
                 }
-                let columns = duo ? 3 : (width == 390 ? 3 : 2)
-                let w = duo ? 330 : (width == 390 ? 315 : 615)
+                let columns = duo ? 3 : (width < 700 ? 3 : 2)
+                let w = duo ? 330 : (width < 700 ? 315 : 615)
                 let h = w * height / width
                 let lines = (pages.count + columns - 1) / columns
                 let sheet = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w * columns,

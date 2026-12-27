@@ -573,7 +573,10 @@ struct ConversationView: View {
                             onChange: { original, content in
                                 await socket.changeSteer(steer, original: original, content: content)
                             },
-                            onRemove: { Task { await socket.cancelSteer(steerID: steer.id) } }
+                            // Taking it back keeps the words: they return to the box if it is free.
+                            onRemove: { Task {
+                                if await socket.cancelSteer(steerID: steer.id), conversation.draft.isEmpty { conversation.draft = steer.content }
+                            } }
                         )
                     }
                 }

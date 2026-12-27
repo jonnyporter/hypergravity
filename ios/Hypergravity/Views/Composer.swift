@@ -214,7 +214,10 @@ struct ComposerBar: View {
                             .padding(.bottom, 8)
                     }
                     PasteFiles(draft: $chat.draft)
-                    if !isTight, let offered { offer(offered).padding(.bottom, 4) }
+                    if !isTight, let offered {
+                        SuggestionLine(text: offered) { chat.draft = offered; isTyping.wrappedValue = true }
+                            .padding(.bottom, 4)
+                    }
                     HStack(alignment: .top, spacing: 8) {
                         field
                         // Its touch area reaches out of the line.
@@ -551,23 +554,6 @@ struct ComposerBar: View {
         return NextPrompt.make(message: last, work: chat.work,
                                plan: chat.socket.planSteps.isEmpty ? chat.session.planSteps : chat.socket.planSteps,
                                busy: chat.isWorking || chat.need != nil)
-    }
-
-    /// On its own line above the field, so a tap into the field never takes it.
-    private func offer(_ hint: String) -> some View {
-        Button { chat.draft = hint; isTyping.wrappedValue = true } label: {
-            HStack(spacing: 8) {
-                Text(hint).type(.body).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
-                    .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                IconView(.intoField, size: Sized.iconSmall)
-            }
-            .foregroundStyle(HG.muted)
-            .frame(minHeight: 36)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Copy.Screen.suggestedMessage(hint))
     }
 
     private var field: some View {

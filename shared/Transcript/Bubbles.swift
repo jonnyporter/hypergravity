@@ -378,13 +378,55 @@ struct QueuedMessage: View {
     let onChange: (String, String?) async -> Bool
     @State private var original: String?
     @State private var edit = ""
+    @FocusState private var isEditing: Bool
 
     let onRemove: () -> Void
+
+    private var placeLine: some View {
+        Text(place).type(.label).foregroundStyle(HG.dim).fixedSize()
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        Group {
+            if let original {
+                Button(Copy.Screen.labelCancel) { self.original = nil }
+                Button(Copy.Screen.labelSave) {
+                    Task {
+                        if await onChange(original, edit) { self.original = nil }
+                    }
+                }
+                .disabled(edit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !KeyFinder.keys(in: edit).isEmpty)
+            } else {
+                if canChange {
+                    Button(Copy.Screen.labelSendNow) { Task { _ = await onChange(text, nil) } }
+                    IconButton(.edit, Copy.Screen.labelEdit, size: Sized.iconSmall) {
+                        edit = text
+                        original = text
+                    }
+                }
+                IconButton(.close, Copy.Screen.labelRemove, size: Sized.iconSmall, action: onRemove)
+            }
+        }
+        .fixedSize()
+    }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 2) {
             VStack(alignment: .leading, spacing: 4) {
-                if !text.isEmpty {
+                if original != nil {
+                    // Edited where it stands, so the old words are not read beside the new ones.
+                    TextField(Copy.Screen.labelEdit, text: $edit, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .type(.body)
+                        .foregroundStyle(HG.ink)
+                        .focused($isEditing)
+                        .disabled(isBusy)
+                        .onAppear { isEditing = true }
+                        #if os(macOS)
+                        .onExitCommand { original = nil }
+                        #endif
+                } else if !text.isEmpty {
                     Text(text).type(.body).foregroundStyle(HG.ink)
                 }
                 if pictureCount > 0 {
@@ -406,32 +448,20 @@ struct QueuedMessage: View {
                     .inset(by: 0.75)
                     .stroke(HG.dim, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
             }
-            HStack(spacing: 12) {
-                Text(place).type(.label).foregroundStyle(HG.dim)
-                if let original {
-                    Button(Copy.Screen.labelCancel) { self.original = nil }
-                    Button(Copy.Screen.labelSave) {
-                        Task {
-                            if await onChange(original, edit) { self.original = nil }
-                        }
-                    }
-                    .disabled(edit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !KeyFinder.keys(in: edit).isEmpty)
-                } else {
-                    if canChange {
-                        Button(Copy.Screen.labelSendNow) { Task { _ = await onChange(text, nil) } }
-                        IconButton(.edit, Copy.Screen.labelEdit, size: Sized.iconSmall) {
-                            edit = text
-                            original = text
-                        }
-                    }
-                    IconButton(.close, Copy.Screen.labelRemove, size: Sized.iconSmall, action: onRemove)
+            // Where the line gets narrow, its place stands above what can be done with it.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    placeLine
+                    actions
+                }
+                VStack(alignment: .trailing, spacing: 0) {
+                    placeLine
+                    HStack(spacing: 16) { actions }
                 }
             }
             .buttonStyle(.quiet(HG.muted, .label))
             .disabled(isBusy)
             if original != nil {
-                TextField(Copy.Screen.labelEdit, text: $edit, axis: .vertical)
-                    .disabled(isBusy)
                 if !KeyFinder.keys(in: edit).isEmpty {
                     Text(Copy.Env.keyInMessage("…", isStopped: true)).type(.label)
                 }

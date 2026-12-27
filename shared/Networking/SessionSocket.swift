@@ -1707,19 +1707,22 @@ final class SessionSocket: ObservableObject {
     }
 
     /// Keeps the queued steer visible until the server acknowledges with `steer_cancelled` (M01).
-    func cancelSteer(steerID: String) async {
-        guard !cancellingSteerIDs.contains(steerID) else { return }
+    @discardableResult
+    func cancelSteer(steerID: String) async -> Bool {
+        guard !cancellingSteerIDs.contains(steerID) else { return false }
         guard hasActiveTransport, connectionState.isConnected else {
             lastError = Copy.Socket.yourMacIsntRespondingTheMessage
-            return
+            return false
         }
         cancellingSteerIDs.insert(steerID)
         do {
             try await sendEvent(.cancelSteer(steerID: steerID))
             lastError = nil
+            return true
         } catch {
             cancellingSteerIDs.remove(steerID)
             lastError = Copy.Socket.theMessageIsStillInLine("\(error.localizedDescription)")
+            return false
         }
     }
 
