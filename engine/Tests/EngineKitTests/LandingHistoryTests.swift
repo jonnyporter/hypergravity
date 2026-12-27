@@ -279,6 +279,25 @@ extension LandingHistoryTests {
 }
 
 extension LandingHistoryTests {
+    @Test("Lines that were taken back are there again when a merge brought them under another name of the file")
+    func backUnderAnotherName() async throws {
+        let talk = try Talk("""
+        seq 1 30 > code; commit Base
+        copy first
+        (cd ../first; sed -i '' '4s/.*/mine/' code; commit Mine)
+        git merge -q --no-ff --no-edit first
+        copy second
+        (cd ../second; git mv code other; sed -i '' '20s/.*/theirs/' other; commit Theirs)
+        git revert --no-edit -m 1 HEAD
+        git merge -q --no-ff --no-commit second
+        git checkout -q second -- other; git commit -q -m 'Merge second'
+        """)
+        let start = try talk.run("git rev-parse first^")
+        let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("first"))", "target": "main", "from": start]).ok
+        #expect(detail.state.words == "arrived")
+        #expect(detail.lost.items.map(\.path.words) == [])
+    }
+
     @Test("A line is not lost when the target takes back the same words that somebody else wrote elsewhere")
     func sameWordsTwice() async throws {
         let talk = try Talk("""

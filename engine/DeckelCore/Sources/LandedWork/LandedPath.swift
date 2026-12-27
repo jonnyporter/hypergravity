@@ -480,7 +480,14 @@ extension LandedRun {
     private func isThere(_ item: Item, in side: String, seenFrom own: String) async throws -> Bool {
         let changes = try await rawChanges(own, side), change = changes.first { $0.path == item.path }
         if item.kind == .absence { return change == nil }
-        guard change?.isDeleted != true, change != nil || !changes.contains(where: { $0.oldPath == item.path }) else { return false }
+        guard change?.isDeleted != true else { return false }
+        if change == nil, let other = changes.first(where: { $0.oldPath == item.path }) {
+            // The file has another name there. Its lines can still be in their place.
+            guard item.kind == .line else { return false }
+            guard other.oldOID != other.newOID else { return true }
+            let hunks = try await hunks(of: other.oldOID, other.newOID), map = LineMap(hunks)
+            return !hunks.isEmpty && item.numbers.allSatisfy { map.place($0) != nil }
+        }
         switch item.kind {
         case .oldLine, .absence: return false
         case .presence: return true
@@ -880,9 +887,10 @@ extension LandedRun {
         }
 
         // Most lines are where they were. Only the others have to be followed.
-        let now = try await alignments(from: start, paths: Set(blocks.flatMap { $0.groups.flatMap { $0.items.map(\.item.path) } + [$0.change.path] }))
+        let paths = Set(blocks.flatMap { $0.groups.flatMap { $0.items.map(\.item.path) } + [$0.change.path] })
+        let now = try await alignments(from: start, paths: paths), renamed = try await renamedAlignments(from: start, paths: paths.filter { now[$0] == nil })
         func isOpen(_ item: Item) -> Bool {
-            guard let place = now[item.path] else { return true }
+            guard let place = now[item.path] ?? renamed[item.path] else { return true }
             return item.kind == .line ? item.numbers.contains(where: place.lost.contains) || place.isWhole : place.isWhole || place.adds(item.line.key)
         }
         for index in blocks.indices {
@@ -1002,6 +1010,18 @@ extension LandedRun {
         // A file that became a link is there twice, once as deleted.
         for file in try await wide.diff(start, target.oid, options: ["-U0", "--no-renames"], paths: there) {
             result[file.path] = file.isBinary || file.isDeletedFile || file.isNewFile ? .noFile : Alignment(file.hunks)
+        }
+        return result
+    }
+
+    /// The same for files that have another name in the target.
+    private func renamedAlignments(from start: String, paths: Set<String>) async throws -> [String: Alignment] {
+        guard !paths.isEmpty else { return [:] }
+        var result: [String: Alignment] = [:]
+        for change in try await rawChanges(start, target.oid) {
+            guard let old = change.oldPath, paths.contains(old) else { continue }
+            let hunks = change.oldOID == change.newOID ? [] : try await hunks(of: change.oldOID, change.newOID)
+            result[old] = hunks.isEmpty && change.oldOID != change.newOID ? .noFile : Alignment(hunks)
         }
         return result
     }

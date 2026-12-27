@@ -116,4 +116,5 @@ Part operations (in EngineKit, not yet in DeckelCore)
   LandedRun.swift, LandedVerdict.swift  Look for taken back lines under every name that the target had for the file.
   LandedPath.swift                  Never find a line in a file without text.
   LandedPath.swift                  Tell a line of the folder from the same words that the target wrote elsewhere.
+  LandedPath.swift                  Find lines that came back in a file that has another name by then.
   WorktreeWatcher.swift             A new list of folders begins with what the old one was not told yet.
