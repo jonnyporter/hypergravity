@@ -25,11 +25,15 @@ def unpack(raw: str | bytes) -> str | bytes:
     return data
 
 
-def batch(path: Path, after: int) -> int | None:
-    """Return the next cursor, or None at the end. Retrying any batch is safe."""
+def batch(path: Path, after: int | None = None) -> int | None:
+    """Return the next cursor, or None at the end. Scheduled passes resume across restarts."""
     disk_space.require_room(path)
     with closing(sqlite3.connect(path, timeout=0)) as conn:
         conn.execute("PRAGMA journal_size_limit = 4194304")
+        scheduled = after is None
+        if scheduled:
+            saved = conn.execute("SELECT last_row FROM packing_progress WHERE id=1").fetchone()
+            after = saved[0] if saved else 0
         rows = conn.execute(
             """SELECT rowid FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?""",
             (after, _BATCH),
@@ -37,6 +41,7 @@ def batch(path: Path, after: int) -> int | None:
         if rows:
             end = rows[-1][0]
             changes = []
+            scanned = 0
             for row, raw in conn.execute(
                 f"""SELECT m.rowid, m.tool_calls_json FROM messages m JOIN sessions s ON s.id=m.session_id
                     WHERE m.rowid > ? AND m.rowid <= ? AND {_OLD}
@@ -48,7 +53,8 @@ def batch(path: Path, after: int) -> int | None:
                 packed = _TAG + zlib.compress(data, 3)
                 if len(packed) < len(data) * 0.8 and unpack(packed) == data:
                     changes.append((packed, row, raw))
-                if sum(len(change[2]) for change in changes) >= _MAX:
+                scanned += len(data)
+                if scanned >= _MAX:
                     end = row
                     break
             # The reader has closed. Recheck both the content and the session under the write lock.
@@ -58,8 +64,18 @@ def batch(path: Path, after: int) -> int | None:
                         AND EXISTS (SELECT 1 FROM sessions WHERE id=messages.session_id AND {_OLD})""",
                     changes,
                 )
+                if scheduled:
+                    conn.execute("INSERT OR REPLACE INTO packing_progress VALUES(1, ?)", (end,))
         # Older files without a pointer map reuse their free pages on the next write.
-        conn.execute("PRAGMA incremental_vacuum(128)").fetchall()
+        more = False
+        if conn.execute("PRAGMA auto_vacuum").fetchone()[0] == 2:
+            free = conn.execute("PRAGMA freelist_count").fetchone()[0]
+            if free:
+                conn.execute("PRAGMA incremental_vacuum(128)").fetchall()
+                more = 0 < conn.execute("PRAGMA freelist_count").fetchone()[0] < free
+        if scheduled and not rows and not more and after:
+            with conn:
+                conn.execute("DELETE FROM packing_progress")
         if Path(f"{path}-wal").stat().st_size > 4 << 20:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
-        return end if rows else None
+        return end if rows else after if more else None

@@ -97,3 +97,34 @@ packing.batch(Path(sys.argv[1]), 0)
     assert await Database(path).list_messages("old") == before
     packing.batch(path, 0)
     assert await Database(path).list_messages("old") == before
+
+
+async def test_resume_after_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "example.db"
+    await example(path)
+    monkeypatch.setattr(packing, "_BATCH", 1)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("UPDATE sessions SET updated_at='2020-01-01'")
+    assert packing.batch(path) == 1
+    await Database(path).init()
+    assert packing.batch(path) == 2
+    assert packing.batch(path, 0) == 1
+    assert packing.batch(path) == 3
+    assert packing.batch(path) is None
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("SELECT id FROM messages WHERE typeof(tool_calls_json)='text'").fetchall() == [("busy",)]
+    assert packing.batch(path) == 1
+
+
+async def test_reclaim_more_than_one_slice(tmp_path: Path) -> None:
+    path = tmp_path / "example.db"
+    await Database(path).init()
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("CREATE TABLE scratch AS SELECT zeroblob(4000000)")
+        conn.execute("DROP TABLE scratch")
+    before = path.stat().st_size
+    for i in range(12):
+        if packing.batch(path, 0) is None:
+            break
+    assert 0 < i < 11
+    assert before - path.stat().st_size > 3900000

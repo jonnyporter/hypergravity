@@ -78,7 +78,6 @@ class WorkCleaner:
             self._task = None
 
     async def _run(self) -> None:
-        cursor = 0
         next_pass = time.monotonic() + self._interval
         while True:
             try:
@@ -87,8 +86,7 @@ class WorkCleaner:
                 logger.exception("Auto-Trash sweep failed")
             if time.monotonic() >= next_pass:
                 try:
-                    end = await asyncio.to_thread(packing.batch, self._agent.db.db_path, cursor)
-                    cursor = end or 0
+                    end = await asyncio.to_thread(packing.batch, self._agent.db.db_path)
                     if end is None:
                         next_pass = time.monotonic() + 86400
                 except (OSError, sqlite3.Error):

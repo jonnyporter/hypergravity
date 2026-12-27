@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import random
 import sqlite3
 import statistics
@@ -27,7 +28,7 @@ def populate(path: Path) -> None:
             conn.execute(
                 """INSERT INTO sessions(id,title,workspace_path,model_id,created_at,updated_at,archived_at)
                    VALUES(?,?,?,?,?,?,?)""",
-                (sid, f"Check the build {n}", "/synthetic", "local", date, date, date if n < 1800 else None),
+                (sid, f"Check the build {n}", str(path.parent / "example"), "local", date, date, date if n < 1800 else None),
             )
             for i in range(20):
                 mid = f"{sid}-{i}"
@@ -74,18 +75,61 @@ async def measure(db: Database) -> None:
     print("median ms", {k: round(statistics.median(v), 2) for k, v in samples.items()})
 
 
+async def helper(folder: Path, db: Database) -> None:
+    import httpx
+
+    from hypergravity_server.config import ServerConfig
+    from hypergravity_server.lmstudio import LMStudioClient
+    from hypergravity_server.main import create_app
+
+    url = "http://127.0.0.1:9"
+    token = "temporary-test-token"
+    start = time.perf_counter()
+    config = ServerConfig(token=token, default_workspace=str(folder / "example"), lm_studio_url=url)
+    app = create_app(config=config, db=db, lmstudio=LMStudioClient(base_url=url),
+                     enable_mdns=False, enable_wormhole=False)
+    async with app.router.lifespan_context(app):
+        print("helper startup ms", round((time.perf_counter() - start) * 1000, 2))
+        transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 50000))
+        headers = {"Authorization": f"Bearer {token}"}
+        async with httpx.AsyncClient(transport=transport, base_url="http://mac", headers=headers) as client:
+            for path, field, count in (
+                ("/api/sessions/s500", "messages", 20),
+                ("/api/sessions/search?q=yearneedle", "results", 20),
+                ("/api/sessions", "sessions", 200),
+            ):
+                times = []
+                for _ in range(9):
+                    start = time.perf_counter()
+                    response = await client.get(path)
+                    times.append((time.perf_counter() - start) * 1000)
+                    response.raise_for_status()
+                    assert len(response.json()[field]) == count
+                print(field, "median ms", round(statistics.median(times), 2))
+
+
 async def main() -> None:
     with tempfile.TemporaryDirectory() as folder:
-        db = Database(Path(folder) / "year.db")
+        root = Path(folder)
+        os.environ.update(HOME=folder, HYPERGRAVITY_CONFIG=str(root / "config.json"),
+                          HYPERGRAVITY_AGENTS_IN=folder, HYPERGRAVITY_DB=str(root / "year.db"))
+        (root / "example").mkdir()
+        db = Database(root / "year.db")
         await db.init()
         populate(db.db_path)
         await measure(db)
+        await helper(root, Database(db.db_path))
         start = time.perf_counter()
         cursor = 0
-        while (cursor := packing.batch(db.db_path, cursor)) is not None:
-            pass
+        peak = 0
+        with closing(sqlite3.connect(db.db_path)) as live:
+            live.execute("SELECT count(*) FROM sessions").fetchone()
+            while (cursor := packing.batch(db.db_path, cursor)) is not None:
+                peak = max(peak, Path(f"{db.db_path}-wal").stat().st_size)
+        print("largest WAL sampled between batches", peak)
         print("packing seconds", round(time.perf_counter() - start, 2))
         await measure(db)
+        await helper(root, Database(db.db_path))
 
 
 if __name__ == "__main__":
