@@ -6,6 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 from ..files.rules import FOR_AGENTS
+from . import inventory
 from .process import AgentProblem, AgentProcess
 from .turn import AgentTurn, Ending
 
@@ -28,15 +29,7 @@ class Native:
     async def prompt(self, text: str, images: list[str]) -> Ending:
         if images:
             raise AgentProblem("This agent accepts text only.")  # words: draft
-        args = (
-            ["serve", "--disable-shell", "--disable-write", "--no-session-log"]
-            if self.muse else
-            ["--mode", "rpc", "--no-session", "--no-approve", "--no-extensions", "--no-tools"]
-        )
-        env = self.env.copy()
-        if self.muse:
-            env.pop("META_API_KEY", None)
-        self.child = await AgentProcess.start([self.program, *args], cwd=self.turn.folder, env=env)
+        self.child = await inventory.start(self.program, self.env, self.turn.folder, self.muse)
         try:
             await self.turn.status("thinking", "Thinking")
             text = FOR_AGENTS + "\n\n" + text
@@ -57,6 +50,11 @@ class Native:
 
     async def _pi(self, text: str) -> None:
         assert self.child
+        model = self.turn.session.model_id
+        if model and model != "default":
+            provider, _, name = model.partition("/")
+            async with asyncio.timeout(15):
+                await inventory.pi_request(self.child, "set_model", provider=provider, modelId=name)
         await self.child.send(dict(type="prompt", id=str(uuid4()), message=text))
         answered = False
         while True:
@@ -84,17 +82,14 @@ class Native:
 
         async def request(method: str, **params: Any) -> None:
             assert self.child
-            if method != "initialize":
-                params.update(sessionId=sid, commandId=str(uuid4()))
+            params.update(sessionId=sid, commandId=str(uuid4()))
             await self.child.send({"jsonrpc": "2.0", "id": method, "method": method, "params": params})
 
         async with asyncio.timeout(30):
-            await request("initialize", clientInfo={"name": "hypergravity", "version": "1", "title": "Hypergravity"},
-                          capabilities={"requestedCapabilities": []})
-            hello = await self._read()
-            if hello.get("result", {}).get("schema", {}).get("version") != 1:
-                raise AgentProblem("Muse Code did not start.")  # words: draft
-            await request("session/start", workspaceRoot=self.turn.folder, providerId="meta",
+            await inventory.initialize(self.child)
+            model = self.turn.session.model_id
+            choice = {"modelId": model} if model and model != "default" else {}
+            await request("session/start", workspaceRoot=self.turn.folder, providerId="meta", **choice,
                           approvalMode="promptUnmatched", permissionProfile=":ask-me")
             while True:
                 reply = await self._read()

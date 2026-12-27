@@ -423,6 +423,9 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             if kind == .api {
                 return hasKey ? Copy.Agents.endpointKeySaved : Copy.Agents.endpointKeyMissing
             }
+            if kind == .builtin, (id == "pi" || id == "muse"), let limit = notes.first {
+                return limit
+            }
             let ready = plan.map { Copy.Agents.ready($0) } ?? Copy.Agents.ready
             return foundIn.map { "\(ready), \(Copy.Agents.inside($0))" } ?? ready
         case .signedOut, .missing, .tooOld, .problem: return nil

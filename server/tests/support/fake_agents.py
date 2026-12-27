@@ -948,6 +948,18 @@ if NAME in ("pi", "muse") and sys.argv[1:] == ["--version"]:
 elif NAME == "pi":
     assert sys.argv[1:] == ["--mode", "rpc", "--no-session", "--no-approve", "--no-extensions", "--no-tools"]
     request = json.loads(sys.stdin.readline())
+    if request["type"] == "get_state":
+        model = {"id": "a", "provider": "p", "name": "A"}
+        out(dict(type="response", command="get_state", id=request["id"], success=True, data={"model": model}))
+        request = json.loads(sys.stdin.readline())
+        assert request["type"] == "get_available_models"
+        models = [] if (Path(sys.argv[0]).parent / "empty").exists() else [model]
+        out(dict(type="response", command=request["type"], id=request["id"], success=True, data={"models": models}))
+        sys.exit()
+    if request["type"] == "set_model":
+        assert request["provider"] == "p" and request["modelId"] == "a"
+        out(dict(type="response", command="set_model", id=request["id"], success=True))
+        request = json.loads(sys.stdin.readline())
     assert request["type"] == "prompt" and "hello" in request["message"]
     out(dict(type="response", command="prompt", id=request["id"], success=True))
     out(dict(type="message_end", message=dict(role="assistant", content=[dict(type="text", text="Fruit")])))
@@ -957,11 +969,17 @@ elif NAME == "muse":
     assert "META_API_KEY" not in os.environ
     for method in ("initialize", "session/start", "turn/start"):
         request = json.loads(sys.stdin.readline())
+        if method == "session/start" and request["method"] == "model/list":
+            model = {"modelId": "a", "displayLabel": "A", "providerId": "meta", "isDefault": True}
+            models = [] if (Path(sys.argv[0]).parent / "empty").exists() else [model]
+            out(dict(jsonrpc="2.0", id=request["id"], result={"providerId": "meta", "models": models}))
+            sys.exit()
         assert request["method"] == method
         params = request["params"]
         if method == "initialize":
             result = {"schema": {"version": 1}, "grantedCapabilities": []}
         elif method == "session/start":
+            assert params.get("modelId", "a") == "a"
             assert params["permissionProfile"] == ":ask-me" and params["approvalMode"] == "promptUnmatched"
             result = {"session": {"sessionId": params["sessionId"]}}
         else:

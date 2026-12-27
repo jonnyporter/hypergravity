@@ -15,6 +15,13 @@ struct LevelTests {
         let agent = try JSONDecoder().decode(AgentInfo.self, from: Data(json.utf8))
         #expect(agent.models.map(\.fastDescription) == ["2x speed, increased usage", nil])
     }
+    @Test func restrictedTextAgentsShowTheirLimitInTheRow() throws {
+        let json = """
+        {"id":"pi","name":"Pi","state":"ready","notes":["Text only"]}
+        """
+        let agent = try JSONDecoder().decode(AgentInfo.self, from: Data(json.utf8))
+        #expect(agent.standing == "Text only")
+    }
 
     // MARK: - Decoding old and new answers
 

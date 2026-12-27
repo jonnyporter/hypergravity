@@ -304,7 +304,7 @@ async def check(
                 return info
             with (
                 tempfile.TemporaryDirectory(prefix="hypergravity-acp-")
-                if is_acp
+                if is_acp or spec and spec.driver_kind in ("pi", "muse")
                 else nullcontext(None)
             ) as probe_dir:
                 version_limit = _VERSION_OPTIONAL_TIMEOUT if version_optional else 20
@@ -333,8 +333,19 @@ async def check(
                 if spec is not None and _is_older(info, _OLDEST[spec_id]):
                     _too_old(info, place)
                 elif spec and spec.driver_kind in ("pi", "muse"):
+                    from . import inventory
+
+                    assert probe_dir
+                    models, default = await inventory.models(place.program, run_env, probe_dir, spec.id == "muse")
+                    if not models:
+                        _signed_out(info, place, account_env)
+                        if spec.id == "pi":
+                            info.command = "pi"
+                            info.detail = "Run pi and use /login to sign in."  # words: draft
+                        return info
                     info.state = "ready"
-                    _always_a_model(info)
+                    info.models = [AgentModel(id=k, name=v) for k, v in models.items()]
+                    info.default_model = default if default in models else next(iter(models))
                     info.notes.append(
                         "Pi answers text only. Tools and extensions are off. Sign in with /login in pi."  # words: draft
                         if spec.id == "pi" else

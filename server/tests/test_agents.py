@@ -271,6 +271,25 @@ async def test_text_agent_keeps_its_limits_in_auto(desk: Desk, agent: str) -> No
     assert [m.content for m in await desk.messages(session) if m.role == "assistant"] == ["Fruit"]
 
 
+@pytest.mark.parametrize("agent,model", [("pi", "p/a"), ("muse", "a")])
+async def test_native_model_inventory_and_choice(desk: Desk, agent: str, model: str) -> None:
+    put_stand_in(desk.notes_file.parent / agent)
+    info = next(a for a in await desk.runner.agents.settled() if a.id == agent)
+    assert info.state == "ready" and info.default_model == model
+    assert [(m.id, m.name) for m in info.models] == [(model, "A")]
+    session = await desk.session(agent, model_id=model)
+    assert await desk.says(session, "hello") == "completed"
+
+
+@pytest.mark.parametrize("agent", ["pi", "muse"])
+async def test_empty_native_inventory_needs_sign_in(desk: Desk, agent: str) -> None:
+    put_stand_in(desk.notes_file.parent / agent)
+    (desk.notes_file.parent / "empty").touch()
+    info = next(a for a in await desk.runner.agents.settled() if a.id == agent)
+    assert info.state == "signed_out"
+    assert info.command and agent in info.command
+
+
 async def test_claude_ignores_saved_permission_and_fast_defaults(desk: Desk) -> None:
     session = await desk.session("claude")
     assert await desk.says(session, "hello") == "completed"
