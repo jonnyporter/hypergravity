@@ -86,6 +86,7 @@ REQUESTS = {
     "ready": "ready", "auto_merge": "auto_merge", "reviewers": "reviewers", "update_base": "base",
 }
 CONDITIONAL = {
+    "POST /api/storage",
     "PATCH /api/agents/endpoints/{id}",
     "POST /api/models/trash", "POST /api/hosts/{kind}/token",
     "PATCH /api/tools/web", "PATCH /api/tools/skills/{id}", "POST /api/tools/web/secret",
@@ -110,6 +111,8 @@ def action(route: str, path: dict[str, str], body: dict[str, Any]) -> str | None
         return ROUTES[route]
     if route not in CONDITIONAL:
         return None
+    if route == "POST /api/storage":
+        return {"kept": "states", "checkpoints": "pack_git"}.get(str(body.get("kind")))
     if route == "PATCH /api/agents/endpoints/{id}":
         return "keys" if enabled(body.get("clear_key")) or body.get("api_key") else None
     if route == "POST /api/models/trash":

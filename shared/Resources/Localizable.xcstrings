@@ -52495,6 +52495,116 @@
           }
         }
       }
+    },
+    "List.diskUse": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space on this Mac"
+          }
+        }
+      }
+    },
+    "List.measure": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check again"
+          }
+        }
+      }
+    },
+    "List.storedChats": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversations and history"
+          }
+        }
+      }
+    },
+    "List.storedCopies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session copies"
+          }
+        }
+      }
+    },
+    "List.storedGit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checkpoint objects"
+          }
+        }
+      }
+    },
+    "List.storedStates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved model states"
+          }
+        }
+      }
+    },
+    "List.clearStates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear saved states"
+          }
+        }
+      }
+    },
+    "List.packGit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pack Git objects"
+          }
+        }
+      }
+    },
+    "List.packChats": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pack older results"
+          }
+        }
+      }
+    },
+    "List.clearBuilds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear build caches"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

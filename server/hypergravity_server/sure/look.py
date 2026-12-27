@@ -21,7 +21,7 @@ GIT = {"incoming", "commit", "merge", "merge_all", "push", "commit_push", "copy"
        "undo_merge", "publish", "move", "merge_pr", "squash", "close_pr", "ready", "base", "auto_merge"}
 OUTSIDE = {"push", "commit_push", "pull", "pulls", "publish", "move", "merge_pr", "squash", "close_pr",
            "reopen_pr", "ready", "auto_merge", "reviewers", "base", "link_pr", "issue"}
-LOSS = {"lines", "discard", "space", "comment", "rule", "night_task", "delete_session", "keys", "index", "widget"}
+LOSS = {"states", "lines", "discard", "space", "comment", "rule", "night_task", "delete_session", "keys", "index", "widget"}
 
 
 @dataclass
@@ -258,6 +258,12 @@ async def look(
     state = request.app.state
     view = View(kind, undo=words.SURE_UNDO.get(kind, words.SURE_NO_UNDO),
                 reversible=kind in {"file", "model", "apps", "allow_app", "rights"})
+    if kind == "states":
+        view.facts.append(words.READ_AGAIN)
+    if kind == "pack_git":
+        view.subject = _short(str(body.get("path", "")))
+        view.undo = words.KEEP_CHECKPOINTS
+        view.facts.append(words.LOOSE_OBJECTS)
     if kind == "merge":
         view.undo = words.SURE_REVERT
     if kind == "merge_all" or "group_id" in path:

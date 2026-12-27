@@ -192,6 +192,16 @@ enum Copy {
         static var importTheme: String { tr("List.importTheme", "Use VS Code theme colors") } // words: draft
         static var invalidTheme: String { tr("List.invalidTheme", "Choose a VS Code color theme file up to 2 MB.") } // words: draft
         static var editorTheme: String { tr("List.editorTheme", "VS Code") } // words: draft
+        static var diskUse: String { tr("List.diskUse", "Space on this Mac") } // words: draft
+        static var measure: String { tr("List.measure", "Check again") } // words: draft
+        static var storedChats: String { tr("List.storedChats", "Conversations and history") } // words: draft
+        static var storedCopies: String { tr("List.storedCopies", "Session copies") } // words: draft
+        static var storedGit: String { tr("List.storedGit", "Checkpoint objects") } // words: draft
+        static var storedStates: String { tr("List.storedStates", "Saved model states") } // words: draft
+        static var clearStates: String { tr("List.clearStates", "Clear saved states") } // words: draft
+        static var packGit: String { tr("List.packGit", "Pack Git objects") } // words: draft
+        static var packChats: String { tr("List.packChats", "Pack older results") } // words: draft
+        static var clearBuilds: String { tr("List.clearBuilds", "Clear build caches") } // words: draft
         static var pin: String { tr("List.pin", "Pin") }
         // words: draft
         static var unpin: String { tr("List.unpin", "Unpin") }

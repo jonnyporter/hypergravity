@@ -156,6 +156,13 @@ struct Sure: Decodable, Equatable, Sendable {
         "POST /api/project/issues/{}/link-pr": { _, _ in Choice(action: Copy.Sure.linkPr) },
         "POST /api/project/merge-all": { _, _ in Choice(action: Copy.Sure.mergeAll) },
         "POST /api/project/publish": { _, _ in Choice(action: Copy.Sure.publish) },
+        "POST /api/storage": { body, _ in
+            switch body["kind"] as? String {
+            case "kept": return Choice(action: Copy.List.clearStates, destructive: true)
+            case "checkpoints": return Choice(action: Copy.List.packGit)
+            default: return nil
+            }
+        },
         "POST /api/project/space/clear": { _, _ in Choice(action: Copy.Sure.space, destructive: true) },
         "POST /api/races/{}/remove-loser": { _, _ in Choice(action: Copy.Sure.copy) },
         "POST /api/rules/suggestions/{}/accept": { _, _ in Choice(action: Copy.Sure.acceptRule) },

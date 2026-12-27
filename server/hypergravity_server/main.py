@@ -177,7 +177,7 @@ from .host_keys import keys as host_keys
 from .project_api import register_project_routes
 from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
-from . import change_ranges, git_multi, git_work, work_multi_api
+from . import change_ranges, git_multi, git_run, git_work, storage, work_multi_api
 from .work import RepoRecord
 from .work_review import changes_for
 from .work_steps import WorkSteps
@@ -1576,6 +1576,23 @@ def create_app(
         """When the window with the code is closed. Nobody can use a picture of it any more."""
         devices.forget_invitations()
         return {"status": "forgotten"}
+
+    @app.get("/api/storage", dependencies=mac_guards)
+    async def measure_storage(request: Request, response: Response) -> storage.Storage:
+        response.headers["Cache-Control"] = "no-store"
+        state = request.app.state
+        return await storage.measure(state.db, state.work.projects, state.lmstudio)
+
+    @app.post("/api/storage", dependencies=mac_guards)
+    async def reduce_storage(request: Request, body: storage.MakeRoom) -> dict[str, bool]:
+        state = request.app.state
+        if body.kind != "conversations" and not hasattr(request.state, "receipt"):
+            raise HTTPException(409, words.SURE_CHANGED)
+        try:
+            await storage.make_room(body, state.db, state.work.projects, state.lmstudio)
+        except (sqlite3.Error, OSError, git_run.GitProblem):
+            raise HTTPException(409, "Couldn’t finish making space. Try again when the Mac is quiet.") from None  # words: draft
+        return {"done": True}
 
     @app.get("/api/diagnostics", dependencies=all_guards)
     async def support_report(request: Request, response: Response) -> SupportReport:

@@ -492,6 +492,10 @@ class LocalModels(LMStudioClient):
 
     # --- Loading and unloading ---
 
+    async def clear_kept(self) -> None:
+        async with self._exclusive_model_op():
+            await finish(asyncio.to_thread(self.kept.clean, 0))
+
     async def change_settings(self, changes: dict[str, Any]) -> None:
         """A model that is loaded stays, unless another app is to run it from now on."""
         before = self.library.settings["run_with"]

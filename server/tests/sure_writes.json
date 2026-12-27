@@ -1,4 +1,5 @@
 {
+  "POST /api/storage": {"kind": "kept", "confirm": true},
   "DELETE /api/agents/accounts/one": {},
   "DELETE /api/agents/acp/one": {},
   "DELETE /api/agents/endpoints/one": {"clear_key": true},

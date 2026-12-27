@@ -4462,6 +4462,8 @@ SURE_ACTIONS = {
     "restore": _i.Word("sure.actions.restore", "Restore files"),  # words: draft
     "rewind": _i.Word("sure.actions.rewind", "Go back in the conversation"),  # words: draft
     "discard": _i.Word("sure.actions.discard", "Discard changes"),  # words: draft
+    "states": _i.Word("sure.actions.states", "Clear saved states"),  # words: draft
+    "pack_git": _i.Word("sure.actions.pack_git", "Pack Git objects"),  # words: draft
     "space": _i.Word("sure.actions.space", "Delete folders"),  # words: draft
     "file": _i.Word("sure.actions.file", "Move to Trash"),  # words: draft
     "lines": _i.Word("sure.actions.lines", "Delete saved lines"),  # words: draft
@@ -4650,3 +4652,9 @@ def rewind_path(path: str, kept: bool, removed: bool = False) -> str:
 __getattr__ = _i.constants(globals())
 
 SNIPPET_REFUSED = _i.Word("snippet.refused", "Use a new name and plain text without keys or commands.")  # words: draft
+
+READ_AGAIN = _i.Word("READ_AGAIN", "Models will read the conversations again. Your messages stay here.")  # words: draft
+
+LOOSE_OBJECTS = _i.Word("LOOSE_OBJECTS", "Git will pack loose objects for the whole project, including checkpoints.")  # words: draft
+
+KEEP_CHECKPOINTS = _i.Word("KEEP_CHECKPOINTS", "All checkpoints stay available.")  # words: draft
