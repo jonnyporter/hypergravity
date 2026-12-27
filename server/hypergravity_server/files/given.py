@@ -167,7 +167,7 @@ class Given:
             if about["hides"]:
                 part.write_text(_masked(about, part.read_bytes()), encoding="utf-8")
                 stem, end = os.path.splitext(shown)
-                shown = f"{stem} (values hidden){'.txt' if looks_secret(about['called']) else end}"
+                shown = f"{stem} (secrets hidden){'.txt' if looks_secret(about['called']) else end}"
             if session.without_project:
                 folder = session.workspace_path
                 os.makedirs(folder, exist_ok=True)

@@ -933,6 +933,7 @@ class _ReviewTurn:
     ) -> None:
         self.session = session
         self._runner = _ReadOnlyRunner()
+        self._steps: dict[str, Any] = {}
         self._scrub = scrub
         self._chunks: list[str] = []
         self._length = 0

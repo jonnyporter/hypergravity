@@ -953,7 +953,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Off: a locked phone shows no titles, file names or previews."
+            "value": "When off, a locked phone shows no titles, file names, or previews."
           }
         }
       }

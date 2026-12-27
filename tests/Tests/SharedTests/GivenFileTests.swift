@@ -165,7 +165,7 @@ private func bytes(_ count: Int) -> Data { Data((0..<count).map { UInt8(truncati
         #expect(table.note() == "Table, 24 KB")
         #expect(contract.note(.sending(0.404)) == "40% of 1.2 MB")
         #expect(contract.note(.arrived(hidesValues: false)) == "PDF, 1.2 MB")
-        #expect(contract.note(.arrived(hidesValues: true)) == "PDF, 1.2 MB, values hidden")
+        #expect(contract.note(.arrived(hidesValues: true)) == "PDF, 1.2 MB, secrets hidden")
         #expect(contract.note(.failed("Why")) == Copy.Given.failed)
         #expect(GivenFile(name: "Pages.zip", size: 0).note() == "Archive")
     }

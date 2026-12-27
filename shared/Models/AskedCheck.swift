@@ -155,7 +155,7 @@ struct AskedShown: Equatable {
     var canCheck = false
     var checkTitle = ""
     var canFinish = false
-    /// "Reads with Claude Code, Haiku", before the tap.
+    /// "Checks with Claude Code, Haiku", before the tap.
     var reader = ""
     var points: [AskedPoint] = []
     var extra: [AskedExtra] = []

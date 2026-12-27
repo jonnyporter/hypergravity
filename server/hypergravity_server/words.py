@@ -424,7 +424,7 @@ TEST_REVIEW = _i.Word("tests.review", "Review the changed tests before merging."
 
 
 def more_tests(n: int) -> str:
-    return _i.t("tests.more", "{n} more test changes", n=n)  # words: draft
+    return _i.t("tests.more", "{n} more changed", n=n)  # words: draft
 
 
 def tests_bent(checks: int, paths: list[str], kinds: set[str] | None = None) -> Line:
@@ -4617,7 +4617,7 @@ SURE_UNDO = {
     "enable": _i.Word("sure.undo.enable", "You can pause the rule. Steps already taken will remain."),  # words: draft
     "bypass": _i.Word("sure.undo.bypass", "You can turn Bypass off again at any time."),  # words: draft
     "rights": _i.Word("sure.undo.rights", "You can change access again in Settings."),  # words: draft
-    "pair": _i.Word("sure.undo.pair", "You can remove the device in Settings."),  # words: draft
+    "pair": _i.Word("sure.undo.pair", "You can unpair the device in Settings."),  # words: draft
     "always": _i.Word("sure.undo.always", "You can remove this permission in the project."),  # words: draft
     "night": _i.Word("sure.undo.night", "You can stop Night shift. Finished work will remain."),  # words: draft
     "copy": _i.Word("sure.undo.copy", "The conversation won’t be deleted. The copy can’t be restored here."),  # words: draft

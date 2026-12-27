@@ -184,7 +184,7 @@ async def test_keys_stay_with_the_person(desk: Desk) -> None:  # noqa: F811
     await desk.runner.handle_user_message(session.id, "open it", attachments=files)
     assert await desk.done(session) == "completed"
     [asked] = [one for one in await desk.messages(session) if one.role == "user"]
-    assert [one.title for one in asked.attachments] == ["env (values hidden).txt", "Notes (values hidden).csv"]
+    assert [one.title for one in asked.attachments] == ["env (secrets hidden).txt", "Notes (secrets hidden).csv"]
     texts = [Path(one.source).read_text() for one in asked.attachments]
     assert "OPENAI_API_KEY" in texts[0] and "Call Sam" in texts[1]
     left = subprocess.run(["grep", "-r", key, desk.runner.given.root], capture_output=True, text=True).stdout

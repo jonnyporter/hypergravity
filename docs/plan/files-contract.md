@@ -87,7 +87,7 @@ A contract, a table, a letter: the agent gets a copy that it can open, in every 
 
 In the message it is `{"kind": "file", "title", "source", "size", "id"}` from then on. With the same `id` it can be sent again when the message is taken back. `source` is where the agent finds it: the name alone when the session has a folder of its own, because it lies in there. Otherwise a path beside the copies, outside of the project, so it is in no list of changes and no commit. A name that is taken gets a number.
 
-- A file with keys, by its name or by what a text says, never gets to the agent. It gets a copy with the names only, `(values hidden)` in its own name, and `hides_values` says so before the message is sent.
+- A file with keys, by its name or by what a text says, never gets to the agent. It gets a copy with the names only, `(secrets hidden)` in its own name, and `hides_values` says so before the message is sent.
 - The copies go when the session is gone for good. As long as it can be brought back they stay. In a folder of its own only the ones go that nobody has changed since, and none after it became a project.
 - In `/api/files/folder` of a session without a project, `is_given` marks what came along and is unchanged, so that nobody takes it for something the agent made.
 - A session that goes on from another one has copies of its own.
