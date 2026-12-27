@@ -116,10 +116,7 @@ struct StartView: View {
             guard app.isConnected else { return }
             await app.loadSuggestedFolders()
         }
-        .task(id: "\(app.isConnected)|\(layout == .fullSetup)") {
-            guard app.isConnected, layout == .fullSetup else { return }
-            await app.watchAgents()
-        }
+        .modifier(WatchAgents(enabled: layout == .fullSetup))
         .task(id: "\(app.isConnected)|\(layout == .fullSetup)|\(app.modelsWork?.hasLoaded == true)") {
             guard app.isConnected, layout == .fullSetup, app.modelsWork?.hasLoaded == true else { return }
             await app.loadSuggestedModels()

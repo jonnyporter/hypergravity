@@ -42,7 +42,7 @@ final class AppState: ObservableObject {
     @Published private(set) var isLoadingGuests = false
     @Published private(set) var guestsProblem: String?
     @Published var sessions: [SessionSummary] = [] {
-        didSet { groupCache.invalidate() }
+        didSet { groupCache.changed(from: oldValue, to: sessions) }
     }
     private let groupCache = SessionGroups.Cache()
     var sessionGroups: SessionGroups {
@@ -89,7 +89,9 @@ final class AppState: ObservableObject {
     /// The model on its way into memory, until its screen is closed.
     @Published private(set) var load: ModelLoad?
     /// When the Mac last answered.
-    @Published private(set) var lastHeardAt: Date?
+    // Shown when a connection fails. A successful poll need not redraw every screen.
+    private(set) var lastHeardAt: Date?
+    private var savedHeardAt: Date?
     /// Why the Mac can't be reached. Kept apart from `lastError`, which is for things that
     /// went wrong while the connection itself was fine.
     @Published private(set) var connectionIssue: ConnectionIssue?
@@ -384,7 +386,8 @@ final class AppState: ObservableObject {
     private func connectionSucceeded() {
         let now = Date()
         // Written to disk once a minute at most, since the home screen asks every few seconds.
-        if lastHeardAt.map({ now.timeIntervalSince($0) > 60 }) ?? true {
+        if savedHeardAt.map({ now.timeIntervalSince($0) > 60 }) ?? true {
+            savedHeardAt = now
             defaults.set(now, forKey: Key.lastHeard)
         }
         lastHeardAt = now
@@ -1031,6 +1034,7 @@ final class AppState: ObservableObject {
         resetPhoneLocalCopyState()
         forgetLoad()
         lastHeardAt = nil
+        savedHeardAt = nil
         defaults.removeObject(forKey: Key.lastHeard)
         defaults.removeObject(forKey: Key.pairedAt)
         isConnected = false

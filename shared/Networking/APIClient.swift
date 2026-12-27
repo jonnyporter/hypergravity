@@ -1207,15 +1207,20 @@ actor APIClient {
 
     func failure(_ statusCode: Int, _ data: Data) -> APIError {
         if statusCode == 404 { return Self.statusError(statusCode, data) }
-        let message = extractErrorMessage(from: data)
-        if statusCode == 409, let work = (try? decoder.decode(FastAPIErrorBody.self, from: data))?.work {
+        let body = try? decoder.decode(FastAPIErrorBody.self, from: data)
+        let message = errorMessage(body)
+        if statusCode == 409, let work = body?.work {
             return .refused(message, work)
         }
         return .serverError(statusCode: statusCode, message: message)
     }
 
     private func extractErrorMessage(from data: Data) -> String {
-        if let parsed = try? decoder.decode(FastAPIErrorBody.self, from: data) {
+        errorMessage(try? decoder.decode(FastAPIErrorBody.self, from: data))
+    }
+
+    private func errorMessage(_ body: FastAPIErrorBody?) -> String {
+        if let parsed = body {
             if let detail = parsed.detail, !detail.isEmpty { return detail }
             if let error = parsed.error, !error.isEmpty { return error }
             if let message = parsed.message, !message.isEmpty { return message }

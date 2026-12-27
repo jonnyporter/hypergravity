@@ -35,6 +35,8 @@ FILE = "hello.txt"
 
 
 def note(**what: Any) -> None:
+    if (HERE / "measure").exists():
+        return
     with NOTES.open("a") as file:
         file.write(json.dumps({"agent": NAME, **what}) + "\n")
 
@@ -359,10 +361,16 @@ def claude() -> None:
             delta = {"type": "thinking_delta", "thinking": thought}
             piece({"type": "content_block_delta", "index": 0, "delta": delta})
         piece({"type": "content_block_start", "index": 1, "content_block": {"type": "text"}})
-        for part in (text[:4], text[4:]):
+        measuring = (HERE / "measure").exists() and text == "measure"
+        parts = ["word "] * 3600 if measuring else [text[:4], text[4:]]
+        for index, part in enumerate(parts):
+            if measuring:
+                if index % 30 == 0:
+                    (HERE / "streaming").touch()
+                time.sleep(1 / 30)
             delta = {"type": "text_delta", "text": part}
             piece({"type": "content_block_delta", "index": 1, "delta": delta})
-        assistant(id, {"type": "text", "text": text})
+        assistant(id, {"type": "text", "text": "".join(parts)})
 
     for message in lines():
         text = message["message"]["content"][0]["text"]
@@ -370,6 +378,10 @@ def claude() -> None:
         out({"type": "system", "subtype": "init", "session_id": session})
         count += 1
         word = text.rsplit("\n", 1)[-1]
+        if word == "measure" and (HERE / "measure").exists():
+            say(f"m{count}", "", word)
+            out({"type": "result", "subtype": "success", "is_error": False, "result": "Done"})
+            continue
         if word == "long":
             say(f"m{count}", "", "Working on it")
             signal.pause()

@@ -26,6 +26,21 @@ struct SessionGroups: Equatable, Sendable {
 
         func invalidate() { value = nil }
 
+        /// A working row can change its line without moving or changing a split plan.
+        func changed(from old: [SessionSummary], to new: [SessionSummary]) {
+            guard value != nil else { return }
+            guard old.count == new.count else { return invalidate() }
+            for (before, after) in zip(old, new) where before != after {
+                var updated = before
+                updated.work = after.work
+                guard updated == after, !before.isArchived, !before.isLater,
+                      before.work?.state == .working, after.work?.state == .working,
+                      before.work?.order == after.work?.order,
+                      before.work?.group == nil, after.work?.group == nil,
+                      value?.replaceWorkingRow(after) == true else { return invalidate() }
+            }
+        }
+
         func groups(
             order: ListOrder, kept: [String: Work] = [:], build: () -> SessionGroups
         ) -> SessionGroups {
@@ -158,6 +173,18 @@ struct SessionGroups: Equatable, Sendable {
     private(set) var archived: [SessionSummary] = []
     /// All active (non-later, non-archived) sessions indexed by state, regardless of `order`.
     private var byState: [Work.State: [SessionSummary]] = [:]
+
+    private mutating func replaceWorkingRow(_ row: SessionSummary) -> Bool {
+        guard let index = byState[.working]?.firstIndex(where: { $0.id == row.id }) else { return false }
+        for i in groups.indices {
+            if let j = groups[i].sessions.firstIndex(where: { $0.id == row.id }) {
+                groups[i].sessions[j] = row
+                byState[.working]?[index] = row
+                return true
+            }
+        }
+        return false
+    }
 
     /// - Parameters:
     ///   - sessions: all sessions to organize.
@@ -306,7 +333,21 @@ struct SessionGroups: Equatable, Sendable {
         roofByID = Dictionary(uniqueKeysWithValues: planRoofs.map { ($0.id, $0) })
     }
 
-    /// Parse each deadline once, even if it is compared with many others.
+    /// Parse each date once, even if it is compared with many others.
+    static func newest(_ sessions: [SessionSummary], limit: Int, parse: (String) -> Date?) -> [SessionSummary] {
+        let dated = sessions.filter { !$0.isArchived }.map { (session: $0, date: parse($0.updatedAt)) }
+        return dated.sorted { a, b in
+            switch (a.date, b.date) {
+            case let (ad?, bd?) where ad != bd: return ad > bd
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default:
+                if a.session.updatedAt != b.session.updatedAt { return a.session.updatedAt > b.session.updatedAt }
+                return a.session.id < b.session.id
+            }
+        }.prefix(max(0, limit)).map(\.session)
+    }
+
     static func orderedLater(_ sessions: [SessionSummary], parse: (String) -> Date?) -> [SessionSummary] {
         let dated = sessions.map { (session: $0, date: $0.laterUntil.flatMap(parse)) }
         return dated.sorted { a, b in

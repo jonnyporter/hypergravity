@@ -109,7 +109,7 @@ private struct WorkerList: View {
                 groupedPicker(picker)
             }
         }
-        .task { await app.watchAgents() }
+        .modifier(WatchAgents())
         .onChange(of: picker.usesSegments) { _, usesSegments in
             if !usesSegments {
                 highlightedID = picker.visibleEntries.first?.id

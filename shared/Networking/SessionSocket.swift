@@ -1948,26 +1948,29 @@ final class SessionSocket: ObservableObject {
 
         switch event {
         case let .modelReading(reading):
-            modelReading = reading
+            if modelReading != reading { modelReading = reading }
 
         case let .modelSpeed(speed):
-            modelSpeed = speed
+            if modelSpeed != speed { modelSpeed = speed }
 
         case let .toolDraft(draft):
-            modelReading = nil
-            toolDraft = draft
+            if modelReading != nil { modelReading = nil }
+            if toolDraft != draft { toolDraft = draft }
 
         case let .status(state, detail, startedAt, run):
-            flushPendingDeltas()
-            if state != .thinking { modelReading = nil }
-            if state != .streaming { toolDraft = nil }
+            // Repeated streaming status must not split one batch into individual tokens.
+            if state != .streaming || agentState != .streaming { flushPendingDeltas() }
+            if state != .thinking, modelReading != nil { modelReading = nil }
+            if state != .streaming, toolDraft != nil { toolDraft = nil }
             stateClock += 1
-            lastRun = state.isActive ? nil : (run ?? lastRun)
-            agentState = state
-            statusDetail = (detail?.isEmpty == true) ? nil : detail
+            let ended = state.isActive ? nil : (run ?? lastRun)
+            if lastRun != ended { lastRun = ended }
+            if agentState != state { agentState = state }
+            let line = detail?.isEmpty == true ? nil : detail
+            if statusDetail != line { statusDetail = line }
             if state.isActive {
                 if let raw = startedAt, let parsed = TimestampFormatter.parse(raw) {
-                    activityStartedAt = parsed
+                    if activityStartedAt != parsed { activityStartedAt = parsed }
                 } else if activityStartedAt == nil {
                     activityStartedAt = Date()
                 }

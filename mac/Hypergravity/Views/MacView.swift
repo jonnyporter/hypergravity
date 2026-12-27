@@ -5,6 +5,8 @@ import SwiftUI
 struct MacView: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isInFront) private var inFront
     @State private var tools = MacToolsStore()
     var morningReport: SpeechScript.MorningReport? = nil
 
@@ -29,7 +31,7 @@ struct MacView: View {
             }
         }
         .background {
-            if let work = app.modelsWork {
+            if phase == .active, inFront, let work = app.modelsWork {
                 ModelsWorkWatcher(work: work)
             }
         }
@@ -64,6 +66,20 @@ private struct ModelsWorkWatcher: View {
             .onDisappear {
                 work.leave()
             }
+    }
+}
+
+struct WatchAgents: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isInFront) private var inFront
+    var enabled = true
+
+    func body(content: Content) -> some View {
+        let watching = enabled && phase == .active && inFront && app.isConnected
+        content.task(id: watching) {
+            if watching { await app.watchAgents() }
+        }
     }
 }
 
@@ -222,10 +238,7 @@ private struct MacOverview: View {
         .onChange(of: app.agents.isEmpty) { _, isEmpty in
             if !isEmpty { agentsRouteReturned404 = false }
         }
-        .task(id: app.isConnected) {
-            guard app.isConnected else { return }
-            await app.watchAgents()
-        }
+        .modifier(WatchAgents())
         .task(id: agentsProbeKey) {
             guard app.isConnected,
                   app.hasOverview,

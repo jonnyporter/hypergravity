@@ -1,8 +1,88 @@
+import Combine
 import Foundation
+import SwiftUI
 import Testing
 @testable import Shared
 
 struct SessionGroupTests {
+    @MainActor @Test func tenSecondsOfStreaming() throws {
+        let config = ConnectionConfig(macName: "Mac", lanURL: "http://127.0.0.1:9", token: "test")
+        let socket = SessionSocket(sessionID: "s", apiClient: APIClient(config: config))
+        let status = Data(#"{"type":"status","state":"streaming","started_at":"2026-01-05T15:00:00Z"}"#.utf8)
+        let cache = SessionGroups.Cache()
+        var sessions = [try Made.session("s", work: work("working", "thinking"))]
+        var builds = 0
+        var changes = 0
+        // Drive one body per publication without a window or SwiftUI coalescing.
+        struct Status: View {
+            let socket: SessionSocket
+            let count: () -> Void
+
+            var body: some View {
+                let _ = count()
+                Text(verbatim: socket.statusDetail ?? socket.agentState.rawValue)
+            }
+        }
+        let row = Status(socket: socket) { changes += 1 }
+        let watch = socket.objectWillChange.sink { _ = row.body }
+        defer { watch.cancel() }
+        for tick in 0..<600 {
+            socket.handleIncomingData(status)
+            let previous = sessions
+            sessions[0].work?.line = "Line \(tick)"
+            cache.changed(from: previous, to: sessions)
+            let list = cache.groups(order: .state) {
+                builds += 1
+                return SessionGroups(sessions)
+            }
+            #expect(list[.working].first?.work?.line == "Line \(tick)")
+            #expect(previous != sessions)
+        }
+        #expect(socket.agentState == .streaming)
+        #expect(changes == 2)
+        #expect(builds == 1)
+    }
+
+    @MainActor @Test func repeatedStreamingStatusDoesNotFlushEveryToken() {
+        let config = ConnectionConfig(macName: "Mac", lanURL: "http://127.0.0.1:9", token: "test")
+        let socket = SessionSocket(sessionID: "s", apiClient: APIClient(config: config))
+        let status = Data(#"{"type":"status","state":"streaming"}"#.utf8)
+        socket.handleIncomingData(status)
+        socket.handleIncomingData(Data(#"{"type":"message_created","message":{"id":"m","session_id":"s","role":"assistant","content":"A"}}"#.utf8))
+        let token = Data(#"{"type":"content_delta","message_id":"m","delta":"b"}"#.utf8)
+        for _ in 0..<100 {
+            socket.handleIncomingData(token)
+            socket.handleIncomingData(status)
+        }
+        #expect(socket.messages.last?.content == "A")
+        socket.handleIncomingData(Data(#"{"type":"status","state":"thinking"}"#.utf8))
+        #expect(socket.messages.last?.content == "A" + String(repeating: "b", count: 100))
+    }
+
+    @MainActor @Test func replacingAWorkingLineKeepsEveryListConsistent() throws {
+        for order in ListOrder.allCases {
+            let cache = SessionGroups.Cache()
+            var rows = [
+                try Made.session("one", work: work("working", "thinking"), with: ["pinned": true]),
+                try Made.session("two", work: work("working", "thinking"))
+            ]
+            _ = cache.groups(order: order) { SessionGroups(rows, order: order) }
+            func check(_ update: (inout [SessionSummary]) throws -> Void) rethrows {
+                let previous = rows
+                try update(&rows)
+                cache.changed(from: previous, to: rows)
+                let fresh = SessionGroups(rows, order: order)
+                #expect(cache.groups(order: order) { fresh } == fresh)
+            }
+            check { $0[0].work?.line = "First" }
+            check { $0[1].work?.line = "Second" }
+            try check { $0[1].work = try work("working", "thinking", order: 3) }
+            try check { $0[0].work = try work("ready", "answered") }
+            check { $0[1].laterUntil = "needs_you" }
+            check { $0.removeLast() }
+        }
+    }
+
     @MainActor @Test func languageChangeRefreshesCachedGroupTitlesAndCounts() throws {
         let cache = SessionGroups.Cache()
         let sessions = [try Made.session("one", work: work("ready", "answered"))]
@@ -17,6 +97,20 @@ struct SessionGroupTests {
         #expect(read() == "Ready")
     }
 
+
+    @Test func spotlightReadsEachActiveDateOnce() throws {
+        let rows = try [
+            Made.session("a", updated: "1"), Made.session("b", updated: "2"),
+            Made.session("c", updated: "3", with: ["archived_at": "4"]), Made.session("d", updated: "bad")
+        ]
+        var reads = 0
+        let ordered = SessionGroups.newest(rows, limit: 2) { value in
+            reads += 1
+            return Double(value).map { Date(timeIntervalSince1970: $0) }
+        }
+        #expect(ordered.map(\.id) == ["b", "a"])
+        #expect(reads == 3)
+    }
 
     @Test func eachLaterDateIsReadOnce() throws {
         let sessions = try (0..<100).map { try Made.session(String($0), with: ["later_until": String(100 - $0)]) }

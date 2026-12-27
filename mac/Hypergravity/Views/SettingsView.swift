@@ -396,10 +396,7 @@ private struct AgentsPage: View {
                 Task { await app.loadExternalMCP() }
             }
         }
-        .task(id: app.isConnected) {
-            guard app.isConnected else { return }
-            await app.watchAgents()
-        }
+        .modifier(WatchAgents())
         .sheet(isPresented: Binding(get: { accountSheetMaker != nil }, set: { if !$0 { accountSheetMaker = nil } })) {
             if let maker = accountSheetMaker {
                 AddAccountSheet(

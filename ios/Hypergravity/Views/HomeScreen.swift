@@ -14,7 +14,7 @@ struct HomeScreen: View {
     @State private var showsSearch = false
     @State private var pendingSearchTarget: (session: SessionSummary, messageID: String?)?
 
-    private var isOnTop: Bool { navigator.path.isEmpty }
+    private var isOnTop: Bool { navigator.path.isEmpty && !showsSearch }
     private var hasLoadedHome: Bool { appState.serverStatus != nil && appState.hasLoadedSessions }
     private var hasNoSessionsAtAll: Bool {
         appState.sessions.isEmpty && (appState.archivedCount ?? 0) == 0 && appState.listUndo.current == nil
@@ -33,7 +33,7 @@ struct HomeScreen: View {
             } else if hasNoSessionsAtAll {
                 EmptyHome(isActive: scenePhase == .active && isOnTop, isOnTop: isOnTop)
             } else {
-                BusyHome(isCovered: !isOnTop || showsSearch)
+                BusyHome(isCovered: !isOnTop)
             }
         }
         .screen()

@@ -702,7 +702,7 @@ final class AppModel {
         }
     }
 
-    private func showSessions() {
+    private func showSessions(workOnly: Bool = false) {
         let activeIDs = Set(confirmed.map(\.id))
         let unarchiving = cachedSessions.values.filter { cached in
             !activeIDs.contains(cached.id)
@@ -713,10 +713,11 @@ final class AppModel {
             .filter { !deleting.contains($0.id) }
             .map { changes[$0.id]?.applied(to: $0) ?? $0 }
         let changed = sessions != shown
-        if changed || !hasSessions { MacSpotlightIndex.update(shown) }
+        // The Mac indexes title, folder and date. A line of progress changes none of them.
+        if !hasSessions || (changed && !workOnly) { MacSpotlightIndex.update(shown) }
         if changed {
+            groupCache.changed(from: sessions, to: shown)
             sessions = shown
-            groupCache.invalidate()
         }
         syncPreviewStores()
         keepPlaces(shown)
@@ -762,7 +763,7 @@ final class AppModel {
             guard confirmed[index].work != work else { return }
             confirmed[index].work = work
             savedCount += 1
-            showSessions()
+            showSessions(workOnly: true)
             if hasSessions { onNotificationSnapshot(confirmed, rawApprovals, questions, false) }
             return
         }

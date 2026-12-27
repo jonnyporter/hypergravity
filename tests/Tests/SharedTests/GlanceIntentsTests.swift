@@ -317,7 +317,10 @@ struct GlanceIntentsTests {
     @Test func spotlightAndWidgetSettingsRespectCapsAndUnsupportedStates() throws {
         let spotlight = try readRepoFile("ios/Hypergravity/Intents/SpotlightIndex.swift")
         #expect(spotlight.contains("static let maxItems = 200"))
-        #expect(spotlight.contains("!$0.isArchived"))
+        #expect(spotlight.contains("SessionGroups.newest(sessions, limit: limit"))
+        let groups = try readRepoFile("shared/Models/SessionGroups.swift")
+        let newest = try #require(functionBody(named: "static func newest(", in: groups))
+        #expect(newest.contains("!$0.isArchived"))
         #expect(spotlight.contains("deleteSearchableItems(withDomainIdentifiers:"))
         #expect(spotlight.contains("CSSearchableIndex.isIndexingAvailable()"))
 

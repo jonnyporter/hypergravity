@@ -44,10 +44,7 @@ struct PairView: View {
                 try? await Task.sleep(for: .seconds(2))
             }
         }
-        .task(id: app.isConnected) {
-            guard app.isConnected else { return }
-            await app.watchAgents()
-        }
+        .modifier(WatchAgents())
     }
 
     private func makeCode() async {
