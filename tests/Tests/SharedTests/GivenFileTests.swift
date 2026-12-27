@@ -170,6 +170,12 @@ private func bytes(_ count: Int) -> Data { Data((0..<count).map { UInt8(truncati
         #expect(GivenFile(name: "Pages.zip", size: 0).note() == "Archive")
     }
 
+    @Test func oneLineSaysTheWordsOrWhatGoesAlong() {
+        #expect(PastedDraft("").line.isEmpty)
+        #expect(PastedDraft(PastedDraft.add([contract, table], to: "")).line == contract.name)
+        #expect(PastedDraft(PastedDraft.add([contract], to: "\nRead this")).line == "Read this")
+    }
+
     /// The folder of a conversation without a project is named after it, and the helper takes only so many letters.
     @Test func theFirstWordsNameTheDocumentAndNotItsBlock() throws {
         func name(_ text: String) -> String? {

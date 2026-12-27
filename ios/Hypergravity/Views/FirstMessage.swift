@@ -534,11 +534,11 @@ struct ClosedBox: View {
         let waits: String?
 
         var body: some View {
-            let begun = draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = PastedDraft(draft.prompt).line
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: begun.isEmpty ? Copy.FirstStart.prompt : begun)
+                Text(verbatim: line.isEmpty ? Copy.FirstStart.prompt : line)
                     .type(.body)
-                    .foregroundStyle(begun.isEmpty ? HG.dim : HG.ink)
+                    .foregroundStyle(line.isEmpty ? HG.dim : HG.ink)
                     .lineLimit(1)
                 if let waits { Text(waits).type(.small).foregroundStyle(HG.muted) }
             }

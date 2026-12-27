@@ -70,6 +70,12 @@ extension PastedDraft {
         return words.message
     }
 
+    /// Where there is only one line for it, such as in the closed box: what somebody wrote, or what goes along.
+    var line: String {
+        let words = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty ? given.first?.name ?? files.first?.name ?? "" : words
+    }
+
     /// For a name: what somebody wrote, or the document alone.
     static func name(of draft: String) -> String {
         let draft = PastedDraft(draft)

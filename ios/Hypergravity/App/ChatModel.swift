@@ -1110,15 +1110,18 @@ final class ChatModel: ObservableObject, Hashable {
         targetMessageID = nil
         sentCount += 1
         socket.says(words, pictures: sentPictures, audio: audio)
+        // Somebody sends it and puts the phone away, while a document is still on its way.
+        let time = PastedDraft(words).given.isEmpty ? nil : BackgroundAssertion(name: "net.oovra.hypergravity.document")
         Task {
             var arrived = false
             defer {
                 socket.hasSaid(arrived)
                 sendingDraft = false
+                time?.end()
             }
             guard !session.isImportedPhone, audio == nil || acceptsAudio, socket.turnWorker == worker else { return }
             var steer = steer, isComplete = true
-            if !PastedDraft(words).given.isEmpty {
+            if time != nil {
                 // They can take a while, and what the agent does by then says how the message goes.
                 isComplete = await socket.bringDocuments(of: words)
                 steer = socket.agentState.canSteer ? steer ?? .queue : nil

@@ -386,8 +386,9 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     }
 }
 
+/// Asks iOS for the time to finish something when the app is left meanwhile.
 @MainActor
-private final class BackgroundAssertion {
+final class BackgroundAssertion {
     private var identifier: UIBackgroundTaskIdentifier = .invalid
 
     init(name: String) {

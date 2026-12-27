@@ -221,7 +221,7 @@ Half a sentence stands beside the control that makes the system ask, never earli
 - **Other drives and network drives**: not looked into unless somebody added a folder there. The half sentence stands beside `Add folder` on This Mac.
 - **The local network, Mac**: the helper shows itself on the network only once an iPhone is paired or being paired.
 - **Login items**: never without a click.
-- **Camera and local network, iPhone**: on the pairing page, before iOS asks.
+- **Camera and local network, iPhone**: on the pairing page, before iOS asks. For a picture in a message iOS asks when `Camera` is chosen, and its own sentence says what for.
 
 ## 9. What the helper does for it
 
