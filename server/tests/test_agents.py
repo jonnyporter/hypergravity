@@ -271,6 +271,15 @@ async def test_text_agent_keeps_its_limits_in_auto(desk: Desk, agent: str) -> No
     assert [m.content for m in await desk.messages(session) if m.role == "assistant"] == ["Fruit"]
 
 
+async def test_claude_ignores_saved_permission_and_fast_defaults(desk: Desk) -> None:
+    session = await desk.session("claude")
+    assert await desk.says(session, "hello") == "completed"
+    args = desk.notes("args")[0]
+    assert args[args.index("--setting-sources") + 1] == ""
+    assert args[args.index("--permission-mode") + 1] == "default"
+    assert json.loads(args[args.index("--settings") + 1])["fastMode"] is False
+
+
 async def test_antigravity_works_in_its_own_auto(desk: Desk) -> None:
     session = await desk.session("antigravity", agent_mode="auto")
     assert await desk.says(session, "again") == "completed"

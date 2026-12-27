@@ -163,7 +163,7 @@ def ask_permission(server: dict[str, Any], name: str, given: dict[str, Any], id:
 
 OPTIONS = (
     "--input-format --output-format --include-partial-messages --verbose --permission-mode "
-    "--mcp-config --settings --effort --disallowedTools --model --resume --append-system-prompt"
+    "--mcp-config --setting-sources --settings --effort --disallowedTools --model --resume --append-system-prompt"
 ).split()
 
 # Intentionally unsorted so checks must put default, short names and older models in order.

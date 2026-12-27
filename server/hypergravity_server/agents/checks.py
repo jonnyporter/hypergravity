@@ -73,6 +73,7 @@ CLAUDE_OPTIONS = (
     "--permission-mode",
     "--mcp-config",
     "--settings",
+    "--setting-sources",
     "--effort",
     "--disallowedTools",
     "--model",

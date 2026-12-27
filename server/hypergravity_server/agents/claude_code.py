@@ -164,6 +164,7 @@ class ClaudeCode:
             allow_mcp += [f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS]
         settings: dict[str, Any] = {
             "showThinkingSummaries": True,
+            "fastMode": False,
             "permissions": {
                 "allow": allow_mcp,
                 "deny": [
@@ -192,6 +193,7 @@ class ClaudeCode:
             "--include-partial-messages",
             "--verbose",
             "--permission-mode", permission,
+            "--setting-sources", "",
             "--append-system-prompt", FOR_AGENTS,
             "--permission-prompt-tool", f"mcp__{SERVER_NAME}__{TOOL_NAME}",
             "--mcp-config", self._config or "",
