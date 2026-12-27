@@ -5,6 +5,7 @@ action=$1
 shift
 case "$action" in
     archive) exec "$@" ;;
+    profile) exec xcrun notarytool history --keychain-profile Hypergravity --output-format json ;;
     identity)
         security find-identity -v -p codesigning | sed -nE 's/.*"(Developer ID Application: .*)"/\1/p'
         ;;

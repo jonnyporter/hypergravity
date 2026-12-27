@@ -1,0 +1,16 @@
+#!/bin/zsh
+# Only the private fenced trial inserts this adapter in PATH.
+set -eu
+[[ ${TRIAL_FENCED:-} == 1 && -n ${RELEASE_CONFIG:-} ]] || exit 2
+case "$1 $2" in
+  "python find") print -r -- "$PY" ;;
+  "pip install")
+    while [[ $# -gt 1 && $1 != --target ]]; do shift; done
+    [[ $1 == --target && $2 == "$BUILD_DIR"/stage.*/packages ]] || exit 2
+    mkdir "$2"
+    rsync -a --exclude '*.pth' --exclude 'hypergravity_server-*' --exclude '_pytest' --exclude 'pytest*' \
+      --exclude __pycache__ "${PY:h:h}/lib/python3.13/site-packages/" "$2/"
+    ;;
+  "export --offline") exec "$TRIAL_UV" "$@" ;;
+  *) exit 2 ;;
+esac

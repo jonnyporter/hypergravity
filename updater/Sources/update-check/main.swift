@@ -22,7 +22,7 @@ do {
     }
     if args.count == 10 {
         var mode = UpdateRequirement.Mode.release
-        #if DEBUG
+        #if DEBUG || TRIAL
         if args[9].isEmpty { mode = .adHoc }
         #endif
         try UpdateArchive.verify(URL(filePath: args[7]), release: list.release, into: URL(filePath: args[8]),

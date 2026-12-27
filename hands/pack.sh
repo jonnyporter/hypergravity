@@ -8,7 +8,8 @@ set -euo pipefail
 app="${1:a}" build="${2:a}" name=hypergravity-hands
 cd "${0:h}"
 
-swift=(swift build --scratch-path "$build" -c release --arch arm64 --product $name -j 6)
+shift 2
+swift=(swift build "$@" --scratch-path "$build" -c release --arch arm64 --product $name -j 6)
 "${swift[@]}" > "$build.log" 2>&1 || { grep -E 'error:' "$build.log" | sort -u >&2; print -u2 "The hands did not build. All of it: $build.log"; exit 1; }
 
 hands="$app/Contents/Helpers/Hypergravity Hands.app/Contents"

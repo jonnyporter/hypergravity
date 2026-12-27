@@ -1,5 +1,6 @@
 """Run in a throwaway checkout with an ad hoc signer, offline notary and synthetic app."""
 
+import hashlib
 import json
 import os
 import plistlib
@@ -16,7 +17,7 @@ HERE = Path(__file__).resolve().parents[1]
 def trial(root: Path) -> None:
     tools = root / "tools/release"
     tools.mkdir(parents=True)
-    for name in ("seal.py", "release.py"):
+    for name in ("seal.py", "release.py", "make.sh", "dependencies.sh"):
         shutil.copy(HERE / name, tools)
     shutil.copy(HERE / "tests/standin.sh", tools / "apple.sh")
     shutil.copy(HERE / "tests/make.py", tools)
@@ -40,6 +41,11 @@ def trial(root: Path) -> None:
     for args in [["init", "-q"], ["add", "."], ["-c", "user.name=Test", "-c", "user.email=t@example.org", "commit", "-qm", "Trial"]]:
         subprocess.run(["git", *args], check=True)
     os.chdir(tools)
+    # No private configuration or engine directory in this checkout.
+    missing = subprocess.run([tools / "make.sh", "2.1.0", "--trial"], capture_output=True, text=True,
+                             env=dict(os.environ, ENGINES="none", TRIAL_FENCED="0", HYPERGRAVITY_VENDOR=str(root)))
+    assert missing.returncode and all(word in missing.stderr for word in ("engines", "Ghostty", "locked packages"))
+    assert not (tools / ".build").exists()
     command = [sys.executable, "-E", "-s", "-B", "-c",
                "import release; release.WAIT=2; release.main('2.1.0')"]
     published = root / "build/releases/2.1.0"
@@ -51,6 +57,9 @@ def trial(root: Path) -> None:
     (root / "dirty").touch()
     refused("Commit your changes")
     (root / "dirty").unlink()
+    action = subprocess.run(command, capture_output=True, text=True, env=dict(os.environ, ANSWER="missing"))
+    assert action.returncode and "Developer ID" in action.stderr and "notary profile" in action.stderr
+    assert not published.exists()
     refused("Private or test marker", DRIVER="1")
     refused("rejection log", ANSWER="rejected")
     refused("timed out", ANSWER="never")
@@ -60,7 +69,16 @@ def trial(root: Path) -> None:
     refused("Archive changed after signing", ANSWER="changed")
     assert not published.exists()
     subprocess.run(command, check=True)
-    assert sorted(p.name for p in published.iterdir() if not p.name.startswith(".")) == ["Hypergravity-2.1.0.dmg", "Hypergravity-2.1.0.zip", "updates.json"]
+    assert sorted(p.name for p in published.iterdir() if not p.name.startswith(".")) == ["Hypergravity-2.1.0.dmg", "Hypergravity-2.1.0.zip", "SHA256SUMS", "hypergravity.rb", "notes.json", "updates.json"]
+    cask = (published / "hypergravity.rb").read_text()
+    image = published / "Hypergravity-2.1.0.dmg"
+    assert hashlib.sha256(image.read_bytes()).hexdigest() in cask
+    assert 'version "2.1.0"' in cask and 'url "https://example.org/Hypergravity-#{version}.dmg"' in cask
+    assert "auto_updates true" in cask and "arch: :arm64" in cask and 'macos: ">= :sonoma"' in cask
+    assert 'binary "#{appdir}/Hypergravity.app/Contents/Resources/bin/hyg"' in cask
+    assert 'zap trash: "~/Library/Preferences/net.oovra.hypergravity.mac.plist"' in cask
+    assert json.loads((published / "notes.json").read_bytes()) == {"en": ["Welcome"]}
+    subprocess.run(["shasum", "-a", "256", "-c", "SHA256SUMS"], cwd=published, check=True)
     with zipfile.ZipFile(published / "Hypergravity-2.1.0.zip") as archive:
         info = plistlib.loads(archive.read("Hypergravity.app/Contents/Info.plist"))
         assert info["HGUpdateNumber"] == 1 and info["HGUpdateKeys"] == keys

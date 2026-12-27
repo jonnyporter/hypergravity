@@ -4,7 +4,8 @@ action=$1
 shift
 case "$action" in
     archive) exec "${@:1:9}" "" ;;
-    identity) echo "Developer ID Application: Trial (ABCDEFGHIJ)" ;;
+    profile) [[ ${ANSWER:-} != missing ]] ;;
+    identity) [[ ${ANSWER:-} != missing ]] || exit 1; echo "Developer ID Application: Trial (ABCDEFGHIJ)" ;;
     team) codesign -dv "$1" 2>&1 | grep -q 'Signature=adhoc' ;;
     sign) exec codesign --force --timestamp=none --options runtime --sign - "$@" ;;
     key)

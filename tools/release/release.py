@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from seal import APPLE, BUNDLE, HERE, ROOT, require, run, verify
@@ -91,6 +92,85 @@ def identity() -> tuple[str, str]:
     return signer, match[1]
 
 
+def preflight(withdraw: bool) -> None:
+    errors = []
+
+    def check(label: str, action: Callable[[], object]) -> None:
+        try:
+            action()
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+            errors.append(label)
+
+    def keys() -> None:
+        public = json.loads((HERE / "public.json").read_bytes())
+        validate_keys(public)
+        require(output(APPLE, "key", "public", "active") == public["active"], "Wrong key")
+
+    def destination() -> None:
+        settings = json.loads((HERE / "news.json").read_bytes())
+        require(re.fullmatch(r"https://[a-zA-Z0-9.-]+(?:/[a-zA-Z0-9_-]+)*/updates\.json", settings["url"]) is not None,
+                "Wrong list address")
+        if not withdraw:
+            require(type(settings["previous"]) is int and isinstance(settings["notes"], dict)
+                    and type(settings["important"]) is bool, "Incomplete release notes")
+
+    def storage() -> None:
+        ARCHIVE.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=ARCHIVE):
+            pass
+
+    check("One Developer ID Application certificate with its private key", identity)
+    if not withdraw:
+        check("A working Hypergravity notary profile", lambda: output(APPLE, "profile"))
+    check("Matching active Keychain key and both keys in public.json", keys)
+    check("An HTTPS updates.json address and release settings in news.json", destination)
+    check("Writable build/releases for the release history", storage)
+    if errors:
+        raise ValueError("Before release, check\n  " + "\n  ".join(errors))
+
+
+def publish_files(final: Path, archive: Path, release: dict) -> None:
+    image = archive.with_suffix(".dmg")
+    with image.open("rb") as stream:
+        checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+    base = release["url"].rsplit("/", 1)[0]
+    cask = final / "hypergravity.rb"
+    cask.write_text(f"""cask "hypergravity" do
+  version "{release['version']}"
+  sha256 "{checksum}"
+
+  url "{base}/Hypergravity-#{{version}}.dmg"
+  name "Hypergravity"
+  desc "Work with AI agents on Mac"
+  homepage "https://{base.split('/')[2]}/"
+
+  auto_updates true
+  depends_on arch: :arm64
+  depends_on macos: ">= :sonoma"
+
+  app "Hypergravity.app"
+  binary "#{{appdir}}/Hypergravity.app/Contents/Resources/bin/hyg"
+
+  zap trash: "~/Library/Preferences/net.oovra.hypergravity.mac.plist"
+end
+""")
+    run("/usr/bin/ruby", "--disable-gems", "-c", cask)
+    notes = final / "notes.json"
+    notes.write_text(json.dumps(release["notes"], ensure_ascii=False, indent=2) + "\n")
+    require(json.loads(notes.read_bytes()) == release["notes"], "Wrong notes")
+    checks = final / "SHA256SUMS"
+    with checks.open("w") as sums:
+        for path in (archive, image, notes, final / "updates.json"):
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if path == archive:
+                require(digest == release["sha256"], "Archive changed")
+            if path == image:
+                require(digest == checksum, "Disk image changed")
+            sums.write(f"{digest}  {path.name}\n")
+    subprocess.run(["/usr/bin/shasum", "-a", "256", "-c", checks.name], cwd=final, check=True)
+
+
 def build_app(version: str, build: str, stage: Path, config: Path, team: str) -> Path:
     # XcodeGen may rewrite tracked project files. Build exactly the committed tree.
     source = stage / "source"
@@ -123,7 +203,6 @@ def prepare(version: str, now: dt.datetime, stage: Path, spare: Path | None, wit
     validate_keys(keys)
     settings = json.loads((HERE / "news.json").read_bytes())
     url = settings["url"]
-    require(re.fullmatch(r"https://[a-zA-Z0-9.-]+(?:/[a-zA-Z0-9_-]+)*/updates\.json", url) is not None, "Wrong list address")
     check = Path(os.environ["UPDATE_CHECK"])
     final = stage / "publish"
     build = now.strftime("%Y%m%d.%H%M")
@@ -192,6 +271,7 @@ def prepare(version: str, now: dt.datetime, stage: Path, spare: Path | None, wit
     restored = unpacked / "Hypergravity.app"
     require(list(unpacked.iterdir()) == [restored], "Unexpected archive contents")
     verify(restored, version, build, team)
+    require(os.access(restored / "Contents/Resources/bin/hyg", os.X_OK), "Missing hyg command")
     info = plistlib.loads((restored / "Contents/Info.plist").read_bytes())
     require(info["HGUpdateNumber"] == original, "Wrong initial list number")
     require(info["HGUpdateURL"] == url and info["HGUpdateKeys"] == keys, "Wrong update settings")
@@ -202,10 +282,14 @@ def prepare(version: str, now: dt.datetime, stage: Path, spare: Path | None, wit
         final.rename(ARCHIVE / destination)
         print(f"Upload {ARCHIVE / destination / 'updates.json'} to {url}")
         return
+    publish_files(final, archive, release)
     stamp = stage / "Version.xcconfig"
     stamp.write_text(f"MARKETING_VERSION = {version}\nCURRENT_PROJECT_VERSION = {build}\n")
     stamp.replace(ROOT / "build/Version.xcconfig")
     final.rename(ARCHIVE / version)
+    if os.environ["SIGN_ID"] == "Developer ID Application: Trial (ABCDEFGHIJ)":
+        print("Offline trial verified.")
+        return
     print(f"Upload {ARCHIVE / version} to {url.rsplit('/', 1)[0]}/ with updates.json last.")
 
 
@@ -213,7 +297,7 @@ def main(version: str, spare: Path | None = None, withdraw: bool = False) -> Non
     require(VERSION.fullmatch(version) is not None, "Use a version like 2.1.0")
     require(not output("git", "status", "--porcelain", "--untracked-files=normal"), "Commit your changes first")
     require(withdraw or not output("git", "tag", "--list", version, "v" + version), "Version already tagged")
-    ARCHIVE.mkdir(parents=True, exist_ok=True)
+    preflight(withdraw)
     with (ARCHIVE / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with tempfile.TemporaryDirectory(dir=ARCHIVE) as folder:

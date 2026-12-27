@@ -16,7 +16,7 @@ for bundle, name, identifier in [(app, "Hypergravity", BUNDLE), (app / HANDS, "H
                  CFBundlePackageType="APPL", CFBundleShortVersionString=os.environ["RELEASE_VERSION"],
                  CFBundleVersion=os.environ["RELEASE_BUILD"])
     (contents / "Info.plist").write_bytes(plistlib.dumps(facts))
-for part in ["Helpers/hypergravity-update", "Resources/helper/bin/hypergravity-helper",
+for part in ["Resources/bin/hyg", "Helpers/hypergravity-update", "Resources/helper/bin/hypergravity-helper",
              "Resources/helper/lib/lib.so", "Resources/helper/engines/llama-server"]:
     binary = app / "Contents" / part
     binary.parent.mkdir(parents=True, exist_ok=True)
