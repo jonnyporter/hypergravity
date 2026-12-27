@@ -19,6 +19,11 @@ async def stamp(conn: aiosqlite.Connection, sid: str) -> str | None:
     return hashlib.sha256(json.dumps(tuple(rows[0])).encode()).hexdigest() if rows else None
 
 
+class PictureMessage(BaseModel):
+    caption: str = Field(max_length=1_000_000)
+    images: list[str] = Field(min_length=1, max_length=4)
+
+
 class Delivery(BaseModel):
     id: UUID
     server_id: str
@@ -27,6 +32,7 @@ class Delivery(BaseModel):
     after_id: UUID | None = None
     written_at: FiniteFloat
     content: str | None = Field(default=None, max_length=1_000_000)
+    picture_message: PictureMessage | None = None
 
     async def status(self, conn: aiosqlite.Connection, sid: str) -> dict[str, str]:
         rows = await conn.execute_fetchall(

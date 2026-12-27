@@ -23,9 +23,17 @@ struct WaitingMessage: Codable, Equatable, Identifiable, Sendable {
     var afterID: String?
     var writtenAt: Date
     var text: String
+    var images: [String]?
     var state = State.waiting
 
+    func needsConfirmation(at now: Date) -> Bool { now.timeIntervalSince(writtenAt) > 3600 }
+
     var automatic: Bool { state == .waiting || state == .checking }
+
+    struct PictureMessage: Encodable, Sendable {
+        let caption: String
+        let images: [String]
+    }
 
     struct Request: Encodable, Sendable {
         let id: String
@@ -35,9 +43,11 @@ struct WaitingMessage: Codable, Equatable, Identifiable, Sendable {
         let afterID: String?
         let writtenAt: Double
         let content: String?
+        var pictureMessage: PictureMessage?
 
         enum CodingKeys: String, CodingKey {
             case id, stamp, content
+            case pictureMessage = "picture_message"
             case serverID = "server_id", lastID = "last_id", afterID = "after_id", writtenAt = "written_at"
         }
     }
@@ -50,8 +60,11 @@ struct WaitingMessage: Codable, Equatable, Identifiable, Sendable {
     }
 
     func request(checkOnly: Bool) -> Request {
-        Request(id: id, serverID: address.serverID, stamp: address.stamp, lastID: lastID,
-                afterID: afterID, writtenAt: writtenAt.timeIntervalSince1970, content: checkOnly ? nil : text)
+        // Older helpers see a probe, so they cannot deliver a caption without its pictures.
+        let picture = checkOnly ? nil : images.map { PictureMessage(caption: text, images: $0) }
+        return Request(id: id, serverID: address.serverID, stamp: address.stamp, lastID: lastID,
+                       afterID: afterID, writtenAt: writtenAt.timeIntervalSince1970,
+                       content: checkOnly || picture != nil ? nil : text, pictureMessage: picture)
     }
 }
 
@@ -93,23 +106,28 @@ final class Outbox {
         messages.filter { $0.address.serverID == serverID && (sessionID == nil || $0.sessionID == sessionID) }
     }
 
+    private func accepts(_ text: String, _ images: [String]) -> Bool {
+        guard text.unicodeScalars.count <= 1_000_000, images.count <= 4,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty,
+              KeyFinder.keys(in: text).isEmpty else { return false }
+        let event = ClientEvent.sendMessage(content: text, images: images, attachments: [], pins: [], audio: nil)
+        return (try? SessionSocket.encodeValidatedEvent(event)) != nil
+    }
+
     /// The draft can be cleared only once its replacement is on disk.
-    func enqueue(_ text: String, in sessionID: String, title: String, address: DeliveryAddress,
+    func enqueue(_ text: String, images: [String] = [], in sessionID: String, title: String, address: DeliveryAddress,
                  lastID: String?, now: Date = Date()) -> Bool {
         if unreadable { load() }
-        guard !address.serverID.isEmpty, text.unicodeScalars.count <= 1_000_000,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              KeyFinder.keys(in: text).isEmpty else { return false }
+        guard !address.serverID.isEmpty, accepts(text, images) else { return false }
         let previous = waiting(on: address.serverID, in: sessionID).last
         let row = WaitingMessage(id: UUID().uuidString, sessionID: sessionID, title: title, address: address,
-                                 lastID: lastID, afterID: previous?.id, writtenAt: now, text: text)
+                                 lastID: lastID, afterID: previous?.id, writtenAt: now, text: text,
+                                 images: images.isEmpty ? nil : images)
         return save(messages + [row])
     }
 
     func edit(_ row: WaitingMessage, text: String) -> Bool {
-        guard row.state != .checking, text.unicodeScalars.count <= 1_000_000,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              KeyFinder.keys(in: text).isEmpty else { return false }
+        guard row.state != .checking, accepts(text, row.images ?? []) else { return false }
         var new = row
         new.text = text
         return replace(row, with: new)
@@ -164,7 +182,7 @@ final class Outbox {
                     var reply = try await send(sid, row.request(checkOnly: true))
                     guard messages.contains(row), !editing.contains(row.id) else { break }
                     if reply.state == .ready {
-                        if Date().timeIntervalSince(row.writtenAt) > 3600 {
+                        if row.needsConfirmation(at: Date()) {
                             reply = .init(state: .old)
                         } else {
                             var checking = row
@@ -172,6 +190,7 @@ final class Outbox {
                             guard replace(row, with: checking) else { break }
                             row = checking
                             reply = try await send(sid, row.request(checkOnly: false))
+                            if reply.state == .ready && row.images != nil { reply = .init(state: .blocked) }
                         }
                     }
                     guard messages.contains(row) else { break }

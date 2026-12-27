@@ -82,6 +82,13 @@ private struct WaitingRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: reason).foregroundStyle(HG.muted)
+            if let images = row.images {
+                HStack {
+                    ForEach(images.indices, id: \.self) { index in
+                        AttachedPicture(dataURL: images[index], width: 56, height: 44)
+                    }
+                }
+            }
             if editing {
                 TextField("", text: $draft, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
@@ -94,7 +101,8 @@ private struct WaitingRow: View {
                     Button(Copy.Rules.saveChanges) {
                         if box.edit(row, text: draft) { close() }
                     }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !KeyFinder.keys(in: draft).isEmpty)
+                    .disabled((row.images == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                              || !KeyFinder.keys(in: draft).isEmpty)
                 }
             } else {
                 Text(verbatim: row.text).textSelection(.enabled)

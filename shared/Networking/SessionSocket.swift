@@ -54,7 +54,7 @@ final class SessionSocket: ObservableObject {
     }
 
     /// Return nil when this message belongs on the live connection.
-    func keepIfOffline(_ text: String, hasExtras: Bool, interrupt: Bool = false) async -> Bool? {
+    func keepIfOffline(_ text: String, images: [String], hasExtras: Bool, interrupt: Bool = false) async -> Bool? {
         let box = Outbox.shared
         let online = connectionState.isConnected && hasActiveTransport && connectionError == nil
         guard !online || box.messages.contains(where: { $0.sessionID == sessionID }) else { return nil }
@@ -72,7 +72,7 @@ final class SessionSocket: ObservableObject {
         if delivery == nil { delivery = target }
         // A streaming answer may have changed while keeping the same message ID.
         let address = agentState.isActive && waiting.isEmpty ? DeliveryAddress(serverID: serverID, stamp: "") : target
-        guard box.enqueue(text, in: sessionID, title: conversationTitle, address: address, lastID: messages.last?.id) else {
+        guard box.enqueue(text, images: images, in: sessionID, title: conversationTitle, address: address, lastID: messages.last?.id) else {
             lastError = Copy.Screen.outboxRefused
             return false
         }

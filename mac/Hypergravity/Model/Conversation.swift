@@ -142,7 +142,7 @@ final class Conversation: Identifiable {
         defer { sendingPins -= sentPins.count }
         pins = []
         let didSend: Bool
-        if let kept = await socket.keepIfOffline(text, hasExtras: !images.isEmpty || !sentPins.isEmpty || audio != nil, interrupt: now) {
+        if let kept = await socket.keepIfOffline(text, images: images, hasExtras: !sentPins.isEmpty || audio != nil, interrupt: now) {
             didSend = kept
         } else if socket.agentState.canSteer {
             didSend = await socket.sendSteer(

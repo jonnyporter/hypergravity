@@ -201,11 +201,19 @@ def register_glance_routes(app: FastAPI, require_auth: Guard) -> None:
             if (agent.is_running(session_id) or agent._rt(session_id).stopping_run_id or agent.get_queued_steers(session_id)
                     or session.has_pending_approval or session.has_pending_question or state.work.live(session_id).pending_send):
                 return _ok({"state": "busy"})
-            if body.content is None:
+            content = body.content
+            images: list[str] = []
+            if picture := body.picture_message:
+                if content is not None or not all(
+                    image.startswith(("data:image/jpeg;base64,", "data:image/png;base64,")) for image in picture.images
+                ):
+                    return _ok({"state": "blocked"})
+                content, images = picture.caption, picture.images
+            if content is None:
                 return _ok(result)
-            if not body.content.strip():
+            if not content.strip() and not images:
                 return _ok({"state": "blocked"})
-            await agent.handle_user_message(session_id, body.content, delivery=body)
+            await agent.handle_user_message(session_id, content, images, delivery=body)
             async with state.db._connect() as conn:
                 result = await body.status(conn, session_id)
             return _ok(result if result["state"] != "ready" else {"state": "blocked"})

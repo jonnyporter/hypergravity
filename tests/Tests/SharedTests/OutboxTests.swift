@@ -117,6 +117,36 @@ struct OutboxTests {
         #expect(sent == ["new words"] && box.messages.isEmpty)
     }
 
+    @Test func offlinePicturesStayWithTheEditedCaption() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let box = Outbox(folder: folder)
+        let images = ["data:image/png;base64,iVBORw0KGgo="]
+        #expect(box.enqueue("", images: images, in: "s", title: "Work", address: address, lastID: nil))
+        let first = try #require(box.messages.first)
+        #expect(box.edit(first, text: "Edited"))
+        #expect(!box.withdraw(first))
+        let saved = Outbox(folder: folder)
+        let row = try #require(saved.messages.first)
+        #expect(row.id == first.id && row.text == "Edited" && row.images == images)
+        #expect(!row.needsConfirmation(at: row.writtenAt.addingTimeInterval(3600)))
+        #expect(row.needsConfirmation(at: row.writtenAt.addingTimeInterval(3601)))
+        #expect(row.request(checkOnly: true).pictureMessage == nil)
+        await saved.deliver(on: address.serverID) { _, request in
+            #expect(request.content == nil)
+            if let picture = request.pictureMessage {
+                #expect(picture.caption == "Edited" && picture.images == images)
+            }
+            return .init(state: .ready)
+        }
+        let held = try #require(saved.messages.first)
+        #expect(held.state == .blocked)
+        #expect(saved.approve(held, address: address, lastID: nil))
+        await saved.deliver(on: address.serverID) { _, request in
+            .init(state: request.pictureMessage == nil ? .ready : .sent)
+        }
+        #expect(Outbox(folder: folder).messages.isEmpty)
+    }
+
     @Test func diskFailureNeverClaimsToHaveSavedTheDraft() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         try Data().write(to: folder)

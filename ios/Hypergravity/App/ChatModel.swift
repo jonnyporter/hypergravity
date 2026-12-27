@@ -1122,7 +1122,7 @@ final class ChatModel: ObservableObject, Hashable {
             defer { sendingDraft = false }
             guard !session.isImportedPhone, audio == nil || acceptsAudio else { return }
             let arrived: Bool
-            if let kept = await socket.keepIfOffline(words, hasExtras: !sentPictures.isEmpty || !sentPins.isEmpty || audio != nil, interrupt: steer == .interrupt) {
+            if let kept = await socket.keepIfOffline(words, images: sentPictures, hasExtras: !sentPins.isEmpty || audio != nil, interrupt: steer == .interrupt) {
                 arrived = kept
             } else if let steer {
                 arrived = await socket.sendSteer(content: words, mode: steer, images: sentPictures, pins: sentPins, audio: audio)

@@ -151,3 +151,14 @@ def test_restarting_the_helper_after_acceptance(tmp_path: Path) -> None:
         assert [m["content"] for m in second.api("GET", path)["messages"] if m["role"] == "user"] == ["once"]
     finally:
         second.close()
+
+
+def test_picture_and_caption_share_one_receipt(client: TestClient, ready: str) -> None:
+    picture = "data:image/png;base64,iVBORw0KGgo="
+    body = prepare(client, ready, "check")
+    body["picture_message"] = {"caption": body.pop("content"), "images": [picture]}
+    assert send(client, ready, {k: v for k, v in body.items() if k != "picture_message"})["state"] == "ready"
+    sent = send(client, ready, body)
+    assert sent["state"] == "sent" and send(client, ready, body) == sent
+    messages = client.get(ready).json()["messages"]
+    assert [(m["content"], m["image_data_urls"]) for m in messages] == [("check", [picture])]

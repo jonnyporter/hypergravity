@@ -10060,7 +10060,7 @@ extension Copy {
         static var rewindBefore: String { tr("Screen.rewindBefore", "Go back before this message") } // words: draft
         static var rewindFiles: String { tr("Screen.rewindFiles", "Go back with files…") } // words: draft
         static func messageNumber(_ count: Int) -> String { tr("Screen.messageNumber", "Message {1}", CountWords.number(count)) } // words: draft
-        static var extrasOnline: String { tr("Screen.extrasOnline", "Send pictures, recordings or interruptions when your Mac is connected.") } // words: draft
+        static var extrasOnline: String { tr("Screen.extrasOnline", "Send recordings, pins or interruptions when your Mac is connected.") } // words: draft
         static var outboxUpdate: String { tr("Screen.outboxUpdate", "Connect to an updated Mac before sending offline.") } // words: draft
         static var outboxRefused: String { tr("Screen.outboxRefused", "Couldn’t save this message. Check for keys and available space.") } // words: draft
         static func outboxCount(_ count: Int) -> String { tr("Screen.outboxCount", "Waiting for your Mac · {1}", CountWords.number(count)) } // words: draft
