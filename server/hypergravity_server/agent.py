@@ -1926,7 +1926,14 @@ class AgentRunner:
         target = record.facts.target if record and record.facts else None
         step = Step(name=name, arguments=given, command=command, project=Path(session.workspace_path),
                     folder=Path(folder or session.workspace_path), own=self._rt(session.id).own_temp.copy())
-        return await asyncio.to_thread(asks_first, step, self.tainted_by(session.id), target or "")
+        outside = self.tainted_by(session.id)
+        reason = await asyncio.to_thread(asks_first, step, outside, target or "")
+        if not reason and name in ("edit_file", "write_file"):
+            for path in given.get("others") or []:
+                other = Step(name=name, arguments={"path": path}, project=step.project, folder=step.folder, own=step.own)
+                if reason := await asyncio.to_thread(asks_first, other, outside, target or ""):
+                    break
+        return reason
 
     async def notify_session_updated(
         self,

@@ -348,9 +348,9 @@ async def check(
                     info.models = [AgentModel(id=k, name=v) for k, v in models.items()]
                     info.default_model = default if default in models else next(iter(models))
                     info.notes.append(
-                        "Pi answers text only. Tools and extensions are off. Sign in with /login in pi."  # words: draft
+                        "Pi has no permission controls. Tools and extensions stay off. Sign in with /login in pi."  # words: draft
                         if spec.id == "pi" else
-                        "Muse Code answers text without shell commands or edits. Sign in with muse login."  # words: draft
+                        "Muse Code can review steps in Auto. Sign in with muse login."  # words: draft
                     )
                 elif kind == "acp" or acp_args is not None:
                     await _check_acp(

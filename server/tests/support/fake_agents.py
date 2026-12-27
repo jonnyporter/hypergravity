@@ -813,6 +813,7 @@ def _run_acp(
     fail_config_file: str | None = None,
 ) -> None:
     ours: dict[str, Any] | None = None
+    mode = "default"
     current_model = "neon"
     current_thought: str | None = "high"
 
@@ -846,7 +847,7 @@ def _run_acp(
         return choices
 
     def handle(line: Line, method: str, params: dict[str, Any]) -> Any:
-        nonlocal ours, current_model, current_thought
+        nonlocal ours, current_model, current_thought, mode
 
         def update(kind_of_update: str, **what: Any) -> None:
             line.tell("session/update", sessionId=session, update={"sessionUpdate": kind_of_update, **what})
@@ -893,6 +894,8 @@ def _run_acp(
             known = ("default", "accept-edits", *(() if "auto" in gone else ("auto",)), "plan")
             if session.startswith("fx-"):
                 known = ("ask", "auto", "full-access")
+            if offered := told("acp-modes"):
+                known = tuple(offered.split())
             if "safe-modes" in gone:
                 return {"sessionId": session, "modes": {"currentModeId": "auto", "availableModes": [{"id": "auto"}]}}
             modes = [{"id": id} for id in known]
@@ -929,6 +932,9 @@ def _run_acp(
             line.stopped.set()
         if method == "session/set_mode":
             note(mode=params["modeId"])
+            if params["modeId"] == told("reject-mode"):
+                return {"code": -32602, "message": "Mode unavailable"}
+            mode = params["modeId"]
         if method != "session/prompt":
             return {}
         line.stopped.clear()
@@ -954,10 +960,13 @@ def _run_acp(
                 {"optionId": "always", "name": "Always", "kind": "allow_always"},
                 {"optionId": "no", "name": "Reject", "kind": "reject_once"},
             ]
-            said = line.ask(
-                "session/request_permission", sessionId=session, toolCall=call, options=choices
-            )
-            allowed = said["outcome"].get("optionId") == "yes"
+            if mode == "auto" and word == "write":
+                allowed = True
+            else:
+                said = line.ask(
+                    "session/request_permission", sessionId=session, toolCall=call, options=choices
+                )
+                allowed = said["outcome"].get("optionId") == "yes"
             note(file_allowed=allowed)
             if allowed:
                 write_file()
@@ -972,7 +981,10 @@ def _run_acp(
             update("tool_call", **call, status="pending")
             choices = [{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
                        {"optionId": "no", "name": "Deny", "kind": "reject_once"}]
-            said = line.ask("session/request_permission", sessionId=session, toolCall=call, options=choices)
+            review = {"mode": mode, "decision": "escalated", "trigger": told("trigger", "default_fallback"),
+                      "reason": "Review needs a decision."}
+            said = line.ask("session/request_permission", sessionId=session, toolCall=call, options=choices,
+                            _meta={"antigravity": {"autoReview": review}})
             allowed = said["outcome"].get("optionId") == "yes"
             note(command_allowed=allowed)
             update("tool_call_update", toolCallId="c1", status="completed" if allowed else "failed")
@@ -1040,7 +1052,7 @@ def acp_agent(expected_args: tuple[str, ...]) -> None:
 
 note(started=sys.argv[1:], env_items=dict(os.environ))
 if NAME in ("pi", "muse") and sys.argv[1:] == ["--version"]:
-    print("1.4.0")
+    print(told(f"version-{NAME}", "1.4.7"))
 elif NAME == "pi":
     assert sys.argv[1:] == ["--mode", "rpc", "--no-session", "--no-approve", "--no-extensions", "--no-tools"]
     request = json.loads(sys.stdin.readline())
@@ -1061,7 +1073,8 @@ elif NAME == "pi":
     out(dict(type="message_end", message=dict(role="assistant", content=[dict(type="text", text="Fruit")])))
     out(dict(type="agent_end", messages=[], willRetry=False))
 elif NAME == "muse":
-    assert sys.argv[1:] == ["serve", "--disable-shell", "--disable-write", "--no-session-log"]
+    assert sys.argv[1:] in (["serve", "--disable-shell", "--disable-write", "--no-session-log"],
+                            ["serve", "--no-session-log"])
     assert "META_API_KEY" not in os.environ
     for method in ("initialize", "session/start", "turn/start"):
         request = json.loads(sys.stdin.readline())
@@ -1076,10 +1089,33 @@ elif NAME == "muse":
             result = {"schema": {"version": 1}, "grantedCapabilities": []}
         elif method == "session/start":
             assert params.get("modelId", "a") == "a"
-            assert params["permissionProfile"] == ":ask-me" and params["approvalMode"] == "promptUnmatched"
+            assert params["approvalMode"] in ("promptUnmatched", "allowAll")
+            note(muse_start=params, muse_args=sys.argv[1:])
+            if params.get("permissionProfile") == ":auto-review" and told("gone") == "profile":
+                out(dict(jsonrpc="2.0", id=request["id"], error={"code": -1, "message": "profile unavailable"}))
+                request = json.loads(sys.stdin.readline())
+                assert request["method"] == "session/start"
+                params = request["params"]
+                assert params["permissionProfile"] == ":ask-me"
+                note(muse_start=params, muse_args=sys.argv[1:])
             result = {"session": {"sessionId": params["sessionId"]}}
         else:
             assert "hello" in params["displayText"]
+            if command := told("command"):
+                requirement = {"sourceIndex": 0}
+                data = {"approvalId": "one", "sessionId": params["sessionId"], "currentRequirementId": requirement,
+                        "reviewerReason": "Muse needs a decision.", "subject": {"kind": "shell", "command": command},
+                        "availableChoices": [
+                            {"decision": "approvedForSession", "scope": "session", "choiceId": "always"},
+                            {"decision": "approved", "scope": "once", "choiceId": "once"},
+                            {"decision": "denied", "scope": "once", "choiceId": "no"},
+                        ]}
+                out(dict(jsonrpc="2.0", method="approval/requested", params=data))
+                response = json.loads(sys.stdin.readline())
+                assert response["method"] == "approval/decide"
+                assert response["params"]["requirementId"] == requirement
+                assert response["params"]["sessionId"] == params["sessionId"]
+                note(muse_decision=response["params"]["choiceId"])
             result = {"turnId": "one"}
         out(dict(jsonrpc="2.0", id=request["id"], result=result))
     out(dict(jsonrpc="2.0", method="item/completed", params={"item": {"kind": "agentMessage", "text": "Fruit"}}))

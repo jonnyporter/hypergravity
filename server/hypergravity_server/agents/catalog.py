@@ -30,6 +30,7 @@ from .checks import (
     AgentModel,
     AgentUsage,
     EndpointProtocol,
+    _numbers,
     antigravity_limits,
     check,
     missing,
@@ -846,7 +847,7 @@ class AgentCatalog:
         if spec and spec.driver_kind in ("pi", "muse"):
             from .native import Native
 
-            return Native(program, env, turn, muse=spec.id == "muse")
+            return Native(program, env, turn, muse=spec.id == "muse", profiles=_numbers(current.info) >= (1, 4, 6))
         acp_args = (
             current.acp_args
             if current.acp_args is not None
@@ -854,7 +855,7 @@ class AgentCatalog:
         )
         acp = AcpAgent(
             [program, *acp_args], name, words.sign_in_first(name), env, turn, ref, efforts_of,
-            supervised=spec is not None and spec.id == "fx",
+            fx_version=_numbers(current.info) if spec and spec.id == "fx" else None,
             apps=(current.info.parent_id or id) == "antigravity",
         )
         if (current.info.parent_id or id) == "antigravity":

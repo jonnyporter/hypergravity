@@ -1,4 +1,4 @@
-"""Read model names over the same restricted connection used for text turns."""
+"""Read model names without allowing commands or changes."""
 
 from __future__ import annotations
 
@@ -9,9 +9,12 @@ from uuid import uuid4
 from .process import AgentProblem, AgentProcess
 
 
-async def start(program: str, env: dict[str, str], cwd: str, muse: bool) -> AgentProcess:
+async def start(
+    program: str, env: dict[str, str], cwd: str, muse: bool, *, actions: bool = False,
+) -> AgentProcess:
+    limits = [] if actions else ["--disable-shell", "--disable-write"]
     args = (
-        ["serve", "--disable-shell", "--disable-write", "--no-session-log"]
+        ["serve", *limits, "--no-session-log"]
         if muse else
         ["--mode", "rpc", "--no-session", "--no-approve", "--no-extensions", "--no-tools"]
     )

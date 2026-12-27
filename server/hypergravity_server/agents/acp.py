@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from .. import __version__, update_paths, words
@@ -103,9 +103,9 @@ class AcpAgent:
         turn: AgentTurn,
         ref: str | None,
         efforts_of: Callable[[str], list[str] | None] | None = None,
-        *, apps: bool = False, supervised: bool = False,
+        *, apps: bool = False, fx_version: tuple[int, ...] | None = None,
     ) -> None:
-        self._supervised = supervised
+        self._fx_version = fx_version
         self._argv = argv
         self._name = name
         self._sign_in = sign_in
@@ -209,50 +209,69 @@ class AcpAgent:
     def _mode(self, session: SessionSummary) -> str:
         if session.agent_mode in ("ask", "plan"):
             return "plan"
-        if session.sandbox_policy == "read_only":
-            return "default"
-        if self._bridge.apps_on() or self._turn._runner.tainted_by(session.id):
-            if "default" in self._modes:
-                return "default"
-            if "plan" in self._modes:
-                return "plan"
-            return "default"
-        if session.agent_mode != "auto":
-            return "default"
-        # Native Auto may judge commands outside the sandbox on its own.
+        if session.agent_mode != "auto" or (session.sandbox_policy == "read_only" and not session.bypass):
+            return "ask" if self._fx_version is not None else "default"
+        if session.bypass:
+            if self._fx_version is not None:
+                if self._fx_version >= (0, 0, 14) and "full-access" in self._modes:
+                    return "full-access"
+                return "ask"
+            for name in ("yolo", "full-access", "always-proceed", "full"):
+                if name in self._modes:
+                    return name
+        if "auto" in self._modes:
+            return "auto"
         return "accept-edits" if "accept-edits" in self._modes else "default"
 
     async def _settle_mode(self, session: SessionSummary) -> None:
-        await self._turn._runner._wait_pending_taint(session.id)
-        if self._supervised:
-            # fx Auto delegates to its own reviewer. Only our rules may answer.
-            if "ask" not in self._modes:
-                raise AgentProblem("fx cannot ask before commands and edits.")  # words: draft
-            if self._set.get("mode") != "ask":
-                await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": "ask"})
-                self._set["mode"] = "ask"
-            return
         mode = self._mode(session)
         if mode not in self._modes:
-            if "ask" in self._modes:
-                mode = "ask"
-            elif "default" in self._modes:
-                mode = "default"
-            elif self._set.get("mode") in {"auto", "full-access", "yolo", "always-proceed", "assisted", "accept-edits"}:
-                raise AgentProblem(words.AGENT_NOT_AVAILABLE)
-        if mode in self._modes and self._set.get("mode") != mode:
-            await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": mode})
-            self._set["mode"] = mode
+            safe = next((name for name in ("ask", "default", "plan") if name in self._modes), None)
+            if safe is None:
+                if self._fx_version is not None or self._set.get("mode") in {
+                    "auto", "full-access", "yolo", "always-proceed", "full", "assisted", "accept-edits",
+                }:
+                    raise AgentProblem(words.AGENT_NOT_AVAILABLE)
+                return
+            mode = safe
+        if self._set.get("mode") == mode:
+            return
+        try:
+            if "mode" in self._options and mode in option_values(self._options["mode"]):
+                reply = await self._ask("session/set_config_option", {
+                    "sessionId": self._session_id, "configId": "mode", "value": mode,
+                })
+                returned = options_map((reply or {}).get("configOptions") or []).get("mode")
+                if returned and returned.get("currentValue") != mode:
+                    raise AgentProblem(words.AGENT_NOT_AVAILABLE)
+            else:
+                await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": mode})
+        except asyncio.CancelledError:
+            # A mode request may already have reached the agent. Select again on the next prompt.
+            self._set.pop("mode", None)
+            raise
+        except AgentProblem:
+            if mode != "auto" or not (self._modes & {"accept-edits", "default", "ask"}):
+                raise
+            # An account can advertise Auto but refuse it for this model.
+            self._modes.discard("auto")
+            await self._settle_mode(session)
+            return
+        self._set["mode"] = mode
 
     async def _follow_mode(self) -> None:
         """The person can change the mode while it works. That has to count at once: in Auto it no longer asks."""
         while True:
             await asyncio.sleep(FOLLOW_EVERY)
-            with contextlib.suppress(AgentProblem, RpcError, SessionGone, TimeoutError):
+            try:
                 await self._settle_mode(await self._turn.session_now())
+            except (AgentProblem, RpcError, SessionGone, TimeoutError):
+                # Never keep working under the old grant when a downgrade failed.
+                if self._peer:
+                    await self._peer.tell("session/cancel", {"sessionId": self._session_id})
+                raise
 
     async def prompt(self, text: str, images: list[str]) -> Ending:
-        session = self._turn.session
         if self._peer is None:
             await self.open()
         if not self._is_open:
@@ -261,23 +280,22 @@ class AcpAgent:
                 self._session_id = str(opened["sessionId"])
             modes = (opened or {}).get("modes") or {}
             self._modes = {str(m.get("id")) for m in modes.get("availableModes") or []}
-            if not self._supervised and modes.get("currentModeId") in {
-                "auto", "full-access", "yolo", "always-proceed", "assisted", "accept-edits",
-            }:
-                self._set["mode"] = str(modes["currentModeId"])
-            if self._supervised and modes.get("currentModeId") == "ask" and "ask" in self._modes:
-                # Even the reported default needs a write to take effect in fx.
-                await self._ask("session/set_config_option", {
-                    "sessionId": self._session_id, "configId": "mode", "value": "ask",
-                })
-                self._set["mode"] = "ask"
+            if current := modes.get("currentModeId"):
+                self._set["mode"] = str(current)
             raw_options = (opened or {}).get("configOptions")
             self._has_options = isinstance(raw_options, list)
             self._options = options_map(raw_options) if self._has_options else {}
+            option = self._options.get("mode") or {}
+            self._modes.update(option_values(option))
+            if current := option.get("currentValue"):
+                self._set["mode"] = str(current)
+            if self._fx_version is not None:
+                # fx needs an explicit selection even when it reports the right default.
+                self._set.pop("mode", None)
             current_model = (self._options.get("model") or {}).get("currentValue")
             self._default_model = str(current_model) if current_model else None
             self._is_open = True
-        await self._settle_choices(session)
+        await self._settle_choices(await self._turn.session_now())
 
         self._speaks = False
         await self._turn.status("thinking", "Thinking")
@@ -298,7 +316,13 @@ class AcpAgent:
         )
         follows = asyncio.create_task(self._follow_mode())
         try:
-            answer = await asyncio.shield(work)
+            done, _ = await asyncio.wait({work, follows}, return_when=asyncio.FIRST_COMPLETED)
+            if follows in done:
+                work.cancel()
+                await asyncio.gather(work, return_exceptions=True)
+                await self.close()
+                await follows
+            answer = await work
         except asyncio.CancelledError:
             self._turn.close_prompt()
             assert self._peer is not None
@@ -414,6 +438,9 @@ class AcpAgent:
             return
         update, turn = params.get("update") or {}, self._turn
         match update.get("sessionUpdate"):
+            case "current_mode_update":
+                if mode := update.get("currentModeId"):
+                    self._set["mode"] = str(mode)
             case "agent_message_chunk":
                 if (words := _text(update.get("content"))) and not self._speaks:
                     self._speaks = True
@@ -462,7 +489,7 @@ class AcpAgent:
         said = next((str(raw[k]) for k in ("command", "CommandLine", "cmd") if raw.get(k)), None)
         if not command or said != command:
             return ""
-        if place := raw.get("cwd"):
+        if place := raw.get("cwd") or raw.get("Cwd"):
             return str(Path(self._turn.folder) / str(place))
         # Antigravity starts every command in the folder of the session. A newer one that can name another is not trusted blindly.
         if "CommandLine" in raw and not any(re.search("cwd|dir|folder|path", k, re.I) for k in raw):
@@ -502,8 +529,11 @@ class AcpAgent:
             return "run_command", {"command": command}, None
         if kind == "read" and path:
             return "read_file", {"path": path}, None
-        if kind in ("edit", "delete", "move") and path:
-            return "edit_file", _with_others(path, [self._short(p) for p in places[1:]]), None
+        if kind in ("edit", "delete", "move"):
+            places += [v for k, v in given.items() if isinstance(v, str)
+                       and (k.casefold().endswith("path") or k.casefold() in ("source", "destination", "from", "to"))]
+            if places:
+                return "edit_file", _with_others(self._short(places[0]), [self._short(p) for p in places[1:]]), None
         if kind == "search":
             query = next((str(given[k]) for k in ("query", "Query", "pattern") if given.get(k)), title)
             return "search_files", {"query": query}, None
@@ -687,17 +717,24 @@ class AcpAgent:
         id = str(step.get("toolCallId") or "")
         name = await self._take_step(step)
         matched, verified_server = self._match_our_mcp_tool(self._steps[id])
+        review = _auto_review(params.get("_meta")) or _auto_review(self._steps[id].get("_meta"))
+        native = self._set.get("mode") == "auto" and review.get("trigger") != "default_fallback"
+        reason = str(review.get("reason") or review.get("rationale") or params.get("reason") or "")
         if matched in COMPUTER_TOOLS:
             allowed = verified_server and self._bridge.apps_on()
+        elif matched in PREVIEW_TOOL_NAMES:
+            allowed = verified_server and self._bridge.preview_on()
         elif (
-            (matched in READ_ONLY_PROXIES + PREVIEW_TOOL_NAMES and verified_server)
+            (matched in READ_ONLY_PROXIES and verified_server)
             or matched == KEY_TOOL_NAME
         ):
             allowed = True
         elif verified_server and matched in _GATED_PROXY_TOOLS:
             given = self._in_our_words(self._steps[id])[1]
             try:
-                allowed = await self._turn.approve_outer_proxy_call(matched, given)
+                allowed = await self._turn.approve_outer_proxy_call(
+                    matched, given, native_reason=reason if native else None,
+                )
             except asyncio.CancelledError:
                 if (task := asyncio.current_task()) is not None and task.cancelling():
                     raise
@@ -715,7 +752,7 @@ class AcpAgent:
             )
             session = await self._turn.session_now()
             if session.agent_mode in ("ask", "plan") or (
-                is_change and session.sandbox_policy == "read_only"
+                is_change and session.sandbox_policy == "read_only" and not session.bypass
             ):
                 reason = (
                     "Blocked: this session may only look."
@@ -738,7 +775,7 @@ class AcpAgent:
                     or (command and update_paths.mentions(command, place or self._turn.folder))):
                 await self._turn.refuse_step(id, UPDATE_PRIVATE)
                 return choose(False)
-            if hit := await self._check_pre_write(step_data):
+            if not session.bypass and (hit := await self._check_pre_write(step_data)):
                 guard, message = hit
                 await self._turn.refuse_step(id, message)
                 await self._turn.trip_guard(guard)
@@ -747,12 +784,21 @@ class AcpAgent:
                 resolve_guard_path(self._turn.folder, p) is None for p in paths
             )
             try:
-                allowed = await self._turn.may(id, command=command, why="", folder=place, always_ask=outside)
+                allowed = await self._turn.may(
+                    id, command=command, why=reason, folder=place, always_ask=outside,
+                    review="person" if native else "helper",
+                )
             except asyncio.CancelledError:
                 if (task := asyncio.current_task()) is not None and task.cancelling():
                     raise
                 return {"outcome": {"outcome": "cancelled"}}
         return choose(allowed)
+
+
+def _auto_review(meta: Any) -> dict[str, Any]:
+    agent = meta.get("antigravity") if isinstance(meta, dict) else None
+    review = agent.get("autoReview") if isinstance(agent, dict) else None
+    return review if isinstance(review, dict) else {}
 
 
 def _with_others(path: str, others: list[str]) -> dict[str, Any]:

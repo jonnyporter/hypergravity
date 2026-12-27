@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from test_agents import Desk, desk
+from test_agents import Desk, desk, put_stand_in
 from test_updates import reset_paths
 
 from hypergravity_server.agents.claude_code import ClaudeCode
@@ -178,3 +178,111 @@ async def test_codex_turn_permissions_expire_and_never_grant_private_files(desk:
     await desk.runner.db.update_session(session.id, bypass=False, sandbox_policy="read_only")
     assert await driver._answer(name, {"permissions": permissions}) == denied
     assert not desk.event("approval_required")
+
+
+@pytest.mark.parametrize("offered,expected", [
+    ("full auto yolo full-access always-proceed", "yolo"),
+    ("full auto full-access always-proceed", "full-access"),
+    ("full auto always-proceed", "always-proceed"),
+    ("full auto", "full"),
+    ("auto", "auto"),
+    ("accept-edits", "accept-edits"),
+    ("", "default"),
+])
+async def test_acp_selects_an_offered_mode_and_answers_yes_in_bypass(
+    desk: Desk, offered: str, expected: str
+) -> None:
+    home = desk.notes_file.parent
+    (home / "acp-modes").write_text(f"default plan {offered}")
+    (home / "command").write_text("git push --force origin topic")
+    (home / "trigger").write_text("escalated")
+    session = await desk.session("antigravity", agent_mode="auto", bypass=True)
+    assert await desk.says(session, "leave") == "completed"
+    assert desk.notes("mode") == [expected]
+    assert desk.notes("command_allowed") == [True]
+    assert not desk.event("approval_required")
+
+
+@pytest.mark.parametrize("mode,expected", [("ask", "plan"), ("plan", "plan"), ("agent", "default"), ("auto", "auto")])
+async def test_acp_leaves_yolo_mid_prompt(desk: Desk, monkeypatch: pytest.MonkeyPatch, mode: str, expected: str) -> None:
+    monkeypatch.setattr("hypergravity_server.agents.acp.FOLLOW_EVERY", 0.02)
+    (desk.notes_file.parent / "acp-modes").write_text("default plan yolo auto")
+    session = await desk.session("antigravity", agent_mode="auto", bypass=True)
+    await desk.runner.handle_user_message(session.id, "long")
+    await desk.until(desk.words("Working on it"))
+    await desk.runner.db.update_session(session.id, agent_mode=mode)
+    await desk.until(lambda: desk.notes("mode") == ["yolo", expected])
+    await desk.runner.stop(session.id)
+    assert await desk.done(session) == "stopped"
+
+
+async def test_acp_cancels_work_if_yolo_cannot_be_revoked(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("hypergravity_server.agents.acp.FOLLOW_EVERY", 0.02)
+    home = desk.notes_file.parent
+    (home / "acp-modes").write_text("default plan yolo auto")
+    (home / "reject-mode").write_text("default")
+    session = await desk.session("antigravity", agent_mode="auto", bypass=True)
+    await desk.runner.handle_user_message(session.id, "long")
+    await desk.until(desk.words("Working on it"))
+    await desk.runner.db.update_session(session.id, agent_mode="agent")
+    assert await desk.done(session) != "completed"
+    assert desk.notes("mode") == ["yolo", "default"]
+    assert "session/cancel" in desk.notes("method")
+
+
+@pytest.mark.parametrize("gone", ["", "auto", "refused"])
+async def test_antigravity_handoff_or_our_review(desk: Desk, gone: str) -> None:
+    home = desk.notes_file.parent
+    (home / "trigger").write_text("escalated")
+    (home / "command").write_text("npm ci")
+    (home / ("reject-mode" if gone == "refused" else "gone")).write_text("auto" if gone else "")
+    session = await desk.session("antigravity", agent_mode="auto")
+    await desk.runner.handle_user_message(session.id, "leave")
+    if not gone:
+        asked = (await desk.until(lambda: desk.event("approval_required")))["approval"]
+        assert asked["summary"] == "Review needs a decision."
+        await desk.runner.resolve_approval(asked["id"], "reject")
+    assert await desk.done(session) == "completed"
+    assert desk.notes("mode")[-1] == ("accept-edits" if gone else "auto")
+    assert desk.notes("command_allowed") == [bool(gone)]
+    assert bool(desk.event("approval_required")) == (not gone)
+
+
+@pytest.mark.parametrize("version,bypass,expected", [
+    ("0.0.13", False, "auto"), ("0.0.13", True, "ask"), ("0.0.14", True, "full-access"),
+])
+async def test_fx_version(desk: Desk, version: str, bypass: bool, expected: str) -> None:
+    home = desk.notes_file.parent
+    put_stand_in(home / "fx")
+    (home / "version-fx").write_text(version)
+    session = await desk.session("fx", agent_mode="auto", bypass=bypass)
+    assert await desk.says(session, "hello") == "completed"
+    assert desk.notes("mode")[-1] == expected
+
+
+@pytest.mark.parametrize("bypass,unavailable", [(True, False), (False, False), (False, True)])
+async def test_muse_permissions_for_one_step(desk: Desk, bypass: bool, unavailable: bool) -> None:
+    home = desk.notes_file.parent
+    put_stand_in(home / "muse")
+    (home / "command").write_text("npm ci")
+    if unavailable:
+        (home / "gone").write_text("profile")
+    session = await desk.session("muse", agent_mode="auto", bypass=bypass)
+    await desk.runner.handle_user_message(session.id, "hello")
+    if not bypass and not unavailable:
+        asked = (await desk.until(lambda: desk.event("approval_required")))["approval"]
+        assert asked["summary"] == "Muse needs a decision."
+        await desk.runner.resolve_approval(asked["id"], "reject")
+    assert await desk.done(session) == "completed"
+    starts = desk.notes("muse_start")
+    assert starts[0]["approvalMode"] == ("allowAll" if bypass else "promptUnmatched")
+    assert starts[0].get("permissionProfile") == (None if bypass else ":auto-review")
+    if unavailable:
+        assert starts[-1]["permissionProfile"] == ":ask-me"
+    assert desk.notes("muse_decision") == ["once" if bypass or unavailable else "no"]
+    assert desk.notes("muse_args")[0] == ["serve", "--no-session-log"]
+    (home / "command").write_text("")
+    await desk.runner.db.update_session(session.id, agent_mode="ask")
+    assert await desk.says(session, "hello") == "completed"
+    assert desk.notes("muse_start")[-1]["permissionProfile"] == ":ask-me"
+    assert "--disable-shell" in desk.notes("muse_args")[-1]

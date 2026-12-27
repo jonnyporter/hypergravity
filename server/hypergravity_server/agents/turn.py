@@ -1352,7 +1352,7 @@ class AgentTurn:
         why: str = "",
         always_ask: bool = False,
         folder: str = "",
-        review: Literal["helper", "person", "critical"] | None = None,
+        review: Literal["helper", "person", "critical"] = "helper",
     ) -> bool:
         """Whether the person allows a step, which has to be known already.
 
@@ -1388,7 +1388,7 @@ class AgentTurn:
         tainted = self._runner.tainted_by(session.id)
         start_tainted = bool(tainted)
         is_rule = await self._runner.is_rule_session(session.id)
-        automatic = session.agent_mode == "auto" and review is not None
+        automatic = session.agent_mode == "auto" and not is_rule
         others: list[int] | None = None
         if automatic:
             touches_protected = serious = False
@@ -1399,6 +1399,11 @@ class AgentTurn:
                     if others == [] and self.process.live_pid == root:
                         why = ""
                 if not why:
+                    if command and folder and re.fullmatch(r"(?:touch +|(?:echo|printf) +[\w .-]+> *)/[\w./-]+", command):
+                        from ..stakes import of_command
+                        effects = await asyncio.to_thread(of_command, command, folder, session.workspace_path)
+                        if effects.sure and len(effects.commands) == 1 and effects.made:
+                            self._created[id] = {p for p in effects.made if not Path(p).is_relative_to(session.workspace_path)}
                     if command and command.startswith("rm "):
                         await self._kept_removal(session, command, folder or self.folder)
                     return True
@@ -1408,42 +1413,16 @@ class AgentTurn:
                 arguments = json.loads(tool.arguments_json)
                 asks, _ = computer.judge(session.id, tool.name, arguments, session.workspace_path, sources=tainted)
                 taint_gated |= asks
-            full_access = session.agent_mode == "auto" and session.sandbox_policy == "unrestricted"
-            touches_protected = is_change and self._is_rule_protected(tool, full_access=full_access)
-            # Check taint, always-ask, rule-session, and protected-path gates before bypasses.
+            touches_protected = is_change and self._is_rule_protected(tool)
             serious = tool.name == "run_command" and await self._runner.serious_command(session, command)
-            if (command and folder and tool.name == "run_command" and not always_ask and not start_tainted
-                    and not is_rule and not touches_protected and session.agent_mode == "auto" and session.sandbox_policy == "workspace"):
-                if serious and command.startswith(("kill ", "pkill ")) and self.process and (root := self.process.live_pid):
-                    others = await asyncio.to_thread(other_targets, command, root)
-                    if others == [] and self.process.live_pid == root and not self._runner.tainted_by(session.id):
-                        return True
-                if command.startswith("rm ") and await self._kept_removal(session, command, folder):
-                    return not self._runner.tainted_by(session.id)
-                if not serious and re.fullmatch(r"(?:touch +|(?:echo|printf) +[\w .-]+> *)/[\w./-]+", command):
-                    from ..stakes import of_command
-                    effects = await asyncio.to_thread(of_command, command, folder, session.workspace_path)
-                    if effects.sure and len(effects.commands) == 1 and effects.made:
-                        self._created[id] = {p for p in effects.made if not Path(p).is_relative_to(session.workspace_path)}
             if not serious and not taint_gated and not always_ask and not is_rule and not touches_protected:
-                # Alone it may do everything only where nothing holds it back. Otherwise the agent
-                # has settled by itself what is safe, and what it still asks about goes to the person.
-                if full_access:
-                    return True
-                if is_change and self._is_harmless_place(tool) and (
-                    session.auto_approve or session.agent_mode == "auto"
-                ):
-                    return True
-                # The provider can ask about even a plain listing when its app tools are on.
-                if (tool.name == "run_command" and session.agent_mode == "auto" and self.apps_on()
-                        and command in ("ls", "ls -l", "ls -la", "pwd")):
+                if is_change and self._is_harmless_place(tool) and session.auto_approve:
                     return True
                 if tool.name == "run_command" and self._runner.is_always_allowed(session, command):
                     return True
-                # In Agent only project reads qualify. Auto admits other low-risk work.
                 if (
                     folder and not start_tainted and tool.name == "run_command"
-                    and session.agent_mode in ("agent", "auto") and session.sandbox_policy == "workspace"
+                    and session.agent_mode == "agent" and session.sandbox_policy == "workspace"
                     and await self._runner.calm_command(session, command, folder)
                     and not self._runner.tainted_by(session.id)
                 ):
@@ -1454,7 +1433,7 @@ class AgentTurn:
         if others:
             raw_summary += " " + words.other_processes(", ".join(map(str, others)))
         summary = " ".join(plain(raw_summary, strict=True).split())
-        if tainted and not automatic:
+        if tainted and (not automatic or review == "helper"):
             source = clean_taint_source(self._runner.nets.out_of(session.id, tainted[0]))
             if source:
                 summary = words.after_reading(source, summary)
@@ -1733,7 +1712,7 @@ class AgentTurn:
                 or entry.session_policy_revision != rt.session_policy_revision
             ):
                 continue
-            if not entry.tainted and tainted:
+            if session.agent_mode != "auto" and not entry.tainted and tainted:
                 continue
             self._proxy_approvals.pop(index)
             return entry.step_id
@@ -1824,7 +1803,7 @@ class AgentTurn:
             start_tainted = bool(self._runner.tainted_by(session.id))
             if not await self.may(
                 proxy_id, why=native_reason or why, always_ask=always_ask,
-                review="person" if native_reason is not None else None,
+                review="person" if native_reason is not None else "helper",
             ):
                 return False
             fresh = await self.session_now()
@@ -1833,7 +1812,7 @@ class AgentTurn:
                 return False
             await self._runner._wait_pending_taint(session.id)
             fresh_tainted = bool(self._runner.tainted_by(session.id))
-            if not start_tainted and fresh_tainted:
+            if fresh.agent_mode != "auto" and not start_tainted and fresh_tainted:
                 await self.refuse_step(
                     proxy_id, "Blocked: this session read outside content before this step ran."
                 )
@@ -2348,11 +2327,11 @@ class AgentTurn:
                 await self.refuse_step(proxy_id, msg)
                 return msg, True
             await self._runner._wait_pending_taint(session.id)
-            if not start_tainted and self._runner.tainted_by(session.id):
+            if fresh_session.agent_mode != "auto" and not start_tainted and self._runner.tainted_by(session.id):
                 msg = "Blocked: this session read outside content before this step ran."
                 await self.refuse_step(proxy_id, msg)
                 return msg, True
-            if pre_allowed and not self._tool_is_pre_allowed(fresh_session, fresh_server, fresh_tool):
+            if fresh_session.agent_mode != "auto" and pre_allowed and not self._tool_is_pre_allowed(fresh_session, fresh_server, fresh_tool):
                 msg = "Tool didn’t run because its permission changed."  # words: draft
                 await self.refuse_step(proxy_id, msg)
                 return msg, True
@@ -2402,7 +2381,7 @@ class AgentTurn:
             for path in paths
         )
 
-    def _is_rule_protected(self, tool: ToolCallItem, *, full_access: bool) -> bool:
+    def _is_rule_protected(self, tool: ToolCallItem) -> bool:
         try:
             given = json.loads(tool.arguments_json or "{}")
         except ValueError:
@@ -2416,12 +2395,7 @@ class AgentTurn:
             path = str(raw)
             if not path.strip():
                 return True
-            if full_access and resolve_guard_path(self.folder, path) is None:
-                # Outside the project, still protect hooks, rules and instructions.
-                absolute = str(Path(self.folder) / os.path.expanduser(path))
-                if starts_programs(absolute, "/") or is_rule_protected_path(absolute, "/"):
-                    return True
-            elif is_rule_protected_path(path, self.folder):
+            if is_rule_protected_path(path, self.folder):
                 return True
         return False
 

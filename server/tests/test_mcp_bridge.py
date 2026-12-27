@@ -483,14 +483,9 @@ async def test_proxy_web_tools_block_readonly_taint_and_scrub(
     assert "Hello tokio" in fetched and web_secret not in fetched
     assert rig.keeper.tainted_by(session.id) == ["docs.rs", "start.example"]
 
-    # Now tainted: web_search requires fresh approval even in auto + unrestricted.
-    seen_ids: set[str] = set()
-    search_task = asyncio.create_task(
-        turn.call_proxy_tool(WEB_SEARCH_TOOL_NAME, {"query": "tokio"})
-    )
-    approval = await _resolve_next(rig, "approve", seen_ids)
-    assert approval["summary"].startswith("After reading docs.rs:")
-    searched, is_error = await search_task
+    # Auto can still read the web after outside text.
+    searched, is_error = await turn.call_proxy_tool(WEB_SEARCH_TOOL_NAME, {"query": "tokio"})
+    assert not rig.desk.event("approval_required")
     assert not is_error and "Async runtime" in searched and web_secret not in searched
     assert rig.keeper.tainted_by(session.id) == ["docs.rs", "start.example", "web search"]
 
@@ -512,7 +507,7 @@ async def test_proxy_call_tool_enforces_trust_taint_races_and_scrubbing(
     scrubber = SecretValues()
     scrubber.learn_secret("LINEAR_API_KEY", mcp_secret, check_harmless=False)
 
-    session = await rig.session(agent_id="claude", agent_mode="auto", sandbox_policy="unrestricted")
+    session = await rig.session(agent_id="claude", agent_mode="agent", sandbox_policy="unrestricted")
     (rig.desk.folder / ".env").write_text(f"APP_TOKEN={env_secret}\n", encoding="utf-8")
 
     ask_tool = _tool_record("create_issue", desc="Create issue", mode="ask")
@@ -551,7 +546,7 @@ async def test_proxy_call_tool_enforces_trust_taint_races_and_scrubbing(
     )
     assert is_error and "blocked" in blocked_text and fake_client.calls == []
 
-    # Default mode="ask" still prompts even in auto + unrestricted.
+    # Agent keeps the tool's explicit question, even with unrestricted commands.
     seen_ids: set[str] = set()
     ask_task = asyncio.create_task(
         turn.call_proxy_tool(CALL_TOOL_NAME, {"server": "Linear", "tool": "create_issue"})
@@ -589,7 +584,7 @@ async def test_proxy_call_tool_enforces_trust_taint_races_and_scrubbing(
     assert is_error and len(fake_client.calls) == 1
 
     # Post-await taint arrival blocks execution of an approved clean call.
-    clean = await rig.session(agent_id="claude", agent_mode="auto", sandbox_policy="unrestricted")
+    clean = await rig.session(agent_id="claude", agent_mode="agent", sandbox_policy="unrestricted")
     clean_turn = AgentTurn(rig.desk.runner, clean, "r_race")
     race_task = asyncio.create_task(
         clean_turn.call_proxy_tool(CALL_TOOL_NAME, {"server": "Linear", "tool": "create_issue"})

