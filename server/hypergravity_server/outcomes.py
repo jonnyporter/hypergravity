@@ -853,71 +853,40 @@ class Outcomes:
             ) as cur:
                 rows = await cur.fetchall()
 
-        total_in = 0
-        total_cached = 0
-        total_out = 0
-        usd_total = 0.0
-        any_usd = False
-        models: dict[str, dict[str, ModelCost]] = {}
-        by_day: dict[str, dict[str, Any]] = {}
-
+        # A total is only meaningful if every contributing run has a price.
+        local = agent_id == "local"
+        total = AgentCost(estimated_usd=0.0)
+        days_by_date: dict[str, DailyCost] = {}
+        models: dict[tuple[str, str], ModelCost] = {}
         for row in rows:
-            t_in = row["tokens_in"]
-            t_cached = row["tokens_cached"]
-            t_out = row["tokens_out"]
-            usd = row["estimated_usd"]
-            if t_in is None and t_cached is None and t_out is None:
+            if all(row[key] is None for key in ("tokens_in", "tokens_cached", "tokens_out")):
                 continue
-            day = str(row["created_at"])[:10]
+            date = str(row["created_at"])[:10]
             name = str(row["model_id"] or "")
-            by_model = models.setdefault(day, {})
-            if name not in by_model:
-                by_model[name] = ModelCost(model_id=name, estimated_usd=0.0 if agent_id == "local" else None)
-            model = by_model[name]
-            model.tokens_in += int(t_in or 0)
-            model.tokens_cached += int(t_cached or 0)
-            model.tokens_out += int(t_out or 0)
-            if usd is not None and agent_id != "local":
-                model.estimated_usd = (model.estimated_usd or 0.0) + float(usd)
-            bucket = by_day.setdefault(day, {"tokens_in": 0, "usd": 0.0, "any_usd": False})
-            if t_in is not None:
-                total_in += int(t_in)
-                bucket["tokens_in"] += int(t_in)
-            if t_cached is not None:
-                total_cached += int(t_cached)
-            if t_out is not None:
-                total_out += int(t_out)
-            if usd is not None:
-                usd_total += float(usd)
-                any_usd = True
-                bucket["usd"] += float(usd)
-                bucket["any_usd"] = True
+            if date not in days_by_date:
+                days_by_date[date] = DailyCost(day=date, estimated_usd=0.0)
+            daily = days_by_date[date]
+            key = (date, name)
+            if key not in models:
+                models[key] = ModelCost(model_id=name, estimated_usd=0.0)
+                daily.by_model.append(models[key])
+            for bucket in (total, daily, models[key]):
+                bucket.tokens_in += row["tokens_in"] or 0
+                bucket.tokens_cached += row["tokens_cached"] or 0
+                bucket.tokens_out += row["tokens_out"] or 0
+                if not local and bucket.estimated_usd is not None:
+                    usd = row["estimated_usd"]
+                    bucket.estimated_usd = None if usd is None else bucket.estimated_usd + usd
 
-        is_local = agent_id == "local"
-        for entries in models.values():
-            for model in entries.values():
-                if model.estimated_usd is not None:
-                    model.estimated_usd = round(model.estimated_usd, 4)
-        daily = [
-            DailyCost(
-                day=day,
-                tokens_cached=sum(m.tokens_cached for m in models[day].values()),
-                tokens_out=sum(m.tokens_out for m in models[day].values()),
-                by_model=[models[day][key] for key in sorted(models[day])],
-                tokens_in=bucket["tokens_in"],
-                estimated_usd=0.0 if is_local else (round(bucket["usd"], 4) if bucket["any_usd"] else None),
-            )
-            for day, bucket in sorted(by_day.items())
-        ]
-        estimated = 0.0 if is_local else (round(usd_total, 4) if any_usd else None)
-        return AgentCost(
-            tokens_in=total_in,
-            tokens_cached=total_cached,
-            tokens_out=total_out,
-            estimated_usd=estimated,
-            is_estimate=True,
-            by_day=daily,
-        )
+        total.by_day = list(days_by_date.values())
+        for day in total.by_day:
+            day.by_model.sort(key=lambda model: model.model_id)
+        if not total.by_day and not local:
+            total.estimated_usd = None
+        for bucket in [total, *total.by_day, *models.values()]:
+            if bucket.estimated_usd is not None:
+                bucket.estimated_usd = round(bucket.estimated_usd, 4)
+        return total
 
     async def session_cost(self, session_id: str) -> dict[str, Any]:
         """Return token totals, estimated USD, and elapsed seconds for one session."""

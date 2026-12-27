@@ -1602,6 +1602,10 @@ async def test_daily_model_cost(tmp_path: Path) -> None:
     assert sum(day.tokens_out for day in cost.by_day) == 15
     models = {model.model_id: model for day in cost.by_day for model in day.by_model}
     assert models["other"].tokens_cached == 4 and models["other"].tokens_out == 10
+    assert cost.estimated_usd is None
+    assert all(day.estimated_usd is None for day in cost.by_day if any(
+        model.model_id == "other" for model in day.by_model
+    ))
     assert models["other"].estimated_usd is None
     known = models["claude-sonnet-4-5-20250929"]
     assert known.is_estimate and known.estimated_usd is not None
