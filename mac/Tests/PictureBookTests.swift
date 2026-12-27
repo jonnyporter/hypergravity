@@ -25,6 +25,19 @@ import XCTest
         func setCheckRounds(_ rounds: Int, project path: String) async throws {}
     }
 
+    func testTableHeadersStayWholeAtLargeType() throws {
+        let text = "| Destination | Before | After |\n| --- | --- | --- |\n| Boise | Saturday | Friday |"
+        func height(_ width: CGFloat) -> CGFloat {
+            let view = MessageText(text: text).dynamicTypeSize(.accessibility1)
+                .frame(width: width).fixedSize(horizontal: false, vertical: true)
+            let size = NSHostingView(rootView: view).fittingSize
+            XCTAssertEqual(size.width, width, accuracy: 1)
+            return size.height
+        }
+        XCTAssertGreaterThan(height(280), 0)
+        XCTAssertEqual(height(280), height(600), accuracy: 1)
+    }
+
     func testChangedTestAtPhoneAndDesktopWidths() throws {
         let prefix = String(repeating: "input.", count: 30)
         let finding = GuardFinding(id: "gate", path: "test_door.py", name: "entry",
@@ -774,6 +787,22 @@ import XCTest
         let detail = max(1, Int(ProcessInfo.processInfo.environment["HG_BOOK_SCALE"] ?? "") ?? 1)
         let look = CodeLook.of("Delivery.swift", palette)
         let file = FileText("func cutoff() -> Int {\n    return 17\n}\n", language: nil, look: look)
+        let files = OpenFiles(MadeUpFiles.example, MadeUpEnv.example) { _ in look }
+        await files.tree(.session("0")).load()
+        let tabs = (1...6).map { TerminalTab(id: String($0), title: "Tests \($0)", status: .exited, exitCode: 1) }
+        let terminal = TerminalDrawerState(tabs: TerminalTabs(tabs: tabs, selectedID: "6"),
+            output: Data("$ swift test\r\nDeliveryTests.testFridayCutoff failed\r\nExpected Friday, got Saturday".utf8))
+        let preview = PreviewController(sessionID: "0", projectPath: sessions[0].workspacePath,
+            previewHelper: client, macAppClient: LivePreviewMacAppClient(apiClient: client, macAppSecret: nil))
+        let finished: [Page] = [
+            ("files", AnyView(FileList(files: files, place: .session("0"), folder: sessions[0].workspacePath))),
+            ("editor", AnyView(CodeView(file: file, look: look))),
+            ("preview", AnyView(PreviewPage(proofContent: { _ in EmptyView() }, conversation: c,
+                socket: c.socket, session: sessions[0], injectedController: preview))),
+            ("drawer", AnyView(TerminalDrawer(state: terminal, onSelectTab: { _ in }, onNewTab: {},
+                onCloseTab: { _ in }, onStartShell: {}, onAskAbout: {}, onDismissDrawer: {},
+                onInput: { _ in }, onResize: { _, _ in })))
+        ]
         let reading: [Page] = [
             ("file", AnyView(CodeView(file: file, look: look))),
             ("terminal", panel {
@@ -794,6 +823,7 @@ import XCTest
             let size = CGSize(width: width, height: height)
             let fit = label.hasPrefix("bent") ? WindowFit.halfOpen(size) : WindowFit(size: size)
             var groups = [("shared", shared), ("questions", confirmations), ("tools", tools)]
+            if !duo, output != nil { groups.append(("finished", finished)) }
             if duo { groups.append(("reading", reading)) }
             if !duo && width > 700 {
                 groups += [("mac", desktop), ("pairing", pairing), ("workers", workers), ("starts", starts), ("states", states)]
