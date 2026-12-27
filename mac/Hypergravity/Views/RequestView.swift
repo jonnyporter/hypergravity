@@ -100,7 +100,7 @@ enum PullRequestPanelPolicy {
     }
 
     static func shouldOfferPushUpdate(detail: PullRequestDetail, hasUnpushed: Bool) -> Bool {
-        hasUnpushed || detail.watchRounds >= 3
+        hasUnpushed || detail.watchStopped
     }
 
     struct ConfirmPrompt: Equatable, Sendable {
@@ -427,8 +427,8 @@ struct PullRequestPanelView: View {
     }
 
     private func wakeSection(_ detail: PullRequestDetail) -> some View {
-        let note = detail.watchRounds >= 3
-            ? "\(Copy.PullRequest.wakeNote) \(Copy.PullRequest.watchLimit)"
+        let note = detail.watchStopped
+            ? "\(Copy.PullRequest.wakeNote) \(Copy.PullRequest.watchStopped)"
             : "\(Copy.PullRequest.wakeNote) \(Copy.PullRequest.localEditsOnly)"
         return VStack(alignment: .leading, spacing: 6) {
             SwitchRow(
@@ -441,6 +441,12 @@ struct PullRequestPanelView: View {
                 )
             )
             .disabled(!isConnected || prWork.isSending)
+
+            if detail.watchStopped {
+                Button(Copy.Row.goOn) { Task { await prWork.setWatch(true) } }
+                    .buttonStyle(.macQuiet(HG.accentText))
+                    .disabled(!isConnected || prWork.isSending)
+            }
 
             if PullRequestPanelPolicy.shouldOfferPushUpdate(detail: detail, hasUnpushed: git.state?.unpushedWords != nil) {
                 Button(git.step == .push ? Copy.Screen.labelPushing : Copy.PullRequest.pushUpdate) {

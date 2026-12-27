@@ -8,7 +8,7 @@ Step 4 lets a person approve a batch of finished sessions once and watch them me
 
 What a person can do that they can’t today:
 - Click `Merge all 3` once to queue ready sessions in order (including stacks) after reviewing the exact list and target branch.
-- Let a clash go back to the session’s agent with the goals of both sides, capped at two rounds, while non-clashing sessions keep merging.
+- Let a clash go back to the session’s agent with the goals of both sides, for as long as it comes closer, while non-clashing sessions keep merging.
 - Leave verified session copies alone and find them in the Trash 24 hours after arrival, never before every added line is confirmed in `main`.
 - Draft commit messages, branch names, and pull request texts in the project’s style (always editable), strip agent names on commit, and approve Git hooks by file hash before they run.
 - Follow pull requests on GitHub (`gh`), GitLab (`glab`), and Forgejo or Gitea (`tea`), wake the agent for failed checks or requested changes (local edits only until the person approves pushing or posting), manage stacks and host auto-merge, and start sessions from issues.
@@ -120,7 +120,7 @@ Every mutation binds exact session IDs, target branch, `tip`/`tree` (or PR `head
 | --- | --- | --- | --- |
 | Start `Merge all N` | Click `Merge all N` -> confirm sheet listing sessions, target branch, and auto-resolve toggle -> `Merge 3` (2 taps total) | Sheet closes, queue rows show `Waiting for …` / live step; button disables | 409 rejects whole request with refreshed `eligible[]` on any stale `(tip, tree, target)` or ineligible item; `lost` halts remaining batch and focuses lost session |
 | Cancel queue item / batch | Click `Cancel` on queue row or batch header (`DELETE /api/project/merge-all` or `DELETE /api/sessions/{id}/land`) | Cancels waiting items and stops active `compare`/`take_in`/`check`; `merge` and `prove` finish safely | Shows `WorkProblem`; already-merged item stays `in_main` |
-| Auto-resolve clash | Triggered inside batch when `auto_resolve` is on (max 2 rounds); manual click `Resolve clash` works anytime | `_land()` detaches `_Entry`, releases `_turns[project]`, persists `merge_batches` + `resolving_clash` outside `live.landing`, calls `WorkClashes.fix(session, goals=...)`; re-enqueues at tail only after `conclude()` and checks pass | Binary/delete clash or round 3 stops at `needs_you` (`clash`) without losing files |
+| Auto-resolve clash | Triggered inside batch when `auto_resolve` is on (as long as each try comes closer); manual click `Resolve clash` works anytime | `_land()` detaches `_Entry`, releases `_turns[project]`, persists `merge_batches` + `resolving_clash` outside `live.landing`, calls `WorkClashes.fix(session, goals=...)`; re-enqueues at tail only after `conclude()` and checks pass | Binary/delete clash, or two tries without a change, stops at `needs_you` (`clash`) without losing files |
 | Approve Git hook | `Allow` / `Deny` / `Trust hook` in `WorkRowView`, `ApprovalBox`, or iPhone lock screen | Keeps `asks.kind = "approval"` with `hook_sha256` on `StepRequest` and `approve_hook` decision; `Trust hook` saves SHA-256 in `Project.approved_hooks` (separate from `always_allowed`) | Resolves `core.hooksPath` (fallback `--git-path hooks`) for commit, merge, and `pre-push`; passes `-c core.hooksPath=/dev/null` before approval or after denial |
 | Auto-Trash copy | Background sweeper started by `work_keeper.py` after `auto_trash_hours` (default 24 h); manual `Remove copy` | Runs `WorkLander.clean_up(session, always_trash=True)` under session lock (`to_trash`, `losses.from_copy`, `forget_snapshots`, `has_no_copy(in_trash=True)`) | Skips silently if open files, missing lines, running process, or nested repo exist |
 | Push / open PR | Edit drafted title and body -> click `Commit`, `Push`, or `Open pull request` (explicit per action) | Button shows `Opening`, runs secret scans on commits and PR text, calls host CLI (`gh`/`glab`/`tea`), saves `WorkRequest` | Secret match or auth error stops before push and keeps draft text |
@@ -227,7 +227,7 @@ All UI texts follow [docs/voice.md](../voice.md): US English, sentence case, cur
 | Confirm sheet title | `Merge 3 sessions into main?` |
 | Confirm sheet note | `Merges in order, runs checks, and verifies lines in main.` |
 | Confirm sheet toggle | `Ask agents to resolve clashes` |
-| Confirm sheet toggle note | `Sends both versions and both goals, up to 2 rounds.` |
+| Confirm sheet toggle note | `Sends both versions and both goals.` |
 | Confirm sheet button | `Merge 3` |
 | Queue heading | `Merge queue` |
 | Queue row, waiting | `Waiting for Rate limits` |

@@ -53,6 +53,7 @@ struct PullRequestWorkTests {
         #expect(detail.autoMerge)
         #expect(detail.watchAutoFix)
         #expect(detail.watchRounds == 2)
+        #expect(!detail.watchStopped)
 
         let draft = try Made.decode(TextDraft.self, ["title": "Add headers", "body": "Details", "source": "local"])
         #expect(draft.title == "Add headers")

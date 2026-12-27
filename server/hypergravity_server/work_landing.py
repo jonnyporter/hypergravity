@@ -9,6 +9,7 @@ to resolve with both goals while non-clashing work continues, and halt if lines 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -34,7 +35,7 @@ from .models import Asked, SessionSummary, SolvedPlace, WorkLanding
 from .projects import ChosenCheck, Projects
 from .tests_guard import compare
 from .tools import WorkspaceSecurityError, command_profile
-from .work import GOES_TO_ITS_END, CheckResult, Facts, SingleLanding, WorkRecord, said_by, active_guard_findings
+from .work import IDLE_ROUNDS, GOES_TO_ITS_END, CheckResult, Facts, SingleLanding, WorkRecord, said_by, active_guard_findings
 from .work import GuardFinding
 from .work_checks import _guard_finding, _load_guard_blobs
 
@@ -48,7 +49,6 @@ logger = logging.getLogger(__name__)
 # So often it begins again when main has moved in the meantime.
 _TRIES = 3
 # Maximum automatic clash resolution rounds per session inside a batch.
-MAX_RESOLVE_ROUNDS = 2
 _MAX_GOAL_CHARS = 500
 _MAX_GOALS = 6
 
@@ -330,7 +330,7 @@ class WorkLander:
                         step=entry.landing.step,
                         line=entry.landing.line,
                         parent_branch=parents.get(entry.session_id),
-                        resolve_round=record.resolve_round if record is not None else 0,
+                        resolve_round=_shown_round(record.resolve_round) if record is not None else 0,
                     )
                 )
         if batch is not None and batch.state == "running":
@@ -342,9 +342,9 @@ class WorkLander:
                             title=item.title,
                             place=len(items) + 1,
                             step="resolve",
-                            line=words.resolving_clash(item.resolve_round, MAX_RESOLVE_ROUNDS),
+                            line=words.resolving_clash(item.resolve_round),
                             parent_branch=item.parent_branch or parents.get(item.session_id),
-                            resolve_round=item.resolve_round,
+                            resolve_round=_shown_round(item.resolve_round),
                         )
                     )
             return MergeQueue(
@@ -369,7 +369,7 @@ class WorkLander:
                             step=item.step,
                             line=item.line or (item.error or ""),
                             parent_branch=item.parent_branch or parents.get(item.session_id),
-                            resolve_round=item.resolve_round,
+                            resolve_round=_shown_round(item.resolve_round),
                         )
                     )
             return MergeQueue(
@@ -589,7 +589,7 @@ class WorkLander:
                     approved=(spec.tip, spec.tree),
                 )
                 record.batch_id = batch_id
-                record.resolve_round = 0
+                record.resolve_round, record.resolve_idle, record.resolve_best, record.resolve_seen = 0, 0, 0, []
                 record.resolving_clash = False
                 record.not_landed = None
                 record.landing_reason = None
@@ -1328,7 +1328,7 @@ class WorkLander:
                 )
             record.batch_id = None
             record.resolving_clash = False
-            record.resolve_round = 0
+            record.resolve_round, record.resolve_idle, record.resolve_best, record.resolve_seen = 0, 0, 0, []
             await self._save_batch(batch)
             return
         if entry.stopped or batch.cancelled:
@@ -1579,24 +1579,27 @@ class WorkLander:
             or not batch.auto_resolve
             or batch.cancelled
             or batch.state != "running"
-            or record.resolve_round >= MAX_RESOLVE_ROUNDS
             or any(record.excluded_parts.values())
         ):
             return None
         session = await self._agent.db.get_session(entry.session_id)
         if session is None or session.agent_mode in ("ask", "plan"):
             return None
-        try:
-            places = await self._keeper.clashes.places(session, None)
-        except GitProblem:
+        state = await self._clash_state(session, record, paths)
+        if state is None:
             return None
-        if places.whole_files or not places.places:
+        disputed, mark, count = state
+        # On as long as there are fewer places, or others because the target has moved on.
+        is_news = mark not in record.resolve_seen or count < record.resolve_best
+        idle = 0 if record.resolve_round == 0 or is_news else record.resolve_idle + 1
+        if idle >= IDLE_ROUNDS:
             return None
         if entry.stopped or batch.cancelled or batch.state != "running":
             return None
         item = _item_of(batch, entry.session_id)
         if item is None:
             return None
+        prev_progress = (record.resolve_idle, record.resolve_best, record.resolve_seen)
         prev_round, prev_resolving, prev_pending = (
             record.resolve_round,
             record.resolving_clash,
@@ -1605,22 +1608,26 @@ class WorkLander:
         prev_item = (item.state, item.step, item.line, item.resolve_round)
         next_round = record.resolve_round + 1
         record.resolve_round = next_round
+        record.resolve_idle = idle
+        record.resolve_best = count if next_round == 1 else min(record.resolve_best, count)
+        record.resolve_seen = [*record.resolve_seen[-49:], mark]
         record.resolving_clash = True
         record.landing_pending = False
         item.state = "resolving"
         item.step = "resolve"
-        item.line = words.resolving_clash(next_round, MAX_RESOLVE_ROUNDS)
+        item.line = words.resolving_clash(next_round)
         item.resolve_round = next_round
         try:
             await self._save_batch(batch)
             await self._keeper.save(entry.session_id)
         except BaseException:
             record.resolve_round = prev_round
+            record.resolve_idle, record.resolve_best, record.resolve_seen = prev_progress
             record.resolving_clash = prev_resolving
             record.landing_pending = prev_pending
             item.state, item.step, item.line, item.resolve_round = prev_item
             raise
-        disputed_paths = sorted({*paths, *(place.path for place in places.places)})
+        disputed_paths = sorted({*paths, *disputed})
         return _AutoResolve(
             batch=batch,
             session_id=entry.session_id,
@@ -1628,6 +1635,36 @@ class WorkLander:
             paths=disputed_paths,
             round_number=next_round,
         )
+
+    async def _clash_state(
+        self, session: SessionSummary, record: WorkRecord, paths: list[str]
+    ) -> tuple[list[str], str, int] | None:
+        """The files that clash, a mark for what the target wants in them, and in how many places.
+        `None` when there is nothing here that an agent can bring together."""
+        root = record.root or record.folder
+        try:
+            if await git_merge.is_merging(root):
+                # A try that did not get through. Both sides still stand in the files.
+                files = sorted(await git_merge.with_marks(root, [path for path, _ in await git_merge.unmerged(root)]))
+                target = "MERGE_HEAD"
+                count = 0
+                for name in files:
+                    with open(os.path.join(root, name), "rb") as known:
+                        count += sum(line.startswith(b"<<<<<<< ") for line in known)
+            else:
+                places = await self._keeper.clashes.places(session, None)
+                if places.whole_files:
+                    return None
+                files = sorted({place.path for place in places.places})
+                target = (record.facts.target if record.facts is not None else None) or "HEAD"
+                count = len(places.places)
+            if not files:
+                return None
+            theirs = [await git_run.ask(root, "rev-parse", f"{target}:{name}") for name in files]
+        except (GitProblem, OSError):
+            return None
+        mark = hashlib.sha256(json.dumps([files, theirs]).encode("utf-8", "replace")).hexdigest()[:16]
+        return files, mark, max(count, len(files))
 
     async def _resolve_clash(
         self,
@@ -1735,14 +1772,18 @@ class WorkLander:
                         batch, item, session_id, record, cancelled=False, error=_reason(exc)
                     )
                     return
-                if not concluded or await git_merge.is_merging(root):
+                if (not concluded or await git_merge.is_merging(root)) and not started_agent:
                     await self._abort_resolve(batch, item, session_id, record, cancelled=False)
                     return
             facts = await self._keeper.look(session_id, run_guard=True)
             if facts is None or not facts.is_repo:
                 await self._abort_resolve(batch, item, session_id, record, cancelled=False)
                 return
-            if facts.is_in_main or not facts.files:
+            is_open = await git_merge.is_merging(root)
+            if is_open and not facts.clash:
+                await self._abort_resolve(batch, item, session_id, record, cancelled=False)
+                return
+            if not is_open and (facts.is_in_main or not facts.files):
                 record.resolving_clash = False
                 record.batch_id = None
                 item.state = "landed" if facts.is_in_main else "failed"
@@ -1755,34 +1796,35 @@ class WorkLander:
             if facts.target != batch.target or facts.is_on_target:
                 await self._abort_resolve(batch, item, session_id, record, cancelled=False)
                 return
-            chosen = self._projects.of(project).checks
-            results = {result.check: result for result in facts.results}
-            if chosen and any(check.id in results and results[check.id].state != "passed" for check in chosen):
-                await self._abort_resolve(batch, item, session_id, record, cancelled=False)
-                return
-            if left := [check for check in chosen if check.id not in results]:
-                started_checks = True
-                await self._keeper.checker.run(fresh, left)
-                if batch.cancelled or batch.state != "running" or self._keeper.is_paused(session_id):
-                    await self._stop_resolve_work(
-                        session_id,
-                        stop_agent=started_agent or (fix_invoked and self._agent.is_running(session_id)),
-                        stop_checks=started_checks or self._keeper.live(session_id).checking is not None,
-                    )
-                    await self._abort_resolve(batch, item, session_id, record, cancelled=True)
-                    return
-                facts = await self._keeper.look(session_id, run_guard=True)
-                if facts is None or not facts.is_repo:
-                    await self._abort_resolve(batch, item, session_id, record, cancelled=False)
-                    return
+            if not is_open:
+                chosen = self._projects.of(project).checks
                 results = {result.check: result for result in facts.results}
-                if any(check.id not in results or results[check.id].state != "passed" for check in chosen):
+                if chosen and any(check.id in results and results[check.id].state != "passed" for check in chosen):
                     await self._abort_resolve(batch, item, session_id, record, cancelled=False)
                     return
+                if left := [check for check in chosen if check.id not in results]:
+                    started_checks = True
+                    await self._keeper.checker.run(fresh, left)
+                    if batch.cancelled or batch.state != "running" or self._keeper.is_paused(session_id):
+                        await self._stop_resolve_work(
+                            session_id,
+                            stop_agent=started_agent or (fix_invoked and self._agent.is_running(session_id)),
+                            stop_checks=started_checks or self._keeper.live(session_id).checking is not None,
+                        )
+                        await self._abort_resolve(batch, item, session_id, record, cancelled=True)
+                        return
+                    facts = await self._keeper.look(session_id, run_guard=True)
+                    if facts is None or not facts.is_repo:
+                        await self._abort_resolve(batch, item, session_id, record, cancelled=False)
+                        return
+                    results = {result.check: result for result in facts.results}
+                    if any(check.id not in results or results[check.id].state != "passed" for check in chosen):
+                        await self._abort_resolve(batch, item, session_id, record, cancelled=False)
+                        return
             if active_guard_findings(record):
                 await self._abort_resolve(batch, item, session_id, record, cancelled=False)
                 return
-            if facts.clash and (not started_agent or record.resolve_round >= MAX_RESOLVE_ROUNDS):
+            if facts.clash and not started_agent:
                 await self._abort_resolve(batch, item, session_id, record, cancelled=False)
                 return
             if batch.cancelled or batch.state != "running" or self._keeper.is_paused(session_id):
@@ -2118,6 +2160,11 @@ async def _cleanup_temp_worktree(
                 break
     if cancelled:
         raise asyncio.CancelledError
+
+
+def _shown_round(number: int) -> int:
+    """Older apps write "of 2" behind the number, so it never says more than that. The line has the true one."""
+    return min(2, number)
 
 
 def _item_of(batch: _Batch, session_id: str) -> _BatchItem | None:

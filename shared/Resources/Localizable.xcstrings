@@ -14739,7 +14739,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sends both versions and both goals, up to 2 rounds."
+            "value": "Sends both versions and both goals."
           }
         }
       }
@@ -14783,7 +14783,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Resolving clash, round {1} of {2}"
+            "value": "Resolving clash"
           }
         }
       }
@@ -55379,6 +55379,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Camera access is off for Hypergravity, turn it on in Settings"
+          }
+        }
+      }
+    },
+    "PullRequest.watchStopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped. The last tries changed nothing."
           }
         }
       }

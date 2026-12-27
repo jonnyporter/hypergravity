@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+
 import asyncio
 import os
 from pathlib import Path
@@ -731,7 +733,7 @@ async def test_batch_persists_cancel_finishing_and_restart(office: Office, monke
                         "title": "Two",
                         "state": "resolving",
                         "step": "resolve",
-                        "line": words.resolving_clash(1, 2),
+                        "line": words.resolving_clash(1),
                         "resolve_round": 1,
                     }
                 ],
@@ -1010,41 +1012,40 @@ async def test_auto_resolve_stops_on_binary_clash_round_cap_and_failed_check(
     assert (await office.until(c2, lambda work: work.why == "checks_failed")).state == "needs_you"
     assert "Dropped keyword" not in (office.repo / "a.txt").read_text()
 
-    # Round cap (resolve_round == 2) refuses a 3rd resolution round.
+    # An agent is asked again while main moves on under it, but not for ever, and the file is named.
     monkeypatch.setattr(office.keeper.checker, "run", lambda *a, **kw: asyncio.sleep(0))
     await office.keeper.checker.choose(bin_one, [])
-    r1 = await _batch_worker(office, "Round base", 5)
-    r2 = await _batch_worker(office, "Round capped", 5)
-    rec_r2 = office.keeper.record_of(r2.id)
-    assert rec_r2 is not None
-    # Start batch and advance r2.resolve_round to 2 before it hits the clash.
+    r1 = await _batch_worker(office, "Stuck base", 5)
+    r2 = await _batch_worker(office, "Stuck again", 5)
     fix_calls = 0
 
-    async def count_fix(*args: Any, **kwargs: Any) -> None:
+    async def no_progress(session: SessionSummary, goals: Any = None) -> None:
         nonlocal fix_calls
         fix_calls += 1
+        folder = str(folder_of(session))
+        if fix_calls <= 3:
+            subprocess.run(["git", "-C", folder, "merge", "--abort"], capture_output=True)
+            (office.repo / "a.txt").write_text(f"main moved on {fix_calls}\n")
+            await git_work.commit(str(office.repo), f"Main moves on {fix_calls}")
+        if not await git_merge.is_merging(folder):
+            try:
+                await git_work.commit(folder, session.title)
+            except git_work.NothingToCommit:
+                pass
+            await git_merge.begin_merge(folder, "main")
 
-    monkeypatch.setattr(office.keeper.clashes, "fix", count_fix)
-    real_look = office.keeper.look
-    bumped = False
-
-    async def bump_round(
-        session_id: str, *, run_guard: bool = False, update_read_first: bool = True
-    ) -> Any:
-        nonlocal bumped
-        res = await real_look(session_id, run_guard=run_guard, update_read_first=update_read_first)
-        if session_id == r2.id and not bumped and res is not None and res.clash:
-            bumped = True
-            rec_r2.resolve_round = 2
-        return res
-
-    monkeypatch.setattr(office.keeper, "look", bump_round)
+    monkeypatch.setattr(office.keeper.clashes, "fix", no_progress)
+    monkeypatch.setattr(office.desk.runner, "is_running", lambda session_id: fix_calls > 0 and session_id == r2.id)
+    monkeypatch.setattr(office.keeper.lander, "_wait_resolve_settled", lambda *a: asyncio.sleep(0))
     started3 = await office.keeper.lander.start_batch(
         str(office.repo), "main", [await _spec_for(office, r1), await _spec_for(office, r2)], auto_resolve=True
     )
     await _wait_batch_idle(office, started3["batch_id"])
-    assert fix_calls == 0
-    assert (await office.until(r2, lambda work: work.why == "clash")).state == "needs_you"
+    record = office.keeper.record_of(r2.id)
+    assert record is not None and record.resolve_round == fix_calls
+    assert fix_calls == 5  # three times something new, then twice nothing
+    assert await git_merge.is_merging(str(folder_of(r2)))
+    assert "a.txt" in str((await office.keeper.lander.queue_picture(str(office.repo), target="main")).reason)
 
 
 async def test_batch_halts_on_lost(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:

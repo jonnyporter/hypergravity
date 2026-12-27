@@ -3327,7 +3327,7 @@ enum Copy {
         // words: draft
         static var autoResolve: String { tr("MergeQueue.autoResolve", "Ask agents to resolve clashes") }
         // words: draft
-        static var autoResolveNote: String { tr("MergeQueue.autoResolveNote", "Sends both versions and both goals, up to 2 rounds.") }
+        static var autoResolveNote: String { tr("MergeQueue.autoResolveNote", "Sends both versions and both goals.") }
         // words: draft
         static func confirmButton(_ count: Int) -> String { tr("MergeQueue.confirmButton", "Merge {1}", "\(CountWords.number(count))") }
         // words: draft
@@ -3335,9 +3335,7 @@ enum Copy {
         // words: draft
         static func waitingFor(_ title: String) -> String { tr("MergeQueue.waitingFor", "Waiting for {1}", "\(title)") }
         // words: draft
-        static func resolvingClash(round: Int, of total: Int = 2) -> String {
-            tr("MergeQueue.resolvingClash", "Resolving clash, round {1} of {2}", "\(CountWords.number(round))", "\(CountWords.number(total))")
-        }
+        static var resolvingClash: String { tr("MergeQueue.resolvingClash", "Resolving clash") }
         // words: draft
         static func stackedOn(_ title: String) -> String { tr("MergeQueue.stackedOn", "Stacked on {1}", "\(title)") }
         // words: draft
@@ -3519,9 +3517,7 @@ enum Copy {
         // words: draft
         static var localEditsOnly: String { tr("PullRequest.localEditsOnly", "Local edits only until you push.") }
         // words: draft
-        static func watchRoundsReached(_ round: Int) -> String {
-            trPlural("PullRequest.watchRoundsReached", round, "Stopped after {1} round.", "Stopped after {1} rounds.", "\(CountWords.number(round))")
-        }
+        static var watchStopped: String { tr("PullRequest.watchStopped", "Stopped. The last tries changed nothing.") }
         // words: draft
         static var resolved: String { tr("PullRequest.resolved", "Resolved") }
         static var outdated: String { tr("PullRequest.outdated", "Earlier version") } // words: draft
@@ -3577,8 +3573,6 @@ enum Copy {
         static var noComments: String { tr("PullRequest.noComments", "No comments") }
         // words: draft
         static func intoBranch(_ branch: String) -> String { tr("PullRequest.intoBranch", "Into {1}", "\(branch)") }
-        // words: draft
-        static var watchLimit: String { tr("PullRequest.watchLimit", "Stopped after 3 rounds.") }
         // words: draft
         static var fallbackTab: String { tr("PullRequest.fallbackTab", "PR") }
     }

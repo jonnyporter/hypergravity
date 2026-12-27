@@ -314,6 +314,8 @@ struct PullRequestDetail: Codable, Equatable, Sendable {
     var autoMerge: Bool
     var watchAutoFix: Bool
     var watchRounds: Int
+    /// The helper has stopped waking the agent, since its last tries changed nothing.
+    var watchStopped: Bool
 
     // A helper can return the individual checks without the summary counts.
     var displayRequest: PullRequestSummary? {
@@ -346,6 +348,7 @@ struct PullRequestDetail: Codable, Equatable, Sendable {
         case autoMerge = "auto_merge"
         case watchAutoFix = "watch_auto_fix"
         case watchRounds = "watch_rounds"
+        case watchStopped = "watch_stopped"
     }
 
     init(
@@ -357,7 +360,8 @@ struct PullRequestDetail: Codable, Equatable, Sendable {
         headSHA: String? = nil,
         autoMerge: Bool = false,
         watchAutoFix: Bool = false,
-        watchRounds: Int = 0
+        watchRounds: Int = 0,
+        watchStopped: Bool = false
     ) {
         self.request = request
         self.checks = checks
@@ -368,6 +372,7 @@ struct PullRequestDetail: Codable, Equatable, Sendable {
         self.autoMerge = autoMerge
         self.watchAutoFix = watchAutoFix
         self.watchRounds = max(0, watchRounds)
+        self.watchStopped = watchStopped
     }
 
     init(from decoder: Decoder) throws {
@@ -381,6 +386,7 @@ struct PullRequestDetail: Codable, Equatable, Sendable {
         autoMerge = c.kindly(.autoMerge) ?? false
         watchAutoFix = c.kindly(.watchAutoFix) ?? false
         watchRounds = max(0, c.kindly(.watchRounds) ?? 0)
+        watchStopped = c.kindly(.watchStopped) ?? false
     }
 }
 

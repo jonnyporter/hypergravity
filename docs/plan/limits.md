@@ -117,6 +117,13 @@ No limit on steps. These apply to models on this Mac. Agents with their own loop
 - **Disk:** work ends only under `min_free_disk_gb`. What one run uses does not matter.
 - A stop keeps the messages that wait in line.
 
+## Trying again: as long as it helps
+
+No fixed number of rounds. Failed checks, a watched pull request and a clashing merge go back to the agent for as long as each try comes closer or something is new. After two tries in a row without a change the work stops and everything stays as it is.
+
+- **Watched pull request:** new words from a person, another failing check or fewer of them always count. The same words again, also from a bot after a push, are no news. When it has stopped, the request page says so and `Continue` goes on.
+- **Clash in a merge:** fewer clashing places, or others because the target moved on, go on. When it stops, the merge queue names the files that are left.
+
 ## 3. Every state
 
 | State | Shown | Button |

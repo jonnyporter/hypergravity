@@ -708,8 +708,8 @@ struct ProjectMergeSections: View {
         if let parent = item.parentBranch, !parent.isEmpty {
             notes.append(Copy.MergeQueue.stackedOn(parent))
         }
-        if item.resolveRound > 0 {
-            notes.append(Copy.MergeQueue.resolvingClash(round: item.resolveRound, of: 2))
+        if item.resolveRound > 0, item.line.isEmpty {
+            notes.append(Copy.MergeQueue.resolvingClash)
         }
 
         return HStack(alignment: .center, spacing: 12) {

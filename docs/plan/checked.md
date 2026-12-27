@@ -2,7 +2,7 @@
 
 ## 1. What it is for
 
-Step 3 turns check results and code review from agent claims into verified proof that holds across restarts, edits, and merges. Failed checks go back to the agent automatically for up to three rounds, a test guard stops removed, skipped, weakened, or emptied tests from counting as passed, and the agreed goal, decisions, and chosen checks stay pinned at the top of the conversation where the person can edit them. Reviewers read flagged high-risk lines first, can ask a second agent to compare the changes against the task, leave comments on lines for the next message, take back or exclude single parts of a change, and mark unchanged files as fine.
+Step 3 turns check results and code review from agent claims into verified proof that holds across restarts, edits, and merges. Failed checks go back to the agent automatically for as long as each try comes closer, a test guard stops removed, skipped, weakened, or emptied tests from counting as passed, and the agreed goal, decisions, and chosen checks stay pinned at the top of the conversation where the person can edit them. Reviewers read flagged high-risk lines first, can ask a second agent to compare the changes against the task, leave comments on lines for the next message, take back or exclude single parts of a change, and mark unchanged files as fine.
 
 Today a person has to press `Fix checks` manually each round, can miss silently weakened tests, cannot pin or edit what was agreed, reads diffs in alphabetical order, cannot comment on lines, cannot mark files fine, and can only restore whole files rather than single parts.
 

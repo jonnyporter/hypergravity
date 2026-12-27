@@ -438,8 +438,18 @@ class WorkRecord(BaseModel):
     resolving_clash: bool = False
     # UTC timestamp when this session's copy moved to the Trash.
     trashed_at: str | None = None
-    # Automatic pull request watch wake rounds used so far (max 3).
+    # How often a watched pull request has woken the agent, and whether it has stopped because nothing moves.
     watch_rounds: int = 0
+    watch_stopped: bool = False
+    # Rounds in a row that came no closer, the fewest things wrong, what was wrong before, and what was said.
+    watch_idle: int = 0
+    watch_best: int = 0
+    watch_seen: list[str] = Field(default_factory=list)
+    watch_said: list[str] = Field(default_factory=list)
+    # The same for a merge that clashes.
+    resolve_idle: int = 0
+    resolve_best: int = 0
+    resolve_seen: list[str] = Field(default_factory=list)
     # Linked host issue metadata when a session starts from an issue.
     issue: dict[str, Any] | None = None
 

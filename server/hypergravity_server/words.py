@@ -2209,7 +2209,6 @@ def host_missing_field(what: str) -> Sentence:
 def pr_watch_message(
     number: int,
     round_number: int,
-    of_rounds: int,
     *,
     failures: str = "",
     threads: list[str] | None = None,
@@ -2228,15 +2227,15 @@ def pr_watch_message(
     sections.append(
         "Find the cause and fix it locally, then run the project checks. "
         "Do not push, force-push, post replies or comments, merge, or close the pull request.\n\n"
-        f"Watch round {round_number} of {of_rounds}."
+        f"Watch round {round_number}."
     )
     return "\n\n".join(sections)
 
 
 # Queue row while an agent resolves a clash during a batch merge.
 # words: draft
-def resolving_clash(number: int, of: int) -> Line:
-    return _i.t("resolving_clash", "Resolving clash, round {number} of {of}", number=number, of=of)
+def resolving_clash(number: int) -> Line:
+    return _i.t("resolving_clash", "Resolving clash, round {number}", number=number)
 
 
 # Shown when a batch merge stops because a landed session lost lines in the target branch.

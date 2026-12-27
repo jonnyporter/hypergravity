@@ -2256,7 +2256,7 @@
   "request_waits_for_checks": "Waiting for checks on pull request {number}",
   "request_waits_for_review": "Waiting for review on pull request {number}",
   "request_was_merged": "Pull request {number} merged",
-  "resolving_clash": "Resolving clash, round {number} of {of}",
+  "resolving_clash": "Resolving clash, round {number}",
   "retry_repo": "Retry {cleaned}",
   "reverted_files": "Reverted {count}",
   "rounds_exhausted": "{failed} of {count} still failing, no closer after {count2}",

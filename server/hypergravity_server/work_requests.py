@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import re
@@ -26,7 +27,6 @@ from .files.net import get_global_values
 from .hosts.base import clean_host_text, clean_url
 from .hosts import (
     ADAPTERS,
-    MAX_WATCH_ROUNDS,
     PAGE_SIZE,
     CheckItem,
     Host,
@@ -51,7 +51,7 @@ from .hosts import (
 from .hosts.base import clean_host_text, clean_url, refuse_host_secrets
 from .hosts.github import read_pull_request as _read_github_pr
 from .models import Asked, SessionSummary, WorkRequest
-from .work import Facts, WorkRecord, active_guard_findings
+from .work import IDLE_ROUNDS, Facts, WorkRecord, active_guard_findings
 from .work_agreed import _fresh_values, _merge_net_values
 
 if TYPE_CHECKING:
@@ -102,6 +102,7 @@ class SessionRequestDetail(BaseModel):
     auto_merge: bool = False
     watch_auto_fix: bool = False
     watch_rounds: int = 0
+    watch_stopped: bool = False
 
 
 def read(answer: dict[str, Any], tip: str | None) -> WorkRequest | None:
@@ -134,6 +135,10 @@ class WorkRequests:
         record = self._keeper.record_of(session_id)
         if record is not None:
             _set_record_watch_rounds(record, 0)
+            record.watch_stopped = False
+            # What was already tried stays known for the same request, so a push that changed nothing counts.
+            if record.request is not None and record.request.number != made.number:
+                _forget_watch(record)
             await self._keep(session_id, WorkRequest(number=made.number, url=made.url, waits_for="checks"))
         self._keeper.look_soon(session_id)
 
@@ -146,11 +151,22 @@ class WorkRequests:
             return int(getattr(record, "watch_rounds", 0))
         return self._watch_rounds.get(session_id, 0)
 
+    def watch_stopped(self, session_id: str) -> bool:
+        record = self._keeper.record_of(session_id)
+        return record is not None and record.watch_stopped
+
+    def _shown_rounds(self, session_id: str) -> int:
+        """Older apps say that it has stopped from three rounds on, and only then."""
+        rounds = self.watch_rounds(session_id)
+        return max(3, rounds) if self.watch_stopped(session_id) else min(2, rounds)
+
     def set_watch(self, session_id: str, enabled: bool) -> bool:
         self._watch_enabled[session_id] = enabled
         self._asked.pop(session_id, None)
-        if not enabled:
-            self._last_watched.pop(session_id, None)
+        # Switching it on, also again after it stopped, starts afresh.
+        self._last_watched.pop(session_id, None)
+        if enabled and (record := self._keeper.record_of(session_id)) is not None:
+            _forget_watch(record)
         self.begin()
         return enabled
 
@@ -231,6 +247,8 @@ class WorkRequests:
             if enabled is None:
                 raise HostProblem(words.host_missing_field("a watch setting"))
             self.set_watch(session_id, enabled)
+            await self._keeper.save(session_id)
+            self._keeper.look_soon(session_id)
             return await self.detail(session_id)
         if action in _HEAD_REQUIRED_ACTIONS and head_sha is None:
             raise HostConflict(words.HOST_HEAD_REQUIRED)
@@ -290,14 +308,16 @@ class WorkRequests:
                     state=refreshed.state,
                     host=host.kind,
                     watch_auto_fix=self.watch_enabled(session_id),
-                    watch_rounds=self.watch_rounds(session_id),
+                    watch_rounds=self._shown_rounds(session_id),
+                    watch_stopped=self.watch_stopped(session_id),
                 )
             return self._to_session_detail(session_id, refreshed, scrub=scrub)
         return SessionRequestDetail(
             request=record.request,
             host=host.kind,
             watch_auto_fix=self.watch_enabled(session_id),
-            watch_rounds=self.watch_rounds(session_id),
+            watch_rounds=self._shown_rounds(session_id),
+            watch_stopped=self.watch_stopped(session_id),
         )
 
     async def list_requests(
@@ -675,7 +695,8 @@ class WorkRequests:
             reviewers=[scrub_one(r) for r in detail.reviewers],
             auto_merge=detail.auto_merge,
             watch_auto_fix=self.watch_enabled(session_id),
-            watch_rounds=self.watch_rounds(session_id),
+            watch_rounds=self._shown_rounds(session_id),
+            watch_stopped=self.watch_stopped(session_id),
         )
 
     async def _maybe_wake(
@@ -709,12 +730,9 @@ class WorkRequests:
         fingerprint = _watch_fingerprint(detail)
         if self._last_watched.get(session_id) == fingerprint:
             return False
-        prev_rounds = self.watch_rounds(session_id)
-        if prev_rounds >= MAX_WATCH_ROUNDS:
-            self._last_watched[session_id] = fingerprint
-            self._keeper.is_news(session_id)
-            self._keeper.tell(session_id)
-            return False
+        said = _said_in(detail)
+        if record.watch_seen and not (said - set(record.watch_said)) and any(c.state == "pending" for c in detail.checks):
+            return False  # Nothing to judge until the checks have said what became of the last try.
         session = await self._agent.db.get_session(session_id)
         if session is None or session.agent_mode in ("ask", "plan") or not still_valid():
             return False
@@ -750,29 +768,41 @@ class WorkRequests:
             note = f"- {header}:\n{thread.body}" if header else f"- {thread.body}"
             thread_notes.append(clean_host_text(scrub(note)))
 
+        mark, count = _watch_mark(detail, said, failures)
+        is_news = mark not in record.watch_seen or count < record.watch_best
+        idle = 0 if is_news else record.watch_idle + 1
+        if idle >= IDLE_ROUNDS:
+            self._last_watched[session_id] = fingerprint
+            record.watch_idle = idle
+            if not record.watch_stopped:
+                record.watch_stopped = True
+                self._keeper.is_news(session_id)
+                await self._keeper.save(session_id)
+                self._keeper.tell(session_id)
+            return False
+
         await self._keeper.taint(session_id, _pr_taint_source(detail, host.name))
         if not self._keeper.is_tainted(session_id) or not still_valid():
             return False
         if self._last_watched.get(session_id) == fingerprint:
             return False
         prev_rounds = self.watch_rounds(session_id)
-        if prev_rounds >= MAX_WATCH_ROUNDS:
-            self._last_watched[session_id] = fingerprint
-            self._keeper.is_news(session_id)
-            self._keeper.tell(session_id)
-            return False
 
         next_round = prev_rounds + 1
         prev_fp = self._last_watched.get(session_id)
         self._last_watched[session_id] = fingerprint
+        before = _watch_progress(record)
         self._watch_rounds[session_id] = next_round
         _set_record_watch_rounds(record, next_round)
+        record.watch_idle, record.watch_stopped = idle, False
+        record.watch_best = count if not record.watch_seen else min(record.watch_best, count)
+        record.watch_seen = [*record.watch_seen[-49:], mark]
+        record.watch_said = sorted(said | set(record.watch_said))[-500:]
         await self._keeper.save(session_id)
 
         message = words.pr_watch_message(
             detail.number,
             next_round,
-            MAX_WATCH_ROUNDS,
             failures=failures,
             threads=thread_notes or None,
             needs_changes=detail.waits_for == "changes",
@@ -783,11 +813,11 @@ class WorkRequests:
             with self._keeper.sending(session_id, asked) as send:
                 await self._agent.handle_user_message(session_id, message, asked=asked)
         except Exception:
-            self._rollback_watch(session_id, record, prev_rounds, prev_fp)
+            self._rollback_watch(session_id, record, prev_rounds, prev_fp, before)
             await self._keeper.save(session_id)
             raise
         if not send.started:
-            self._rollback_watch(session_id, record, prev_rounds, prev_fp)
+            self._rollback_watch(session_id, record, prev_rounds, prev_fp, before)
             await self._keeper.save(session_id)
             return False
         return True
@@ -798,7 +828,9 @@ class WorkRequests:
         record: WorkRecord,
         prev_rounds: int,
         prev_fp: _WatchFingerprint | None,
+        before: tuple[int, bool, int, list[str], list[str]],
     ) -> None:
+        record.watch_idle, record.watch_stopped, record.watch_best, record.watch_seen, record.watch_said = before
         self._watch_rounds[session_id] = prev_rounds
         _set_record_watch_rounds(record, prev_rounds)
         if prev_fp is None:
@@ -848,6 +880,48 @@ async def _cleanup_created_copy(repo: str, folder: str, branch: str | None) -> N
 def _set_record_watch_rounds(record: WorkRecord, value: int) -> None:
     if "watch_rounds" in type(record).model_fields:
         setattr(record, "watch_rounds", value)
+
+
+def _watch_progress(record: WorkRecord) -> tuple[int, bool, int, list[str], list[str]]:
+    return record.watch_idle, record.watch_stopped, record.watch_best, record.watch_seen, record.watch_said
+
+
+def _forget_watch(record: WorkRecord) -> None:
+    record.watch_idle, record.watch_stopped, record.watch_best = 0, False, 0
+    record.watch_seen, record.watch_said = [], []
+
+
+# What differs from one push to the next without saying anything new: links, commit names, dates and times.
+_CHANGES_ANYWAY = re.compile(
+    r"https?://\S+|\b(?=[0-9a-f]*\d)[0-9a-f]{7,64}\b|\b\d{4}-\d\d-\d\d(?:[T ][\d:.]+Z?)?|\b\d\d?:\d\d(?::\d\d)?\b"
+)
+_FAILURE_LINE = re.compile(r"\b(?:FAIL(?:ED|URE)?|ERROR|Error:|[Ff]ailed)\b|[\u2717\u2718\u2716]")
+
+
+def _plain(text: str) -> str:
+    return " ".join(_CHANGES_ANYWAY.sub("", text).split())
+
+
+def _said_in(detail: PullRequestDetail) -> set[str]:
+    """What the open comments say, each thing once. A bot that says the same again, in the same thread
+    or in a new one, adds nothing."""
+    said = set()
+    for thread in detail.threads:
+        if thread.resolved:
+            continue
+        for part in thread.body.split("\n\n"):
+            if plain := _plain(part):
+                said.add(hashlib.sha256(f"{thread.path}\0{plain}".encode("utf-8", "replace")).hexdigest()[:16])
+    return said
+
+
+def _watch_mark(detail: PullRequestDetail, said: set[str], logs: str) -> tuple[str, int]:
+    """What is wrong, and how many things are."""
+    failed = sorted((c.workflow, c.name, c.conclusion) for c in detail.checks if c.state == "failed")
+    lines = sorted({re.sub(r"\d+", "", _plain(line)) for line in logs.splitlines() if _FAILURE_LINE.search(line)})[:100]
+    state = [failed, lines, sorted(said), detail.waits_for if detail.waits_for in ("changes", "clash") else ""]
+    mark = hashlib.sha256(json.dumps(state).encode("utf-8", "replace")).hexdigest()[:16]
+    return mark, len(failed) + len(said)
 
 
 def _pr_taint_source(detail: PullRequestDetail, host_name: str) -> str:

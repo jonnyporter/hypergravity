@@ -395,10 +395,15 @@ struct RequestScreenContent: View {
             .toggleStyle(SwitchStyle())
             .disabled(!chat.isInReach || pr.isSending)
             .padding(.vertical, 8)
-            Text(detail.watchRounds >= 3 ? Copy.PullRequest.watchRoundsReached(detail.watchRounds) : Copy.PullRequest.localEditsOnly)
+            Text(detail.watchStopped ? Copy.PullRequest.watchStopped : Copy.PullRequest.localEditsOnly)
                 .type(Sized.note)
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            if detail.watchStopped {
+                Button(Copy.Row.goOn) { Task { await pr.setWatch(true) } }
+                    .plainButton(HG.accentText, isStrong: true)
+                    .disabled(!chat.isInReach || pr.isSending)
+            }
         }
     }
 
