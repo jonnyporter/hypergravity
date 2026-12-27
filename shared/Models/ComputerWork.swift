@@ -11,6 +11,14 @@ struct ComputerApp: Codable, Equatable, Hashable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey { case id, name, isRunning = "is_running" }
 
+    static func choices(_ apps: [Self], allowed: [ComputerAllowed]) -> [Self] {
+        var seen = Set(allowed.map { $0.what.lowercased() })
+        return apps.filter {
+            !$0.id.isEmpty && !$0.name.isEmpty && !$0.id.contains(where: { "/?#%".contains($0) })
+                && $0.id != "." && $0.id != ".." && seen.insert($0.id.lowercased()).inserted
+        }
+    }
+
     init(id: String, name: String, isRunning: Bool = false) {
         (self.id, self.name, self.isRunning) = (id, name, isRunning)
     }

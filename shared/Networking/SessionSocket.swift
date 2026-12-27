@@ -480,6 +480,12 @@ final class SessionSocket: ObservableObject {
         await computer { try await $0.setComputer(sessionID: self.sessionID, isOn: isOn) }
     }
 
+    func allowComputer(_ app: ComputerApp, project: Bool) async {
+        await computer {
+            try await $0.allowComputer(sessionID: self.sessionID, app: app.id, until: project ? "project" : "session")
+        }
+    }
+
     func forbidComputer(_ what: String) async {
         await computer { try await $0.forbidComputer(sessionID: self.sessionID, what: what) }
     }
