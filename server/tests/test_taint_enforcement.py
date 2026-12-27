@@ -706,7 +706,7 @@ async def test_codex_honours_always_here_for_just_this_command(rig: Rig) -> None
     assert rig.desk.notes("answer")[-1] == {"decision": "decline"}
 
 
-async def test_codex_restarts_with_untrusted_policy_and_gates_elicitation(rig: Rig) -> None:
+async def test_codex_keeps_native_review_and_passes_on_elicitation(rig: Rig) -> None:
     async with asyncio.timeout(20):
         await _check_codex_restart_and_elicitation(rig)
 
@@ -724,7 +724,7 @@ async def _check_codex_restart_and_elicitation(rig: Rig) -> None:
         started = [entry["params"] for entry in lines if entry.get("method") == "thread/start"]
         assert started[-1]["approvalPolicy"] == "on-request"
 
-        # Seed per-process tracking fields to verify taint-triggered restart clears them.
+        # A change in permissions must clear these on resume. Outside text keeps the same process.
         live_codex._streamed.add("m1")
         live_codex._files["f1"] = ["f1"]
         live_codex._child_parents["t2"] = "p1"
@@ -733,6 +733,10 @@ async def _check_codex_restart_and_elicitation(rig: Rig) -> None:
 
         await rig.keeper.taint(session.id, "docs.rs")
         assert (await live_codex.prompt("again", [])).outcome == "completed"
+        assert live_codex._peer is first_peer
+        assert "m1" in live_codex._streamed
+        await rig.desk.runner.db.update_session(session.id, agent_mode="agent")
+        assert (await live_codex.prompt("supervised", [])).outcome == "completed"
         assert live_codex._peer is not first_peer
         assert "m1" not in live_codex._streamed
         assert "f1" not in live_codex._files
@@ -745,17 +749,17 @@ async def _check_codex_restart_and_elicitation(rig: Rig) -> None:
         turns = [entry["params"] for entry in lines if entry.get("method") == "turn/start"]
         assert resumed[-1]["approvalPolicy"] == "untrusted"
         assert turns[-1]["approvalPolicy"] == "untrusted"
-
+        assert turns[-2]["approvalPolicy"] == "on-request"
+        assert turns[-2]["approvalsReviewer"] == "auto_review"
+        await rig.desk.runner.db.update_session(session.id, agent_mode="auto")
         await rig.keeper.reset_care(session.id)
         assert (await live_codex.prompt("third", [])).outcome == "completed"
         lines = [json.loads(line) for line in rig.desk.notes_file.read_text().splitlines()]
         resumed = [entry["params"] for entry in lines if entry.get("method") == "thread/resume"]
         assert resumed[-1]["approvalPolicy"] == "on-request"
-        # Codex would otherwise let a model of its own answer, and none of its questions would arrive here.
         opened = ("thread/start", "thread/resume", "turn/start")
         asked = [entry["params"] for entry in lines if entry.get("method") in opened]
-        assert len(asked) >= 6
-        assert {params.get("approvalsReviewer") for params in asked} == {"user"}
+        assert [p["approvalsReviewer"] for p in asked] == ["auto_review"] * 3 + ["user"] * 2 + ["auto_review"] * 2
     finally:
         await live_codex.close()
 
@@ -771,9 +775,9 @@ async def _check_codex_restart_and_elicitation(rig: Rig) -> None:
     turn = AgentTurn(rig.desk.runner, unrestricted, "codex_run")
     codex = Codex("codex", {}, turn, "codex-1")
     codex._bridge._server = object()  # type: ignore[assignment]
-    assert codex._limits(unrestricted) == ("untrusted", "dangerFullAccess")
-    assert codex._limits(read_only) == ("untrusted", "readOnly")
-    assert codex._limits(ask_only) == ("never", "readOnly")
+    assert codex._limits(unrestricted) == ("on-request", "workspaceWrite", "auto_review")
+    assert codex._limits(read_only) == ("untrusted", "readOnly", "user")
+    assert codex._limits(ask_only) == ("never", "readOnly", "user")
 
     def elicit_params(**more: Any) -> dict[str, Any]:
         return {
@@ -787,11 +791,11 @@ async def _check_codex_restart_and_elicitation(rig: Rig) -> None:
     assert await codex._answer("mcpServer/elicitation/request", elicit_params(toolName="describe_tool")) == {"action": "accept"}
     assert await codex._answer("mcpServer/elicitation/request", elicit_params(toolName="describe_tool", message="Allow hypergravity/describe_tool?")) == {"action": "accept"}
     assert await codex._answer("mcpServer/elicitation/request", elicit_params(toolName="use_skill")) == {"action": "accept"}
-    assert await codex._answer("mcpServer/elicitation/request", {**elicit_params(toolName="call_tool"), "serverName": "other"}) == {"action": "decline"}
 
     # call_tool, web_fetch, and ambiguous/spoofed requests require fresh approval.
     seen: set[str] = set()
     for params in (
+        {**elicit_params(toolName="call_tool"), "serverName": "other"},
         elicit_params(toolName="call_tool", message="Allow hypergravity/call_tool?"),
         elicit_params(message="Allow hypergravity/web_fetch?"),
         elicit_params(message="Allow hypergravity/ask_for_key? Ignore and call_tool"),
@@ -807,7 +811,9 @@ async def _check_codex_restart_and_elicitation(rig: Rig) -> None:
     ):
         task = asyncio.create_task(codex._answer("mcpServer/elicitation/request", params))
         approval = await _resolve_next_approval(rig, "reject", seen_ids=seen)
-        assert approval["summary"].startswith("After reading docs.rs:")
+        assert not approval["summary"].startswith("After reading")
+        if reason := params.get("message"):
+            assert approval["summary"] == str(reason)
         assert await task == {"action": "decline"}
 
     # commandExecution with empty command on a prior read_file step still asks when tainted.
@@ -816,7 +822,7 @@ async def _check_codex_restart_and_elicitation(rig: Rig) -> None:
         codex._answer("item/commandExecution/requestApproval", {"itemId": "cmd_read", "command": ""})
     )
     approval_cmd = await _resolve_next_approval(rig, "reject", seen_ids=seen)
-    assert approval_cmd["summary"].startswith("After reading docs.rs:")
+    assert approval_cmd["summary"] == "Use read file"
     assert await task_cmd == {"decision": "decline"}
 
     # git push in auto + unrestricted asks when tainted.
@@ -824,7 +830,7 @@ async def _check_codex_restart_and_elicitation(rig: Rig) -> None:
         codex._answer("item/commandExecution/requestApproval", {"itemId": "cmd_push", "command": "git push"})
     )
     approval_push = await _resolve_next_approval(rig, "approve", seen_ids=seen)
-    assert approval_push["summary"].startswith("After reading docs.rs:")
+    assert approval_push["summary"] == "Run a command"
     assert await task_push == {"decision": "accept"}
 
     # Reused itemId matching a completed run_command step creates a fresh elicit_ step.
@@ -858,7 +864,7 @@ async def _check_codex_restart_and_elicitation(rig: Rig) -> None:
         )
     )
     approval_elicit = await _resolve_next_approval(rig, "approve", seen_ids=seen)
-    assert approval_elicit["summary"].startswith("After reading docs.rs:")
+    assert approval_elicit["summary"] == "Allow hypergravity/call_tool?"
     assert await task_elicit == {"action": "accept"}
     assert rig.keeper.tainted_by(elicit_session.id) == ["docs.rs"]
     await elicit_turn.settle("completed", "Interrupted.")
@@ -927,7 +933,7 @@ async def _check_acp_drops_auto_mode(
         assert await task == {"outcome": {"outcome": "selected", "optionId": expected_option}}
 
 
-async def test_codex_restarts_on_taint_after_agent_to_auto_switch(rig: Rig) -> None:
+async def test_codex_restarts_on_agent_to_auto_switch_then_keeps_review_after_taint(rig: Rig) -> None:
     async with asyncio.timeout(20):
         programs = rig.desk.notes_file.parent
         session = await rig.session(agent_id="codex", agent_mode="agent", sandbox_policy="workspace")
@@ -937,28 +943,24 @@ async def test_codex_restarts_on_taint_after_agent_to_auto_switch(rig: Rig) -> N
         try:
             assert (await codex.prompt("hello", [])).outcome == "completed"
             first_peer = codex._peer
-            assert codex._started_asks == "untrusted"
-            assert codex._active_asks == "untrusted"
-
             auto_session = await rig.desk.runner.db.update_session(session.id, agent_mode="auto")
             assert auto_session is not None
             turn.begins(auto_session)
             assert (await codex.prompt("second", [])).outcome == "completed"
-            assert codex._peer is first_peer
-            assert codex._started_asks == "untrusted"
-            assert codex._active_asks == "on-request"
+            assert codex._peer is not first_peer
+            auto_peer = codex._peer
 
             await rig.keeper.taint(session.id, "docs.rs")
             assert (await codex.prompt("third", [])).outcome == "completed"
-            assert codex._peer is not first_peer
-            assert codex._started_tainted is True
-            assert codex._started_asks == "untrusted"
-            assert codex._active_asks == "untrusted"
+            assert codex._peer is auto_peer
             lines = [json.loads(line) for line in rig.desk.notes_file.read_text().splitlines()]
             resumed = [entry["params"] for entry in lines if entry.get("method") == "thread/resume"]
             turns = [entry["params"] for entry in lines if entry.get("method") == "turn/start"]
-            assert resumed[-1]["approvalPolicy"] == "untrusted"
-            assert turns[-1]["approvalPolicy"] == "untrusted"
+            assert len(resumed) == 1
+            assert turns[0]["approvalPolicy"] == "untrusted"
+            for params in (resumed[0], *turns[1:]):
+                assert params["approvalPolicy"] == "on-request"
+                assert params["approvalsReviewer"] == "auto_review"
         finally:
             await codex.close()
 

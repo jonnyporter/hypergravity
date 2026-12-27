@@ -82,9 +82,10 @@ def protected(name: str, folder: str, *, parents: bool = False) -> bool:
 
 
 @cache
-def _embedded() -> re.Pattern[str]:
+def _embedded(settings: tuple[str, ...]) -> re.Pattern[str]:
     """A literal in a script or in a provider's list of requested permissions."""
-    paths = "|".join(re.escape(_name(path)) for path in roots())
+    names = [_name(path) for path in roots()] + [name.rstrip("/") for name in settings]
+    paths = "|".join(map(re.escape, names))
     slots = "|".join(re.escape(_name(path)) for path in shelves())
     return re.compile(rf"""(?:^|[\s"'(=<>;:|])(?:(?:{paths})(?=$|[/\s"');|])|{slots})""")
 
@@ -94,7 +95,7 @@ def mentions(command: str, folder: str) -> bool:
     home = str(Path.home())
     text = command.replace("${HOME}", home).replace("$HOME", home).replace("~/", home + "/")
     literal = _name(text.replace("\\", ""))
-    if _embedded().search(literal):
+    if _embedded(_settings(get_config_path(), get_db_path())).search(literal):
         return True
     shell = shlex.shlex(text, posix=True, punctuation_chars=True)
     shell.whitespace_split = True

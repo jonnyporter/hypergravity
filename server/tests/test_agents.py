@@ -241,30 +241,29 @@ async def test_works_alone_in_auto(desk: Desk, agent: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("command", "place", "asks"),
+    ("command", "place"),
     [
-        ("git status --short", "", False),
-        ("npm ci", "", False),
-        ("git push", "", True),
-        ("rm -rf ../other", "", True),
-        ("curl -s https://example.com", "", True),
-        ("git status --short", "/", True),
+        ("git status --short", ""),
+        ("npm ci", ""),
+        ("git push", ""),
+        ("rm -rf ../other", ""),
+        ("curl -s https://example.com", ""),
+        ("git status --short", "/"),
     ],
 )
-async def test_a_command_of_codex_leaves_its_sandbox_in_auto(desk: Desk, command: str, place: str, asks: bool) -> None:
+async def test_codex_explicit_handoffs_in_auto_reach_the_person(desk: Desk, command: str, place: str) -> None:
     said = desk.notes_file.parent
     (said / "command").write_text(command)
     if place:
         (said / "folder").write_text(place)
     session = await desk.session("codex", agent_mode="auto", sandbox_policy="workspace")
     await desk.runner.handle_user_message(session.id, "leave")
-    if asks:
-        asked = (await desk.until(lambda: desk.event("approval_required"), "a question"))["approval"]
-        assert asked["command"] == command
-        await desk.runner.resolve_approval(asked["id"], "reject")
+    asked = (await desk.until(lambda: desk.event("approval_required"), "a question"))["approval"]
+    assert asked["command"] == command
+    assert asked["summary"] == "It has to leave the sandbox"
+    await desk.runner.resolve_approval(asked["id"], "reject")
     assert await desk.done(session) == "completed"
-    assert (desk.event("approval_required") is not None) is asks
-    assert desk.notes("answer")[-1] == {"decision": "decline" if asks else "accept"}
+    assert desk.notes("answer")[-1] == {"decision": "decline"}
 
 
 @pytest.mark.parametrize("command,asks", [
@@ -400,8 +399,8 @@ async def test_asks_about_traps_even_in_auto(desk: Desk, agent: str) -> None:
     assert await desk.done(session) == "completed"
 
 
-async def test_codex_auto_full_access_allows_a_command(desk: Desk) -> None:
-    session = await desk.session("codex", agent_mode="auto", sandbox_policy="unrestricted")
+async def test_codex_bypass_allows_a_command(desk: Desk) -> None:
+    session = await desk.session("codex", agent_mode="auto", bypass=True)
     (desk.notes_file.parent / "command").write_text("echo ok")
     assert await desk.says(session, "leave") == "completed"
     assert desk.event("approval_required") is None
@@ -419,8 +418,8 @@ async def test_codex_workspace_keeps_temporary_folders(desk: Desk) -> None:
 
 
 @pytest.mark.parametrize(("agent", "prompt"), [("codex", "outside"), ("antigravity", "trap")])
-async def test_auto_full_access_allows_an_outside_file(desk: Desk, agent: str, prompt: str) -> None:
-    session = await desk.session(agent, agent_mode="auto", sandbox_policy="unrestricted")
+async def test_bypass_allows_an_outside_file(desk: Desk, agent: str, prompt: str) -> None:
+    session = await desk.session(agent, agent_mode="auto", bypass=True, sandbox_policy="unrestricted")
     assert await desk.says(session, prompt) == "completed"
     assert desk.event("approval_required") is None
     assert desk.notes("file_allowed") == [True]

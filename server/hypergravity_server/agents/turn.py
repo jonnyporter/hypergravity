@@ -1288,9 +1288,12 @@ class AgentTurn:
         except (AgreedMissing, GitProblem, OSError, sqlite3.OperationalError) as exc:
             logger.warning("Could not record failed tool call: %s", type(exc).__name__)
 
-    async def refuse_step(self, id: str, why: str, *, reason: str = "Blocked") -> None:
+    async def refuse_step(
+        self, id: str, why: str, *, reason: str = "Blocked", reviewed: bool = False
+    ) -> None:
         known = self._steps.get(id)
-        if known is None or known[1].status not in _OPEN:
+        # Codex can report the reason after the tool's final event.
+        if known is None or (known[1].status not in _OPEN and not reviewed):
             return
         message, tool = known
         tool.status = "rejected"
@@ -1743,6 +1746,7 @@ class AgentTurn:
         *,
         parent_call_id: str | None = None,
         helper_name: str | None = None,
+        native_reason: str | None = None,
     ) -> bool:
         """Runs one authoritative approval for a proxied call and reuses the step inside PermissionBridge."""
         session = await self.session_now()
@@ -1818,7 +1822,10 @@ class AgentTurn:
         try:
             await self._runner._wait_pending_taint(session.id)
             start_tainted = bool(self._runner.tainted_by(session.id))
-            if not await self.may(proxy_id, why=why, always_ask=always_ask):
+            if not await self.may(
+                proxy_id, why=native_reason or why, always_ask=always_ask,
+                review="person" if native_reason is not None else None,
+            ):
                 return False
             fresh = await self.session_now()
             if fresh.agent_mode in ("ask", "plan"):

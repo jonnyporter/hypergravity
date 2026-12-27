@@ -8,6 +8,7 @@ from test_agents import Desk, desk
 from test_updates import reset_paths
 
 from hypergravity_server.agents.claude_code import ClaudeCode
+from hypergravity_server.agents.codex import Codex
 from hypergravity_server.agents.programs import surroundings
 from hypergravity_server.agents.turn import AgentTurn
 from hypergravity_server.config import get_config_path
@@ -107,3 +108,73 @@ async def test_private_files_are_never_a_question(desk: Desk, bypass: bool) -> N
         assert await desk.says(session, f"check cat {name}") == "completed"
         assert desk.notes("answer")[-1]["behavior"] == "deny"
         assert not desk.event("approval_required")
+
+
+@pytest.mark.parametrize("result", ["approved", "denied", "denied late", "aborted"])
+async def test_codex_review_is_quiet_unless_it_stopped_a_step(desk: Desk, result: str) -> None:
+    session = await desk.session("codex", agent_mode="auto", sandbox_policy="unrestricted")
+    assert await desk.says(session, f"review {result}") == "completed"
+    assert not desk.event("approval_required")
+    tools = [t for m in await desk.messages(session) for t in m.tool_calls]
+    tool, = tools
+    assert tool.name == "run_command" and json.loads(tool.arguments_json)["command"] == "npm ci"
+    shown = json.dumps(desk.seen.events)
+    assert "Internal warning" not in shown
+    if result == "approved":
+        assert tool.status == "completed"
+        assert "Would remove" not in shown
+    else:
+        assert tool.status == "rejected"
+        assert tool.output == "Codex’s automatic review stopped this step. Would remove a shared folder."
+    limits = [p for p in desk.notes("params") if p and "approvalPolicy" in p]
+    assert len(limits) == 2
+    assert all(p["approvalPolicy"] == "on-request" and p["approvalsReviewer"] == "auto_review" for p in limits)
+    assert limits[0]["sandbox"] == "workspace-write"
+    assert limits[1]["sandboxPolicy"]["type"] == "workspaceWrite"
+
+
+@pytest.mark.parametrize("mode", ["ask", "plan", "agent", "auto"])
+async def test_codex_resumes_without_bypass(desk: Desk, mode: str) -> None:
+    home = str(desk.notes_file.parent)
+    session = await desk.session("codex", agent_mode="auto", bypass=True, sandbox_policy="unrestricted")
+    driver = Codex(f"{home}/codex", surroundings(home), AgentTurn(desk.runner, session, "one"), None)
+    await driver.open()
+    try:
+        assert (await driver.prompt("hello", [])).outcome == "completed"
+        first = driver._peer
+        await desk.runner.db.update_session(session.id, agent_mode=mode)
+        assert (await driver.prompt("again", [])).outcome == "completed"
+        assert driver._peer is not first
+        start, before, resume, after = [p for p in desk.notes("params") if p and "approvalPolicy" in p]
+        assert start["sandbox"] == "danger-full-access"
+        assert before["sandboxPolicy"] == {"type": "dangerFullAccess"}
+        for p in (start, before):
+            assert p["approvalsReviewer"] == "user"
+            assert p["approvalPolicy"] == {"granular": {
+                "mcp_elicitations": True, "request_permissions": False, "rules": False,
+                "sandbox_approval": False, "skill_approval": False,
+            }}
+        assert resume["threadId"] == before["threadId"] == after["threadId"]
+        read = mode in ("ask", "plan")
+        assert resume["sandbox"] == ("read-only" if read else "workspace-write")
+        assert after["sandboxPolicy"]["type"] == ("readOnly" if read else "workspaceWrite")
+        for p in (resume, after):
+            assert p["approvalsReviewer"] == ("auto_review" if mode == "auto" else "user")
+            assert p["approvalPolicy"] == ("on-request" if mode == "auto" else "never" if read else "untrusted")
+    finally:
+        await driver.close()
+
+
+async def test_codex_turn_permissions_expire_and_never_grant_private_files(desk: Desk) -> None:
+    session = await desk.session("codex", agent_mode="auto", bypass=True)
+    driver = Codex("codex", {}, AgentTurn(desk.runner, session, "one"), "t")
+    name = "item/permissions/requestApproval"
+    permissions = {"network": {"enabled": True}}
+    assert await driver._answer(name, {"permissions": permissions}) == {"permissions": permissions, "scope": "turn"}
+    denied = {"permissions": {}, "scope": "turn"}
+    for path in (get_config_path(), Path.home() / ".hypergravity/updates/state"):
+        files = {"fileSystem": {"write": [str(path)]}}
+        assert await driver._answer(name, {"permissions": files}) == denied
+    await desk.runner.db.update_session(session.id, bypass=False, sandbox_policy="read_only")
+    assert await driver._answer(name, {"permissions": permissions}) == denied
+    assert not desk.event("approval_required")

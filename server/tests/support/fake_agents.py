@@ -553,7 +553,7 @@ def codex() -> None:
         error = None if signs_in() else "access_denied"
         line.tell("account/login/completed", loginId="login-1", success=not error, error=error)
 
-    def turn(line: Line, word: str) -> None:
+    def turn(line: Line, word: str, params: dict[str, Any]) -> None:
         def item(moment: str, **what: Any) -> None:
             line.tell(f"item/{moment}", threadId=thread, turnId="turn-1", item=what)
 
@@ -596,15 +596,34 @@ def codex() -> None:
                 path = str(Path.cwd().parent / ("elsewhere.txt" if word == "outside" else "AGENTS.md"))
             change = {"path": path, "kind": {"type": "add"}, "diff": "new\n"}
             item("started", type="fileChange", id="f1", changes=[change], status="inProgress")
-            said = line.ask(
-                "item/fileChange/requestApproval", threadId=thread, turnId="turn-1", itemId="f1"
-            )
-            allowed = said["decision"] == "accept"
+            native = params.get("approvalsReviewer") == "auto_review" and params["sandboxPolicy"]["type"] == "workspaceWrite"
+            if word == "write" and native:
+                allowed = True
+            else:
+                said = line.ask(
+                    "item/fileChange/requestApproval", threadId=thread, turnId="turn-1", itemId="f1"
+                )
+                allowed = said["decision"] == "accept"
             note(file_allowed=allowed)
             if allowed and word in ("write", "trap"):
                 write_file()
             status = "completed" if allowed else "declined"
             item("completed", type="fileChange", id="f1", changes=[change], status=status)
+        if word.startswith("review "):
+            status = word.split()[1]
+            command = {"type": "commandExecution", "id": "c3", "command": told("command", "npm ci"), "commandActions": []}
+            item("started", **command, status="inProgress")
+            common = {"targetItemId": "c3", "threadId": thread, "turnId": "turn-1",
+                      "action": {"type": "command", "command": command["command"], "cwd": os.getcwd()}}
+            line.tell("item/autoApprovalReview/started", **common)
+            line.tell("guardianWarning", threadId=thread, message="Internal warning")
+            result = {"status": status, "riskLevel": "medium", "userAuthorization": "unknown",
+                      "rationale": "Would remove a shared folder."}
+            if word.endswith(" late"):
+                item("completed", **command, status="declined")
+            line.tell("item/autoApprovalReview/completed", **common, review=result)
+            if not word.endswith(" late"):
+                item("completed", **command, status="completed" if status == "approved" else "declined")
         if word == "leave":
             text = told("command", "git status --short")
             command = {"type": "commandExecution", "id": "c2", "command": text, "commandActions": []}
@@ -748,9 +767,9 @@ def codex() -> None:
             word = params["input"][0]["text"].rsplit("\n", 1)[-1]
             line.stopped.clear()
             if word == "quick":
-                turn(line, word)
+                turn(line, word, params)
             else:
-                threading.Timer(0.05, turn, (line, word)).start()
+                threading.Timer(0.05, turn, (line, word, params)).start()
             return {"turn": {"id": "turn-1"}}
         if method == "turn/interrupt":
             line.stopped.set()
