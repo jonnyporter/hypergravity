@@ -581,8 +581,17 @@ struct PlanLimitsTable: View {
 
     private func stacked(_ row: PlanLimits.Row, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: row.name).type(text).foregroundStyle(HG.ink)
-            value(row)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(verbatim: row.name).type(text).foregroundStyle(HG.ink).fixedSize()
+                    Spacer(minLength: 0)
+                    value(row).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: row.name).type(text).foregroundStyle(HG.ink)
+                    value(row).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
             if let resets = row.main.resetsAt {
                 Text(verbatim: Copy.Limits.resetsAfter(Copy.Limits.usedThisWeek, PlanLimits.moment(resets, now: now, form: .sentence)))
                     .type(note).foregroundStyle(HG.muted)

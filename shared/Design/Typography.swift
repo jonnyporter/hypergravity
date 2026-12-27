@@ -26,7 +26,15 @@ struct TypeStyle: Sendable {
     var lineHeight: CGFloat = 1.4
     var tracking: CGFloat = 0
 
+    #if HG_TESTING
+    // macOS does not scale custom fonts with the iOS Dynamic Type environment.
+    private static let bookScale: CGFloat = ProcessInfo.processInfo.environment["HG_BOOK_VARIANT"] == "large" ? 1.35 : 1
+    #endif
+
     var font: Font {
+        #if HG_TESTING
+        let size = self.size * Self.bookScale
+        #endif
         _ = HGFonts.register
         let name: String
         switch face {

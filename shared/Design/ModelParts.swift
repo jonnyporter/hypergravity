@@ -1593,23 +1593,20 @@ struct ModelListRow: View {
                             accessibilityFooterItems
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.bottom, 8)
                 }
             } else {
                 HStack(spacing: 14) {
                     openButton(subtitle: subtitle, includesSize: true)
-                    Group {
-                        if offers.isEmpty {
-                            Color.clear.frame(width: 0, height: 1).accessibilityHidden(true)
-                        } else {
-                            HStack(spacing: 14) {
-                                ForEach(offers, id: \.self) { offer in
-                                    offerButton(offer)
-                                }
+                    if !offers.isEmpty {
+                        HStack(spacing: 14) {
+                            ForEach(offers, id: \.self) { offer in
+                                offerButton(offer)
                             }
                         }
+                        .frame(minWidth: actionWidth, alignment: .trailing)
                     }
-                    .frame(minWidth: actionWidth, alignment: .trailing)
                 }
             }
             #else
@@ -1623,6 +1620,7 @@ struct ModelListRow: View {
                         phoneFooterItems
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.bottom, 6)
             }
             #endif

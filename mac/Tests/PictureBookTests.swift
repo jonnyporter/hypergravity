@@ -232,6 +232,47 @@ import XCTest
         }
     }
 
+    /// In the shared columns the first line and the rows below it start on the same guide.
+    /// Sample the rendered pixels so a second inset inside a heading also trips the test.
+    private func checkEdges(_ image: NSBitmapImageRep, page: String) {
+        let x = max(Int(Sized.side), (image.pixelsWide - 700) / 2)
+        let right = image.pixelsWide - x
+        func hasInk(_ columns: Range<Int>, _ rows: Range<Int>) -> Bool {
+            for y in rows {
+                for i in columns {
+                    if let c = image.colorAt(x: i, y: y), c.redComponent > 0.35 { return true }
+                }
+            }
+            return false
+        }
+        // Any pair of long rules on a column should have the same margins.
+        // Short separators and rules inside a card are local to that card.
+        var starts = Set<Int>()
+        if let bitmap = image.bitmapData, image.bitsPerPixel == 32 {
+            let stride = image.bytesPerRow
+            for y in 0..<image.pixelsHigh {
+                let row = bitmap.advanced(by: y * stride)
+                let mid = row[(x + right) / 2 * 4]
+                guard mid > 30, mid < 90 else { continue }
+                var left = (x + right) / 2
+                var end = left
+                while left > 0 && row[(left - 1) * 4] == mid { left -= 1 }
+                while end < image.pixelsWide && row[end * 4] == mid { end += 1 }
+                if abs(image.pixelsWide - left - end) <= 2, left >= x, left <= x + Int(Sized.side) {
+                    starts.insert(left)
+                }
+            }
+        }
+        XCTAssertFalse(starts.contains(x) && starts.contains(x + Int(Sized.side)), "Double margin in \(page)")
+        guard ["answer", "changes", "models", "checks"].contains(page) else { return }
+        for y in [25..<75, 88..<min(460, image.pixelsHigh)] {
+            XCTAssertTrue(hasInk(x..<(x + 10), y), "Extra inset in \(page) at \(y)")
+        }
+        if page == "models" {
+            XCTAssertTrue(hasInk((right - 10)..<right, 300..<min(620, image.pixelsHigh)), "Size column inset")
+        }
+    }
+
     func testPages() async throws {
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
         try registerFonts()
@@ -384,7 +425,7 @@ import XCTest
         app.setOverviewForTesting(models: models, agents: [AgentInfo(id: "codex", name: "Codex")])
         func panel<Body: View>(@ViewBuilder _ content: () -> Body) -> AnyView {
             AnyView(VStack(alignment: .leading, spacing: 16, content: content)
-                .frame(maxWidth: 700, alignment: .leading).padding(20)
+                .frame(maxWidth: 700, alignment: .leading).pageMargins().padding(.vertical, Sized.side)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
         }
         var shared: [(String, AnyView)] = [
@@ -587,6 +628,8 @@ import XCTest
             }
             return
         }
+        let variant = ProcessInfo.processInfo.environment["HG_BOOK_VARIANT"]
+        let light = variant == "light"
         let look = CodeLook.of("Delivery.swift", palette)
         let file = FileText("func cutoff() -> Int {\n    return 17\n}\n", language: nil, look: look)
         let reading: [Page] = [
@@ -649,10 +692,11 @@ import XCTest
                 for (i, pair) in pages.enumerated() {
                     let (name, page) = pair
                     let content = scene(name, page).environment(app).environment(window).environment(keymap)
-                        .defaultAppStorage(defaults).environment(\.colorScheme, .dark)
+                        .defaultAppStorage(defaults).environment(\.colorScheme, light ? .light : .dark)
+                        .dynamicTypeSize(variant == "large" ? .accessibility1 : .large)
                         .frame(width: CGFloat(width), height: CGFloat(height)).background(HG.background)
                     let host = NSHostingView(rootView: content)
-                    host.appearance = NSAppearance(named: .darkAqua)
+                    host.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
                     host.frame = NSRect(x: 0, y: 0, width: width, height: height)
                     host.layoutSubtreeIfNeeded()
                     // Fix the scale even on a machine with a Retina display.
@@ -661,6 +705,7 @@ import XCTest
                         isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
                     rep.size = host.bounds.size
                     host.cacheDisplay(in: host.bounds, to: rep)
+                    checkEdges(rep, page: name)
                     let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
                     try data.write(to: output.appendingPathComponent("\(name)-\(label).png"))
                     NSGraphicsContext.saveGraphicsState()

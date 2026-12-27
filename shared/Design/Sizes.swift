@@ -1,6 +1,9 @@
 import SwiftUI
 
 extension EnvironmentValues {
+    /// A surrounding column may already have provided the page margins.
+    @Entry var pageSide: CGFloat = Sized.side
+
     /// Between the last button and the bottom safe area. Phones without a home bar need more.
     @Entry var bottomSpace: CGFloat = Space.bottom
 }
@@ -131,6 +134,19 @@ enum MainButtonSize {
     case row
     /// As wide as its words.
     case small
+}
+
+extension View {
+    func pageMargins() -> some View {
+        modifier(PageMargins())
+    }
+}
+
+private struct PageMargins: ViewModifier {
+    @Environment(\.pageSide) private var side
+    func body(content: Content) -> some View {
+        content.environment(\.pageSide, 0).padding(.horizontal, side)
+    }
 }
 
 extension View {

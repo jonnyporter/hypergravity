@@ -193,7 +193,7 @@ struct ProjectSpaceSection: View {
                     #else
                     pathText
                     #endif
-                    sizeText
+                    sizeText.frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {

@@ -133,7 +133,7 @@ struct ChecksView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Sized.side)
+        .pageMargins()
         .padding(.top, Sized.top)
     }
 
@@ -150,7 +150,7 @@ struct ChecksView: View {
                     .accessibilityAddTraits(.isHeader)
                 CodeLines(text: failure.text)
             }
-            .padding(.horizontal, Sized.side)
+            .pageMargins()
             .padding(.top, 20)
         }
         if let list = checks.list, !list.chosen.isEmpty {
@@ -160,7 +160,7 @@ struct ChecksView: View {
                 Rule()
                 more(list)
             }
-            .padding(.horizontal, Sized.side)
+            .pageMargins()
             .padding(.top, 20)
         }
         proofSection(proofDisplay)
@@ -286,7 +286,7 @@ struct ChecksView: View {
                     .plainButton()
             }
         }
-        .padding(.horizontal, Sized.side)
+        .pageMargins()
         .padding(.top, 20)
     }
 
@@ -360,13 +360,13 @@ struct ChecksView: View {
                     WorkLine(mark: check.mark, title: check.name, trailing: check.outcome, hasRule: check.id != chosen.first?.id)
                 }
             }
-            .padding(.horizontal, Sized.side)
+            .pageMargins()
             .padding(.top, 12)
         }
         if stage == .running {
             let current = chosen.first { $0.result?.state == .running }
             LiveOutput(output: checks.socket.checkOutput, check: current?.id, before: CheckOutput.tidy(current?.result?.output ?? ""))
-                .padding(.horizontal, Sized.side)
+                .pageMargins()
                 .padding(.top, 16)
         }
     }
@@ -386,11 +386,11 @@ struct ChecksView: View {
                 .switchLook()
                 .padding(.vertical, 10)
                 .overlay(alignment: .top) { Rule() }
-                .padding(.horizontal, Sized.side)
+                .pageMargins()
             }
             ownCommand(isAlone: false)
                 .padding(.top, 16)
-                .overlay(alignment: .top) { Rule().padding(.horizontal, Sized.side) }
+                .overlay(alignment: .top) { Rule().pageMargins() }
         }
         .padding(.top, 20)
     }
@@ -413,7 +413,7 @@ struct ChecksView: View {
                 .padding(.vertical, 12)
                 .codeSurface()
         }
-        .padding(.horizontal, Sized.side)
+        .pageMargins()
     }
 
     private func isTicked(_ id: String) -> Binding<Bool> {

@@ -23,7 +23,7 @@ struct WorkPage<Content: View, Foot: View>: View {
             // Without buttons a page that does not scroll keeps its distance to the edge.
             FootSpace(bottom: max(bottomSpace, 12), empty: scrolls ? 0 : max(bottomSpace, Sized.side)) {
                 foot
-                    .padding(.horizontal, Sized.side)
+                    .pageMargins()
                     .frame(maxWidth: Sized.column)
             }
             .ruledOff(goesOn)
@@ -103,7 +103,7 @@ struct WorkHead: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Sized.side)
+        .pageMargins()
         .padding(.top, Sized.top)
     }
 }

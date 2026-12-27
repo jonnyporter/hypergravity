@@ -3,6 +3,12 @@
 set -eu
 cd "$(dirname "$0")/../.."
 export HG_PICTURE_BOOK="$PWD/../pictures/book"
+case ${1:-} in
+    --light|--large)
+        export HG_BOOK_VARIANT="${1#--}"
+        export HG_PICTURE_BOOK="$HG_PICTURE_BOOK/$HG_BOOK_VARIANT"
+        ;;
+esac
 mkdir -p "$HG_PICTURE_BOOK"
 if [[ ${1:-} == --readme ]]; then export HG_README=1; fi
 if [[ ${1:-} == --duo ]]; then
