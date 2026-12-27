@@ -126,6 +126,8 @@ final class SessionSocket: ObservableObject {
     #if HG_TESTING
     var examplePicture: Data?
 
+    func setConnectedForTesting() { connectionState = .connected }
+
     func setComputerForTesting(_ about: ComputerAbout, _ state: ComputerState) {
         computer.about = about
         computer.take(state)

@@ -1,0 +1,360 @@
+import SwiftUI
+
+extension EnvironmentValues {
+    /// A button tells the icon inside it which colour it has at the moment.
+    @Entry var iconColor: Color?
+    /// And whether it is being pushed down.
+    @Entry var iconLie = IconBody.Lie.resting
+}
+
+/// One icon, as a view. It says nothing to VoiceOver, so what stands around it has to.
+struct IconView: View {
+    let icon: Icon
+    var size: CGFloat
+    /// The colour of the button around it where there is none.
+    var color: Color?
+    var lie: IconBody.Lie?
+
+    @Environment(\.displayScale) private var scale
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.iconColor) private var surrounding
+    @Environment(\.iconLie) private var pushed
+    @ScaledMetric(relativeTo: .callout) private var type: CGFloat = 1
+
+    init(_ icon: Icon, size: CGFloat = Sized.icon, color: Color? = nil, lie: IconBody.Lie? = nil) {
+        self.icon = icon
+        self.size = size
+        self.color = color
+        self.lie = lie
+    }
+
+    var body: some View {
+        // Whole points, so that every line still falls on whole pixels.
+        let side = (size * min(type, 1.6)).rounded()
+        IconPicture(form: .icon(icon), side: side, color: color ?? surrounding ?? HG.muted,
+                    lie: contrast == .increased ? .flat : (lie ?? pushed), scale: scale)
+    }
+}
+
+/// The kept picture of an icon, or of the round body that carries one.
+private struct IconPicture: View {
+    let form: IconBody.Form
+    let side: CGFloat
+    let color: Color
+    let lie: IconBody.Lie
+    let scale: CGFloat
+
+    var body: some View {
+        Group {
+            if let image = IconBody.image(form, size: side, scale: scale, color: RGB(color), lie: lie) {
+                Image(decorative: image, scale: scale.rounded(.up))
+            }
+        }
+        // The picture has room for a shadow around it, which takes no place.
+        .frame(width: side, height: side)
+    }
+}
+
+/// An icon and its word on one line. Where there is no room the icon stands alone.
+struct IconLabel: View {
+    let icon: Icon
+    let title: String
+    var size: CGFloat = Sized.icon
+    var showsTitle = true
+
+    var body: some View {
+        HStack(spacing: 7) {
+            IconView(icon, size: size)
+            if showsTitle { Text(title).lineLimit(1) }
+        }
+    }
+}
+
+/// Something everybody knows from other apps, so an icon says it. The label is its name for
+/// VoiceOver, and on the Mac also what appears under the pointer, with its keys.
+struct IconButton: View {
+    let icon: Icon
+    let label: String
+    var keys: String?
+    var size: CGFloat
+    var color: Color?
+    var isActive: Bool
+    let action: () -> Void
+
+    init(_ icon: Icon, _ label: String, keys: String? = nil, size: CGFloat = Sized.icon, color: Color? = nil,
+         isActive: Bool = false, action: @escaping () -> Void) {
+        self.icon = icon
+        self.label = label
+        self.keys = keys
+        self.size = size
+        self.color = color
+        self.isActive = isActive
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) { IconView(icon, size: size) }
+            .buttonStyle(.icon(color, isActive: isActive))
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(isActive ? .isSelected : [])
+            .tip(label, keys)
+    }
+}
+
+extension View {
+    /// Icons in here have the colour of the words around them and are pressed together with them.
+    func icons(_ color: Color, isPressed: Bool = false) -> some View {
+        environment(\.iconColor, color).environment(\.iconLie, isPressed ? .pressed : .resting)
+    }
+
+    /// The drawing stands at the edge of the text above and below, not the place around it that can be pressed.
+    func atEdge(_ edge: Edge.Set, of width: CGFloat = Sized.icon) -> some View {
+        padding(edge, -max(0, (Sized.iconSide - width) / 2))
+    }
+
+    /// The name of something without words, under the pointer. A finger has no such place.
+    @ViewBuilder
+    func tip(_ words: String, _ keys: String? = nil) -> some View {
+        #if os(macOS)
+        help(keys.map { $0.isEmpty ? words : "\(words) (\($0))" } ?? words)
+        #else
+        self
+        #endif
+    }
+}
+
+/// 28 points to click on the Mac, 44 to touch on the phone.
+struct IconButtonStyle: ButtonStyle {
+    var color: Color?
+    var isActive = false
+    var side: CGFloat = Sized.iconSide
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(IconPlace(color: color, isActive: isActive, isPressed: configuration.isPressed, side: side))
+    }
+}
+
+extension ButtonStyle where Self == IconButtonStyle {
+    static func icon(_ color: Color? = nil, isActive: Bool = false, side: CGFloat = Sized.iconSide) -> IconButtonStyle {
+        IconButtonStyle(color: color, isActive: isActive, side: side)
+    }
+}
+
+/// How an icon that can be pressed behaves. The plate behind it shows only under the pointer, while
+/// it is pressed and while what it does is going on. Pressed, the piece sinks to the ground.
+struct IconPlace: ViewModifier {
+    var color: Color?
+    var isActive = false
+    var isPressed = false
+    var side: CGFloat = Sized.iconSide
+    var isRound = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityShowBorders) private var showBorders
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isOver = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: isRound ? side / 2 : Sized.iconCorner, style: isRound ? .circular : .continuous)
+        let isDown = isPressed && isEnabled
+        let tone = isActive ? HG.accentText : (isOver || isDown) && isEnabled ? HG.ink : (color ?? HG.muted)
+        let least = max(side, typeSize.isAccessibilitySize ? 44 : 0)
+        content
+            .foregroundStyle(tone)
+            .icons(tone, isPressed: isDown)
+            .offset(y: isDown && !reduceMotion ? 1 : 0)
+            .frame(minWidth: least, minHeight: least)
+            .background {
+                ZStack {
+                    if isActive { shape.fill(HG.accentSoft) }
+                    shape.fill(HG.ink).opacity(!isEnabled ? 0 : isDown ? 0.12 : isOver ? 0.07 : 0)
+                    if showBorders { shape.strokeBorder(tone, lineWidth: 1) }
+                }
+                .padding(Sized.iconInset)
+            }
+            .contentShape(Rectangle())
+            #if os(macOS)
+            .contentShape(.focusEffect, shape)
+            .onHover { isOver = $0 }
+            #else
+            .contentShape(.hoverEffect, shape)
+            .hoverEffect()
+            #endif
+            .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
+extension Sized {
+    #if os(macOS)
+    static let icon: CGFloat = 18
+    /// Beside a small line of text.
+    static let iconSmall: CGFloat = 16
+    static let iconSide: CGFloat = 28
+    static let iconInset: CGFloat = 0
+    static let iconCorner: CGFloat = 7
+    /// The round body in a message box.
+    static let round: CGFloat = 30
+    #else
+    static let icon: CGFloat = 22
+    static let iconSmall: CGFloat = 18
+    static let iconSide: CGFloat = 44
+    static let iconInset: CGFloat = 4
+    static let iconCorner: CGFloat = 10
+    static let round: CGFloat = 36
+    #endif
+}
+
+// MARK: - Round bodies
+
+/// The one round button of a message box. The arrow is set into it. While somebody works and
+/// nothing new is written, the arrow has left and the same body stops them.
+struct SendButton: View {
+    var does = MessageButton.send
+    /// Said instead of what it does.
+    var label: String?
+    var keys: String?
+    /// The filled button of the page. Otherwise the body is dark glass.
+    var isFilled = true
+    let action: () -> Void
+
+    var body: some View {
+        RoundButton(does == .stop ? .stop : .send, label ?? does.title, keys: keys, isFilled: isFilled && does != .stop, action: action)
+    }
+}
+
+struct RoundButton: View {
+    let icon: Icon
+    let label: String
+    var keys: String?
+    var isFilled: Bool
+    let action: () -> Void
+
+    init(_ icon: Icon, _ label: String, keys: String? = nil, isFilled: Bool = true, action: @escaping () -> Void) {
+        self.icon = icon
+        self.label = label
+        self.keys = keys
+        self.isFilled = isFilled
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) { Color.clear }
+            .buttonStyle(RoundStyle(icon: icon, isFilled: isFilled))
+            .fixedSize()
+            .accessibilityLabel(label)
+            .tip(label, keys)
+    }
+}
+
+private struct RoundStyle: ButtonStyle {
+    let icon: Icon
+    let isFilled: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        RoundFace(icon: icon, isFilled: isFilled, isPressed: configuration.isPressed)
+    }
+}
+
+struct RoundFace: View {
+    let icon: Icon
+    let isFilled: Bool
+    let isPressed: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.displayScale) private var scale
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isOver = false
+    @ScaledMetric(relativeTo: .callout) private var type: CGFloat = 1
+
+    var body: some View {
+        let side = (Sized.round * min(type, 1.6)).rounded()
+        let isLit = isFilled && isEnabled, isDown = isPressed && isEnabled
+        let lie: IconBody.Lie = contrast == .increased ? .flat : isDown ? .pressed : .resting
+        ZStack {
+            IconPicture(form: .disc, side: side, color: HG.glass, lie: lie, scale: scale)
+            IconPicture(form: .disc, side: side, color: HG.accent, lie: lie, scale: scale).opacity(isLit ? 1 : 0)
+            ZStack {
+                IconView(icon, size: Sized.round * (icon == .send ? 0.66 : 0.6),
+                         color: isLit ? HG.onAccent : isEnabled ? HG.ink : HG.dim, lie: isLit ? .inset : .resting)
+                    .id(icon)
+                    .transition(change(side))
+            }
+            .frame(width: side, height: side)
+            .clipShape(Circle())
+            Circle().fill(HG.ink).opacity(isOver && isEnabled && !isDown ? 0.10 : 0)
+        }
+        .frame(width: side, height: side)
+        .offset(y: isDown && !reduceMotion ? 1 : 0)
+        .animation(.easeOut(duration: 0.16), value: isLit)
+        .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(response: 0.28, dampingFraction: 1), value: icon)
+        .frame(minWidth: max(side, Sized.iconSide), minHeight: max(side, Sized.iconSide))
+        .contentShape(Rectangle())
+        #if os(macOS)
+        .contentShape(.focusEffect, Circle())
+        .onHover { isOver = $0 }
+        #endif
+    }
+
+    /// The arrow leaves upwards, and the next one comes from below. Everything else grows in its place.
+    private func change(_ side: CGFloat) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        guard icon == .send else { return .scale(scale: 0.5).combined(with: .opacity) }
+        return .asymmetric(insertion: .offset(y: side * 0.7).combined(with: .opacity),
+                           removal: .offset(y: -side * 0.8).combined(with: .opacity))
+    }
+}
+
+extension HG {
+    /// The body of a round button that is not the filled one.
+    static var glass: Color {
+        let palette = ColorStore.shared.palette
+        return palette.raised.mixed(with: palette.ink, 0.12).color
+    }
+}
+
+/// The microphone, or what one hears of it where the sound itself is sent. While it listens, a fine
+/// ring around it follows the voice.
+struct MicView: View {
+    var records = false
+    var isListening = false
+
+    var body: some View {
+        IconView(records ? .wave : .dictate)
+            .background { if isListening { VoiceRing() } }
+    }
+}
+
+private struct VoiceRing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var level: VoiceLevel { .shared }
+
+    var body: some View {
+        let still = Sized.iconSide - 2 * Sized.iconInset
+        let reach = reduceMotion ? 0 : level.value * 9
+        Circle()
+            .strokeBorder(HG.accentText, lineWidth: 1)
+            .opacity(0.45 + 0.4 * level.value)
+            .frame(width: still + 2 + reach, height: still + 2 + reach)
+            .fixedSize()
+            .animation(.easeOut(duration: 0.14), value: level.value)
+            .onDisappear { level.rest() }
+    }
+}
+
+/// Takes away the thing it sits on, a picture for instance.
+struct RemoveMark: View {
+    var body: some View {
+        ZStack {
+            IconPicture(form: .disc, side: Self.side, color: HG.glass, lie: .resting, scale: scale)
+            IconView(.close, size: Self.side * 0.6, color: HG.ink)
+        }
+        .frame(width: Self.side, height: Self.side)
+    }
+
+    @Environment(\.displayScale) private var scale
+    #if os(macOS)
+    static let side: CGFloat = 20
+    #else
+    static let side: CGFloat = 24
+    #endif
+}

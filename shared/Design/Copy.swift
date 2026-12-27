@@ -747,6 +747,10 @@ enum Copy {
         /// Where: VoiceOver only, for the choice of who works, in the box. What is chosen is read
         /// after it, a model or an agent. Longest: 20.
         static var worker: String { tr("Box.worker", "Agent or model") }
+        /// Where: under the pointer and VoiceOver, for the paper clip in the box on the Mac. It opens
+        /// the list of files of the Mac. Images are attached, of other files the name goes into the
+        /// text. Longest: 30.
+        static var attach: String { tr("Box.attach", "Attach files or images") } // words: draft
     }
 
     // MARK: - The list of changes

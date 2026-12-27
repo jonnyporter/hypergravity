@@ -609,16 +609,10 @@ private struct PhoneLocalChatScreen: View {
                     backendFooterControl
                         .frame(maxWidth: .infinity, alignment: .leading)
                     VoiceMicControls(voice: voice, draft: $draft, acceptsAudio: false, source: dictationSource)
-                    if isGenerating {
-                        Button(PhoneLocalExtraCopy.stop) { cancelGeneration() }
-                            .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
-                            .fixedSize()
-                    } else {
-                        Button(PhoneLocalExtraCopy.send) { send() }
-                            .buttonStyle(.pill(canSendNow ? .filled : .outlined, height: 44, fillsWidth: false))
-                            .fixedSize()
-                            .disabled(!canSendNow)
+                    SendButton(does: isGenerating ? .stop : .send, label: isGenerating ? PhoneLocalExtraCopy.stop : PhoneLocalExtraCopy.send) {
+                        if isGenerating { cancelGeneration() } else { send() }
                     }
+                        .disabled(!isGenerating && !canSendNow)
                 }
             }
             .padding(.horizontal, 16)

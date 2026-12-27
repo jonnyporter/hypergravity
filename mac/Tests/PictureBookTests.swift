@@ -707,6 +707,18 @@ import XCTest
             }
             states.append((why, AnyView(MainWindow(window: main).environment(demo))))
         }
+        // The one round button: stop while nothing is written, then the message waits for its turn.
+        for (name, draft) in [("working", ""), ("steering", "Use the harbor’s own calendar for returns")] {
+            let demo = try example([sessions[1]], [codex])
+            let main = WindowModel()
+            main.show("1")
+            let chat = try XCTUnwrap(demo.conversation("1"))
+            chat.socket.messages = [ChatMessage(id: "question", sessionID: "1", role: .user, content: rows[1].1)]
+            chat.socket.setConnectedForTesting()
+            chat.socket.handleIncomingData(Data(#"{"type":"status","state":"streaming","detail":"Editing Returns.swift"}"#.utf8))
+            chat.draft = draft
+            states.append((name, AnyView(MainWindow(window: main).environment(demo))))
+        }
         if readme, let output {
             let pair = HStack(spacing: 32) {
                 shared[2].1.frame(width: 390, height: 760)
@@ -748,6 +760,8 @@ import XCTest
         }
         let variant = ProcessInfo.processInfo.environment["HG_BOOK_VARIANT"]
         let light = variant == "light"
+        // HG_BOOK_SCALE=2 shows small things as sharp as on a Retina display.
+        let detail = max(1, Int(ProcessInfo.processInfo.environment["HG_BOOK_SCALE"] ?? "") ?? 1)
         let look = CodeLook.of("Delivery.swift", palette)
         let file = FileText("func cutoff() -> Int {\n    return 17\n}\n", language: nil, look: look)
         let reading: [Page] = [
@@ -817,18 +831,19 @@ import XCTest
                     let content = sample.environment(app).environment(window).environment(keymap)
                         .defaultAppStorage(defaults).environment(\.colorScheme, light ? .light : .dark)
                         .dynamicTypeSize(variant == "large" ? .accessibility1 : .large)
+                        .environment(\.displayScale, CGFloat(detail))
                         .frame(width: CGFloat(width), height: CGFloat(height)).background(HG.background)
                     let host = NSHostingView(rootView: content)
                     host.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
                     host.frame = NSRect(x: 0, y: 0, width: width, height: height)
                     host.layoutSubtreeIfNeeded()
                     // Fix the scale even on a machine with a Retina display.
-                    let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width,
-                        pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                    let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * detail,
+                        pixelsHigh: height * detail, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                         isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
                     rep.size = host.bounds.size
                     host.cacheDisplay(in: host.bounds, to: rep)
-                    checkEdges(rep, page: name, fold: duo ? fit : nil)
+                    if detail == 1 { checkEdges(rep, page: name, fold: duo ? fit : nil) }
                     let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
                     try data.write(to: output.appendingPathComponent("\(name)-\(label).png"))
                     NSGraphicsContext.saveGraphicsState()

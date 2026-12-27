@@ -3101,11 +3101,7 @@ private struct EmptyHome: View {
                     AttachedPicture(dataURL: picture, width: 72, height: 56)
                         .overlay(alignment: .topTrailing) {
                             Button { pictures.removeAll { $0 == picture } } label: {
-                                CrossMark()
-                                    .stroke(HG.ink, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                                    .frame(width: 8, height: 8)
-                                    .frame(width: 22, height: 22)
-                                    .background { Circle().fill(HG.background) }
+                                RemoveMark()
                                     .frame(width: 44, height: 44, alignment: .topTrailing)
                                     .padding(4)
                                     .contentShape(Rectangle())
@@ -3127,16 +3123,8 @@ private struct EmptyHome: View {
 
     private var addPictureButton: some View {
         let supportsImages = selectedDownload != nil || (activeReadyWorker?.seesPictures(models: localRows) ?? true)
-        return Button { picksPictures = true } label: {
-            EmptyPictureMark()
-                .stroke(HG.muted, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                .frame(width: 20, height: 16)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.row)
-        .disabled(!supportsImages || pictures.count >= ChatModel.mostPictures || isAddingPictures)
-        .accessibilityLabel(Copy.Box.addPicture)
+        return IconButton(.picture, Copy.Box.addPicture) { picksPictures = true }
+            .disabled(!supportsImages || pictures.count >= ChatModel.mostPictures || isAddingPictures)
     }
 
     private var boxFooter: some View {
@@ -3186,14 +3174,18 @@ private struct EmptyHome: View {
         .accessibilityLabel(Copy.Phrase.workerName("\(Copy.Box.worker)", "\(whoAccessibilityValue)"))
     }
 
+    @ViewBuilder
     private var primaryButton: some View {
-        let title = isStarting ? Copy.Screen.labelStarting : (isQueueMode ? Copy.FirstStart.startWhenReady : Copy.Screen.labelStart)
-        return Button(title) {
-            primaryTapped()
+        if isQueueMode, !isStarting {
+            // An arrow can't say that it waits for the download.
+            Button(Copy.FirstStart.startWhenReady) { primaryTapped() }
+                .buttonStyle(.pill(firstAction == .start ? .filled : .outlined, height: 44, fillsWidth: false))
+                .fixedSize()
+                .disabled(!canTapPrimary)
+        } else {
+            SendButton(label: isStarting ? Copy.Screen.labelStarting : Copy.Screen.labelStart, isFilled: firstAction == .start) { primaryTapped() }
+                .disabled(!canTapPrimary)
         }
-        .buttonStyle(.pill(firstAction == .start ? .filled : .outlined, height: 44, fillsWidth: false))
-        .fixedSize()
-        .disabled(!canTapPrimary)
     }
 
     // MARK: - Actions and state sync
@@ -3577,19 +3569,6 @@ private struct EmptyReachSheet: View {
                 .buttonStyle(.pill(.outlined))
                 .padding(.top, 16)
         }
-    }
-}
-
-private struct EmptyPictureMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * rect.width / 20, y: rect.minY + y * rect.height / 16)
-        }
-        var path = Path(roundedRect: rect, cornerRadius: 3.5)
-        path.addEllipse(in: CGRect(origin: point(4.4, 3.9), size: CGSize(width: 3, height: 3)))
-        path.move(to: point(0.6, 12.6))
-        path.addLines([point(0.6, 12.6), point(6.6, 8.4), point(10, 11), point(13.6, 7.4), point(19.4, 12)])
-        return path
     }
 }
 

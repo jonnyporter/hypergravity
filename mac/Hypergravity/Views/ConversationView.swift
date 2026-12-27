@@ -871,23 +871,24 @@ struct ConversationView: View {
             }
         } actions: {
             if isSteering {
-                Button(Copy.Screen.labelQueue) { send(now: false) }
+                Button(Copy.Screen.labelSteerNow) { send(now: true) }
                     .buttonStyle(.macPill(isFilled: false))
                     .disabled(!canSendNow)
-                Button(Copy.Screen.labelSteerNow) { send(now: true) }
-                    .buttonStyle(.macPill(isFilled: isFilled && canSendNow))
-                    .disabled(!canSendNow)
-            } else {
-                // Without anything to send it stays an outline.
-                Button(Copy.Screen.labelSend) { send(now: false) }
-                    .contextMenu {
-                        if app.night != nil {
-                            Button(Copy.Night.queueForTonight) { window.queueTonight(app) }
-                        }
-                    }
-                    .buttonStyle(.macPill(isFilled: isFilled && canSendNow))
-                    .disabled(!canSendNow)
             }
+            let button = MessageButton(row: now.row, hasDraft: conversation.hasDraft, canSteer: isSteering)
+            SendButton(does: button, keys: (button == .stop ? AppCommand.stop : .send).keys, isFilled: isFilled) {
+                if button == .stop {
+                    window.take(Work.Step(.stop, Copy.Row.stop), now, in: conversation, app)
+                } else {
+                    send(now: false)
+                }
+            }
+            .contextMenu {
+                if app.night != nil, button == .send {
+                    Button(Copy.Night.queueForTonight) { window.queueTonight(app) }.disabled(!canSendNow)
+                }
+            }
+            .disabled(button == .stop ? !now.isInReach || now.sending != nil : !canSendNow)
         }
     }
 
@@ -1307,6 +1308,7 @@ private struct NextStep: View {
                 subject: now.approval?.id ?? now.question?.id,
                 isReady: isReady,
                 showsWholeSentence: now.question != nil,
+                stopsBelow: MessageButton(row: now.row, hasDraft: conversation.hasDraft) == .stop,
                 onOpen: more.map { more in { more() } }
             ) { choice in
                 switch choice {

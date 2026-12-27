@@ -110,8 +110,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
                         .type(.macNote)
                         .foregroundStyle(HG.muted)
                     Spacer(minLength: 0)
-                    Button(Copy.Docs.cancel) { activeCapture.cancel() }
-                        .buttonStyle(.macQuiet())
+                    IconButton(.close, Copy.Docs.cancel, size: Sized.iconSmall) { activeCapture.cancel() }
                 }
                 .padding(.top, 8)
             }
@@ -220,7 +219,8 @@ struct MessageBox<Choices: View, Actions: View>: View {
     }
 
     private var footerActions: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 4) {
+            IconButton(.attach, Copy.Box.attach) { chooseFiles() }
             if let attachments { captureButton(attachments) }
             if let voice {
                 VoiceMicControl(
@@ -229,13 +229,25 @@ struct MessageBox<Choices: View, Actions: View>: View {
                     currentDraft: $text,
                     acceptsAudio: acceptsAudio,
                     isImportedPhoneSession: isImportedPhoneSession,
-                    showModeMenu: showAudioModePicker
+                    showModeMenu: showAudioModePicker,
+                    isInFront: showsVoice
                 )
-                .disabled(!showsVoice || isImportedPhoneSession || (voice.state.mode == .recordAudio && voice.state.attachedClip != nil))
+                .disabled(isImportedPhoneSession || (voice.state.mode == .recordAudio && voice.state.attachedClip != nil))
             }
-            actions
+            HStack(spacing: 10) { actions }.padding(.leading, 6)
         }
         .fixedSize()
+    }
+
+    /// The same as dropping them here.
+    private func chooseFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.prompt = Copy.Screen.labelChoose
+        if let folder { panel.directoryURL = URL(fileURLWithPath: folder) }
+        guard panel.runModal() == .OK else { return }
+        add(files: panel.urls)
     }
 
     private var note: String? {
@@ -246,7 +258,8 @@ struct MessageBox<Choices: View, Actions: View>: View {
     }
 
     private func captureButton(_ attachments: Binding<[MessageAttachment]>) -> some View {
-        Button(activeCapture.isArmed ? Copy.Docs.cancel : Copy.Docs.captureWindow) {
+        IconButton(activeCapture.isArmed ? .close : .capture, activeCapture.isArmed ? Copy.Docs.cancel : Copy.Docs.captureWindow,
+                   isActive: activeCapture.isArmed) {
             if activeCapture.isArmed {
                 activeCapture.cancel()
             } else {
@@ -257,7 +270,6 @@ struct MessageBox<Choices: View, Actions: View>: View {
                 )
             }
         }
-        .buttonStyle(.macQuiet())
     }
 
     private func attachmentRow(_ attachments: Binding<[MessageAttachment]>) -> some View {
@@ -341,17 +353,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
                     AttachedPicture(dataURL: picture, width: 76, height: 58)
                         .overlay(alignment: .topTrailing) {
                             Button { pictures.remove(at: index) } label: {
-                                Path { path in
-                                    path.move(to: .zero)
-                                    path.addLine(to: CGPoint(x: 7, y: 7))
-                                    path.move(to: CGPoint(x: 7, y: 0))
-                                    path.addLine(to: CGPoint(x: 0, y: 7))
-                                }
-                                .stroke(HG.ink, lineWidth: 1.5)
-                                .frame(width: 7, height: 7)
-                                .frame(width: 20, height: 20)
-                                .background { Circle().fill(HG.background) }
-                                .overlay { Circle().strokeBorder(HG.dim, lineWidth: 1) }
+                                RemoveMark()
                             }
                             .buttonStyle(.row)
                             .offset(x: 6, y: -6)

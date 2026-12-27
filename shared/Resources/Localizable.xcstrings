@@ -53850,6 +53850,17 @@
           }
         }
       }
+    },
+    "Box.attach": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach files or images"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

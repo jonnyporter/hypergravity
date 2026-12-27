@@ -760,6 +760,7 @@ final class SpeechInput: ObservableObject {
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             request.append(buffer)
             let rms = bufferRMS(buffer)
+            VoiceLevel.shared.hear(rms: rms)
             if rms >= bargeInRMSThreshold {
                 onEnergy(rms)
             }
@@ -784,6 +785,7 @@ final class SpeechInput: ObservableObject {
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
             let rms = bufferRMS(buffer)
+            VoiceLevel.shared.hear(rms: rms)
             if rms >= bargeInRMSThreshold {
                 onEnergy(rms)
             }

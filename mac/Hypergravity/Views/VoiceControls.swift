@@ -43,6 +43,8 @@ struct VoiceMicControl: View {
     let acceptsAudio: Bool
     let isImportedPhoneSession: Bool
     var showModeMenu = true
+    /// Behind something else it only waits, so it does not turn gray.
+    var isInFront = true
 
     @State private var isPressed = false
     @GestureState private var pressing = false
@@ -59,14 +61,24 @@ struct VoiceMicControl: View {
         return voice.state.mode == .recordAudio ? Copy.Speaking.modeRecordAudio : Copy.Speaking.dictate
     }
 
+    /// While it takes words in, not while it gets ready.
+    private var isListening: Bool {
+        switch voice.state.phase {
+        case .listening, .recording: return true
+        default: return false
+        }
+    }
+
+    /// Its name and keys, then how it is used.
+    private var pointerNote: String {
+        let name = voice.isBusy || voice.state.mode == .recordAudio ? activeLabel : "\(activeLabel) (\(AppCommand.dictate.keys))"
+        return name + "\n" + (voice.state.mode == .recordAudio ? Copy.Speaking.audioClipNote : Copy.Speaking.holdHint)
+    }
+
     var body: some View {
-        HStack(spacing: 2) {
-            Text(activeLabel)
-                .type(.macRow)
-                .foregroundStyle(voice.isBusy ? HG.accentText : HG.muted)
-                .frame(minHeight: 28)
-                .padding(.horizontal, 4)
-                .contentShape(Rectangle())
+        HStack(spacing: 0) {
+            MicView(records: voice.state.mode == .recordAudio, isListening: isListening)
+                .modifier(IconPlace(isActive: voice.isBusy, isPressed: isPressed, isRound: true))
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .updating($pressing) { _, pressed, _ in pressed = true }
@@ -98,12 +110,13 @@ struct VoiceMicControl: View {
                         voice.cancelAll()
                     }
                 }
-                .help(voice.state.mode == .recordAudio ? Copy.Speaking.audioClipNote : Copy.Speaking.holdHint)
+                .tip(pointerNote)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(activeLabel)
                 .accessibilityHint(voice.state.mode == .recordAudio ? Copy.Speaking.audioClipNote : Copy.Speaking.holdHint)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction {
+                    guard isInFront else { return }
                     voice.toggleMic(
                         source: source,
                         currentDraft: { currentDraft },
@@ -164,6 +177,7 @@ struct VoiceMicControl: View {
             }
         }
         .fixedSize()
+        .allowsHitTesting(isInFront)
     }
 }
 
@@ -182,8 +196,7 @@ struct VoiceStatusRow: View {
                     .type(.macNote)
                     .foregroundStyle(HG.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button(Copy.Docs.cancel) { voice.cancelAll() }
-                    .buttonStyle(.macQuiet(HG.muted, .macNote, height: 22))
+                IconButton(.close, Copy.Docs.cancel, size: Sized.iconSmall) { voice.cancelAll() }
             }
         case .listening:
             VStack(alignment: .leading, spacing: 4) {
@@ -193,8 +206,7 @@ struct VoiceStatusRow: View {
                         .type(.macNote)
                         .foregroundStyle(HG.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(Copy.Speaking.stop) { voice.stopActiveCapture(acceptsAudio: acceptsAudio) }
-                        .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 22))
+                    stop
                 }
                 if !voice.livePartialTranscript.isEmpty {
                     Text(verbatim: voice.livePartialTranscript)
@@ -211,8 +223,7 @@ struct VoiceStatusRow: View {
                     .type(.macNote)
                     .foregroundStyle(HG.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button(Copy.Speaking.stop) { voice.stopActiveCapture(acceptsAudio: acceptsAudio) }
-                    .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 22))
+                stop
             }
         case let .failed(error):
             errorRow(error)
@@ -235,6 +246,10 @@ struct VoiceStatusRow: View {
                 }
             }
         }
+    }
+
+    private var stop: some View {
+        IconButton(.stop, Copy.Speaking.stop, size: Sized.iconSmall) { voice.stopActiveCapture(acceptsAudio: acceptsAudio) }
     }
 
     @ViewBuilder
@@ -280,9 +295,7 @@ struct AudioClipRow: View {
                     .foregroundStyle(unsupported ? HG.bad : HG.muted)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(Copy.Speaking.removeClip) { voice.removeClip() }
-                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 22))
-                        .accessibilityLabel(Copy.Speaking.removeClip)
+                    IconButton(.close, Copy.Speaking.removeClip, size: Sized.iconSmall) { voice.removeClip() }
                         .accessibilityHint(Copy.Speaking.removeClipHint)
                 }
                 if unsupported {

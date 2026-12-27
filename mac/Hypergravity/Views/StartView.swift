@@ -613,11 +613,6 @@ struct StartView: View {
         canSend: Bool
     ) -> some View {
         @Bindable var window = window
-        let buttonTitle: String = {
-            if window.isStarting { return Copy.Screen.labelStarting }
-            if selectedDownload != nil { return Copy.FirstStart.startWhenReady }
-            return Copy.Screen.labelStart
-        }()
         let showsModelNotice = (worker?.isLocal ?? true)
             && app.usesLMStudio
             && (app.suggestedModelsError == nil || app.modelsWork?.settings?.runWith == .lmstudio)
@@ -678,14 +673,22 @@ struct StartView: View {
                     if $0 == ConversationDisplay.questionFolder { window.new.mode = .ask }
                 }
             } actions: {
-                Button(buttonTitle) { window.send(now: false, app) }
-                    .contextMenu {
-                        if app.night != nil {
-                            Button(Copy.Night.queueForTonight) { window.queueTonight(app) }
-                        }
+                Group {
+                    if selectedDownload != nil, !window.isStarting {
+                        // An arrow can't say that it waits for the download.
+                        Button(Copy.FirstStart.startWhenReady) { window.send(now: false, app) }
+                            .buttonStyle(.macPill(isFilled: primary == .start))
+                    } else {
+                        SendButton(label: window.isStarting ? Copy.Screen.labelStarting : Copy.Screen.labelStart,
+                                   keys: AppCommand.send.keys, isFilled: primary == .start) { window.send(now: false, app) }
                     }
-                    .buttonStyle(.macPill(isFilled: primary == .start))
-                    .disabled(!canSend)
+                }
+                .contextMenu {
+                    if app.night != nil {
+                        Button(Copy.Night.queueForTonight) { window.queueTonight(app) }
+                    }
+                }
+                .disabled(!canSend)
             }
         }
         .looksForKeys(in: window.new.text, window.keys)

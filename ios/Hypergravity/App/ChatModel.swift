@@ -1093,6 +1093,12 @@ final class ChatModel: ObservableObject, Hashable {
 
     // MARK: - Sending
 
+    /// Something stands in the message box.
+    var hasDraft: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pictures.isEmpty || isAddingPictures
+            || !pins.isEmpty || voice.state.attachedClip != nil
+    }
+
     var canSend: Bool {
         !sendingDraft && !voice.isBusy && VoiceComposerPolicy.canSend(
             draft: draft, pictureCount: pictures.count, pinCount: pins.count, isAddingPictures: isAddingPictures,
