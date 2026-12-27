@@ -74,7 +74,8 @@ struct SessionChanges: Equatable, Sendable {
 
     func applied(to session: SessionSummary, archivedAt: String? = nil) -> SessionSummary {
         var session = session
-        if let mode { session.agentMode = mode }
+        // Keep the warning until the helper confirms that Bypass is off.
+        if let mode, session.agentMode != .bypass { session.agentMode = mode }
         if let fast { session.fast = fast }
         if worker != nil { session.fast = false }
         if let effort { session.reasoningEffort = effort }
@@ -125,6 +126,17 @@ struct PendingChanges: Sendable {
 }
 
 extension AgentMode {
+    func showsSandbox(for agent: AgentInfo?) -> Bool {
+        self == .agent || (self == .auto && (agent == nil || agent?.id == Worker.local || agent?.kind == .api))
+    }
+
+    func reviewNote(for agent: AgentInfo?) -> String? {
+        guard let agent else { return nil }
+        if agent.name.lowercased() == "pi" { return Copy.Freely.pi }
+        guard self == .auto, !showsSandbox(for: agent) else { return nil }
+        return Copy.Freely.review(agent.name)
+    }
+
     /// What it does on its own and what it asks for first.
     ///
     /// - Parameter asksForFiles: off when changes to files need no answer.
@@ -134,6 +146,7 @@ extension AgentMode {
         case .plan: return Copy.Freely.plan
         case .agent: return asksForFiles ? Copy.Freely.agent : Copy.Freely.agentWithFiles
         case .auto: return Copy.Freely.auto
+        case .bypass: return Copy.Freely.bypass
         }
     }
 }

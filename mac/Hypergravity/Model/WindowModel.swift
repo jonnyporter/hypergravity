@@ -118,8 +118,6 @@ final class WindowModel {
     enum Ask: Hashable, Identifiable, Sendable {
         case delete(String)
         case rename(String)
-        /// Auto has to be turned on on purpose. `nil` is the session that is not there yet.
-        case auto(String?)
         /// `nil` lets the person choose the message.
         case restore(String, before: String?)
         /// Takes the models out of memory while a session works with one.
@@ -241,18 +239,9 @@ final class WindowModel {
                 }
             }
             if new.text.isEmpty { preparedSource = nil }
-            if new.mode != .auto {
-                autoConfirmedForStart = false
-            } else if case .auto(nil) = ask, oldValue.mode != .auto || oldValue == new {
-                // `AskView` assigns `window?.new.mode = .auto` even when `mode` is already `.auto`.
-                autoConfirmedForStart = true
-            }
         }
     }
     var queuedStart: QueuedStart?
-    private(set) var autoConfirmedForStart = false
-    /// Remembers the download that requested Auto confirmation so dismissal can finish arming.
-    @ObservationIgnored private var pendingAutoDownloadID: String?
     /// Keeps the selected download's display name for vanished-download messages.
     @ObservationIgnored var lastSelectedDownloadName: String?
     var isStarting = false
@@ -779,24 +768,6 @@ final class WindowModel {
         )
     }
 
-    func markAutoConfirmedForStart() {
-        autoConfirmedForStart = true
-    }
-
-    func resetAutoConfirmedForStart() {
-        autoConfirmedForStart = false
-    }
-
-    func takePendingAutoDownloadID(ifConfirmed: Bool) -> String? {
-        defer { pendingAutoDownloadID = nil }
-        if ifConfirmed && !autoConfirmedForStart { return nil }
-        return pendingAutoDownloadID
-    }
-
-    func clearPendingAutoDownload() {
-        pendingAutoDownloadID = nil
-    }
-
     func resetNew(_ app: AppModel) {
         var next = NewSession()
         next.mode = app.preferences.lastMode
@@ -806,16 +777,13 @@ final class WindowModel {
         changingDraft = true
         new = next
         changingDraft = false
-        autoConfirmedForStart = false
-        pendingAutoDownloadID = nil
         lastSelectedDownloadName = nil
     }
 
     @discardableResult
     func armQueuedStart(
         download: ModelDownload,
-        app: AppModel,
-        autoConfirmed: Bool? = nil
+        app: AppModel
     ) -> QueuedStart.ArmResult {
         if let existing = queuedStart {
             return .armed(existing)
@@ -827,20 +795,16 @@ final class WindowModel {
             download: download,
             draft: draft,
             keys: keys,
-            autoConfirmed: autoConfirmed ?? autoConfirmedForStart
+            autoConfirmed: true
         )
         switch result {
         case let .armed(queued):
             app.problem = nil
-            pendingAutoDownloadID = nil
             lastSelectedDownloadName = download.displayName
             queuedStart = queued
             syncQueuedStartWatch(with: app.modelsWork)
-        case .needsAutoConfirmation:
-            pendingAutoDownloadID = download.id
-            ask = .auto(nil)
-        case .needsKeyReview, .emptyDraft, .unavailableDownload:
-            pendingAutoDownloadID = nil
+        case .needsAutoConfirmation, .needsKeyReview, .emptyDraft, .unavailableDownload:
+            break
         }
         return result
     }
@@ -856,7 +820,6 @@ final class WindowModel {
 
     func cancelQueuedStart() {
         queuedStart = nil
-        pendingAutoDownloadID = nil
         releaseQueuedStartWatchIfDone()
     }
 

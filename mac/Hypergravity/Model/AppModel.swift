@@ -2460,7 +2460,7 @@ final class AppModel {
             ))
             if !isQuick && folder != ConversationDisplay.questionFolder {
                 preferences.used(folder: folder)
-                preferences.lastMode = new.mode == .auto ? .agent : new.mode
+                preferences.lastMode = new.mode.wire == .auto ? .agent : new.mode
             }
             savedCount += 1
             replace(session)

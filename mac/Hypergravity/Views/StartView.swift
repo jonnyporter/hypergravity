@@ -146,17 +146,6 @@ struct StartView: View {
         .onChange(of: window.new.worker) { _, _ in
             window.disarmQueuedStartIfNeeded(fallbackFolder: selectedFolder)
         }
-        .onChange(of: window.ask) { old, next in
-            if case .auto(nil) = old, next == nil {
-                if let dlID = window.takePendingAutoDownloadID(ifConfirmed: true),
-                   let download = app.modelsWork?.download(id: dlID),
-                   window.queuedStart == nil {
-                    _ = window.armQueuedStart(download: download, app: app)
-                } else {
-                    window.clearPendingAutoDownload()
-                }
-            }
-        }
         .onChange(of: app.modelsWork?.downloads) { _, _ in
             advanceQueuedStartIfPossible()
             syncSelectedDownloadWorker()
@@ -659,13 +648,10 @@ struct StartView: View {
                 acceptsAudio: selectedDownload == nil && worker?.acceptsAudio(agents: app.agents, models: app.models) == true,
                 onSend: { window.send(now: false, app) }
             ) {
-                ModeChoice(mode: window.new.mode, approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in
+                ModeChoice(mode: window.new.mode, bypassModes: app.status?.bypassModes == true,
+                           agent: app.agents.first { $0.id == worker?.agentID }, approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in
                     hasChosenMode = true
-                    if mode == .auto {
-                        window.ask = .auto(nil)
-                    } else {
-                        window.new.mode = mode
-                    }
+                    window.new.mode = mode
                 }
                 .disabled(selectedFolder == ConversationDisplay.questionFolder)
                 WorkerChoice(worker: worker, effort: $window.new.effort, context: $window.new.contextLength) {

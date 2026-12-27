@@ -69,6 +69,7 @@ struct ChoiceButton<Content: View>: View {
     /// Said instead where there is no room for the whole title.
     var short: String?
     let label: String
+    var color = HG.muted
     var width: CGFloat = 320
     @ViewBuilder let content: (_ close: @escaping () -> Void) -> Content
 
@@ -84,7 +85,7 @@ struct ChoiceButton<Content: View>: View {
                 Chevron(direction: .down, width: 7, lineWidth: 1.4)
             }
         }
-        .buttonStyle(.macQuiet())
+        .buttonStyle(.macQuiet(color))
         .accessibilityLabel(label)
         .accessibilityValue(title)
         .popover(isPresented: $isOpen, arrowEdge: .bottom) { page }

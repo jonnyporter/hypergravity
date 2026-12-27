@@ -145,7 +145,6 @@ final class Driver {
             await conversation.git.commit(thenPush: rest == "push")
             await conversation.loadChanges()
             return conversation.git.problem ?? conversation.git.news ?? "nothing"
-        case "ask-auto": desk.current?.ask = .auto(desk.current?.sessionID)
         case "ask-unload": desk.current?.ask = .unload
         case "ask-none": desk.current?.ask = nil
         case "answer":

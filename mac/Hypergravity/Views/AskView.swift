@@ -12,7 +12,6 @@ struct AskView: View {
 
     var body: some View {
         switch ask {
-        case let .auto(id): auto(id)
         case .unload: unload
         case let .delete(id): delete(id)
         case .rename, .restore:
@@ -90,19 +89,4 @@ struct AskView: View {
         }
     }
 
-    @ViewBuilder
-    private func auto(_ id: String?) -> some View {
-        let session = id.flatMap(app.session)
-        let policy = session?.sandboxPolicy ?? window?.new.sandbox ?? .workspace
-        let folder = session?.workspacePath ?? window?.new.folder ?? app.suggestedFolder
-        SureLocal(Sure(title: Copy.Screen.labelTurnOnAuto, action: Copy.Screen.labelTurnOnAuto2,
-                       facts: [policy.autoNotice, folder.map { PathWords.short($0) }].compactMap { $0 },
-                       undo: Copy.Sure.changeBack, reversible: false, destructive: false)) {
-            if let id {
-                app.choose(id, SessionChanges(mode: .auto))
-            } else {
-                window?.new.mode = .auto
-            }
-        }
-    }
 }

@@ -338,6 +338,56 @@ import XCTest
         }
     }
 
+    func testModes() throws {
+        guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
+        try Self.registerFonts()
+        for mode in AgentMode.allCases {
+            for width: CGFloat in [320, 440, 540] {
+                let mac = width == 540
+                let choice = ModeChoice(mode: mode, bypassModes: true, agent: AgentInfo(id: "codex", name: "Codex"),
+                                        approvesFiles: .constant(false),
+                                        sandbox: .constant(.workspace)) { _ in }
+                let page = VStack(alignment: .leading, spacing: 18) {
+                    SessionHeading(title: "Delivery dates", mode: mode).type(.bar).lineLimit(1)
+                    Rule()
+                    if mac {
+                        choice.options(close: {}).frame(width: 340)
+                        MessageBox(prompt: "Message the agent", text: .constant(""), pictures: .constant([]),
+                                   onSend: {}) {
+                            choice
+                            Text("Codex").type(.macNote).foregroundStyle(HG.muted)
+                        } actions: { Text("Send").foregroundStyle(HG.accentText) }
+                        .environment(WindowModel())
+                    } else {
+                        ReachPicker(mode: mode, bypassModes: true) { _ in }
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("Message the agent").type(.body).foregroundStyle(HG.dim)
+                            HStack(spacing: 16) {
+                                PhoneModeLabel(mode: mode)
+                                Text("Codex").foregroundStyle(HG.muted)
+                                Spacer()
+                                Text("Send").foregroundStyle(HG.accentText)
+                            }.type(.small)
+                        }
+                        .padding(14)
+                        .background(HG.raised, in: RoundedRectangle(cornerRadius: Space.cardRadius))
+                    }
+                }
+                .padding(20).frame(width: width).background(HG.background).environment(\.colorScheme, .dark)
+                let host = NSHostingView(rootView: page)
+                host.appearance = NSAppearance(named: .darkAqua)
+                host.frame = NSRect(origin: .zero, size: host.fittingSize)
+                host.layoutSubtreeIfNeeded()
+                let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: image)
+                XCTAssertEqual(host.bounds.width, width)
+                let name = (mac ? "mac" : "phone-\(Int(width))") + "-\(mode.rawValue).png"
+                let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: destination).appendingPathComponent(name))
+            }
+        }
+    }
+
     func testPages() async throws {
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
         try Self.registerFonts()

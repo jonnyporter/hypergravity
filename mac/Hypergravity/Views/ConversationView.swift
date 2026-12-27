@@ -240,7 +240,7 @@ struct ConversationView: View {
         return TopBar(height: facts.isEmpty ? 52 : 76) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(session.title).type(.macBar).foregroundStyle(HG.ink)
+                    SessionHeading(title: session.title, mode: session.agentMode)
                     HStack(spacing: 0) {
                         if app.supportsProjects {
                             Button {
@@ -744,7 +744,7 @@ struct ConversationView: View {
             if let client = app.client {
                 ComposerReferences(client: client, session: session, draft: Bindable(conversation).draft, socket: socket,
                                    commands: ["/model", "/diff", "/read", "/stop", "/term", "/side"]
-                                    + AgentMode.allCases.map { "/mode " + $0.rawValue })
+                                    + AgentMode.offered(bypass: app.status?.bypassModes == true && session.isWritableHere).map { "/mode " + $0.rawValue })
                     .id(session.id)
             }
             QuoteLinks(text: conversation.draft, socket: socket) { window.setTargetMessage($0) }
@@ -832,14 +832,12 @@ struct ConversationView: View {
             ModeChoice(
                 computer: socket,
                 mode: session.agentMode,
+                bypassModes: app.status?.bypassModes == true && session.isWritableHere,
+                agent: app.agents.first { $0.id == session.worker.agentID },
                 approvesFiles: value(\.autoApprove) { SessionChanges(approvesEverything: $0) },
                 sandbox: value(\.sandboxPolicy) { SessionChanges(sandbox: $0) }
             ) { mode in
-                if mode == .auto {
-                    if session.agentMode != .auto { window.ask = .auto(session.id) }
-                } else {
-                    change(SessionChanges(mode: mode))
-                }
+                if mode != session.agentMode { change(SessionChanges(mode: mode)) }
             }
             // Two answers need the room while it works, and nothing else can change then.
             if !isSteering {
@@ -1644,15 +1642,11 @@ enum SlashCommand {
                 fallbackMessages: conversation.socket.messages
             )
         case "/mode" where parts.count == 2:
-            guard let mode = AgentMode(rawValue: parts[1]) else {
-                app.problem = Copy.Screen.labelUnknownModeUseAskPlanAgentOr("\(parts[1])")
+            guard let mode = AgentMode(rawValue: parts[1]), mode != .bypass || app.status?.bypassModes == true && session.isWritableHere else {
+                app.problem = Copy.Freely.unknown(String(parts[1]), bypass: app.status?.bypassModes == true && session.isWritableHere)
                 return true
             }
-            if mode == .auto {
-                window.ask = .auto(session.id)
-            } else {
-                app.choose(session.id, SessionChanges(mode: mode))
-            }
+            if mode != session.agentMode { app.choose(session.id, SessionChanges(mode: mode)) }
         default:
             return false
         }

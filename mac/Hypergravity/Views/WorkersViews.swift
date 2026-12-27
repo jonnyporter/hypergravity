@@ -229,7 +229,7 @@ enum RaceDraft {
                 .init(agentID: first.agentID, modelID: first.modelID),
                 .init(agentID: second.agentID, modelID: second.modelID),
             ],
-            agentMode: mode == .auto ? .agent : mode
+            agentMode: mode.wire == .auto ? .agent : mode
         )
     }
 }

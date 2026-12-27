@@ -36,6 +36,10 @@ def words() -> dict[str, tuple[set[str], set[str]]]:
     for name in ("AgentMode", "SandboxPolicy", "PlanStepStatus", "SteerMode", "ToolCallStatus",
                  "ApprovalDecision", "MessageRole", "RunOutcome"):
         pairs[name] = (set(get_args(getattr(models, name))), enum("ProtocolModels", name))
+    # The fifth Swift choice travels as auto with a separate flag.
+    modes, choices = pairs["AgentMode"]
+    assert "bypass" not in modes
+    pairs["AgentMode"] = (modes | {"bypass"}, choices)
     protocol = (MODELS / "ProtocolModels.swift").read_text()
     effort = dict(re.findall(r'static let (\w+) = ReasoningEffort\(rawValue: "(\w+)"\)', protocol))
     order = protocol.split("static let knownOrder:")[1].split("=")[1].split("]")[0]

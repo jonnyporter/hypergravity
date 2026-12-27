@@ -594,6 +594,18 @@ enum AgentMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case plan
     case agent
     case auto
+    case bypass
+
+    static func offered(bypass: Bool) -> [Self] {
+        bypass ? allCases : [.ask, .plan, .agent, .auto]
+    }
+
+    static func session(_ word: String?, bypass: Bool?) -> Self {
+        if word == "auto", bypass == true { return .bypass }
+        return offered(bypass: false).first { $0.rawValue == word } ?? .agent
+    }
+
+    var wire: Self { self == .bypass ? .auto : self }
 
     var id: String { rawValue }
 
@@ -603,6 +615,7 @@ enum AgentMode: String, Codable, CaseIterable, Identifiable, Sendable {
         case .plan: return Copy.Screen.labelPlan
         case .agent: return Copy.Screen.labelAgent
         case .auto: return Copy.Screen.labelAuto
+        case .bypass: return Copy.Freely.bypassLabel
         }
     }
 
@@ -612,6 +625,7 @@ enum AgentMode: String, Codable, CaseIterable, Identifiable, Sendable {
         case .plan: return "list.bullet.clipboard"
         case .agent: return "sparkles"
         case .auto: return "bolt.fill"
+        case .bypass: return "bolt.trianglebadge.exclamationmark.fill"
         }
     }
 
@@ -620,7 +634,7 @@ enum AgentMode: String, Codable, CaseIterable, Identifiable, Sendable {
         case .ask: return Copy.Screen.labelReadsAndAnswersMakesNoChanges
         case .plan: return Copy.Screen.labelReadsAndPlansFirstMakesNoChanges
         case .agent: return Copy.Screen.labelAsksBeforeEditingFilesOrRunningCommands
-        case .auto: return Copy.Screen.labelEditsFilesAndRunsCommandsWithoutAsking
+        case .auto, .bypass: return explanation()
         }
     }
 }
@@ -1081,6 +1095,7 @@ struct HealthResponse: Codable, Sendable {
 }
 
 struct ServerStatus: Codable, Equatable, Sendable {
+    let bypassModes: Bool
     let serverID: String?
     let hostname: String
     let lanURL: String?
@@ -1125,6 +1140,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         case modelMovedOutGB = "model_moved_out_gb"
         case model
         case lastModel = "last_model"
+        case bypassModes = "bypass_modes"
         case pushReady = "push_ready"
         case pushDevices = "push_devices"
     }
@@ -1150,6 +1166,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         modelMovedOutGB = try c.decodeIfPresent(Double.self, forKey: .modelMovedOutGB)
         model = c.kindly(.model)
         lastModel = c.kindly(.lastModel)
+        bypassModes = c.kindly(.bypassModes) ?? false
         pushReady = c.kindly(.pushReady) ?? false
         pushDevices = max(0, c.kindly(.pushDevices) ?? 0)
     }
@@ -1477,6 +1494,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case modelID = "model_id"
         case fast
         case reasoningEffort = "reasoning_effort"
+        case bypass
         case agentMode = "agent_mode"
         case sandboxPolicy = "sandbox_policy"
         case contextLength = "context_length"
@@ -1592,8 +1610,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         let effortRaw = try c.decodeIfPresent(String.self, forKey: .reasoningEffort)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         reasoningEffort = (effortRaw?.isEmpty == false) ? ReasoningEffort(rawValue: effortRaw!) : .medium
-        let modeRaw = try c.decodeIfPresent(String.self, forKey: .agentMode) ?? "agent"
-        agentMode = AgentMode(rawValue: modeRaw) ?? .agent
+        agentMode = .session(c.kindly(.agentMode), bypass: c.kindly(.bypass))
         let sandboxRaw = try c.decodeIfPresent(String.self, forKey: .sandboxPolicy) ?? "workspace"
         sandboxPolicy = SandboxPolicy(rawValue: sandboxRaw) ?? .workspace
         contextLength = try c.decodeIfPresent(Int.self, forKey: .contextLength) ?? 32768
@@ -1682,7 +1699,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         try c.encode(modelID, forKey: .modelID)
         if fast { try c.encode(fast, forKey: .fast) }
         try c.encode(reasoningEffort, forKey: .reasoningEffort)
-        try c.encode(agentMode, forKey: .agentMode)
+        try c.encode(agentMode.wire, forKey: .agentMode)
+        try c.encode(agentMode == .bypass, forKey: .bypass)
         try c.encode(sandboxPolicy, forKey: .sandboxPolicy)
         try c.encode(contextLength, forKey: .contextLength)
         try c.encode(autoApprove, forKey: .autoApprove)
@@ -1755,6 +1773,7 @@ struct CreateSessionRequest: Codable, Sendable {
         case ownCopy = "own_copy"
         case modelID = "model_id"
         case reasoningEffort = "reasoning_effort"
+        case bypass
         case agentMode = "agent_mode"
         case sandboxPolicy = "sandbox_policy"
         case contextLength = "context_length"
@@ -1801,7 +1820,7 @@ struct CreateSessionRequest: Codable, Sendable {
         ownCopy = try c.decodeIfPresent(Bool.self, forKey: .ownCopy) ?? false
         modelID = try c.decode(String.self, forKey: .modelID)
         reasoningEffort = try c.decode(ReasoningEffort.self, forKey: .reasoningEffort)
-        agentMode = try c.decode(AgentMode.self, forKey: .agentMode)
+        agentMode = .session(c.kindly(.agentMode), bypass: c.kindly(.bypass))
         let sandboxRaw = try c.decodeIfPresent(String.self, forKey: .sandboxPolicy) ?? "workspace"
         sandboxPolicy = SandboxPolicy(rawValue: sandboxRaw) ?? .workspace
         contextLength = try c.decode(Int.self, forKey: .contextLength)
@@ -1809,6 +1828,23 @@ struct CreateSessionRequest: Codable, Sendable {
         let rawPlace: String? = c.kindly(.placeID)
         let trimmedPlace = rawPlace?.trimmingCharacters(in: .whitespacesAndNewlines)
         placeID = (trimmedPlace?.isEmpty == false) ? trimmedPlace : nil
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(title, forKey: .title)
+        try c.encode(workspacePath, forKey: .workspacePath)
+        try c.encode(agentID, forKey: .agentID)
+        try c.encode(ownCopy, forKey: .ownCopy)
+        try c.encode(modelID, forKey: .modelID)
+        try c.encode(reasoningEffort, forKey: .reasoningEffort)
+        try c.encode(agentMode.wire, forKey: .agentMode)
+        if agentMode == .bypass { try c.encode(true, forKey: .bypass) }
+        try c.encode(sandboxPolicy, forKey: .sandboxPolicy)
+        try c.encode(contextLength, forKey: .contextLength)
+        try c.encode(autoApprove, forKey: .autoApprove)
+        try c.encodeIfPresent(repos, forKey: .repos)
+        try c.encodeIfPresent(placeID, forKey: .placeID)
     }
 }
 
@@ -1834,6 +1870,7 @@ struct UpdateSessionRequest: Codable, Sendable {
         case agentID = "agent_id"
         case modelID = "model_id"
         case reasoningEffort = "reasoning_effort"
+        case bypass
         case agentMode = "agent_mode"
         case sandboxPolicy = "sandbox_policy"
         case contextLength = "context_length"
@@ -1842,6 +1879,45 @@ struct UpdateSessionRequest: Codable, Sendable {
         case pinned
         case later
         case archived
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(title, forKey: .title)
+        try c.encodeIfPresent(agentID, forKey: .agentID)
+        try c.encodeIfPresent(modelID, forKey: .modelID)
+        try c.encodeIfPresent(fast, forKey: .fast)
+        try c.encodeIfPresent(reasoningEffort, forKey: .reasoningEffort)
+        if let agentMode {
+            try c.encode(agentMode.wire, forKey: .agentMode)
+            try c.encode(agentMode == .bypass, forKey: .bypass)
+        }
+        try c.encodeIfPresent(sandboxPolicy, forKey: .sandboxPolicy)
+        try c.encodeIfPresent(contextLength, forKey: .contextLength)
+        try c.encodeIfPresent(autoApprove, forKey: .autoApprove)
+        try c.encodeIfPresent(workspacePath, forKey: .workspacePath)
+        try c.encodeIfPresent(pinned, forKey: .pinned)
+        try c.encodeIfPresent(later, forKey: .later)
+        try c.encodeIfPresent(archived, forKey: .archived)
+    }
+}
+
+extension UpdateSessionRequest {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = c.kindly(.title)
+        agentID = c.kindly(.agentID)
+        modelID = c.kindly(.modelID)
+        fast = c.kindly(.fast)
+        reasoningEffort = c.kindly(.reasoningEffort)
+        if let word: String = c.kindly(.agentMode) { agentMode = .session(word, bypass: c.kindly(.bypass)) }
+        sandboxPolicy = c.kindly(.sandboxPolicy)
+        contextLength = c.kindly(.contextLength)
+        autoApprove = c.kindly(.autoApprove)
+        workspacePath = c.kindly(.workspacePath)
+        pinned = c.kindly(.pinned)
+        later = c.kindly(.later)
+        archived = c.kindly(.archived)
     }
 }
 
@@ -2579,8 +2655,8 @@ enum ClientEvent: Encodable, Sendable {
             try c.encode("stop_generation", forKey: .type)
         case let .setMode(mode, bypass, code):
             try c.encode("set_mode", forKey: .type)
-            try c.encode(mode, forKey: .agentMode)
-            try c.encode(bypass, forKey: .bypass)
+            try c.encode(mode.wire, forKey: .agentMode)
+            try c.encode(mode == .bypass || bypass, forKey: .bypass)
             try c.encodeIfPresent(code, forKey: .code)
         case .ping:
             try c.encode("ping", forKey: .type)

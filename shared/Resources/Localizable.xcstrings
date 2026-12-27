@@ -4389,11 +4389,65 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Edits files and runs commands without asking."
+            "value": "Works on its own with automatic review."
           }
         }
-      },
-      "comment": "The stop \"Auto\". Choosing it leads to a question of its own."
+      }
+    },
+    "Freely.unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown mode “{1}”. Use Ask, Plan, Agent, Auto, or Bypass."
+          }
+        }
+      }
+    },
+    "Freely.bypassLabel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bypass"
+          }
+        }
+      }
+    },
+    "Freely.bypass": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Works without asking and can read anything you can."
+          }
+        }
+      }
+    },
+    "Freely.reviewer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} reviews each step. Hypergravity takes over if needed."
+          }
+        }
+      }
+    },
+    "Freely.pi": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pi has no permission checks."
+          }
+        }
+      }
     },
     "Freely.asksForFiles": {
       "extractionState": "manual",

@@ -48,6 +48,53 @@ final class ModelTests: XCTestCase {
         return try! JSONDecoder().decode(ApprovalRequest.self, from: data)
     }
 
+    func testSessionModes() throws {
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        for enabled in [false, true] {
+            let data = Data((enabled ? #"{"bypass_modes":true}"# : "{}").utf8)
+            let status = try decoder.decode(ServerStatus.self, from: data)
+            XCTAssertEqual(AgentMode.offered(bypass: status.bypassModes).count, enabled ? 5 : 4)
+        }
+        let worker = AgentInfo(id: "codex", name: "Codex")
+        for mode in AgentMode.allCases {
+            var item = session("s")
+            item.agentMode = mode
+            let create = CreateSessionRequest(title: nil, workspacePath: "/repo", modelID: "local",
+                                              reasoningEffort: .medium, agentMode: mode, contextLength: 4096, autoApprove: false)
+            let post = try encoder.encode(create)
+            let patch = try encoder.encode(UpdateSessionRequest(agentMode: mode))
+            let saved = try encoder.encode(item)
+            XCTAssertEqual(try decoder.decode(SessionSummary.self, from: saved).agentMode, mode)
+            XCTAssertEqual(try decoder.decode(CreateSessionRequest.self, from: post).agentMode, mode)
+            XCTAssertEqual(try decoder.decode(UpdateSessionRequest.self, from: patch).agentMode, mode)
+            let socket = try encoder.encode(ClientEvent.setMode(mode, bypass: false, code: nil))
+            for data in [post, patch, saved, socket] {
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                XCTAssertEqual(body["agent_mode"] as? String, mode == .bypass ? "auto" : mode.rawValue)
+                XCTAssertEqual(body["bypass"] as? Bool ?? false, mode == .bypass)
+            }
+            XCTAssertEqual(Sure.draft(method: "POST", path: "/api/sessions", body: post) != nil, mode == .bypass)
+            XCTAssertEqual(Sure.draft(method: "PATCH", path: "/api/sessions/s", body: patch) != nil, mode == .bypass)
+            XCTAssertEqual(mode.showsSandbox(for: worker), mode == .agent)
+            XCTAssertEqual(mode.reviewNote(for: worker)?.contains("Codex") == true, mode == .auto)
+            var endpoint = worker
+            endpoint.kind = .api
+            XCTAssertEqual(mode.showsSandbox(for: endpoint), mode == .agent || mode == .auto)
+            XCTAssertEqual(mode.showsSandbox(for: nil), mode == .agent || mode == .auto)
+        }
+        var active = session("s")
+        active.agentMode = .bypass
+        XCTAssertEqual(SessionChanges(mode: .auto).applied(to: active).agentMode, .bypass)
+        let title = try encoder.encode(UpdateSessionRequest(title: "Fix"))
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: title) as? [String: String], ["title": "Fix"])
+        var future = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(session("s"))) as? [String: Any])
+        future["agent_mode"] = "future"
+        future["bypass"] = true
+        let data = try JSONSerialization.data(withJSONObject: [future])
+        XCTAssertEqual(try decoder.decode([SessionSummary].self, from: data).first?.agentMode, .agent)
+    }
+
     // MARK: - Lists
 
     func testSessionsAreGroupedByWhatTheyNeed() {
@@ -385,7 +432,6 @@ final class ModelTests: XCTestCase {
         window.new.approvesAll = true
         window.new.mode = .auto
 
-        XCTAssertFalse(window.autoConfirmedForStart)
         XCTAssertTrue(window.canSendFromStart(suggestedWorker: nil, selectedDownload: running, models: [], isConnected: true))
         XCTAssertTrue(window.canSendFromStart(suggestedWorker: nil, selectedDownload: paused, models: [], isConnected: true))
         XCTAssertFalse(window.canSendFromStart(suggestedWorker: nil, selectedDownload: failed, models: [], isConnected: true))
@@ -396,36 +442,18 @@ final class ModelTests: XCTestCase {
         XCTAssertFalse(window.canSendFromStart(suggestedWorker: Worker(modelID: "missing"), selectedDownload: nil, models: [readyModel], isConnected: true))
         window.new.worker = Worker(modelID: "download:d1")
 
-        // Key check runs before Auto confirmation.
+        // Auto still checks keys.
         XCTAssertEqual(window.armQueuedStart(download: running, app: app), .needsKeyReview)
         XCTAssertNil(window.queuedStart)
         XCTAssertNil(window.ask)
 
         window.keys.leave(window.new.text)
-        XCTAssertEqual(window.armQueuedStart(download: running, app: app), .needsAutoConfirmation)
-        XCTAssertEqual(window.ask, .auto(nil))
-        XCTAssertNil(window.queuedStart)
-
-        // Editing text while Auto sheet is open does not confirm, and Cancel clears the pending ID.
-        window.new.text += "!"
-        XCTAssertFalse(window.autoConfirmedForStart)
-        window.ask = nil
-        XCTAssertNil(window.takePendingAutoDownloadID(ifConfirmed: true))
-        window.new.text = "Use sk_test_1234567890abcdefghij"
-        window.keys.leave(window.new.text)
-
-        // Re-assigning `.auto` while the sheet is open (as AskView does) confirms even without a mode change.
-        XCTAssertEqual(window.armQueuedStart(download: running, app: app), .needsAutoConfirmation)
-        window.new.mode = .auto
-        XCTAssertTrue(window.autoConfirmedForStart)
-        XCTAssertEqual(window.takePendingAutoDownloadID(ifConfirmed: true), "d1")
-        XCTAssertNil(window.takePendingAutoDownloadID(ifConfirmed: true))
-        window.ask = nil
-
         guard case let .armed(armed) = window.armQueuedStart(download: running, app: app) else {
-            XCTFail("Expected QueuedStart to arm after key review and Auto confirmation")
+            XCTFail("Expected QueuedStart to arm after key review")
             return
         }
+        XCTAssertNil(window.ask)
+        XCTAssertEqual(armed.draft.mode, .auto)
         XCTAssertEqual(armed.downloadID, "d1")
         XCTAssertEqual(armed.draft.pictures, ["data:image/jpeg;base64,abc"])
         XCTAssertTrue(armed.draft.ownCopy)
@@ -474,7 +502,7 @@ final class ModelTests: XCTestCase {
         window.new.worker = Worker(modelID: "download:d1")
         window.keys.read(window.new.text)
         window.keys.leave(window.new.text)
-        _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        _ = window.armQueuedStart(download: running, app: app)
         window.advanceQueuedStart(downloads: [failed], models: [], app: app)
         XCTAssertNil(window.queuedStart)
         XCTAssertNil(window.new.worker)
@@ -550,7 +578,7 @@ final class ModelTests: XCTestCase {
         window.new.worker = Worker(modelID: "download:d1")
         window.keys.read(window.new.text)
         window.keys.leave(window.new.text)
-        _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        _ = window.armQueuedStart(download: running, app: app)
         XCTAssertNotNil(window.queuedStart)
         window.new.text += " now"
         window.disarmQueuedStartIfNeeded(fallbackFolder: nil)
@@ -559,7 +587,7 @@ final class ModelTests: XCTestCase {
 
         window.keys.read(window.new.text)
         window.keys.leave(window.new.text)
-        _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        _ = window.armQueuedStart(download: running, app: app)
         XCTAssertNotNil(window.queuedStart)
         window.new.worker = claude
         window.disarmQueuedStartIfNeeded(fallbackFolder: nil)
@@ -569,7 +597,7 @@ final class ModelTests: XCTestCase {
         window.new.worker = Worker(modelID: "download:d1")
         window.keys.read(window.new.text)
         window.keys.leave(window.new.text)
-        _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        _ = window.armQueuedStart(download: running, app: app)
         XCTAssertNotNil(window.queuedStart)
         window.new.folder = "/Users/sam/Developer/other"
         window.disarmQueuedStartIfNeeded(fallbackFolder: nil)
@@ -578,7 +606,7 @@ final class ModelTests: XCTestCase {
 
         window.keys.read(window.new.text)
         window.keys.leave(window.new.text)
-        _ = window.armQueuedStart(download: running, app: app, autoConfirmed: true)
+        _ = window.armQueuedStart(download: running, app: app)
         XCTAssertNotNil(window.queuedStart)
         window.cancelQueuedStart()
         XCTAssertNil(window.queuedStart)
