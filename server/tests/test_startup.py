@@ -4,6 +4,7 @@ import asyncio
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import httpx
 import pytest
@@ -12,6 +13,27 @@ from hypergravity_server import main
 from hypergravity_server.config import load_or_create_config
 from hypergravity_server.places.registry import PlaceRegistry
 from tests.test_server import MockLMStudioClient
+
+
+def test_update_import_never_starts_the_helper(tmp_path: Path) -> None:
+    program = '''
+import sys
+sys.path.insert(0, sys.argv[1])
+events = []
+def audit(event, args):
+    if event in ("socket.bind", "socket.connect", "subprocess.Popen", "sqlite3.connect"):
+        events.append(event)
+    if event == "open" and ".hypergravity" in str(args[0]):
+        events.append("settings")
+sys.addaudithook(audit)
+import hypergravity_server.cli
+assert not events, events
+'''
+    subprocess.run(
+        [sys.executable, "-I", "-B", "-c", program, str(Path(__file__).resolve().parents[1])],
+        cwd=tmp_path, check=True, env={"HOME": str(tmp_path), "TMPDIR": str(tmp_path), "PATH": "/usr/bin:/bin"},
+    )
+    assert not list(tmp_path.iterdir())
 
 
 def test_launch_imports() -> None:
