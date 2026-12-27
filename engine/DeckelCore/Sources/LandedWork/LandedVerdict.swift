@@ -213,6 +213,14 @@ extension LandedRun {
             }
         }
 
+        // A squash can leave an exact copy of this file. Follow it from there
+        // when formatting and later insertions have changed both neighbours.
+        if !segment.canBeFollowed, !lost.lines.isEmpty,
+           let copy = Self.newest(history, touching: [lost.change.path], where: { $0.newBlobOID == lost.change.newOID }),
+           try await stillThere(lost, since: copy.commit.oid) {
+            return Verdict(status: .landed, reason: "")
+        }
+
         let keys = lost.tellingKeys
         if let removal = Self.newest(history, touching: paths, where: { Self.net(of: keys, in: $0) < 0 }) {
             return try await explainRemoval(removal.commit, removal.file, lost: lost, segment: segment)
@@ -226,6 +234,19 @@ extension LandedRun {
         if verdict.status == .unclear { verdict = Verdict(reason: "") }
         verdict.only = decision.dropped
         return verdict
+    }
+
+    private func stillThere(_ lost: Lost, since commit: String) async throws -> Bool {
+        for line in lost.lines {
+            let letters = Canonical.letters(line.text.utf8)
+            let item = Item(
+                kind: .line, path: lost.change.path, line: line, numbers: [line.number],
+                id: "+\(lost.change.path)\0\(line.number)", written: letters, letters: letters
+            )
+            guard case .there(let now) = try await follow(item, from: commit, to: target.oid),
+                  now.altered == nil else { return false }
+        }
+        return true
     }
 
     /// The old spelling is there. The new one can have been there before that, and only the letters tell the two apart.
