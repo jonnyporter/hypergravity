@@ -237,6 +237,7 @@ struct AskedTests {
         #expect(message("Whatever the helper writes", asked: Asked(step: "fix_checks")).wasAsked?.line == Copy.Asked.fixChecks)
         #expect(message("x", asked: Asked(step: "fix_clash", branch: "develop")).wasAsked?.line == Copy.Asked.fixClash("develop"))
         #expect(message("x", asked: Asked(step: "tidy")).wasAsked?.line == Copy.Asked.something)
+        #expect(message("x", asked: Asked(step: Asked.help, by: "Claude Code")).wasAsked?.line == Copy.Asked.help("Claude Code"))
         #expect(message("These checks failed:\n\n- `x`", role: .assistant).wasAsked == nil)
     }
 

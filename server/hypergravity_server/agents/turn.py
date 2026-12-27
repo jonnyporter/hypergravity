@@ -58,7 +58,7 @@ from ..work import clean_taint_source
 from ..work_details import Guard
 from .owned import other_targets
 from .process import AgentProcess
-from .bridge import redact_secrets
+from .bridge import HELPING_TOOLS, redact_secrets
 
 if TYPE_CHECKING:
     from ..agent import AgentRunner
@@ -1802,6 +1802,9 @@ class AgentTurn:
     def preview_ready(self) -> bool:
         return self._runner.preview_ready(self.session.id)
 
+    def helping_tools(self) -> list[dict[str, Any]]:
+        return self._runner.helping.definitions(self.session)
+
     def apps_on(self) -> bool:
         runner = self._runner
         return bool(
@@ -1871,6 +1874,8 @@ class AgentTurn:
                                            message, tool, arguments)
             await self.end_step(step_id, output=output, worked=not error)
             return output, error
+        if name in HELPING_TOOLS:
+            return await self._runner.helping.call(self, name, arguments)
         if name == "suggest_rule":
             await self._ensure_nets()
             result = await self._runner.suggest_rule(await self.session_now(), arguments, self.scrub_text)

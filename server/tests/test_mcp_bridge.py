@@ -22,6 +22,7 @@ from hypergravity_server.agents.bridge import (
     CALL_TOOL_NAME,
     DESCRIBE_TOOL_NAME,
     KEY_TOOL_NAME,
+    HELPING_TOOLS,
     PROXY_TOOL_NAMES,
     SERVER_NAME,
     TOOL_NAME,
@@ -667,6 +668,7 @@ async def test_claude_disallows_web_and_wires_bridge(rig: Rig) -> None:
             TOOL_NAME,
             KEY_TOOL_NAME,
             *PROXY_TOOL_NAMES,
+            *HELPING_TOOLS,
         ]
     finally:
         await claude.close()
@@ -738,10 +740,12 @@ async def test_codex_narrows_elicitation_auto_accept_and_maps_proxy_tools(rig: R
         assert not set(PREVIEW_TOOL_NAMES).intersection(t["name"] for t in offline["result"]["tools"])
         with patch.object(turn, "preview_ready", return_value=True):
             _, listed = await _call_mcp(codex._bridge, "tools/list")
-        assert [t["name"] for t in listed["result"]["tools"]] == [KEY_TOOL_NAME, *PROXY_TOOL_NAMES]
+        assert [t["name"] for t in listed["result"]["tools"]] == [KEY_TOOL_NAME, *PROXY_TOOL_NAMES, *HELPING_TOOLS]
 
         tools_cfg = codex._mcp_configs()[0]["mcp_servers"][SERVER_NAME]["tools"]
-        assert set(tools_cfg) == {KEY_TOOL_NAME, DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME, "read_document", "suggest_rule"}
+        assert set(tools_cfg) == {
+            KEY_TOOL_NAME, DESCRIBE_TOOL_NAME, USE_SKILL_TOOL_NAME, "read_document", "suggest_rule", *HELPING_TOOLS,
+        }
 
         assert codex._in_our_words(
             {"type": "mcpToolCall", "server": SERVER_NAME, "tool": CALL_TOOL_NAME, "arguments": {"server": "L", "tool": "t"}}
@@ -821,7 +825,7 @@ async def test_acp_maps_verified_proxy_tools_and_blocks_spoofing(rig: Rig, tmp_p
         assert not set(PREVIEW_TOOL_NAMES).intersection(t["name"] for t in offline["result"]["tools"])
         with patch.object(turn, "preview_ready", return_value=True):
             _, listed = await _call_mcp(acp._bridge, "tools/list")
-        assert [t["name"] for t in listed["result"]["tools"]] == [KEY_TOOL_NAME, *PROXY_TOOL_NAMES]
+        assert [t["name"] for t in listed["result"]["tools"]] == [KEY_TOOL_NAME, *PROXY_TOOL_NAMES, *HELPING_TOOLS]
 
         options = [
             {"optionId": "yes", "name": "Allow", "kind": "allow_once"},

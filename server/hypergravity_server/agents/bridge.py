@@ -42,6 +42,13 @@ from ..preview.browser_tools import (
 if TYPE_CHECKING:
     from .turn import AgentTurn
 
+# How one agent asks another one for help. See `helping.py`.
+ASK_AGENT, WAIT_FOR_AGENT = "ask_agent", "wait_for_agent"
+HELPING_TOOLS = (ASK_AGENT, WAIT_FOR_AGENT)
+HELPING_INPUTS = {
+    ASK_AGENT: frozenset({"agent", "task", "model", "effort", "changes_files"}),
+    WAIT_FOR_AGENT: frozenset({"id"}),
+}
 APP_INPUTS = {
     tool["function"]["name"]: frozenset(tool["function"]["parameters"]["properties"]) for tool in DEFINITIONS
 }
@@ -126,6 +133,7 @@ class PermissionBridge:
         proxy_tool: ProxyHandler | None = None,
         computer: AgentTurn | None = None,
         preview_ready: Callable[[], bool] | None = None,
+        helping: Callable[[], list[dict[str, Any]]] | None = None,
         scrub: Scrubber | None = None,
         authorization: str | None = None,
         check_caller: CallerCheck | None = None,
@@ -138,6 +146,7 @@ class PermissionBridge:
         self._proxy_tool = proxy_tool
         self._computer = computer
         self._preview_ready = preview_ready or (computer.preview_ready if computer else None)
+        self._helping = helping
         self._scrub = scrub
         self._check_caller = check_caller
         self._server_name = server_name
@@ -350,6 +359,10 @@ class PermissionBridge:
     def preview_on(self) -> bool:
         return self._preview_ready is None or self._preview_ready()
 
+    def helping_on(self) -> bool:
+        """Whether the person has named another agent that this one may ask for help."""
+        return self._helping is not None and bool(self._helping())
+
     def apps_on(self) -> bool:
         return self._computer is not None and self._computer.apps_on()
 
@@ -408,6 +421,8 @@ class PermissionBridge:
         if self._proxy_tool is not None:
             tools.extend(item for item in _proxy_tool_definitions()
                          if item["name"] not in PREVIEW_TOOL_NAMES or self.preview_on())
+            if self._helping is not None:
+                tools.extend(self._helping())
         if self.apps_on():
             for definition in DEFINITIONS:
                 tool = definition["function"]
@@ -492,7 +507,7 @@ class PermissionBridge:
             if picture and not failed:
                 content.append({"type": "image", "mimeType": "image/jpeg", "data": picture})
             return {"result": {"content": content, "isError": failed}}
-        if name in PROXY_TOOL_NAMES and self._proxy_tool is not None:
+        if (name in PROXY_TOOL_NAMES or (name in HELPING_TOOLS and self.helping_on())) and self._proxy_tool is not None:
             if not _valid_proxy_args(name, asked):
                 return {"error": {"code": -32602, "message": "Invalid arguments"}}
             try:
@@ -665,6 +680,14 @@ def _valid_proxy_args(name: str, asked: dict[str, Any]) -> bool:
         except ValueError:
             return False
         return True
+    if name in HELPING_TOOLS:
+        needed = ("agent", "task") if name == ASK_AGENT else ("id",)
+        return (
+            asked.keys() <= HELPING_INPUTS[name]
+            and all(isinstance(asked.get(key), str) and asked[key].strip() for key in needed)
+            and all(_opt_str(asked, key) for key in ("model", "effort"))
+            and isinstance(asked.get("changes_files", True), bool)
+        )
     return False
 
 

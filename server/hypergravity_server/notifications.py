@@ -702,7 +702,9 @@ class Notifications:
             if resolved:
                 self._after_resolved(resolved, session_id=session.id)
             self._cancel_stale_pending(session.id, work.event_id)
-            if work.event_id is not None and work.state in ("needs_you", "ready"):
+            # What came of an agent that helps another one stands in the session that asked. Only its questions ring.
+            rings = session.helper_of is None or work.why in IMMEDIATE_WHYS
+            if work.event_id is not None and work.state in ("needs_you", "ready") and rings:
                 if work.why in IMMEDIATE_WHYS:
                     self._spawn(self._dispatch_event(session.id, work.event_id, work.state, work.why))
                 else:

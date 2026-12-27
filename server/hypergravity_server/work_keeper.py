@@ -243,6 +243,8 @@ class Live:
     run_started_mono: float | None = None
     run_agent_id: str | None = None
     run_directed: bool = False
+    # Another agent has asked for this run and goes on with its answer, so nobody else has to hear of its end.
+    run_helps: bool = False
     run_project: str | None = None
     run_waited_seconds: float = 0.0
     run_wait_started_mono: float | None = None
@@ -942,7 +944,7 @@ class WorkKeeper:
 
     def project_of(self, session: SessionSummary) -> str:
         """The main folder of its repository, or its own folder where there is no Git."""
-        record = self._records.get(session.id)
+        record = self._records.get(session.id) or self._records.get(session.helper_of or "")
         return (record.project if record else None) or os.path.realpath(session.copy_of or session.workspace_path)
 
     # What a person says about it
@@ -1630,6 +1632,7 @@ class WorkKeeper:
             and not self.is_racing(session_id)
             and not self.is_move_locked(session_id)
             and self.live(session_id).auto_switches < MAX_AUTO_SWITCHES
+            and not self.live(session_id).run_helps
         )
 
     def clear_attempted_agents(self, session_id: str) -> None:
@@ -2045,6 +2048,7 @@ class WorkKeeper:
                 live.has_begun = True
                 live.run_number += 1
                 live.user_turn = effective_asked is None
+                live.run_helps = effective_asked is not None and effective_asked.do == "help"
                 live.run_started_at = utc_now()
                 live.run_started_mono = time.monotonic()
                 live.run_agent_id = session.agent_id
@@ -2515,6 +2519,10 @@ class WorkKeeper:
         live.commands.add(task)
         task.add_done_callback(live.commands.discard)
 
+    def helped(self, session_id: str, paths: list[str]) -> None:
+        """Files that another agent changed for it, in the same folder."""
+        self._own(session_id, paths)
+
     def _own(self, session_id: str, paths: list[str], *, by_hand: bool = False) -> None:
         """Files that it changed by name, as its tools wrote them, or a person on a page of it."""
         record = self._records.get(session_id)
@@ -2633,7 +2641,7 @@ class WorkKeeper:
             self._clear_run_timing(live)
             return
         run = LastRun(**told)
-        if run.outcome == "completed" and self.feed.listening():
+        if run.outcome == "completed" and self.feed.listening() and not live.run_helps:
             live.finished += 1
             self.tell(session_id)
         if start and record.can_go_back:
@@ -2644,10 +2652,11 @@ class WorkKeeper:
         live.is_looking = self._engine.is_there and bool(record.is_copy or record.touched or live.commands)
         record.run_files = len(live.run)
         self.checker.drop(session_id)
-        if len(record.repos) < 2 and run.outcome == "completed" and (live.run or live.commands):
+        if len(record.repos) < 2 and run.outcome == "completed" and (live.run or live.commands) and not live.run_helps:
             # Set at once, so that it does not look finished for a moment before they run.
             live.checking = self.checker.after_run(session_id, record.project)
-        self.is_news(session_id)
+        if not live.run_helps:
+            self.is_news(session_id)
         self.in_background(self._settle(session_id, run, span_data, live.run_number))
 
     async def _settle(

@@ -193,6 +193,7 @@ struct SessionGroups: Equatable, Sendable {
     ///   - order: whether to group by state or by project.
     init(_ sessions: [SessionSummary], kept: [String: Work] = [:], order: ListOrder = .state, projects: [ProjectRow] = []) {
         self.order = order
+        let sessions = sessions.filter { !$0.helpsUnseen }
         archived = sessions.filter(\.isArchived).sorted {
             (($0.archivedAt ?? $0.updatedAt), $0.id) > (($1.archivedAt ?? $1.updatedAt), $1.id)
         }

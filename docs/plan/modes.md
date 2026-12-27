@@ -52,7 +52,8 @@ Tried on December 26 with the real programs on their smallest models, in a proje
 
 **Antigravity and other ACP agents**
 - Seen on December 26 in its own `auto`: its sandbox first stopped a commit and `curl`, it then ran both again outside of it, and nothing of that was handed to us.
-- Auto: their mode `auto` when they offer it. This version of Antigravity offers `accept-edits`, `auto`, `default` and `plan`. What still arrives goes to the person, except a request that its review had no opinion about (`_meta.antigravity.autoReview.trigger` is `default_fallback`): our own review answers that.
+- Auto: their mode `auto` when they offer it. This version of Antigravity offers `accept-edits`, `auto`, `default` and `plan`. What still arrives goes to the person, except a request that its review had no opinion about (`_meta.antigravity.autoReview.trigger` is `{"type": "default_fallback"}`): our own review answers that.
+- It calls the tools of every connected server through one of its own: `call_mcp_tool`, kind `execute`, with `ServerName`, `ToolName` and `Arguments`. We take that apart first, so that our own tools are known as ours and another server's tool never passes for a command.
 - Without `auto`: `accept-edits` or `default`, and our own review answers.
 - Bypass: the first they offer of `yolo`, `full-access`, `always-proceed`, `full`; otherwise their Auto, and we answer every request with yes.
 - fx: `auto` in Auto and `full-access` in Bypass from the version that has it, as in `given-t3`. Muse Code as in `given-t3`. Pi has no permissions; say so where its limits are shown.

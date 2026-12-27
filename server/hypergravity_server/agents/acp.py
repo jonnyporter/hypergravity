@@ -21,6 +21,8 @@ from .bridge import (
     APP_INPUTS,
     CALL_TOOL_NAME,
     DESCRIBE_TOOL_NAME,
+    HELPING_INPUTS,
+    HELPING_TOOLS,
     KEY_TOOL_NAME,
     SERVER_NAME,
     READ_ONLY_PROXIES,
@@ -60,6 +62,7 @@ _OUR_MCP_ALLOWED_KEYS: dict[str, frozenset[str]] = {
     USE_SKILL_TOOL_NAME: frozenset({"name", "path", "query"}),
     READ_DOCUMENT_TOOL_NAME: frozenset({"path", "page_start", "page_end", "sheet", "row_start", "row_end", "ocr"}),
     SUGGEST_RULE_TOOL_NAME: frozenset({"sentence", "target", "draft_content", "reason"}),
+    **HELPING_INPUTS,
 }
 _GATED_PROXY_TOOLS = frozenset({WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, CALL_TOOL_NAME})
 _OUR_MCP_TITLES = {
@@ -117,6 +120,7 @@ class AcpAgent:
         self._bridge = PermissionBridge(
             ask_for_key=lambda name, why: self._turn.ask_for_key(name, why, who=self._name),
             preview_ready=lambda: isinstance(self._turn, AgentTurn) and self._turn.preview_ready(),
+            helping=lambda: self._turn.helping_tools() if isinstance(self._turn, AgentTurn) else [],
             proxy_tool=lambda name, args: self._turn.call_proxy_tool(name, args),
             computer=turn if isinstance(turn, AgentTurn) and apps else None,
             scrub=lambda text: self._turn.scrub_text(text),
@@ -130,6 +134,8 @@ class AcpAgent:
         self._default_model: str | None = None
         self._set: dict[str, str] = {}
         self._steps: dict[str, dict[str, Any]] = {}
+        # The same as the agent said it, for a later part that only says what is new.
+        self._said: dict[str, dict[str, Any]] = {}
         self._speaks = False
         # Outer wrapper IDs for gated proxy tools; PermissionBridge owns their step and taint.
         self._proxy_steps: set[str] = set()
@@ -467,10 +473,11 @@ class AcpAgent:
 
     async def _take_step(self, update: dict[str, Any]) -> str:
         id = str(update.get("toolCallId") or "")
-        known = self._steps.setdefault(id, {})
-        known.update({k: v for k, v in update.items() if v is not None})
+        said = self._said.setdefault(id, {})
+        said.update({k: v for k, v in update.items() if v is not None})
+        known = self._steps[id] = _unwrapped(said)
         matched, verified_server = self._match_our_mcp_tool(known)
-        if id in self._proxy_steps or (verified_server and matched in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME, *PREVIEW_TOOL_NAMES}):
+        if id in self._proxy_steps or (verified_server and matched in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME, *PREVIEW_TOOL_NAMES, *HELPING_TOOLS}):
             self._proxy_steps.add(id)
             if known.get("status") in ("completed", "failed"):
                 self._proxy_steps.discard(id)
@@ -725,6 +732,8 @@ class AcpAgent:
             allowed = verified_server and self._bridge.apps_on()
         elif matched in PREVIEW_TOOL_NAMES:
             allowed = verified_server and self._bridge.preview_on()
+        elif matched in HELPING_TOOLS:
+            allowed = verified_server and self._bridge.helping_on()
         elif (
             (matched in READ_ONLY_PROXIES and verified_server)
             or matched == KEY_TOOL_NAME
@@ -805,7 +814,32 @@ def _paths_of(step: dict[str, Any]) -> list[str]:
 def _auto_review(meta: Any) -> dict[str, Any]:
     agent = meta.get("antigravity") if isinstance(meta, dict) else None
     review = agent.get("autoReview") if isinstance(agent, dict) else None
-    return review if isinstance(review, dict) else {}
+    if not isinstance(review, dict):
+        return {}
+    # Antigravity says {"type": "default_fallback"}, an older one said only the word.
+    trigger = review.get("trigger")
+    return {**review, "trigger": trigger.get("type") if isinstance(trigger, dict) else trigger}
+
+
+def _unwrapped(step: dict[str, Any]) -> dict[str, Any]:
+    """Antigravity calls every tool of a server through one of its own, which arrives as if it were a command."""
+    given = step.get("rawInput")
+    if step.get("name") != "call_mcp_tool" or not isinstance(given, dict):
+        return step
+    server, tool, arguments = given.get("ServerName"), given.get("ToolName"), given.get("Arguments")
+    if not isinstance(server, str) or not isinstance(tool, str) or not server.strip() or not tool.strip():
+        return step
+    if arguments is None:
+        arguments = {}
+    if not isinstance(arguments, dict):
+        return step
+    meta = step.get("_meta") if isinstance(step.get("_meta"), dict) else {}
+    is_ours = server.strip() == SERVER_NAME
+    return {
+        **step, "kind": "other", "rawInput": arguments,
+        "title": tool.strip() if is_ours else f"{tool.strip()} on {server.strip()}",
+        "_meta": {**meta, "mcp": {"server": server.strip(), "tool": tool.strip()}},
+    }
 
 
 def _with_others(path: str, others: list[str]) -> dict[str, Any]:

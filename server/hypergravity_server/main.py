@@ -1128,6 +1128,8 @@ def create_app(
         await work.start()
         steps = WorkSteps(agent, work, lambda agent_id: default_model_of(agent_id, app))
         await steps.start()
+        agent.helping.default_model_of = lambda agent_id: default_model_of(agent_id, app)
+        await agent.helping.recover()
         events = EventHub()
         database.on_change = events.changed
         prior_work_for = work.work_for

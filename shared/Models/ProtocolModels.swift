@@ -1440,6 +1440,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     var agentID: String = Worker.local
     /// The repository its own copy was made from.
     var copyOf: String? = nil
+    /// The session whose agent asked this one for help. It works for that one, in the same folder.
+    var helperOf: String? = nil
     var modelID: String
     var fast = false
     var reasoningEffort: ReasoningEffort
@@ -1486,6 +1488,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case workspacePath = "workspace_path"
         case agentID = "agent_id"
         case copyOf = "copy_of"
+        case helperOf = "helper_of"
         case modelID = "model_id"
         case fast
         case reasoningEffort = "reasoning_effort"
@@ -1603,6 +1606,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         workspacePath = try c.decodeIfPresent(String.self, forKey: .workspacePath) ?? ""
         agentID = try c.decodeIfPresent(String.self, forKey: .agentID) ?? Worker.local
         copyOf = try c.decodeIfPresent(String.self, forKey: .copyOf)
+        helperOf = c.kindly(.helperOf)
         modelID = try c.decodeIfPresent(String.self, forKey: .modelID) ?? ""
         fast = try c.decodeIfPresent(Bool.self, forKey: .fast) ?? false
         let effortRaw = try c.decodeIfPresent(String.self, forKey: .reasoningEffort)?
@@ -1695,6 +1699,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         try c.encode(workspacePath, forKey: .workspacePath)
         try c.encode(agentID, forKey: .agentID)
         try c.encodeIfPresent(copyOf, forKey: .copyOf)
+        try c.encodeIfPresent(helperOf, forKey: .helperOf)
         try c.encode(modelID, forKey: .modelID)
         if fast { try c.encode(fast, forKey: .fast) }
         try c.encode(reasoningEffort, forKey: .reasoningEffort)
@@ -1730,6 +1735,10 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     /// It works in a folder of its own. Once its work is in main that copy can be taken away. Then
     /// it stands in the folder it was made from, until the next message brings a new one.
     var isInCopy: Bool { copyOf != nil && copyOf != workspacePath }
+    /// Works for another session, which shows it. In the list it only stands while it waits for the person.
+    var helpsUnseen: Bool {
+        helperOf != nil && (isArchived || !(hasPendingApproval || hasPendingQuestion || work?.state == .needsYou))
+    }
 
     var isArchived: Bool { archivedAt != nil }
 

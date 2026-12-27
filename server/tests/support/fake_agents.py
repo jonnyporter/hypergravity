@@ -176,6 +176,27 @@ def ask_for_key(server: dict[str, Any], name: str, why: str) -> str:
     return text
 
 
+def word_in(text: str) -> str:
+    """What it is to do: the last line, or the task when another agent asks it for help."""
+    if text.startswith("Another agent asks you for help"):
+        return text.split("\n\n")[1]
+    return text.rsplit("\n", 1)[-1]
+
+
+def hand_on(server: dict[str, Any], word: str) -> str:
+    """`let codex write` has another agent do that. A 3 in its name stands for an e, so that nobody has named it."""
+    who, task = word.removeprefix("let ").split(" ", 1)
+    given: dict[str, Any] = {"agent": who.replace("3", "e"), "task": task.removeprefix("only ")}
+    if task.startswith("only "):
+        given["changes_files"] = False
+    tools = [tool["name"] for tool in mcp_call(server, "tools/list")["result"]["tools"]]
+    note(help_tools=[name for name in tools if name in ("ask_agent", "wait_for_agent")])
+    replied = mcp_call(server, "tools/call", {"name": "ask_agent", "arguments": given})
+    text = replied["result"]["content"][0]["text"] if "result" in replied else replied["error"]["message"]
+    note(helped=text)
+    return text
+
+
 def key_request(word: str) -> tuple[str, str] | None:
     if word == "key":
         return "STRIPE_KEY", "To send a bill"
@@ -442,7 +463,11 @@ def claude() -> None:
         note(prompt=text, blocks=[b["type"] for b in message["message"]["content"]])
         out({"type": "system", "subtype": "init", "session_id": session, "permissionMode": actual})
         count += 1
-        word = text.rsplit("\n", 1)[-1]
+        word = word_in(text)
+        if word.startswith("let "):
+            assistant(f"m{count}h", {"type": "tool_use", "id": f"h{count}", "name": "mcp__hypergravity__ask_agent",
+                                     "input": {"agent": "", "task": word}})
+            result(f"h{count}", hand_on(server, word))
         if word == "measure" and (HERE / "measure").exists():
             say(f"m{count}", "", word)
             out({"type": "result", "subtype": "success", "is_error": False, "result": "Done"})
@@ -746,6 +771,10 @@ def codex() -> None:
             item("completed", **call, status="completed", result={"content": [{"type": "text", "text": "Wrapped result"}]})
         elif word == "apps-off" and ours:
             app_calls(ours)
+        if word.startswith("let ") and ours:
+            call = {"type": "mcpToolCall", "id": "help", "server": "hypergravity", "tool": "ask_agent", "arguments": {"task": word}}
+            item("started", **call, status="inProgress")
+            item("completed", **call, status="completed", result={"content": [{"type": "text", "text": hand_on(ours, word)}]})
         if asked_key := key_request(word):
             key_name, why = asked_key
             given = {"name": key_name, "why": why}
@@ -864,7 +893,7 @@ def codex() -> None:
                 mcp_auto = isinstance(ask_cfg, dict) and ask_cfg.get("approval_mode") == "approve"
             return {"thread": {"id": thread}}
         if method == "turn/start":
-            word = params["input"][0]["text"].rsplit("\n", 1)[-1]
+            word = word_in(params["input"][0]["text"])
             line.stopped.clear()
             if word == "quick":
                 turn(line, word, params)
@@ -1049,7 +1078,25 @@ def _run_acp(
         if method != "session/prompt":
             return {}
         line.stopped.clear()
-        word = params["prompt"][0]["text"].rsplit("\n", 1)[-1]
+        word = word_in(params["prompt"][0]["text"])
+        def connected(id: str, server: str, tool: str, arguments: dict[str, Any]) -> bool:
+            """As the real one asks for a tool of any server: through one of its own, as if it were a command."""
+            call = {"toolCallId": id, "name": "call_mcp_tool", "status": "pending", "kind": "execute", "title": f"MCP Tool {tool}",
+                    "rawInput": {"ServerName": server, "ToolName": tool, "Arguments": arguments}}
+            choices = [{"optionId": "allow", "kind": "allow_once"}, {"optionId": "deny", "kind": "reject_once"}]
+            review = {"mode": mode, "decision": "escalated", "trigger": {"type": "default_fallback"}}
+            said = line.ask("session/request_permission", sessionId=session, toolCall=call, options=choices,
+                            _meta={"antigravity": {"autoReview": review}})
+            allowed = said["outcome"].get("optionId") == "allow"
+            note(connected=allowed)
+            return allowed
+
+        if word.startswith("let ") and ours is not None and connected("m1", "hypergravity", "ask_agent", {"agent": "x", "task": "y"}):
+            hand_on(ours, word)
+            update("tool_call_update", toolCallId="m1", status="completed")
+        if word == "issues":
+            worked = connected("m2", "linear", "list_issues", {"team": "Core"})
+            update("tool_call_update", toolCallId="m2", status="completed" if worked else "failed")
         update("agent_thought_chunk", content={"type": "text", "text": told("says", "Let me see.")})
         if word == "silent edit":
             write_file()
@@ -1114,7 +1161,7 @@ def _run_acp(
             update("tool_call", **call, status="pending")
             choices = [{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
                        {"optionId": "no", "name": "Deny", "kind": "reject_once"}]
-            review = {"mode": mode, "decision": "escalated", "trigger": told("trigger", "default_fallback"),
+            review = {"mode": mode, "decision": "escalated", "trigger": {"type": told("trigger", "default_fallback")},
                       "reason": "Review needs a decision."}
             said = line.ask("session/request_permission", sessionId=session, toolCall=call, options=choices,
                             _meta={"antigravity": {"autoReview": review}})

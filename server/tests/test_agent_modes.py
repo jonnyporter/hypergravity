@@ -257,6 +257,23 @@ async def test_antigravity_handoff_or_our_review(desk: Desk, gone: str) -> None:
     assert bool(desk.event("approval_required")) == (not gone)
 
 
+@pytest.mark.parametrize("mode", ["auto", "agent"])
+async def test_antigravity_calls_a_connected_tool(desk: Desk, mode: str) -> None:
+    """It wraps each into a call of its own that looks like a command. In Auto nobody is asked for a harmless one."""
+    session = await desk.session("antigravity", agent_mode=mode)
+    await desk.runner.handle_user_message(session.id, "issues")
+    if mode == "agent":
+        asked = (await desk.until(lambda: desk.event("approval_required")))["approval"]
+        assert asked["command"] is None and "list_issues on linear" in asked["summary"]
+        await desk.runner.resolve_approval(asked["id"], "approve")
+    assert await desk.done(session) == "completed"
+    assert desk.notes("connected") == [True]
+    assert bool(desk.event("approval_required")) == (mode == "agent")
+    (step,) = [tool for m in await desk.messages(session) for tool in m.tool_calls or [] if tool.name == "other_tool"]
+    assert json.loads(step.arguments_json) == {"team": "Core", "tool": "list_issues on linear"}
+    assert step.status == "completed"
+
+
 @pytest.mark.parametrize("version,bypass,expected", [
     ("0.0.13", False, "auto"), ("0.0.13", True, "ask"), ("0.0.14", True, "full-access"),
 ])

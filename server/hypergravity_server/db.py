@@ -709,6 +709,7 @@ _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("imported_from", "TEXT"),
     ("imported_summary", "TEXT"),
     ("imported_source_path", "TEXT"),
+    ("helper_of", "TEXT"),
 ]
 
 _ORG_FIELDS = {"pinned", "later_until", "archived_at"}
@@ -1670,6 +1671,7 @@ class Database:
             later_until=row["later_until"],
             archived_at=row["archived_at"],
             without_project=bool(row["without_project"]),
+            helper_of=row["helper_of"],
         )
 
     @staticmethod
@@ -1775,7 +1777,8 @@ class Database:
         if not include_deleted:
             clauses.append("deleted_at IS NULL")
         if archived_only:
-            clauses.append("archived_at IS NOT NULL")
+            # One that helped another agent is opened from the step that asked for it.
+            clauses.append("archived_at IS NOT NULL AND helper_of IS NULL")
         elif not include_archived:
             clauses.append("archived_at IS NULL")
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
@@ -1813,7 +1816,7 @@ class Database:
         async with self._connect() as conn:
             await self._configure_conn(conn)
             async with conn.execute(
-                "SELECT COUNT(*) FROM sessions WHERE deleted_at IS NULL AND archived_at IS NOT NULL"
+                "SELECT COUNT(*) FROM sessions WHERE deleted_at IS NULL AND archived_at IS NOT NULL AND helper_of IS NULL"
             ) as cur:
                 row = await cur.fetchone()
                 return int(row[0]) if row else 0
@@ -1850,6 +1853,7 @@ class Database:
         imported_summary: str | None = None,
         imported_source_path: str | None = None,
         agent_refs: dict[str, dict[str, str | None]] | None = None,
+        helper_of: str | None = None,
     ) -> SessionSummary:
         sid = session_id or str(uuid.uuid4())
         now = utc_now()
@@ -1876,8 +1880,8 @@ class Database:
                             reasoning_effort, fast, agent_mode, bypass, sandbox_policy, context_length,
                             auto_approve, plan_steps_json, current_focus,
                             created_at, updated_at, agent_refs_json,
-                            imported_from, imported_summary, imported_source_path
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?, ?, ?, ?)
+                            imported_from, imported_summary, imported_source_path, helper_of
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             sid,
@@ -1900,6 +1904,7 @@ class Database:
                             imported_from,
                             cleaned_summary,
                             imported_source_path,
+                            helper_of,
                         ),
                     )
                     await self._sync_session_search_row(conn, sid, record_json=None)
@@ -2633,6 +2638,11 @@ class Database:
                     cur = await conn.execute(f"DELETE FROM sessions WHERE {where}", (session_id,))
                     removed = cur.rowcount > 0
                     if removed:
+                        async with conn.execute("SELECT id FROM sessions WHERE helper_of = ?", (session_id,)) as helped:
+                            helpers = [str(row[0]) for row in await helped.fetchall()]
+                        for helper in helpers:
+                            await _delete_session_search_rows(conn, helper)
+                        await conn.execute("DELETE FROM sessions WHERE helper_of = ?", (session_id,))
                         await _delete_session_search_rows(conn, session_id)
                         await conn.execute(
                             "DELETE FROM copy_setup_runs WHERE session_id = ?",
@@ -3429,6 +3439,26 @@ class Database:
             ) as cur:
                 row = await cur.fetchone()
                 return row[0] if row else ""
+
+    async def said_by_person(self, session_id: str, most: int = 50) -> list[str]:
+        """Their last messages here, without those that the app wrote for them."""
+        async with self._connect() as conn, conn.execute(
+            "SELECT content FROM messages WHERE session_id = ? AND role = 'user' AND asked_json IS NULL "
+            "ORDER BY seq DESC, rowid DESC LIMIT ?",
+            (session_id, most),
+        ) as cur:
+            return [str(row[0] or "") for row in await cur.fetchall()]
+
+    async def archive_helpers(self, now: str) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await conn.execute(
+                    "UPDATE sessions SET archived_at = ? "
+                    "WHERE helper_of IS NOT NULL AND archived_at IS NULL AND deleted_at IS NULL", (now,)
+                )
+                await conn.commit()
+
+        await self._run_write(_op)
 
     async def list_messages(self, session_id: str) -> list[ChatMessage]:
         async with self._connect(isolation_level=None) as conn:

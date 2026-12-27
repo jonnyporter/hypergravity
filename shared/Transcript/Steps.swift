@@ -401,6 +401,12 @@ enum StepWords {
             }
             return Doing(now: Copy.Transcript.labelLoading, past: Copy.Transcript.labelLoaded, plain: Copy.Transcript.labelLoad, any: Copy.Transcript.labelASkill)
         case "helper":
+            if let agent = trimmed(arguments, "agent") {
+                return Doing(
+                    now: Copy.Transcript.labelAsking, past: Copy.Transcript.labelAsked, plain: Copy.Transcript.labelAsk,
+                    link: agent, name: value("task").map(shortCommand), any: agent
+                )
+            }
             return Doing(
                 now: Copy.Transcript.labelUsingAnotherAgent, past: Copy.Transcript.labelUsedAnotherAgent, plain: Copy.Transcript.labelUseAnotherAgent,
                 link: Copy.Transcript.labelFor, name: value("task").map(shortCommand)
@@ -544,8 +550,14 @@ enum StepWords {
     }
 
     static func hasDetails(_ tool: ToolCallItem) -> Bool {
-        if tool.name == "run_command" { return true }
+        if tool.name == "run_command" || askedSession(tool) != nil { return true }
         return !(tool.diffPreview ?? "").isEmpty || !(tool.output ?? "").isEmpty
+    }
+
+    /// The session in which another agent does what this step asks for.
+    static func askedSession(_ tool: ToolCallItem) -> String? {
+        guard tool.name == "helper", let id = tool.parsedArguments["session"] as? String, !id.isEmpty else { return nil }
+        return id
     }
 
     /// The output without the lines that only the model needs.
@@ -897,6 +909,8 @@ extension EnvironmentValues {
     @Entry var isMacInReach = true
     /// Undo for a step that emptied a file. `nil` where nothing can be done about it.
     @Entry var putBackStep: (@MainActor @Sendable (String) -> Void)? = nil
+    /// Opens the session of an agent that this one has asked. `nil` where there is no way to it.
+    @Entry var openAskedSession: (@MainActor @Sendable (String) -> Void)? = nil
 }
 
 /// Once a second from the start on, or only once while nobody can see it.
@@ -976,6 +990,7 @@ private struct ToolDetails: View {
     let showsTitle: Bool
 
     @Environment(\.putBackStep) private var putBack
+    @Environment(\.openAskedSession) private var openAsked
     @Environment(\.isMacInReach) private var isMacInReach
 
     var body: some View {
@@ -993,6 +1008,11 @@ private struct ToolDetails: View {
                 }
             } else if let output = StepWords.readableOutput(tool) {
                 OutputBox(text: output, isRunning: tool.status == .running, isBad: tool.status == .error && tool.name != "run_command")
+            }
+            if let asked = StepWords.askedSession(tool), let openAsked {
+                Button(Copy.Screen.labelOpenSession) { openAsked(asked) }
+                    .buttonStyle(.quiet(HG.ink, .small, alignment: .leading))
+                    .disabled(!isMacInReach)
             }
             if tool.kept != nil, let putBack {
                 Button(Copy.Screen.labelUndo) { putBack(tool.id) }

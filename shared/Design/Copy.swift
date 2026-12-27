@@ -938,6 +938,8 @@ enum Copy {
         static func fixChecksRound(_ round: Int) -> String {
             tr("Asked.fixChecksRound", "Asked agent to fix failed checks, round {1}", "\(CountWords.number(round))") // words: draft
         }
+        /// Over the first message of a session in which one agent works for another. `agent` is "Claude Code".
+        static func help(_ agent: String) -> String { tr("Asked.help", "{1} asked for help", agent) } // words: draft
         /// When: the button was "Sort it out". The agent got both versions of the lines. `branch` is
         /// usually "main".
         static func fixClash(_ branch: String) -> String { tr("Asked.fixClash", "Asked agent to resolve the clash with {1}", "\(branch)") }
@@ -11227,6 +11229,10 @@ extension Copy {
         static var labelSkill: String { tr("Transcript.labelSkill", "skill") }
         static var labelSkillsFor: String { tr("Transcript.labelSkillsFor", "skills for") }
         static var labelASkill: String { tr("Transcript.labelASkill", "a skill") }
+        /// "Asking Codex  Write the tests", with the agent and the task behind it.
+        static var labelAsking: String { tr("Transcript.labelAsking", "Asking") } // words: draft
+        static var labelAsked: String { tr("Transcript.labelAsked", "Asked") } // words: draft
+        static var labelAsk: String { tr("Transcript.labelAsk", "ask") } // words: draft
         static var labelUsingAnotherAgent: String { tr("Transcript.labelUsingAnotherAgent", "Using another agent") }
         static var labelUsedAnotherAgent: String { tr("Transcript.labelUsedAnotherAgent", "Used another agent") }
         static var labelUseAnotherAgent: String { tr("Transcript.labelUseAnotherAgent", "use another agent") }
