@@ -119,6 +119,18 @@ def test_stream_flush_idle_echoes_short_prefixes_and_masks_long_ones() -> None:
     assert unrelated_stream.next("ls\r\n") == "ls\r\n"
 
 
+def test_interrupted_secret_stays_hidden_across_terminal_reads() -> None:
+    vals = _values_with("STRIPE_KEY", KEY)
+    warning = "sleep: Operation not permitted\r\n"
+    for cut in range(1, len(KEY[15:])):
+        stream = Stream(vals)
+        assert stream.next(KEY[:15]) == ""
+        assert stream.flush_idle() == "(hidden: STRIPE_KEY)"
+        out = stream.next(warning[:5]) + stream.next(warning[5:] + KEY[15 : 15 + cut])
+        out += stream.next(KEY[15 + cut :] + "\r\n") + stream.rest()
+        assert out == warning + "\r\n"
+
+
 def test_stream_flush_idle_handles_overlapping_secret_tails_and_rest_resets() -> None:
     first = "sk_live_51HabcXYZ_END"
     second = "sk_live_51HabcXYZ_END_EXTRA"

@@ -397,6 +397,7 @@ class Stream:
         # Remaining suffixes of secrets whose prefix was masked by `flush_idle`.
         self._masked_tails: tuple[str, ...] = ()
         self._tail_kept = ""
+        self._after_line = False
 
     def _consume_masked_tail(self, piece: str) -> str:
         if not self._masked_tails:
@@ -410,8 +411,17 @@ class Stream:
             return ""
         exact = [tail for tail in self._masked_tails if combined.startswith(tail)]
         prefix_len = max((len(os.path.commonprefix([combined, tail])) for tail in self._masked_tails), default=0)
-        self._masked_tails = ()
         self._tail_kept = ""
+        if not exact and prefix_len < _SHORTEST and not self._after_line:
+            # A diagnostic on stderr can split a value on stdout. Keep looking through one line.
+            self._masked_tails = tuple(t for t in self._masked_tails if len(t) >= _BEGINNING)
+            if self._masked_tails:
+                line, end, rest = combined.partition("\n")
+                if not end:
+                    return combined
+                self._after_line = True
+                return line + end + (self._consume_masked_tail(rest) if rest else "")
+        self._masked_tails = ()
         strip = max(
             max((len(tail) for tail in exact), default=0),
             prefix_len if prefix_len >= _SHORTEST else 0,
@@ -441,6 +451,7 @@ class Stream:
         kept, name = self._kept, self._name
         self._kept, self._name = "", ""
         if len(kept) >= _BEGINNING:
+            self._after_line = False
             self._masked_tails = tuple(
                 piece[len(kept) :]
                 for piece in self._values._longest_first
