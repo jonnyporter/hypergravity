@@ -27,8 +27,8 @@ import XCTest
         return app
     }
 
-    private func session(_ id: String, _ title: String, in folder: String, begun: String, work: String? = nil, branch: String? = nil) throws -> SessionSummary {
-        let more = branch.map { #","branch":"\#($0)""# } ?? ""
+    private func session(_ id: String, _ title: String, in folder: String, begun: String, work: String? = nil, branch: String? = nil, withoutProject: Bool = false) throws -> SessionSummary {
+        let more = (branch.map { #","branch":"\#($0)""# } ?? "") + (withoutProject ? #","without_project":true"# : "")
         let base = #"{"id":"\#(id)","title":"\#(title)","workspace_path":"\#(folder)","model_id":"local","created_at":"\#(begun)","updated_at":"\#(begun)","message_count":4,"agent_mode":"auto","sandbox_policy":"workspace","auto_approve":false,"reasoning_effort":"medium","context_length":32768,"plan_steps":[]\#(more)}"#
         var session = try JSONDecoder().decode(SessionSummary.self, from: Data(base.utf8))
         if let work { session.work = try JSONDecoder().decode(Work.self, from: Data(work.utf8)) }
@@ -165,6 +165,21 @@ import XCTest
         XCTAssertNotNil(window.queuedStart)
     }
 
+    // MARK: - Git
+
+    func testChangesAreOnlyNamedWhereThereIsGit() throws {
+        let harbor = try session("1", "Track returned parcels", in: "/Users/sam/Developer/Harbor", begun: "2026-12-26T12:00:00Z")
+        let letter = try session("2", "Letter to my landlord", in: "/Users/sam/Hypergravity/Letter", begun: "2026-12-27T12:00:00Z", withoutProject: true)
+        let git = WorkspaceChangesResponse(isGitRepo: true), none = WorkspaceChangesResponse(isGitRepo: false)
+        XCTAssertTrue(WindowModel.Side.hasChanges(nil, in: harbor), "Until the Mac has answered nothing jumps")
+        XCTAssertTrue(WindowModel.Side.hasChanges(git, in: harbor))
+        XCTAssertFalse(WindowModel.Side.hasChanges(none, in: harbor))
+        XCTAssertFalse(WindowModel.Side.hasChanges(nil, in: letter))
+        XCTAssertTrue(WindowModel.Side.hasChanges(git, in: letter), "Whoever works may have made a repository there")
+        XCTAssertEqual(WindowModel.Side.tabs(open: .files, hasPlan: false, hasChecks: false, hasChanges: false), [.files, .env])
+        XCTAssertTrue(WindowModel.Side.tabs(open: .changes, hasPlan: false, hasChecks: false, hasChanges: false).contains(.changes))
+    }
+
     // MARK: - Pictures
 
     /// Every state of the page, drawn without a window through `picture-book.sh --start`.
@@ -197,7 +212,9 @@ import XCTest
                     host.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
                     host.frame = NSRect(x: 0, y: 0, width: width, height: height)
                     host.layoutSubtreeIfNeeded()
-                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                    // What was made is asked for once the page is there.
+                    RunLoop.main.run(until: Date().addingTimeInterval(name == "made" ? 0.6 : 0.05))
+                    host.layoutSubtreeIfNeeded()
                     let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * detail, pixelsHigh: height * detail, bitsPerSample: 8,
                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
                     rep.size = host.bounds.size
@@ -283,6 +300,26 @@ import XCTest
             window.new.text = "Check the cutoff for Boise"
             window.isStarting = true
         }
+        // The end of a conversation without a project.
+        let own = "/Users/sam/Hypergravity/2026-12-27 Letter to my landlord"
+        let answered = #"{"state":"ready","why":"answered","line":"Answered","order":4}"#
+        let made = try app([session("8", "Letter to my landlord", in: own, begun: "2026-12-27T12:00:00Z", work: answered, withoutProject: true)], [claudeWithPlan()])
+        func file(_ name: String, _ size: Int) -> (FileKey, MadeUpFiles.File) {
+            (FileKey(place: .session("8"), path: name), MadeUpFiles.file(String(repeating: "x", count: size)))
+        }
+        made.setFilesForTesting(OpenFiles(MadeUpFiles(Dictionary(uniqueKeysWithValues: [
+            file("Letter to my landlord.docx", 24_000), file("Days without heat.xlsx", 9_000), file("make_letter.py", 1_200)
+        ])), MadeUpEnv()) { _ in CodeLook.of("a.txt", ColorStore.shared.palette) })
+        let conversation = try XCTUnwrap(made.conversation("8"))
+        conversation.socket.messages = [
+            ChatMessage(id: "q", sessionID: "8", role: .user, content: "Write a letter to my landlord about the heating"),
+            ChatMessage(id: "a", sessionID: "8", role: .assistant, content: "The letter is ready. It names the days without heat, asks for a repair within 14 days, and leaves room for your signature.\n\nThe days also stand in a small table, in case you need them later.")
+        ]
+        add("made", made) { $0.show("8") }
+        // One that was begun in the terminal, and nothing was said in it.
+        let empty = try app([session("9", "New session", in: own, begun: "2026-12-27T12:00:00Z", withoutProject: true)], [claudeWithPlan()])
+        try XCTUnwrap(empty.conversation("9")).socket.setHistoryForTesting()
+        add("empty", empty) { $0.show("9") }
         return states
     }
 

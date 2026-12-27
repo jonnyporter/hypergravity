@@ -61,7 +61,7 @@ enum ShortcutMode: String, AppEnum {
     case ask, plan, agent
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Mode" // words: draft
     static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [
-        .ask: "Ask", .plan: "Plan", .agent: "Agent" // words: draft
+        .ask: "Ask", .plan: "Plan", .agent: "Confirm" // words: draft
     ]
 }
 

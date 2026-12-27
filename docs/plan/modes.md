@@ -10,7 +10,7 @@ T3 Code offers Supervised, Auto-accept edits, Auto and Full access, and starts n
 | --- | --- |
 | Ask | Reads and answers. As today. |
 | Plan | Reads and plans. As today. |
-| Agent | Asks before edits and commands. As today, with its switch for edits. |
+| Confirm | Asks before edits and commands. As today, with its switch for edits. The value is still `agent` in the protocol, and `hyg --mode` takes both words. |
 | Auto | Works by itself. The agent's own automatic review decides. A question appears only when that review itself hands the decision to the person. |
 | Bypass | Never asks, and nothing holds it back. |
 
@@ -22,7 +22,7 @@ Tried on December 26 with the real programs on their smallest models, in a proje
 2. What the agent's own review hands on goes to the person as it is, with its reason. We don't answer it in their place.
 3. Where an agent has no review of its own, or can't use it now, ours answers (section 4). It asks only about the short list there.
 4. In Bypass the answer to every request of an agent is yes. Only the steps in section 5 stay closed.
-5. Ask, Plan and Agent stay as they are, also after outside text. `sandbox_policy` `read_only` stays closed for writing in Auto too.
+5. Ask, Plan and Confirm stay as they are, also after outside text. `sandbox_policy` `read_only` stays closed for writing in Auto too.
 6. Rules, night plans and other work that nobody watches use Auto, never Bypass. Their walls stay as they are.
 7. The guards that stop a run that goes nowhere (`guards.py`: the same error again and again, no progress, an emptied file, a full disk) stay. They are no questions. In Bypass an emptied file no longer stops the run, because a person asked for no limits, and "Go back" has the file.
 8. The guard for tests (`tests_guard`) never stops a step. It shows its findings when the work is ready, as today, in every mode.
@@ -35,7 +35,7 @@ Tried on December 26 with the real programs on their smallest models, in a proje
 - `GET /api/status` (or where the apps already learn what a helper can do) says `bypass_modes: true`. Without it the apps leave the stop away.
 - It counts at once, also in the middle of a run: in Bypass a waiting question is answered with yes, in Auto it is judged anew by section 2. A program that takes its mode only at its start is started again with its conversation (`--resume`, `thread/resume`) before the next prompt, never in the middle of a step.
 - A fork inherits Auto. From Bypass it gets Auto.
-- New sessions begin with the stop the person chose last on this device, Auto included, and with Auto when they never chose. Today Auto falls back to Agent each time (`Preferences.lastMode`), which makes people choose it again and again. Bypass is not remembered, unless Settings, "New sessions start in", says Bypass; choosing it there asks once with the same screen, and then no new session on this device asks. `hyg` without `--mode` takes the same setting.
+- New sessions begin with the stop the person chose last on this device, Auto included, and with Auto when they never chose. Today Auto falls back to Confirm each time (`Preferences.lastMode`), which makes people choose it again and again. Bypass is not remembered, unless Settings, "New sessions start in", says Bypass; choosing it there asks once with the same screen, and then no new session on this device asks. `hyg` without `--mode` takes the same setting.
 - The sheet that asks before Auto (`AutoSheet`, `window.ask = .auto`) goes away.
 
 ## 4. What each agent gets
@@ -85,7 +85,7 @@ The helper's own key and settings, the folders of the updater, and our tools tha
 ## 6. The apps and `hyg`
 
 - `ReachPicker` gets its fifth stop. On an iPhone of 320 points all five names stay readable. Bypass has its own colour (`HG.bad`), in the picker, in the message box and in the head of the session, so that nobody forgets it.
-- "Where commands can write" shows only where it counts: in Agent, and in Auto for our own engine. For the others one line says whose review decides.
+- "Where commands can write" shows only where it counts: in Confirm, and in Auto for our own engine. For the others one line says whose review decides.
 - Settings, General: "New sessions start in", with all five stops.
 - `hyg --mode bypass` and `hyg mode bypass` work in a real terminal and ask there once ("Type yes"). Called by a program they answer with an error and change nothing. The line at the start of a session no longer says "still asks about risky steps".
 - `docs/plan/capabilities.md` and `README.md` say what is true now, and nothing sells a question as an advantage.

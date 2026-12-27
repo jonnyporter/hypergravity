@@ -338,10 +338,10 @@ MODE_INSTRUCTIONS: dict[str, str] = {
         "(edit_file, write_file, run_command, web_search, web_fetch, call_tool) "
         "are disabled. Inspect files with read-only tools, build and update a structured checklist via update_plan, "
         "report progress with update_focus, use ask_user if important decisions need clarification, and ask the user "
-        "for confirmation before switching to Agent mode to execute changes."
+        "for confirmation before switching to Confirm or Auto mode to execute changes."
     ),
     "agent": (
-        "Mode: AGENT (interactive coding). Read-only and coordination tools run automatically. "
+        "Mode: AGENT (interactive work, shown to the user as Confirm). Read-only and coordination tools run automatically. "
         "File edits and writes pause for user approval unless auto-approve is enabled; shell commands always require approval. "
         "Use update_plan for multi-step work and update_focus to communicate your current activity."
     ),

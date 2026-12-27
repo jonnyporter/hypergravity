@@ -183,7 +183,7 @@ extension GlanceCopy {
     static var missingGlanceFields: String { tr("GlanceCopy.missingGlanceFields", "Missing glance fields.") }
     static var chooseAProject: String { tr("GlanceCopy.chooseAProject", "Choose a project") }
     static var whichProjectFolder: String { tr("GlanceCopy.whichProjectFolder", "Which project folder?") }
-    static var whatShouldTheAgentDo: String { tr("GlanceCopy.whatShouldTheAgentDo", "What should the agent do?") }
+    static var whatToWorkOn: String { tr("GlanceCopy.whatToWorkOn", "What do you want to work on?") } // words: draft
     static var chooseAProjectFirst: String { tr("GlanceCopy.chooseAProjectFirst", "Choose a project first.") }
     static var enterAPromptFirst: String { tr("GlanceCopy.enterAPromptFirst", "Enter a prompt first.") }
     static func startAlone(_ mode: String, _ prompt: String) -> String { tr("GlanceCopy.startAlone", "Start without a folder ({1})? {2}", mode, prompt) } // words: draft

@@ -65,6 +65,7 @@ struct SidePanel: View {
             open: open,
             hasPlan: !Standing.plan(session, socket).isEmpty || now.work?.group != nil,
             hasChecks: now.work?.checks != nil || now.work?.proof?.hasProof == true,
+            hasChanges: WindowModel.Side.hasChanges(conversation.changes, in: session),
             hasRequest: requestNumber != nil,
             hasRace: now.work?.race != nil, hasPreview: true,
             hasWorkList: socket.computer.workList != nil

@@ -252,13 +252,7 @@ struct StartView: View {
     @ViewBuilder
     private func points(folder: String) -> some View {
         let points = StartPage.points(in: folder, starters: starters, sessions: app.sessions)
-        if !points.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(points) { point in
-                    StartRow(point: point) { begin(point) }
-                }
-            }
-        }
+        if !points.isEmpty { StartPoints(points: points, text: window.new.text, begin: begin) }
     }
 
     private func begin(_ point: StartPage.Point) {
@@ -301,6 +295,27 @@ struct StartView: View {
             }
             .padding(.horizontal, 16)
         }
+    }
+}
+
+/// What could be begun with. A click fills the box and starts nothing, and they step back once somebody writes.
+struct StartPoints: View {
+    let points: [StartPage.Point]
+    let text: String
+    let begin: (StartPage.Point) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isOffered = StartPage.mayFill(text, with: points)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(points) { point in
+                StartRow(point: point) { begin(point) }
+            }
+        }
+        .opacity(isOffered ? 1 : 0)
+        .disabled(!isOffered)
+        .accessibilityHidden(!isOffered)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isOffered)
     }
 }
 
@@ -500,7 +515,7 @@ private struct StartWatch: ViewModifier {
         let entry = app.suggestedFolders.first { $0.path == folder } ?? SuggestedFolder(path: folder, source: .recent)
         let found = await app.loadFolderStarters(for: entry)
         guard !Task.isCancelled else { return }
-        (starters, hasGit) = (found.starters, found.hasGit || entry.hasGit)
+        (starters, hasGit) = (StartPage.starters(found), found.hasGit || entry.hasGit)
         if !hasGit { window.new.ownCopy = false }
     }
 

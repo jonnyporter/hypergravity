@@ -1277,6 +1277,8 @@ private struct Conversation: View {
     @State private var expandedActivityIDs: Set<String> = []
     @State private var quoting: ChatMessage?
     @State private var restoring: ChatMessage?
+    @State private var made = MadeFiles()
+    @State private var shareProblem: String?
 
     private struct JumpKey: Equatable {
         let messageID: String?
@@ -1294,6 +1296,25 @@ private struct Conversation: View {
 
     private var mayBranch: Bool {
         appState.deviceRights == .all && chat.session.isWritableHere
+    }
+
+    /// The files of a conversation without a project, below its last answer.
+    private var whatWasMade: some View {
+        let service = PhoneFiles.of(chat.client).service
+        return VStack(alignment: .leading, spacing: 8) {
+            MadeFilesList(made: made, hold: { _ in EmptyModifier() }) { file in
+                navigator.open(file.isFolder ? .chatFiles(chat) : .chatFile(chat, path: file.path))
+            } showAll: {
+                navigator.open(.chatFiles(chat))
+            } head: {
+                EmptyView()
+            } action: { file in
+                if !file.isFolder {
+                    ShareFileButton(file: FileKey(place: .session(chat.session.id), path: file.path), size: file.size, service: service, problem: $shareProblem)
+                }
+            }
+            if let shareProblem { ProblemText(shareProblem) }
+        }
     }
 
     private func openFork(_ id: String, _ point: String?) {
@@ -1344,6 +1365,7 @@ private struct Conversation: View {
                                 .id(item.id)
                             ForkLinks(links: links[item.id], open: openFork)
                         }
+                        if !made.shown.isEmpty, !chat.isWorking { whatWasMade }
                         WaitingMessages(socket: chat.socket)
                         ending
                     }
@@ -1375,6 +1397,10 @@ private struct Conversation: View {
                 .task(id: jumpKey) {
                     await jumpToTargetMessage(in: items, proxy: proxy)
                 }
+                .modifier(LooksForMadeFiles(
+                    session: chat.session, service: PhoneFiles.of(chat.client).service, messages: chat.socket.messages.count,
+                    isWorking: chat.isWorking, made: $made
+                ))
                 .sheet(item: $quoting) { message in
                     QuoteSheet(message: message) { quote in
                         guard message.sessionID == chat.session.id else { return }
@@ -1679,28 +1705,40 @@ struct ReachSheet: View {
                 sandbox: Binding(get: { session.sandboxPolicy }, set: { chat.choose(SessionChanges(sandbox: $0)) })
             )
             .padding(.top, 16)
-            if ComputerSwitch(about: chat.socket.computer.about, state: chat.socket.computer.state) != .hidden {
-                Button {
-                    dismiss()
-                    navigator.open(.otherApps(chat))
-                } label: {
-                    LinkRowLabel(
-                        title: Copy.Computer.switchName,
-                        note: chat.socket.computer.state?.isOn == true ? Copy.Computer.switchOn : Copy.Computer.switchOff
-                    )
+            VStack(spacing: 0) {
+                if ComputerSwitch(about: chat.socket.computer.about, state: chat.socket.computer.state) != .hidden {
+                    Button {
+                        dismiss()
+                        navigator.open(.otherApps(chat))
+                    } label: {
+                        LinkRowLabel(
+                            title: Copy.Computer.switchName,
+                            note: chat.socket.computer.state?.isOn == true ? Copy.Computer.switchOn : Copy.Computer.switchOff
+                        )
+                    }
+                    .buttonStyle(.row)
                 }
-                .buttonStyle(.row)
-            }
-            // A copy belongs to its session, so that one stays where it is.
-            if session.copyOf == nil {
-                Button {
-                    dismiss()
-                    navigator.open(.chatFolder(chat))
-                } label: {
-                    LinkRowLabel(title: Copy.Screen.labelFolder, note: PathWords.short(session.workspacePath))
+                if session.withoutProject {
+                    Button {
+                        chat.makeProject()
+                        dismiss()
+                    } label: {
+                        LinkRowLabel(title: Copy.Made.makeProject, note: Copy.Made.makeProjectNote, hasArrow: false)
+                    }
+                    .buttonStyle(.row)
                 }
-                .buttonStyle(.row)
+                // A copy belongs to its session, so that one stays where it is.
+                if session.copyOf == nil {
+                    Button {
+                        dismiss()
+                        navigator.open(.chatFolder(chat))
+                    } label: {
+                        LinkRowLabel(title: Copy.Screen.labelFolder, note: PathWords.short(session.workspacePath))
+                    }
+                    .buttonStyle(.row)
+                }
             }
+            .padding(.top, 14)
             Button(Copy.Screen.labelDone) { dismiss() }
                 .buttonStyle(.pill(.outlined))
                 .padding(.top, 16)

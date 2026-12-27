@@ -72,7 +72,7 @@ hyg, Hypergravity in Terminal
 Session options
   -a, --agent NAME     agent ID from hyg agents, or mac (model on this Mac)
   -m, --model NAME     choose a model, part of the name is enough
-      --mode MODE      ask, plan, agent, auto or bypass
+      --mode MODE      ask, plan, confirm, auto or bypass
   hyg mode MODE [SESSION]        change mode, type yes in Terminal for bypass
       --copy           work in a separate copy on a new Git branch
       --edits          edit files without asking, still ask before commands
@@ -235,7 +235,7 @@ def _session_choices(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("words", nargs="*")
     parser.add_argument("-a", "--agent", type=c.agent_choice)
     parser.add_argument("-m", "--model")
-    parser.add_argument("--mode", choices=[*c.MODES, "bypass"])
+    parser.add_argument("--mode", action=hyg_words.ModeChoice)
     parser.add_argument("--copy", action="store_true")
     parser.add_argument("--edits", action="store_true")
     parser.add_argument("--effort")
@@ -293,7 +293,7 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
         parser.set_defaults(mode=mode)
         parser.add_argument("--no-project", action="store_true")
     mode_parser = add("mode", c.change_mode)
-    mode_parser.add_argument("mode", choices=[*c.MODES, "bypass"])
+    mode_parser.add_argument("mode", action=hyg_words.ModeChoice)
     mode_parser.add_argument("session", nargs="*")
     go = add("go", c.go)
     _session_choices(go)

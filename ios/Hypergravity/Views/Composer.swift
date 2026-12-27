@@ -770,7 +770,7 @@ struct ComposerBar: View {
                 }
                 let word = parts.dropFirst().joined(separator: " ")
                 let bypass = appState.offersBypass && chat.session.isWritableHere
-                guard let mode = AgentMode(rawValue: word.lowercased()), mode != .bypass || bypass else {
+                guard let mode = AgentMode.typed(word), mode != .bypass || bypass else {
                     chat.socket.lastError = Copy.Freely.unknown(word, bypass: bypass)
                     return true
                 }

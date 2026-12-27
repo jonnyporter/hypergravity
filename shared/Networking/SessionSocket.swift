@@ -127,6 +127,7 @@ final class SessionSocket: ObservableObject {
     var examplePicture: Data?
 
     func setConnectedForTesting() { connectionState = .connected }
+    func setHistoryForTesting() { hasHistory = true }
 
     func setComputerForTesting(_ about: ComputerAbout, _ state: ComputerState) {
         computer.about = about

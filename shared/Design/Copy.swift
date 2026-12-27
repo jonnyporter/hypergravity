@@ -711,31 +711,32 @@ enum Copy {
         static var ask: String { tr("Freely.ask", "Reads and answers. Makes no changes.") }
         /// The stop "Plan".
         static var plan: String { tr("Freely.plan", "Reads and proposes a plan first. Makes no changes.") }
-        /// The stop "Agent".
+        /// The stop "Confirm".
         static var agent: String { tr("Freely.agent", "Works on your project. Asks before editing files or running commands.") }
-        /// The stop "Agent", with `asksForFiles` turned off.
+        /// The stop "Confirm", with `asksForFiles` turned off.
         static var agentWithFiles: String { tr("Freely.agentWithFiles", "Edits files without asking. Asks before running commands.") }
         /// The stop "Auto".
         static var auto: String { tr("Freely.auto", "Works on its own with automatic review.") } // words: draft
         static func unknown(_ mode: String, bypass: Bool) -> String {
-            bypass ? tr("Freely.unknown", "Unknown mode “{1}”. Use Ask, Plan, Agent, Auto, or Bypass.", mode) // words: draft
+            bypass ? tr("Freely.unknown", "Unknown mode “{1}”. Use Ask, Plan, Confirm, Auto, or Bypass.", mode) // words: draft
                 : Screen.labelUnknownModeUseAskPlanAgentOr(mode)
         }
         static var defaultTitle: String { tr("Freely.defaultTitle", "Start new sessions in Bypass?") } // words: draft
         static var defaultScope: String { tr("Freely.defaultScope", "This applies to every agent and folder you choose on this device. New sessions will start without asking again.") } // words: draft
         static var startsIn: String { tr("Freely.startsIn", "New sessions start in") } // words: draft
+        static var confirmLabel: String { tr("Freely.confirmLabel", "Confirm") } // words: draft
         static var bypassLabel: String { tr("Freely.bypassLabel", "Bypass") } // words: draft
         static var bypass: String { tr("Freely.bypass", "Works without asking and can read anything you can.") } // words: draft
         static func review(_ name: String) -> String { tr("Freely.reviewer", "{1} reviews each step. Hypergravity takes over if needed.", name) } // words: draft
         static var pi: String { tr("Freely.pi", "Pi has no permission checks.") } // words: draft
 
-        /// Where: a switch below that line, on for every new session. When: only the stop "Agent"
+        /// Where: a switch below that line, on for every new session. When: only the stop "Confirm"
         /// uses it. While it is off, files are changed without a question, and commands are still
         /// asked for. Longest: 34.
         static var asksForFiles: String { tr("Freely.asksForFiles", "Ask before editing files") }
-        /// Where: under the switch. When: another stop than "Agent" is chosen, so the switch rests.
+        /// Where: under the switch. When: another stop than "Confirm" is chosen, so the switch rests.
         /// Longest: 60.
-        static var asksForFilesRests: String { tr("Freely.asksForFilesRests", "Only applies in Agent mode.") }
+        static var asksForFilesRests: String { tr("Freely.asksForFilesRests", "Only applies in Confirm mode.") } // words: draft
     }
 
     enum Box {
@@ -1842,6 +1843,47 @@ enum Copy {
         static var save: String { tr("Env.save", "Save") }
         /// Where: the other button. When: the work goes on without it. Longest: 14.
         static var without: String { tr("Env.without", "Skip") }
+    }
+
+    // MARK: Files that a conversation has made
+
+    enum Made {
+        // words: draft
+        /// Where: under the name of each file at the end of a conversation without a project. Longest: 12 each.
+        static var document: String { tr("Made.document", "Document") }
+        static var table: String { tr("Made.table", "Table") } // words: draft
+        static var slides: String { tr("Made.slides", "Slides") } // words: draft
+        static var pdf: String { tr("Made.pdf", "PDF") } // words: draft
+        static var picture: String { tr("Made.picture", "Picture") } // words: draft
+        static var page: String { tr("Made.page", "Web page") } // words: draft
+        static var audio: String { tr("Made.audio", "Audio") } // words: draft
+        static var video: String { tr("Made.video", "Video") } // words: draft
+        static var archive: String { tr("Made.archive", "Archive") } // words: draft
+        static var folder: String { tr("Made.folder", "Folder") } // words: draft
+        static var file: String { tr("Made.file", "File") } // words: draft
+        /// "Table, 24 KB"
+        static func about(_ kind: String, _ size: String) -> String { tr("Made.about", "{1}, {2}", kind, size) } // words: draft
+        // words: draft
+        /// Where: last line below the files of a conversation, opens all of them. Longest: 24.
+        static func others(_ count: Int) -> String { trPlural("Made.others", count, "{1} more file", "{1} more files", CountWords.number(count)) }
+        // words: draft
+        /// Where: button beside a file on the Mac, opens it in the app that is set for it. Longest: 8.
+        static var open: String { tr("Made.open", "Open") }
+        // words: draft
+        /// Where: VoiceOver label of the share button beside a file, and in the head of its page. Longest name of a file.
+        static func share(_ name: String) -> String { tr("Made.share", "Share {1}", name) }
+        // words: draft
+        /// Where: iPhone, while a file comes from the Mac before it can be shared. Longest: 32.
+        static func getting(_ done: String) -> String { tr("Made.getting", "Getting it from your Mac, {1}", done) }
+        // words: draft
+        /// Where: button in the folder menu of a conversation without a project, on the Mac and the iPhone. Longest: 24.
+        static var makeProject: String { tr("Made.makeProject", "Make this a project") }
+        // words: draft
+        /// Where: note under that button on the iPhone. Longest: 70.
+        static var makeProjectNote: String { tr("Made.makeProjectNote", "Keeps this conversation and its files where they are.") }
+        // words: draft
+        /// Where: under the path of such a folder. When: nothing has been made in it. Longest: 40.
+        static var notYet: String { tr("Made.notYet", "Appears with its first file") }
     }
 
     /// The page for a file that one can type in, the list of files, and finding in them. A file
@@ -4947,7 +4989,7 @@ enum Copy {
         // words: draft
         static var triggerInvalidError: String { tr("Rules.triggerInvalidError", "Choose a supported trigger.") }
         // words: draft
-        static var mayDoInvalidError: String { tr("Rules.mayDoInvalidError", "Choose Ask, Plan, or Agent mode.") }
+        static var mayDoInvalidError: String { tr("Rules.mayDoInvalidError", "Choose Ask, Plan, or Confirm mode.") } // words: draft
         // words: draft
         static var stepsLimitError: String { tr("Rules.stepsLimitError", "Use at most 20 steps per rule.") }
         // words: draft
@@ -5078,7 +5120,7 @@ enum Copy {
         // words: draft
         static var modePlan: String { tr("Rules.modePlan", "Plan") }
         // words: draft
-        static var modeAgent: String { tr("Rules.modeAgent", "Agent") }
+        static var modeAgent: String { tr("Rules.modeAgent", "Confirm") } // words: draft
         // words: draft
         static var commandsLabel: String { tr("Rules.commandsLabel", "Commands") }
         // words: draft
@@ -10083,8 +10125,8 @@ extension Copy {
         static var labelAfterReading: String { tr("Screen.labelAfterReading", "After reading ") }
         static func labelAfter(_ value1: String) -> String { tr("Screen.labelAfter", "After {1}", value1) }
         static var labelAgent: String { tr("Screen.labelAgent", "Agent") }
-        static var labelAgentMode2: String { tr("Screen.labelAgentMode2", "Agent mode") }
-        static func labelAgentMode(_ value1: String) -> String { tr("Screen.labelAgentMode", "Agent mode, {1}", value1) }
+        static var labelAgentMode2: String { tr("Screen.labelAgentMode2", "Mode") } // words: draft
+        static func labelAgentMode(_ value1: String) -> String { tr("Screen.labelAgentMode", "Mode, {1}", value1) } // words: draft
         static var labelAgents: String { tr("Screen.labelAgents", "Agents") }
         static var labelAll: String { tr("Screen.labelAll", "All") }
         static func labelAllChangesAreCommittedTo(_ value: String) -> String { tr("Screen.labelAllChangesAreCommittedTo", "All changes are committed to {1}.", value) }
@@ -10863,7 +10905,7 @@ extension Copy {
         static var labelUndoLastListChange: String { tr("Screen.labelUndoLastListChange", "Undo last list change") }
         static var labelUnknown: String { tr("Screen.labelUnknown", "Unknown") }
         static func labelUnknownCommand(_ value1: String) -> String { tr("Screen.labelUnknownCommand", "Unknown command: {1}.", value1) }
-        static func labelUnknownModeUseAskPlanAgentOr(_ value1: String) -> String { tr("Screen.labelUnknownModeUseAskPlanAgentOr", "Unknown mode “{1}”. Use Ask, Plan, Agent, or Auto.", value1) }
+        static func labelUnknownModeUseAskPlanAgentOr(_ value1: String) -> String { tr("Screen.labelUnknownModeUseAskPlanAgentOr", "Unknown mode “{1}”. Use Ask, Plan, Confirm, or Auto.", value1) } // words: draft
         static var labelUnpair2: String { tr("Screen.labelUnpair2", "Unpair") }
         static var labelUnpairYourMac: String { tr("Screen.labelUnpairYourMac", "Unpair your Mac") }
         static func labelUnpair(_ value1: String) -> String { tr("Screen.labelUnpair", "Unpair {1}?", value1) }
@@ -10908,7 +10950,6 @@ extension Copy {
         static var labelWebOn: String { tr("Screen.labelWebOn", "Web access on") }
         static var labelWed: String { tr("Screen.labelWed", "Wed") }
         static var labelWelcome: String { tr("Screen.labelWelcome", "Welcome") }
-        static var labelWhatSTheTask: String { tr("Screen.labelWhatSTheTask", "What’s the task?") }
         static var labelWhereCommandsCanWrite: String { tr("Screen.labelWhereCommandsCanWrite", "Where commands can write") }
         static var labelWiFi: String { tr("Screen.labelWiFi", "Wi-Fi") }
         static var labelWiFiAddress: String { tr("Screen.labelWiFiAddress", "Wi-Fi address") }
@@ -11173,9 +11214,6 @@ extension Copy {
         static var labelPlanDone2: String { tr("Transcript.labelPlanDone2", "Plan done") }
         static var labelNotFinished2: String { tr("Transcript.labelNotFinished2", "Not finished") }
         static var labelWorking: String { tr("Transcript.labelWorking", "Working") }
-        static var labelExploreThisProject: String { tr("Transcript.labelExploreThisProject", "Explore this project") }
-        static var labelReviewTheLatestChanges: String { tr("Transcript.labelReviewTheLatestChanges", "Review the latest changes") }
-        static var labelFindBugsAndIssues: String { tr("Transcript.labelFindBugsAndIssues", "Find bugs and issues") }
         static func remaining(_ open: Int, _ total: Int) -> String { trPlural("Transcript.remaining", total, "{1} of {2} step left", "{1} of {2} steps left", "\(open)", "\(total)") }
         static func labeled(_ title: String, _ value: String) -> String { tr("Transcript.labeled", "{1}: {2}", "\(title)", "\(value)") }
     }

@@ -41,6 +41,7 @@ private struct OneFile: View {
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
     @State private var isTyping = false
+    @State private var shareProblem: String?
 
     var body: some View {
         let files = PhoneFiles.of(chat.client), work = files.work(FileKey(place: .session(chat.session.id), path: path), asText: isAsText || isTableText, isTable: isTableText)
@@ -48,6 +49,7 @@ private struct OneFile: View {
             ScreenHead(title: work.key.name) {
                 HStack(spacing: 14) {
                     FileState(work: work)
+                    if !isTyping { ShareFileButton(file: work.key, service: files.service, problem: $shareProblem) }
                     if work.canType, work.text != nil, work.question == nil {
                         IconButton(isTyping ? .check : .edit, isTyping ? Copy.Files.done : Copy.Files.edit, color: HG.accentText) { isTyping.toggle() }
                             .atEdge(.trailing)
@@ -56,6 +58,7 @@ private struct OneFile: View {
             }
             .overlay(alignment: .bottom) { Rule() }
             FileNotices(work: work) { navigator.back() }
+            if let shareProblem { ProblemText(shareProblem).padding(.horizontal, Space.side).padding(.vertical, 10) }
             // Back from the text, and it could not be written: say so and lead back to it.
             if !work.isAsText, let typed = files.typed(work.key), typed.hasUnsaved {
                 HStack {

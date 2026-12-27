@@ -299,6 +299,8 @@ final class AppModel {
 
     func setStatusForTesting(_ status: ServerStatus?) { self.status = status }
 
+    func setFilesForTesting(_ files: OpenFiles?) { self.files = files }
+
     func setClientForTesting(_ client: APIClient?) {
         self.client = client
         projectWorks = [:]
@@ -2574,6 +2576,16 @@ final class AppModel {
                 saving[id] = nil
             }
             showSessions()
+        }
+    }
+
+    /// The folder of its own becomes a project, and the conversation stays in it.
+    func makeProject(of id: String) async {
+        let deletions = deleteGenerations[id, default: 0]
+        await attempt { client in
+            _ = self.applySessionSaveReply(try await client.makeProject(of: id), without: nil, deleteGeneration: deletions)
+            self.showSessions()
+            await self.loadProjects()
         }
     }
 

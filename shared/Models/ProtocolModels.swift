@@ -601,11 +601,18 @@ enum AgentMode: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
+    /// How it is typed, as in "/mode confirm". The wire keeps the older word, and so may whoever types it.
+    var word: String { self == .agent ? "confirm" : rawValue }
+
+    static func typed(_ word: String) -> Self? {
+        allCases.first { $0.word == word.lowercased() } ?? Self(rawValue: word.lowercased())
+    }
+
     var label: String {
         switch self {
         case .ask: return Copy.Screen.labelAsk
         case .plan: return Copy.Screen.labelPlan
-        case .agent: return Copy.Screen.labelAgent
+        case .agent: return Copy.Freely.confirmLabel
         case .auto: return Copy.Screen.labelAuto
         case .bypass: return Copy.Freely.bypassLabel
         }

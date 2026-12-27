@@ -426,7 +426,8 @@ struct RouteScreen: View {
         case let .chatCommit(chat, forRequest): CommitScreen(chat: chat, isForRequest: forRequest)
         case let .chatRestore(chat): RestoreScreen(chat: chat)
         case let .chatFolder(chat):
-            FolderScreen(start: chat.session.workspacePath) { folder in
+            // The folder of work without a project is only there once it holds a file.
+            FolderScreen(start: chat.session.withoutProject ? nil : chat.session.workspacePath) { folder in
                 chat.choose(SessionChanges(folder: folder))
                 navigator.back()
             }

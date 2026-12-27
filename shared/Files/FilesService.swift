@@ -217,9 +217,12 @@ struct FolderFile: Decodable, Equatable, Identifiable, Sendable {
     let isFolder: Bool
     var isIgnored = false
     var state: State?
+    /// In bytes, and in seconds since 1970. An older helper says neither.
+    var size: Int64?
+    var changedAt: Double?
     var id: String { path }
 
-    enum CodingKeys: String, CodingKey { case name, path, state, isFolder = "is_folder", isIgnored = "is_ignored" }
+    enum CodingKeys: String, CodingKey { case name, path, state, size, isFolder = "is_folder", isIgnored = "is_ignored", changedAt = "changed_at" }
 }
 
 struct WordSearch: Equatable, Sendable {

@@ -31,7 +31,7 @@ No fifth top-level place is added (`README.md` rule 1). All three views sit insi
 |                           | 3  Handle empty invoice      billing      Qwen3 14B   fits, free        |
 | Needs you                 | 4  Rename fee column         billing      Codex       waits, limit tight  |
 | * Importer retry          | Will not touch: main merges, pushes, PR comments, .env, non-Git folders |
-| Mode: Agent, workspace copy, edits allowed, unapproved commands pause   |
+| Mode: Confirm, workspace copy, edits allowed, unapproved commands pause |
 |   Needs your answer       | ----------------------------------------------------------------------- |
 |                           | Last night, 2 ready, 1 needs you, 1 not done, about $0.42   Review 1    |
 | Ready                     | ----------------------------------------------------------------------- |

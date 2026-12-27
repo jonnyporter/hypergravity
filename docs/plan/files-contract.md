@@ -72,7 +72,7 @@ A session without any message can have changes too. Its `work` is the state of i
 
 - `GET /api/files/names?query=&limit=`: `{"files": [{"path", "at": [2, 3, 9], "is_changed", "kind"}], "more"}`. `at` are the letters that matched. Without words: the ones that were opened or changed last. The first question in a while makes the list, after that it answers within 50 ms in a project of 50,000 files.
 - `GET /api/files/words?query=&case=&regex=&whole=&limit=`: `{"places": [{"path", "line", "text", "at": [from, count]}], "more"}`, one place for each line. Of a very long line only what stands around it. Never looks into files with keys.
-- `GET /api/files/folder?path=`: `{"entries": [{"name", "path", "is_folder", "is_ignored", "state": "new", "changed" or null}]}`. A folder is `changed` when something in it is new or changed.
+- `GET /api/files/folder?path=`: `{"entries": [{"name", "path", "is_folder", "is_ignored", "state": "new", "changed" or null, "size", "changed_at" (seconds since 1970)}]}`. A folder is `changed` when something in it is new or changed. It has no size, and what a broken link points to has neither.
 
 None of the three looks through a home folder, also not when a session works in it: 403.
 

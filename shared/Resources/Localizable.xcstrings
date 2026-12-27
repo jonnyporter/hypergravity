@@ -4554,7 +4554,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unknown mode “{1}”. Use Ask, Plan, Agent, Auto, or Bypass."
+            "value": "Unknown mode “{1}”. Use Ask, Plan, Confirm, Auto, or Bypass."
           }
         }
       }
@@ -4654,7 +4654,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only applies in Agent mode."
+            "value": "Only applies in Confirm mode."
           }
         }
       },
@@ -23468,7 +23468,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose Ask, Plan, or Agent mode."
+            "value": "Choose Ask, Plan, or Confirm mode."
           }
         }
       }
@@ -24007,7 +24007,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent"
+            "value": "Confirm"
           }
         }
       }
@@ -32786,18 +32786,6 @@
       },
       "comment": "ChatScreen.swift"
     },
-    "Screen.labelWhatSTheTask": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What’s the task?"
-          }
-        }
-      },
-      "comment": "ChatScreen.swift"
-    },
     "Screen.labelModeAndAccess": {
       "extractionState": "manual",
       "localizations": {
@@ -33368,7 +33356,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent mode, {1}"
+            "value": "Mode, {1}"
           }
         }
       },
@@ -33440,7 +33428,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unknown mode “{1}”. Use Ask, Plan, Agent, or Auto."
+            "value": "Unknown mode “{1}”. Use Ask, Plan, Confirm, or Auto."
           }
         }
       },
@@ -37326,7 +37314,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent mode"
+            "value": "Mode"
           }
         }
       },
@@ -46170,42 +46158,6 @@
       },
       "comment": "Plan.swift"
     },
-    "Transcript.labelExploreThisProject": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Explore this project"
-          }
-        }
-      },
-      "comment": "ChatScreen.swift"
-    },
-    "Transcript.labelReviewTheLatestChanges": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Review the latest changes"
-          }
-        }
-      },
-      "comment": "ChatScreen.swift"
-    },
-    "Transcript.labelFindBugsAndIssues": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Find bugs and issues"
-          }
-        }
-      },
-      "comment": "ChatScreen.swift"
-    },
     "Transcript.remaining.one": {
       "extractionState": "manual",
       "localizations": {
@@ -54915,6 +54867,270 @@
           "stringUnit": {
             "state": "translated",
             "value": "Start anyway"
+          }
+        }
+      }
+    },
+    "Freely.confirmLabel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm"
+          }
+        }
+      }
+    },
+    "Made.document": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Document"
+          }
+        }
+      }
+    },
+    "Made.table": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Table"
+          }
+        }
+      }
+    },
+    "Made.slides": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slides"
+          }
+        }
+      }
+    },
+    "Made.pdf": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF"
+          }
+        }
+      }
+    },
+    "Made.picture": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Picture"
+          }
+        }
+      }
+    },
+    "Made.page": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web page"
+          }
+        }
+      }
+    },
+    "Made.audio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio"
+          }
+        }
+      }
+    },
+    "Made.video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video"
+          }
+        }
+      }
+    },
+    "Made.archive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive"
+          }
+        }
+      }
+    },
+    "Made.folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder"
+          }
+        }
+      }
+    },
+    "Made.file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File"
+          }
+        }
+      }
+    },
+    "Made.about": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Made.others.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more file"
+          }
+        }
+      }
+    },
+    "Made.others.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more files"
+          }
+        }
+      }
+    },
+    "Made.others.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more files"
+          }
+        }
+      }
+    },
+    "Made.others.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more files"
+          }
+        }
+      }
+    },
+    "Made.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        }
+      }
+    },
+    "Made.share": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share {1}"
+          }
+        }
+      }
+    },
+    "Made.getting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getting it from your Mac, {1}"
+          }
+        }
+      }
+    },
+    "Made.makeProject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make this a project"
+          }
+        }
+      }
+    },
+    "Made.makeProjectNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keeps this conversation and its files where they are."
+          }
+        }
+      }
+    },
+    "Made.notYet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appears with its first file"
+          }
+        }
+      }
+    },
+    "GlanceCopy.whatToWorkOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What do you want to work on?"
           }
         }
       }

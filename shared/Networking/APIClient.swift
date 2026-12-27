@@ -452,6 +452,11 @@ actor APIClient {
         try await send(method: "PATCH", path: "/api/sessions/\(id)", body: request, timeout: 15)
     }
 
+    /// The folder of work without a project becomes one, where it is.
+    func makeProject(of id: String) async throws -> SessionSummary {
+        try await send(method: "POST", path: "/api/sessions/\(id)/project", timeout: 15)
+    }
+
     func changeSteer(sessionID: String, id: String, original: String, content: String?) async throws {
         struct Change: Encodable {
             let original: String

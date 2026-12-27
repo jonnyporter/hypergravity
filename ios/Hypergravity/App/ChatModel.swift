@@ -1158,6 +1158,17 @@ final class ChatModel: ObservableObject, Hashable {
     /// The one that is chosen goes on with a summary instead of the whole conversation.
     func cleanHandOver(to worker: Worker) async { await steps.run(.cleanSwitch, work: work, agent: worker.agentID) }
 
+    /// The folder of its own becomes a project, and the conversation stays in it.
+    func makeProject() {
+        Task {
+            do {
+                take(try await appState.makeProject(of: session.id))
+            } catch {
+                socket.lastError = appState.message(for: error)
+            }
+        }
+    }
+
     @discardableResult
     private func save(_ change: SessionChanges) -> Task<Bool, Never> {
         let id = pending.add(change)

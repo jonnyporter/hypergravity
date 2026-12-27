@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import unicodedata
@@ -20,6 +21,19 @@ MODES = {
     "agent": _i.Word("hyg.MODES.3", "asks before editing files or running commands"),
     "auto": _i.Word("hyg.MODES.4", "uses automatic review"),  # words: draft
 }
+# What a person says and types. The protocol has another word for one of them, and an older script too.
+MODE_NAMES = {"ask": "ask", "plan": "plan", "agent": "confirm", "auto": "auto", "bypass": "bypass"}
+
+
+class ModeChoice(argparse.Action):
+    """`--mode confirm`, or `--mode agent` as it was once called."""
+
+    def __init__(self, *args: Any, bypass: bool = True, **kwargs: Any) -> None:
+        names = [name for name in MODE_NAMES.values() if bypass or name != "bypass"]
+        super().__init__(*args, type=lambda word: MODE_NAMES.get(word, word), choices=names, **kwargs)
+
+    def __call__(self, parser: Any, args: argparse.Namespace, value: Any, option: str | None = None) -> None:
+        setattr(args, self.dest, next(mode for mode, name in MODE_NAMES.items() if name == value))
 
 
 BYPASS_TERMINAL = _i.Word("hyg.bypass.terminal", "Bypass requires a person in a foreground terminal.")  # words: draft

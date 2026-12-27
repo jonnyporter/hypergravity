@@ -2766,6 +2766,17 @@ final class AppState: ObservableObject {
         return updated
     }
 
+    /// The folder of its own becomes a project, and the conversation stays in it.
+    func makeProject(of id: String) async throws -> SessionSummary {
+        guard let client = apiClient else { throw APIError.notConfigured }
+        let generation = pairingGeneration, deletions = deleteGenerations[id, default: 0]
+        let updated = try await client.makeProject(of: id)
+        guard pairingGeneration == generation, apiClient === client else { throw CancellationError() }
+        if deleteGenerations[id, default: 0] == deletions { upsertLocalSession(updated) }
+        await refreshProjects()
+        return updated
+    }
+
     // MARK: - List order, organization, and undo
 
     func setListOrder(_ order: ListOrder) {

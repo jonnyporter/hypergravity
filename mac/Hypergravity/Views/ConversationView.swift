@@ -22,6 +22,7 @@ struct ConversationView: View {
     @State private var resetCareProblem: String?
     @State private var quoting: ChatMessage?
     @State private var showsStartRace = false
+    @State private var made = MadeFiles()
     private var voice: VoiceControlsModel { conversation.voice }
     @State private var answerProviderToken: UUID?
     @State private var speechError: String?
@@ -75,6 +76,7 @@ struct ConversationView: View {
                     .overlay(alignment: .bottom) { Rule() }
             }
             transcript(now)
+                .modifier(LooksForMadeFiles(session: session, service: app.files?.service, messages: socket.messages.count, isWorking: isWorking, made: $made))
             GuestReplies(socket: socket, sessionID: session.id)
             if let move = session.move, move.moveState.locksWrites || move.moveState == .committed {
                 Text(Copy.Places.moved).type(.macNote).padding()
@@ -297,14 +299,17 @@ struct ConversationView: View {
     private func pages(hasFacts: Bool) -> some View {
         // Once the panel shows one of them, it has the same names at its own top.
         let isShut = window.side == nil || window.openApproval != nil
+        let hasChanges = WindowModel.Side.hasChanges(conversation.changes, in: session)
         let terminal = IconButton(.terminal, Copy.Terminal.title, keys: AppCommand.terminal.keys, isActive: window.terminal.visible) { window.terminal.toggle() }
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 18) {
                 if isShut {
                     let changes = WindowModel.Side.changes, files = WindowModel.Side.files
-                    // The facts have the numbers already.
-                    Button { window.toggle(.changes) } label: { ChangesName(totals: hasFacts ? nil : conversation.changeTotals) }
-                        .tip(changes.title(), changes.keys)
+                    if hasChanges {
+                        // The facts have the numbers already.
+                        Button { window.toggle(.changes) } label: { ChangesName(totals: hasFacts ? nil : conversation.changeTotals) }
+                            .tip(changes.title(), changes.keys)
+                    }
                     Button { window.toggle(.files) } label: { IconLabel(icon: files.icon, title: files.title()) }
                         .tip(files.title(), files.keys)
                 }
@@ -313,7 +318,7 @@ struct ConversationView: View {
             .buttonStyle(.macQuiet())
             .fixedSize()
             HStack(spacing: 4) {
-                ForEach(isShut ? [WindowModel.Side.changes, .files] : [], id: \.self) { side in
+                ForEach(isShut ? (hasChanges ? [WindowModel.Side.changes, .files] : [.files]) : [], id: \.self) { side in
                     IconButton(side.icon, side.title(), keys: side.keys) { window.toggle(side) }
                 }
                 terminal
@@ -526,6 +531,8 @@ struct ConversationView: View {
                             if !done.isEmpty { ComputerStepLines(steps: done, socket: socket) }
                         }
                     }
+                    // While it works they would only be on the move.
+                    if !made.shown.isEmpty, !isWorking, let files = app.files { WhatWasMade(made: made, session: session, files: files) }
                     WaitingMessages(socket: socket)
                     // The buttons for both stand in the row above the message box.
                     if let approval = now.approval, window.openApproval != approval.id, let question = ComputerQuestion(approval) {
@@ -628,7 +635,7 @@ struct ConversationView: View {
                 }
             }
             .overlay {
-                if isBlank { BlankSession(session: session) } else if items.isEmpty, !socket.hasHistory {
+                if isBlank { BlankSession(session: session, conversation: conversation) } else if items.isEmpty, !socket.hasHistory {
                     if let error = socket.connectionError {
                         VStack(spacing: 12) {
                             Text(error.localizedDescription).type(.macBody).foregroundStyle(HG.muted)
@@ -788,7 +795,7 @@ struct ConversationView: View {
             if let client = app.client {
                 ComposerReferences(client: client, session: session, draft: Bindable(conversation).draft, socket: socket,
                                    commands: ["/model", "/diff", "/read", "/stop", "/term", "/side"]
-                                    + AgentMode.offered(bypass: app.status?.bypassModes == true && session.isWritableHere).map { "/mode " + $0.rawValue })
+                                    + AgentMode.offered(bypass: app.status?.bypassModes == true && session.isWritableHere).map { "/mode " + $0.word })
                     .id(session.id)
             }
             QuoteLinks(text: conversation.draft, socket: socket) { window.setTargetMessage($0) }
@@ -900,7 +907,7 @@ struct ConversationView: View {
                         showsStartRace = true
                     } : nil
                 ) { change(SessionChanges(worker: $0)) }
-                SessionFolder(session: session) { change(SessionChanges(folder: $0)) }
+                SessionFolder(session: session) { Task { await app.makeProject(of: session.id) } } onChange: { change(SessionChanges(folder: $0)) }
                     .layoutPriority(-1)
             }
         } actions: {
@@ -1474,22 +1481,43 @@ private struct NextStep: View {
 /// terminal.
 private struct BlankSession: View {
     let session: SessionSummary
+    let conversation: Conversation
+    @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var starters: [FolderStarter] = []
 
     var body: some View {
         ViewThatFits(in: .vertical) {
             VStack(spacing: 14) {
                 BlackHoleView(state: .idle, size: 230, framing: .open, touch: .turnAndRipple)
                 words
+                points.padding(.top, 10)
             }
+            VStack(spacing: 24) { words; points }
             words
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: starters)
+        .task {
+            guard !session.hasNoProject else { return }
+            starters = StartPage.starters(await app.loadFolderStarters(for: SuggestedFolder(path: session.workspacePath, source: .recent)))
+        }
+    }
+
+    private var points: some View {
+        StartPoints(points: StartPage.points(for: session, starters: starters), text: conversation.draft) { point in
+            guard case let .write(words) = point.does else { return }
+            conversation.draft = words
+            window.focus()
+        }
+        .frame(maxWidth: 420)
     }
 
     private var words: some View {
         VStack(spacing: 6) {
-            Text(Copy.Screen.labelWhatSTheTask)
+            Text(Copy.FirstStart.prompt)
                 .type(.macTitle)
                 .foregroundStyle(HG.ink)
                 .accessibilityAddTraits(.isHeader)
@@ -1619,13 +1647,58 @@ private struct TranscriptItemView: View {
     }
 }
 
+/// A file as it can be taken anywhere else, such as into a mail.
+private struct FileInHand: ViewModifier {
+    let path: String
+
+    func body(content: Content) -> some View {
+        content.contextMenu { FileActions(path: path) }.draggable(URL(fileURLWithPath: path))
+    }
+}
+
+/// The files of a conversation without a project, below its last answer.
+private struct WhatWasMade: View {
+    @Environment(WindowModel.self) private var window
+    let made: MadeFiles
+    let session: SessionSummary
+    let files: OpenFiles
+
+    var body: some View {
+        MadeFilesList(made: made, hold: { FileInHand(path: path($0)) }) { file in
+            if file.isFolder { show(file) } else { window.openFile(file.path) }
+        } showAll: {
+            window.open(.files)
+        } head: {
+            Button(Copy.Files.showInFinder) { Outside.showInFinder(made.shown.count == 1 ? path(made.shown[0]) : session.workspacePath) }
+                .plainButton()
+        } action: { file in
+            if !file.isFolder {
+                Button(Copy.Made.open) { Outside.openInEditor(path(file)) }
+                    .plainButton(HG.accentText)
+                    .help(Copy.Files.openOutside)
+                    .accessibilityLabel(Copy.Files.open(file.name))
+            }
+        }
+    }
+
+    private func path(_ file: FolderFile) -> String { (session.workspacePath as NSString).appendingPathComponent(file.path) }
+
+    private func show(_ folder: FolderFile) {
+        window.open(.files)
+        Task { await files.tree(.session(session.id)).reveal(folder.path + "/.") }
+    }
+}
+
 /// The folder of a session: where it is, and what can be done there.
 private struct SessionFolder: View {
     let session: SessionSummary
+    let onProject: () -> Void
     let onChange: (String) -> Void
 
     var body: some View {
         ChoiceButton(choice: .folder, title: session.workspaceName + (session.isInCopy ? Copy.Screen.labelCopy2 : ""), short: session.workspaceName, label: Copy.Screen.labelFolder, width: 280) { close in
+            // The folder of work without a project comes with its first file.
+            let isThere = !session.withoutProject || FileManager.default.fileExists(atPath: session.workspacePath)
             VStack(alignment: .leading, spacing: 4) {
                 MacLabel(session.isInCopy ? Copy.Screen.labelSessionCopyOnThisMac : Copy.Screen.labelFolderOnThisMac)
                 Text(verbatim: PathWords.short(session.workspacePath))
@@ -1633,15 +1706,26 @@ private struct SessionFolder: View {
                     .foregroundStyle(HG.ink)
                     .textSelection(.enabled)
                     .padding(.vertical, 6)
+                if !isThere {
+                    Text(Copy.Made.notYet).type(.macNote).foregroundStyle(HG.muted).padding(.bottom, 6)
+                }
                 Rule()
                 VStack(alignment: .leading, spacing: 0) {
-                    Button(Copy.Screen.labelShowInFinder) {
-                        close()
-                        Outside.showInFinder(session.workspacePath)
+                    if isThere {
+                        Button(Copy.Screen.labelShowInFinder) {
+                            close()
+                            Outside.showInFinder(session.workspacePath)
+                        }
+                        Button(Copy.Screen.labelOpenTerminalHere) {
+                            close()
+                            Outside.openTerminal(in: session.workspacePath)
+                        }
                     }
-                    Button(Copy.Screen.labelOpenTerminalHere) {
-                        close()
-                        Outside.openTerminal(in: session.workspacePath)
+                    if session.withoutProject {
+                        Button(Copy.Made.makeProject) {
+                            close()
+                            onProject()
+                        }
                     }
                     // A copy belongs to its session, so that one stays where it is.
                     if session.copyOf == nil {
@@ -1686,7 +1770,7 @@ enum SlashCommand {
                 fallbackMessages: conversation.socket.messages
             )
         case "/mode" where parts.count == 2:
-            guard let mode = AgentMode(rawValue: parts[1]), mode != .bypass || app.status?.bypassModes == true && session.isWritableHere else {
+            guard let mode = AgentMode.typed(parts[1]), mode != .bypass || app.status?.bypassModes == true && session.isWritableHere else {
                 app.problem = Copy.Freely.unknown(String(parts[1]), bypass: app.status?.bypassModes == true && session.isWritableHere)
                 return true
             }

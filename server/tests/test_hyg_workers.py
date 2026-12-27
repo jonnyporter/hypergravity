@@ -382,6 +382,10 @@ def test_argument_validation_rejects_bad_invocations() -> None:
     assert read(["race", "remove-loser", "race-1"])[0] == "race"
     assert read(["split", "Search rewrite"])[1].target == ["Search rewrite"]
     assert read(["split", "--start", "grp-4a2b"])[1].start is True
+    # What people read is "confirm". The value stays, and an older script goes on.
+    for word in ("confirm", "agent"):
+        assert read(["race", "-a", "codex", "-a", "mac", "--mode", word, "Fix backoff"])[1].mode == "agent"
+        assert read(["split", "--mode", word, "Search rewrite"])[1].mode == "agent"
     assert read(["land", "--group", "grp-4a2b", "--json"])[1].group is True
     assert read(["go", "--clean", "-a", "codex", "--detach"])[1].clean is True
 

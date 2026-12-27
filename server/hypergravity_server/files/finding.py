@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import stat
 import sys
 import time
 import unicodedata
@@ -156,13 +157,13 @@ class Finder:
     async def folder(self, place: Place, path: str) -> dict[str, Any]:
         await asyncio.to_thread(project_folder, place)
 
-        def look() -> tuple[str, str, list[tuple[str, bool]]]:
+        def look() -> tuple[str, str, list[tuple[str, bool, os.stat_result | None]]]:
             spot = find(place.folder, path)
             if not os.path.isdir(spot.full):
                 raise Refused(404, words.NO_SUCH_FOLDER)
             try:
                 with os.scandir(spot.full) as found:
-                    there = [(entry.name, entry.is_dir()) for entry in found if entry.name not in (".git", ".DS_Store")]
+                    there = [(entry.name, entry.is_dir(), _about(entry)) for entry in found if entry.name not in (".git", ".DS_Store")]
             except OSError as exc:
                 raise Refused(403, words.FILE_NOT_ALLOWED) from exc
             there.sort(key=lambda entry: (not entry[1], unicodedata.normalize("NFC", entry[0]).casefold()))
@@ -170,7 +171,7 @@ class Finder:
 
         full, inside, there = await asyncio.to_thread(look)
         (_, ignored, _), changed, new = await asyncio.gather(
-            run(["git", "check-ignore", "-z", "--stdin"], full, given="".join(f"./{name}\0" for name, _ in there)),
+            run(["git", "check-ignore", "-z", "--stdin"], full, given="".join(f"./{name}\0" for name, _, _ in there)),
             self._changes(place, full),
             listed(full, "--others", "--exclude-standard"),
         )
@@ -186,10 +187,20 @@ class Finder:
                 "is_folder": is_folder,
                 "is_ignored": name in hidden,
                 "state": state.get(name) or state.get(unicodedata.normalize("NFC", name)),
+                "size": about.st_size if about and stat.S_ISREG(about.st_mode) else None,
+                "changed_at": about.st_mtime if about else None,
             }
-            for name, is_folder in there
+            for name, is_folder, about in there
         ]
         return {"entries": entries}
+
+
+def _about(entry: os.DirEntry[str]) -> os.stat_result | None:
+    """Of the entry itself. What a link leads to may be anywhere, also on a drive that does not answer."""
+    try:
+        return entry.stat(follow_symlinks=False)
+    except OSError:
+        return None
 
 
 def project_folder(place: Place) -> str:

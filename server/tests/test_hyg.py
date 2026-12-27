@@ -337,11 +337,26 @@ def test_a_key_that_came_too_early_does_not_count(home: Home) -> None:
     assert (folder / "made.txt").exists()
 
 
+@pytest.mark.parametrize("word", ["confirm", "agent"])
+def test_the_third_stop_is_confirm_and_its_old_word_still_works(home: Home, word: str) -> None:
+    repo = home.folder(f"Confirm {word}")
+    done = home.hyg(repo, "--mode", word, "hello")
+    assert done.returncode == 0, done.stderr
+    assert "Confirm: asks before editing files or running commands" in done.stderr
+    assert home.last()["agent_mode"] == "agent"
+    assert home.hyg(repo, "mode", "ask").returncode == 0
+    assert home.hyg(repo, "mode", word).returncode == 0
+    assert home.last()["agent_mode"] == "agent"
+    refused = home.hyg(repo, "--mode", "careful", "hello")
+    assert refused.returncode != 0
+    assert "confirm" in refused.stderr and "agent" not in refused.stderr
+
+
 def test_auto_explains_automatic_review(home: Home) -> None:
     repo = home.folder("Auto")
     help_text = home.hyg(repo, "--help")
     assert help_text.returncode == 0
-    assert "agent, auto or bypass" in help_text.stdout
+    assert "ask, plan, confirm, auto or bypass" in help_text.stdout
     done = home.hyg(repo, "--mode", "auto", "hello")
     assert done.returncode == 0
     assert "Auto: uses automatic review" in done.stderr
