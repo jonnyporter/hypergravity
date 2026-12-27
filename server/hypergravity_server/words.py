@@ -4446,6 +4446,7 @@ def joined_clash(path: str, start: int, ours: int, theirs: int, sha: str, undone
 SURE_MODE = _i.Word("SURE_MODE", "Commands and sends will follow your session mode again.")  # words: draft
 CLAUDE_UNVERIFIED = _i.Word("CLAUDE_UNVERIFIED", "Your Mac couldn’t verify Claude Code’s signature. Try updating the Claude app.")  # words: draft
 
+SURE_LOCAL_MODEL = _i.Word("SURE_LOCAL_MODEL", "A model on this Mac")  # words: draft
 SURE_BYPASS = _i.Word("SURE_BYPASS", "The agent can read what you can read on this Mac and change files outside this folder without asking.")  # words: draft
 SURE_ACTIONS = {
     "bypass": _i.Word("sure.actions.bypass", "Turn on Bypass"),  # words: draft
@@ -4551,6 +4552,7 @@ SURE_UNDO = {
     "guest": _i.Word("sure.undo.guest", "You can revoke the link. Guests may keep what they read."),  # words: draft
     "allow_app": _i.Word("sure.undo.allow_app", "You can remove this permission in the session."),  # words: draft
     "enable": _i.Word("sure.undo.enable", "You can pause the rule. Steps already taken will remain."),  # words: draft
+    "bypass": _i.Word("sure.undo.bypass", "You can turn Bypass off again at any time."),  # words: draft
     "rights": _i.Word("sure.undo.rights", "You can change access again in Settings."),  # words: draft
     "pair": _i.Word("sure.undo.pair", "You can remove the device in Settings."),  # words: draft
     "always": _i.Word("sure.undo.always", "You can remove this permission in the project."),  # words: draft
@@ -4606,6 +4608,10 @@ def sure_remove_merge(branch: str) -> str:
 
 def sure_undo_merge(branch: str) -> str:
     return _i.t("sure.undo", "Use “Undo merge” before {branch} changes or is pushed. The project folder must have no uncommitted changes.", branch=branch)  # words: draft
+
+
+def sure_bypass(target: str) -> str:
+    return _i.t("sure.bypass.question", "Turn on Bypass for “{target}”?", target=target)  # words: draft
 
 
 def sure_question(action: str, target: str) -> str:

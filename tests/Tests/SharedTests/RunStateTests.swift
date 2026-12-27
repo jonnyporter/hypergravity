@@ -110,6 +110,8 @@ struct PendingChangesTests {
         let mode = pending.add(SessionChanges(mode: .plan))
         let effort = pending.add(SessionChanges(effort: .high))
         #expect(pending.applied(to: session).agentMode == .plan)
+        // A question about Bypass may still be open.
+        #expect(SessionChanges(mode: .bypass).applied(to: session).agentMode == session.agentMode)
         #expect(pending.applied(to: session).reasoningEffort == .high)
         pending.remove(mode)
         #expect(pending.applied(to: session).agentMode == .agent)

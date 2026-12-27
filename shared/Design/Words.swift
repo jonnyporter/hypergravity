@@ -74,8 +74,8 @@ struct SessionChanges: Equatable, Sendable {
 
     func applied(to session: SessionSummary, archivedAt: String? = nil) -> SessionSummary {
         var session = session
-        // Keep the warning until the helper confirms that Bypass is off.
-        if let mode, session.agentMode != .bypass { session.agentMode = mode }
+        // Bypass shows only once the helper has it, and its warning stays until the helper says it is off.
+        if let mode, mode != .bypass, session.agentMode != .bypass { session.agentMode = mode }
         if let fast { session.fast = fast }
         if worker != nil { session.fast = false }
         if let effort { session.reasoningEffort = effort }

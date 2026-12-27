@@ -62,6 +62,8 @@ class View:
         if self.kind == "push" and self.commits > 0:
             verb = words.sure_push(self.commits)
         title = words.sure_question(verb, self.subject)
+        if self.kind == "bypass" and self.subject:
+            title = words.sure_bypass(self.subject)
         if self.kind in {"merge", "merge_all"} and self.branch:
             title = words.sure_merge(_short(self.branch))
         extra = {}
@@ -297,11 +299,12 @@ async def _bypass(request: Request, sid: str | None, body: dict[str, Any]) -> Vi
     title = change.title if change.title is not None else session.title if session else ""
     folder = change.workspace_path or (session.workspace_path if session else state.config.default_workspace)
     agent_id = change.agent_id or (session.agent_id if session else "local")
-    name = agent._agent_display_name(agent_id) or agent_id
+    name = agent._agent_display_name(agent_id) or (words.SURE_LOCAL_MODEL if agent_id == "local" else agent_id)
     title = title.strip() or NEW_SESSION_TITLE
     shown = state.work._scrub_text(sid, title) if sid else agent.nets.out_of("", title)
     path = str(Path(folder).expanduser().resolve())
-    view = View("bypass", subject=_short(shown), warning=words.SURE_BYPASS)
+    view = View("bypass", subject=_short(shown), warning=words.SURE_BYPASS,
+                undo=words.SURE_UNDO["bypass"], reversible=True)
     view.facts.extend([view.subject, _short(name), clean_said(path), _short(get_hostname())])
     view.seen.append((title, agent_id, path, session and (session.agent_mode, session.bypass, session.agent_id,
                                                         session.workspace_path, session.title)))
