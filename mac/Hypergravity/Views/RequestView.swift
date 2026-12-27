@@ -34,11 +34,7 @@ enum PullRequestPanelPolicy {
     }
 
     static func checkSummary(for check: PullRequestCheck) -> String {
-        let state = (check.conclusion?.isEmpty == false ? check.conclusion : nil) ?? check.state
-        if let workflow = check.workflowName, !workflow.isEmpty {
-            return state.isEmpty ? workflow : "\(workflow), \(state)"
-        }
-        return state
+        check.summary
     }
 
     static func threadHeader(_ thread: PullRequestThread) -> String {

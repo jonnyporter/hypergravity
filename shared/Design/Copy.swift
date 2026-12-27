@@ -3454,14 +3454,6 @@ enum Copy {
         // words: draft
         static func tab(_ number: Int) -> String { tr("PullRequest.tab", "PR {1}", "\(number)") }
         // words: draft
-        static func checksFailed(_ count: Int, number: Int) -> String {
-            trPlural("PullRequest.checksFailed", count, "{1} check failed on pull request {2}", "{1} checks failed on pull request {2}", "\(CountWords.number(count))", "\(number)")
-        }
-        // words: draft
-        static func unresolvedComments(_ count: Int, number: Int) -> String {
-            trPlural("PullRequest.unresolvedComments", count, "{1} unresolved comment on pull request {2}", "{1} unresolved comments on pull request {2}", "\(CountWords.number(count))", "\(number)")
-        }
-        // words: draft
         static var wakeToggle: String { tr("PullRequest.wakeToggle", "Wake agent on failures") }
         // words: draft
         static var wakeNote: String { tr("PullRequest.wakeNote", "Edits and checks locally. Never pushes or replies on its own.") }

@@ -200,8 +200,6 @@ struct RequestScreenContent: View {
             detail.base.map { Copy.Screen.labelInto("\($0)") },
             detail.autoMerge ? Copy.PullRequest.autoMergeOn : Copy.PullRequest.autoMergeOff,
         ].compactMap { $0 }.filter { !$0.isEmpty }
-        let failedCount = req?.failed ?? detail.checks.filter(\.isFailed).count
-        let unresolvedCount = req?.unresolvedComments ?? detail.unresolvedThreads.count
 
         return VStack(alignment: .leading, spacing: 0) {
             WorkHead(title: heading, note: summaryParts.joined(separator: ", "))
@@ -210,23 +208,6 @@ struct RequestScreenContent: View {
                 .mainButton(isFilled: false, size: .small)
                 .padding(.horizontal, Sized.side)
                 .padding(.top, 12)
-
-            if failedCount > 0 || unresolvedCount > 0 {
-                VStack(alignment: .leading, spacing: 4) {
-                    if failedCount > 0 {
-                        Text(Copy.PullRequest.checksFailed(failedCount, number: number))
-                            .foregroundStyle(HG.bad)
-                    }
-                    if unresolvedCount > 0 {
-                        Text(Copy.PullRequest.unresolvedComments(unresolvedCount, number: number))
-                            .foregroundStyle(HG.muted)
-                    }
-                }
-                .type(Sized.note)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, Sized.side)
-                .padding(.top, 8)
-            }
 
             if let problem = pr.problem {
                 WorkProblem(text: problem)
@@ -266,14 +247,10 @@ struct RequestScreenContent: View {
                 .padding(.bottom, 6)
             ForEach(Array(checks.enumerated()), id: \.element.id) { index, check in
                 let mark: StatusMark.Kind = check.isFailed ? .failed : (check.isPassed ? .arrived : .working)
-                let note = [check.workflowName, check.conclusion ?? check.state]
-                    .compactMap { $0 }
-                    .filter { !$0.isEmpty }
-                    .joined(separator: ", ")
                 let row = WorkLine(
                     mark: mark,
                     title: check.name,
-                    note: note.isEmpty ? nil : note,
+                    note: check.summary,
                     hasRule: index > 0
                 )
                 if let url = check.safeURL {
