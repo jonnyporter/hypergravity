@@ -285,7 +285,8 @@ struct FirstMessage<More: View>: View {
             .type(.body)
             .foregroundStyle(HG.ink)
             .tint(HG.accent)
-            .lineLimit(1...(typeSize.isAccessibilitySize ? 3 : 6))
+            // Above the keyboard of a low display there has to be room for what stands below it as well.
+            .lineLimit(1...(typeSize.isAccessibilitySize || room < 400 ? 3 : 6))
             .fixedSize(horizontal: false, vertical: true)
             .focused($isTyping)
             .textFieldStyle(.plain)

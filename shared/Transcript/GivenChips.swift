@@ -31,7 +31,7 @@ struct GivenChip: View {
         .padding(.trailing, onRemove == nil ? 12 : 2)
         .padding(.vertical, 6)
         .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(isFailed ? HG.bad : HG.rule, lineWidth: 1) }
-        .frame(maxWidth: 260, alignment: .leading)
+        .frame(maxWidth: 300, alignment: .leading)
         #if os(macOS)
         .help(file.name)
         #endif
@@ -53,15 +53,37 @@ struct GivenRow: View {
     var body: some View {
         if !files.isEmpty {
             VStack(alignment: alignment, spacing: 8) {
-                Flow(spacing: 8, lineSpacing: 8, isTrailing: alignment == .trailing) {
-                    ForEach(files) { file in
-                        GivenChip(file: file, state: given.states[file.id], onRemove: onRemove.map { remove in { remove(file) } })
-                    }
-                }
+                #if os(iOS)
+                if onRemove == nil { chips } else { line }
+                #else
+                chips
+                #endif
                 if let problem = given.problem(of: files) {
                     Text(verbatim: problem).type(Sized.note).foregroundStyle(HG.bad).fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+    }
+
+    private var chips: some View {
+        Flow(spacing: 8, lineSpacing: 8, isTrailing: alignment == .trailing) {
+            ForEach(files) { file in
+                GivenChip(file: file, state: given.states[file.id], onRemove: onRemove.map { remove in { remove(file) } })
+            }
+        }
+    }
+
+    /// In the box the keyboard leaves room for one line of them. It goes on sideways, and the edge of the box shows that there is more.
+    private var line: some View {
+        ScrollViewReader { reader in
+            ScrollView(.horizontal) { chips }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .onChange(of: files) { before, files in
+                    guard files.count > before.count, let last = files.last else { return }
+                    withAnimation { reader.scrollTo(last.id) }
+                }
         }
     }
 }

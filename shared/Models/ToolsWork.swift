@@ -1194,6 +1194,7 @@ enum ToolsText {
     /// Extracts the host for URLs so taint notices stay short and keep the origin first.
     static func hostOf(_ source: String) -> String {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("file:") { return (String(trimmed.dropFirst(5)) as NSString).lastPathComponent }
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
@@ -1265,15 +1266,11 @@ enum ToolsText {
         return result.count <= limit ? result : String(result.prefix(limit))
     }
 
-    /// Banner sentence shown when `work.outsideRead` is non-empty (shared with `s4`).
-    static func outsideReadNotice(for work: Work) -> String? {
+    /// Said only where it changes something. In Confirm, commands that somebody has allowed for good ask again after outside text.
+    /// Ask and Plan run none, and Auto and Bypass go on as before.
+    static func outsideReadNotice(for work: Work, mode: AgentMode) -> String? {
         let sources = work.outsideRead.map(hostOf).filter { !$0.isEmpty }
-        guard let first = sources.first else { return nil }
-        let shortFirst = cutFitting(first, to: 40)
-        let uniqueRest = Set(sources.dropFirst()).subtracting([first]).count
-        if uniqueRest == 0 {
-            return Copy.Screen.labelReadOutsideTextFromCommandsAndSends("\(shortFirst)") // words: draft
-        }
-        return Copy.Screen.labelReadOutsideTextFromAndMoreCommands("\(shortFirst)", "\(CountWords.number(uniqueRest))") // words: draft
+        guard mode == .agent, let first = sources.first else { return nil }
+        return Copy.Tools.outsideReadNotice(cutFitting(first, to: 40), moreCount: Set(sources.dropFirst()).subtracting([first]).count)
     }
 }

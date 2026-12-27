@@ -3816,9 +3816,9 @@ enum Copy {
         /// Where: session taint banner and external-agent note. Longest: 110.
         static func outsideReadNotice(_ first: String, moreCount: Int = 0) -> String {
             if moreCount <= 0 {
-                return tr("Tools.outsideReadNotice", "Read outside text from {1}. Commands and sends ask first, even in Auto.", "\(first)")
+                return tr("Tools.outsideReadNotice", "Read outside text from {1}. Every command asks first again.", "\(first)")
             }
-            return trPlural("Tools.outsideReadNotice.2", moreCount, "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto.", "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto.", "\(first)", "\(CountWords.number(moreCount))")
+            return trPlural("Tools.outsideReadNotice.2", moreCount, "Read outside text from {1} and {2} more. Every command asks first again.", "Read outside text from {1} and {2} more. Every command asks first again.", "\(first)", "\(CountWords.number(moreCount))")
         }
         // words: draft
         static var outsideReadExternalNote: String { tr("Tools.outsideReadExternalNote", "Commands already started by this agent may finish.") }
@@ -10714,8 +10714,6 @@ extension Copy {
         static var labelQuittingStopsOngoingWorkAndYourPhone: String { tr("Screen.labelQuittingStopsOngoingWorkAndYourPhone", "Quitting stops ongoing work, and your phone can’t reach this Mac until you reopen Hypergravity. Messages and file changes so far are kept.") }
         static var labelRace: String { tr("Screen.labelRace", "Race") }
         static var labelReachThisMacFromAnywhere: String { tr("Screen.labelReachThisMacFromAnywhere", "Reach this Mac from anywhere") }
-        static func labelReadOutsideTextFromAndMoreCommands(_ value1: String, _ value2: String) -> String { tr("Screen.labelReadOutsideTextFromAndMoreCommands", "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto.", value1, value2) }
-        static func labelReadOutsideTextFromCommandsAndSends(_ value1: String) -> String { tr("Screen.labelReadOutsideTextFromCommandsAndSends", "Read outside text from {1}. Commands and sends ask first, even in Auto.", value1) }
         static var labelReadThisWebPage: String { tr("Screen.labelReadThisWebPage", "Read this web page?") }
         static var labelReadOnly: String { tr("Screen.labelReadOnly", "Read-only") }
         static var labelReadsAndAnswersMakesNoChanges: String { tr("Screen.labelReadsAndAnswersMakesNoChanges", "Reads and answers. Makes no changes.") }

@@ -2432,12 +2432,6 @@ def loads_skill(skill: str | None) -> Line:
     return _i.t("loads_skill", "Loading skill {skill}", skill=skill) if skill else _i.t("loads_skill.2", "Loading skill")
 
 
-# Session taint banner naming the external source that triggered extra approval checks.
-# words: draft
-def read_outside_text(source: str) -> Sentence:
-    return _i.t("read_outside_text", "Read outside text from {source}. Commands and sends ask first, even in Auto.", source=source)
-
-
 # Note shown on external agents after taint.
 # words: draft
 OUTSIDE_COMMANDS_NOTE: Sentence = _i.Word("OUTSIDE_COMMANDS_NOTE", "Commands already started by this agent may finish.")

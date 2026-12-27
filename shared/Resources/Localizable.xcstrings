@@ -17126,7 +17126,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1}. Commands and sends ask first, even in Auto."
+            "value": "Read outside text from {1}. Every command asks first again."
           }
         }
       }
@@ -47512,7 +47512,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
+            "value": "Read outside text from {1} and {2} more. Every command asks first again."
           }
         }
       }
@@ -47732,7 +47732,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
+            "value": "Read outside text from {1} and {2} more. Every command asks first again."
           }
         }
       }
@@ -47798,7 +47798,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
+            "value": "Read outside text from {1} and {2} more. Every command asks first again."
           }
         }
       }
@@ -48381,7 +48381,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
+            "value": "Read outside text from {1} and {2} more. Every command asks first again."
           }
         }
       }

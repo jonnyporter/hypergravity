@@ -45,7 +45,7 @@ struct ConversationView: View {
         VStack(spacing: 0) {
             header(now)
             TerminalSetup(terminal: window.terminal, session: session).id(session.id + "TerminalSetup")
-            if let work = now.work, let notice = ToolsText.outsideReadNotice(for: work) {
+            if let work = now.work, let notice = ToolsText.outsideReadNotice(for: work, mode: session.agentMode) {
                 TaintBanner(
                     notice: notice,
                     externalNote: session.worker.isLocal ? nil : ToolsText.outsideReadExternalNote,

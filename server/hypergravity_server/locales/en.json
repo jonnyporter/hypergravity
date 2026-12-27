@@ -2243,7 +2243,6 @@
   "program_failed.3": "{opening} It said: {cleaned}.",
   "push_branch": "Push {branch}",
   "push_ready": "Push alerts ready for {count}.",
-  "read_outside_text": "Read outside text from {source}. Commands and sends ask first, even in Auto.",
   "reads": "a file",
   "reads.2": "Reading {value}",
   "reads_page": "a web page",

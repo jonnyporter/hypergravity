@@ -386,7 +386,6 @@ SPECIAL: dict[str, dict[str, list[Any]]] = {
     "checks_tool": {"tool": ["list_issues", None]},
     "uses_on": {"tool": ["list_issues", None], "server": ["Linear", None]},
     "loads_skill": {"skill": ["swift-checks", None]},
-    "read_outside_text": {"source": ["docs.rs", "example.com"]},
     "fix_checks_message": {
         "findings": [None, [words.guard_finding_note("auth.test.ts", "test_valid", "always_true", True, 42, "assert x", "assert True", "Passes regardless.")]],
         "round_number": [None, 2],

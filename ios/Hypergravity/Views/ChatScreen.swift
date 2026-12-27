@@ -620,7 +620,7 @@ struct ChatScreen: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rule() }
             }
-            if !isTight, let work = chat.work, let notice = ToolsText.outsideReadNotice(for: work) {
+            if !isTight, let work = chat.work, let notice = ToolsText.outsideReadNotice(for: work, mode: chat.session.agentMode) {
                 OutsideReadBanner(
                     notice: notice,
                     showsExternalNote: !chat.session.worker.isLocal,
