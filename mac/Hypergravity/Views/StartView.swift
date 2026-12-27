@@ -381,21 +381,14 @@ struct StartView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .top, spacing: 12) {
                             ChoiceMark(isOn: false, size: 14).padding(.top, 3)
-                            if typeSize.isAccessibilitySize {
-                                VStack(alignment: .leading, spacing: 8) {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(alignment: .center, spacing: 12) {
                                     MacRowText(title: name, note: subtitle, noteLines: nil)
                                     suggestedActions(action: action, modelName: name)
                                 }
-                            } else {
-                                ViewThatFits(in: .horizontal) {
-                                    HStack(alignment: .center, spacing: 12) {
-                                        MacRowText(title: name, note: subtitle, noteLines: nil)
-                                        suggestedActions(action: action, modelName: name)
-                                    }
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        MacRowText(title: name, note: subtitle, noteLines: nil)
-                                        suggestedActions(action: action, modelName: name)
-                                    }
+                                VStack(alignment: .leading, spacing: 8) {
+                                    MacRowText(title: name, note: subtitle, noteLines: nil)
+                                    suggestedActions(action: action, modelName: name)
                                 }
                             }
                         }

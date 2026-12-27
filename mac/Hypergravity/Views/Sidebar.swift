@@ -41,7 +41,12 @@ struct Sidebar: View {
             .background { WindowDragArea() }
 
             HStack {
-                Text(Copy.Screen.labelHypergravity).type(.brand).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
+                Text(Copy.Screen.labelHypergravity)
+                    .type(.brand)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .foregroundStyle(HG.ink)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 NewButton { window.startNew() }
             }
