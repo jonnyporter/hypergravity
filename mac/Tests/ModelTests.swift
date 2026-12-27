@@ -2192,6 +2192,24 @@ final class ModelTests: XCTestCase {
             headSHA: "sha-1",
             autoMerge: false
         )
+        XCTAssertFalse(open.recommendsMerge)
+        var changed = PullRequestDetail(request: PullRequestSummary(number: 214, headSHA: "abc"))
+        XCTAssertTrue(changed.recommendsMerge)
+        changed.checks = [PullRequestCheck(name: "Tests", state: "running")]
+        XCTAssertFalse(changed.recommendsMerge)
+        XCTAssertEqual(changed.displayRequest?.statusSummary, Copy.Screen.labelChecksRunning)
+        changed.checks[0].state = "failed"
+        XCTAssertEqual(changed.displayRequest?.failed, 1)
+        XCTAssertFalse(changed.recommendsMerge)
+        changed.checks = []
+        for reason in ["clash", "changes", "review", "checks"] {
+            changed.request?.waitsFor = reason
+            XCTAssertFalse(changed.recommendsMerge)
+        }
+        changed.request?.waitsFor = nil
+        changed.request?.state = "unknown"
+        XCTAssertTrue(PullRequestPanelPolicy.availableActions(for: changed).isEmpty)
+        XCTAssertFalse(changed.recommendsMerge)
         XCTAssertEqual(PullRequestPanelPolicy.hostName(for: open), "GitHub")
         XCTAssertEqual(PullRequestPanelPolicy.stateSummary(for: open), "Open on GitHub, 1 check failed, 1 unresolved comment")
         XCTAssertEqual(PullRequestPanelPolicy.baseLine(for: open), "Into hyg/parent, auto-merge off")

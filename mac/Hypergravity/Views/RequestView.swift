@@ -8,7 +8,7 @@ enum PullRequestPanelPolicy {
     }
 
     static func stateSummary(for detail: PullRequestDetail) -> String {
-        guard let request = detail.request else { return Copy.PullRequest.noPullRequest }
+        guard let request = detail.displayRequest else { return Copy.PullRequest.noPullRequest }
         let host = hostName(for: detail)
         let normalizedState = request.state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch normalizedState {
@@ -61,7 +61,7 @@ enum PullRequestPanelPolicy {
         guard let request = detail.request else { return [] }
         let normalized = request.state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if normalized == "closed" { return [.reopen] }
-        if normalized == "merged" { return [] }
+        guard detail.isOpen else { return [] }
         var actions: [PullRequestAction] = request.isDraft
             ? [.ready, .close]
             : [.merge, .squash, .autoMerge, .close]
@@ -276,7 +276,7 @@ struct PullRequestPanelView: View {
             }
             checksSection(detail.checks)
             commentsSection(detail.threads)
-            wakeSection(detail)
+            if detail.isOpen { wakeSection(detail) }
             actionsSection(detail)
         }
     }
@@ -297,6 +297,9 @@ struct PullRequestPanelView: View {
                 .foregroundStyle(HG.dim)
                 .lineLimit(1)
                 .truncationMode(.middle)
+            Button(Copy.Screen.labelReload) { Task { await prWork.load() } }
+                .buttonStyle(.macQuiet(HG.accentText))
+                .disabled(!isConnected || prWork.isSending)
             if let url = request.safeURL {
                 Button(Copy.PullRequest.openOn(PullRequestPanelPolicy.hostName(for: detail)), .outside) {
                     onOpenURL(url)
@@ -460,6 +463,7 @@ struct PullRequestPanelView: View {
         return layout {
             ForEach(actions, id: \.self) { action in
                 let isPrimary = PullRequestPanelPolicy.isPrimaryAction(action) && !isQuiet
+                    && (action != .merge || detail.recommendsMerge)
                 Button(PullRequestPanelPolicy.actionTitle(action, autoMerge: detail.autoMerge, targetBranch: target)) {
                     if PullRequestPanelPolicy.requiresConfirmation(action) {
                         let sha = (detail.headSHA ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

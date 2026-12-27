@@ -315,6 +315,29 @@ struct PullRequestDetail: Codable, Equatable, Sendable {
     var watchAutoFix: Bool
     var watchRounds: Int
 
+    // A helper can return the individual checks without the summary counts.
+    var displayRequest: PullRequestSummary? {
+        guard var summary = request else { return nil }
+        summary.failed = max(summary.failed, checks.filter(\.isFailed).count)
+        summary.unresolvedComments = max(summary.unresolvedComments, unresolvedThreads.count)
+        if summary.waitsFor?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+           checks.contains(where: { !$0.isPassed && !$0.isFailed }) {
+            summary.waitsFor = "checks"
+        }
+        return summary
+    }
+
+    var isOpen: Bool {
+        request?.state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "open"
+    }
+
+    var recommendsMerge: Bool {
+        guard isOpen, let summary = displayRequest, !summary.isDraft, summary.failed == 0,
+              summary.unresolvedComments == 0, headSHA?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        else { return false }
+        return summary.waitsFor?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+    }
+
     var unresolvedThreads: [PullRequestThread] { threads.filter { !$0.resolved } }
 
     enum CodingKeys: String, CodingKey {
@@ -607,6 +630,7 @@ final class PullRequestWork: ObservableObject {
             let apiError = error as? APIError
             isUnsupported = apiError?.isMissingRoute == true || apiError?.statusCode == 405
             if isUnsupported {
+                detail = nil
                 if clearsProblem { problem = nil }
                 return
             }
