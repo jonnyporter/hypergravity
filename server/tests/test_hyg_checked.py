@@ -380,7 +380,8 @@ async def test_review_prints_findings_read_first_notes_and_exit_codes() -> None:
         "review": review_note,
         "files": [],
     }
-    blocked_mac = _FakeMac(responses={("GET", changes_url): blocked_payload})
+    seen = ("POST", "/api/sessions/abcd1234/seen")
+    blocked_mac = _FakeMac(responses={("GET", changes_url): blocked_payload, seen: {}})
     desk, out, _ = _desk(blocked_mac, "review", "abcd")
     assert await work.review(desk) == 1
     text = out.getvalue()
@@ -398,7 +399,7 @@ async def test_review_prints_findings_read_first_notes_and_exit_codes() -> None:
     assert "out of date after edits" in text
     assert "Matches goal except empty dates silently return null.\\u202e" in text
     assert "importer.py:88" in text and "gap" in text and "Empty date skips the error check." in text
-    assert all(method != "POST" for method, _, _ in blocked_mac.calls)
+    assert [call for call in blocked_mac.calls if call[0] == "POST"] == [(*seen, {"tests": ["g2", "g1"]})]
 
     # Same payload with --json outputs only review fields and still exits 1.
     json_blocked_mac = _FakeMac(responses={("GET", changes_url): blocked_payload})
@@ -412,19 +413,24 @@ async def test_review_prints_findings_read_first_notes_and_exit_codes() -> None:
     }
     assert err.getvalue() == ""
 
+    assert all(method != "POST" for method, _, _ in json_blocked_mac.calls)
+
     # Only warning findings (clear == False) exits 0.
     unblocked_mac = _FakeMac(
-        responses={("GET", changes_url): {"tree": "t1", "guard_findings": [warn_finding], "read_first": read_first, "review": None}}
+        responses={seen: {}, ("GET", changes_url): {"tree": "t1", "guard_findings": [warn_finding], "read_first": read_first, "review": None}}
     )
     desk, out, _ = _desk(unblocked_mac, "review", "abcd")
     assert await work.review(desk) == 0
     assert "warning" in out.getvalue() and "blocked" not in out.getvalue()
+
+    assert [call for call in unblocked_mac.calls if call[0] == "POST"] == [(*seen, {"tests": ["g2"]})]
 
     # Older helper omitting Step 3 fields prints empty message and exits 0.
     empty_mac = _FakeMac(responses={("GET", changes_url): {"is_git_repo": True, "files": []}})
     desk, out, _ = _desk(empty_mac, "review", "abcd")
     assert await work.review(desk) == 0
     assert hyg_words.REVIEW_NONE in out.getvalue()
+    assert all(method != "POST" for method, _, _ in empty_mac.calls)
 
 
 async def test_review_run_waits_for_event_handles_failures_cancel_and_disconnect() -> None:

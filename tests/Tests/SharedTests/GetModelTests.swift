@@ -1038,6 +1038,11 @@ struct GetModelTests {
         await work.loadSuggested()
         #expect(!work.needsOffersRetry)
         #expect(!work.needsSuggestedLoad)
+        await helper.setSearchHandler { _ in ModelOffersResponse(line: "Try again") }
+        work.search("legacy")
+        work.searchNow()
+        await work.settled()
+        #expect(!work.needsOffersRetry)
         await helper.setSearchHandler { _ in ModelOffersResponse(line: "Keine Verbindung", retryable: true) }
         work.search("test")
         work.searchNow()
@@ -1101,7 +1106,7 @@ struct GetModelTests {
 
         // Site trouble notice IS retryable on return.
         await helper.setSearchHandler { _ in
-            ModelOffersResponse(models: [], line: "huggingface.co isn’t responding as expected. Try again later.")
+            ModelOffersResponse(models: [], line: "huggingface.co isn’t responding as expected. Try again later.", retryable: true)
         }
         work.search("gemma")
         work.searchNow()
@@ -1194,7 +1199,7 @@ struct GetModelTests {
 
         let offlineMessage = "Can’t reach huggingface.co. Check your internet connection."
         await helper.setSearchHandler { _ in
-            ModelOffersResponse(models: [], line: offlineMessage)
+            ModelOffersResponse(models: [], line: offlineMessage, retryable: true)
         }
 
         let work = ModelsWork(helper, searchDelay: .milliseconds(20))

@@ -764,6 +764,7 @@ async def test_review_with_fake_agents_enforces_read_only_mode(
             if driver._bridge.is_running:
                 if reviewer_agent == "claude":
                     driver._told["t1"].set()
+                    driver._commands["t1"] = ("ls", str(desk.folder))
                     ask_res = await driver._bridge._reply(
                         {
                             "method": "tools/call",

@@ -1001,7 +1001,15 @@ class _ReviewTurn:
     async def session_now(self) -> SessionSummary:
         return self.session
 
-    async def may(self, id: str, *, command: str | None = None, why: str = "") -> bool:
+    async def may(
+        self,
+        id: str,
+        *,
+        command: str | None = None,
+        why: str = "",
+        always_ask: bool = False,
+        folder: str = "",
+    ) -> bool:
         return False
 
     async def answer_to(self, *args: Any, **kwargs: Any) -> str:

@@ -569,6 +569,7 @@ def test_watch_all_json_leaves_the_conversation_private(home: Home) -> None:
 
 def test_only_the_selected_reference_sends_to_a_worker(home: Home) -> None:
     folder = home.folder("directed")
+    worker = "@codex:gpt-6-luna: low, medium, high, xhigh, max · Codex · GPT-6-Luna"
     (folder / "luna.md").write_text("notes")
     there = home.terminal(folder)
     try:
@@ -579,10 +580,10 @@ def test_only_the_selected_reference_sends_to_a_worker(home: Home) -> None:
         home.api("GET", "/api/agents?again=true")
         until(lambda: any(a["id"] == "codex" and a["state"] == "ready" for a in home.api("GET", "/api/agents")["agents"]))
         there.type("/ref @luna\n")
-        there.sees("1  Only this message  @Codex")
+        there.sees(f"1  Only this message  {worker}")
         there.sees("Document  @luna.md")
         there.type("/ref 1\n")
-        there.sees("Only this message · @Codex")
+        there.sees(f"Only this message · {worker}")
         there.type("review\n")
         there.sees("Done with review.")
         there.sees("Done")
@@ -597,9 +598,9 @@ def test_only_the_selected_reference_sends_to_a_worker(home: Home) -> None:
         there.type("/new\n")
         there.sees("The next message starts a new session.")
         there.type("/ref @luna\n")
-        there.sees("1  Only this message  @Codex")
+        there.sees(f"1  Only this message  {worker}")
         there.type("/ref 1\n")
-        there.sees("Only this message · @Codex")
+        there.sees(f"Only this message · {worker}")
         there.type("first\n")
         there.sees("Done with first.")
         there.sees("Done")
@@ -726,7 +727,8 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
     listed = home.hyg(here, "agents").stdout
     assert f"Claude Code  isn’t signed in. Run `{programs}/claude auth login` in Terminal" in listed
     assert "Codex  isn’t signed in. Run hyg agents sign-in codex.\n" in listed
-    assert "Antigravity  isn’t installed on your Mac. Install: curl " in listed
+    assert "Antigravity  hyg agents install antigravity" in listed.splitlines()
+    assert "curl " not in listed
     refused = home.hyg(here, "-a", "codex", "hello")
     assert refused.returncode == 1 and "hyg agents sign-in codex" in refused.stderr
 

@@ -6141,7 +6141,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Let other agents ask Hypergravity about clashes, checks, commits, questions, and merges over MCP."
+            "value": "Let other agents use MCP to check for clashes, run checks, save checkpoints, ask questions, request merges, update widgets and follow session events."
           }
         }
       }

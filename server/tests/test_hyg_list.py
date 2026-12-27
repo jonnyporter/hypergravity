@@ -630,7 +630,11 @@ def test_talk_archive_undo_does_not_inject_active_session(
     async def fake_begin(desk: Any) -> dict[str, str]:
         return {"id": "active-1"}
 
-    async def fake_follow(desk: Any, session: dict[str, Any], text: str | None, *, stops: bool = True) -> int:
+    async def fake_follow(
+        desk: Any, session: dict[str, Any], text: str | None, *, stops: bool = True,
+        worker: dict[str, str] | None = None,
+    ) -> int:
+        assert worker is None
         return 0
 
     def fake_start(args: Any, command: Any, screen: Screen) -> int:

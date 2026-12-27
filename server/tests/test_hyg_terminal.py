@@ -814,7 +814,11 @@ def test_talk_session_injection_for_actions_and_on_session(monkeypatch: pytest.M
     async def fake_begin(_desk: Desk) -> dict[str, Any]:
         return {"id": "s1"}
 
-    async def fake_follow(_desk: Desk, _session: dict[str, Any], _text: str | None) -> int:
+    async def fake_follow(
+        _desk: Desk, _session: dict[str, Any], _text: str | None, *,
+        worker: dict[str, str] | None = None,
+    ) -> int:
+        assert worker is None
         return 0
 
     def fake_start(args: Any, command: Any, screen: Screen) -> int:

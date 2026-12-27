@@ -25,6 +25,7 @@ from hypergravity_server.files import env
 from hypergravity_server.git_run import GitProblem
 from hypergravity_server.glance import safe_caller_by, save_widget
 from hypergravity_server.glance_api import register_glance_routes
+from hypergravity_server.hyg.mcp import SKILL_TEXT
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ApprovalRequest
 from hypergravity_server.notifications import PushRegistrationRequest, _pack_glance_fields
@@ -738,7 +739,7 @@ async def test_send_message_post_route(tmp_path: Path, monkeypatch: pytest.Monke
         assert git_resp.json()["detail"] == "Copy is busy."
 
 
-async def test_external_mcp_update_widget_sixth_tool(
+async def test_external_mcp_update_widget_and_tool_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _init_repo(tmp_path / "repo")
@@ -761,11 +762,17 @@ async def test_external_mcp_update_widget_sixth_tool(
     ):
         app.state.work.external_mcp._callers_factory = lambda _port: None
         await client.post("/api/sessions", json={"workspace_path": str(repo)})
-        port = (await client.patch("/api/agents/mcp", json={"enabled": True})).json()["port"]
+        enabled = (await client.patch("/api/agents/mcp", json={"enabled": True})).json()
+        port = enabled["port"]
         mcp_token = mcp_token_path().read_text(encoding="utf-8").strip()
 
-        assert len(EXTERNAL_MCP_TOOLS) == 6
-        assert EXTERNAL_MCP_TOOLS[5] == "update_widget"
+        assert EXTERNAL_MCP_TOOLS == (
+            "check_clash", "run_checks", "make_checkpoint", "ask_person",
+            "bring_in", "update_widget", "wait_events",
+        )
+        assert enabled["tools"] == list(EXTERNAL_MCP_TOOLS)
+        for tool in EXTERNAL_MCP_TOOLS:
+            assert f"- `{tool}(" in SKILL_TEXT
         code, raw = await _raw_mcp(
             port, token=mcp_token, payload={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
         )

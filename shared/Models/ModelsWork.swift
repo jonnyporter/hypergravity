@@ -439,25 +439,7 @@ final class ModelsWork {
     }
 
     private nonisolated static func shouldRetry(_ response: ModelOffersResponse) -> Bool {
-        if let retryable = response.retryable { return retryable }
-        // Older helpers sent only a line for both a failed search and an empty result.
-        let line = response.line
-        guard let raw = line?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return false
-        }
-        let normalized = raw.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
-        if normalized.hasPrefix("no models found")
-            || normalized.hasPrefix("all models for")
-            || normalized.hasPrefix("not enough memory") {
-            return false
-        }
-        return normalized.contains("can't reach")
-            || normalized.contains("internet connection")
-            || normalized.contains("offline")
-            || normalized.contains("isn't responding")
-            || normalized.contains("not responding")
-            || normalized.contains("try again")
-            || normalized.contains("timed out")
+        response.retryable ?? false
     }
 
     var needsSuggestedLoad: Bool {

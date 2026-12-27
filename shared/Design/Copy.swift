@@ -1100,7 +1100,7 @@ enum Copy {
         /// Where: section heading and notes for external MCP access in Settings, Agents.
         static var externalAgentsHeading: String { tr("Agents.externalAgentsHeading", "External agents") }
         // words: draft
-        static var externalAgentsOff: String { tr("Agents.externalAgentsOff", "Let other agents ask Hypergravity about clashes, checks, commits, questions, and merges over MCP.") }
+        static var externalAgentsOff: String { tr("Agents.externalAgentsOff", "Let other agents use MCP to check for clashes, run checks, save checkpoints, ask questions, request merges, update widgets and follow session events.") }
         // words: draft
         static var externalAgentsOn: String { tr("Agents.externalAgentsOn", "Accepting MCP requests on this Mac using a separate access key. Merges always wait for your approval.") }
         // words: draft
