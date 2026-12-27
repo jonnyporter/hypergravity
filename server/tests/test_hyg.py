@@ -688,8 +688,11 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
 
 
 @pytest.mark.skipif(ENGINE is None, reason="The engine is not built: swift build --package-path engine")
-def test_from_the_checks_to_main(home: Home) -> None:
-    folder = home.folder("landing")
+@pytest.mark.parametrize("rounds", [3, 0])
+def test_from_the_checks_to_main(home: Home, rounds: int) -> None:
+    folder = home.folder(f"landing-{rounds}")
+    if not rounds:
+        home.api("PATCH", "/api/project", params={"path": str(folder)}, json={"rounds": 0})
     (folder / "check.sh").write_text("grep -q get days.py && ! test -e broken || { echo '1 is not 2'; exit 1; }\n")
     git(folder, "add", ".")
     git(folder, "commit", "-qm", "A check")
@@ -710,6 +713,8 @@ def test_from_the_checks_to_main(home: Home) -> None:
     # A failed one never looks ready, not even right after the run, and never gets into main.
     done = home.hyg(folder, "go", "--edits", "[write broken]")
     assert done.returncode == 1 and f"{texts.FIX_CHECKS}: hyg fix" in done.stderr, done.stderr
+    assert not home.last()["is_active"]
+    assert ("round 1 of 3" in done.stderr) == bool(rounds)
     assert "1 is not 2" in home.hyg(folder, "check").stdout
     assert home.hyg(folder, "land", "--yes").returncode == 1
     assert home.hyg(folder, "ls", "--here").stdout.startswith(texts.STATES["needs_you"])

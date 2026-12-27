@@ -103,6 +103,8 @@ class Follower:
         self._leave: asyncio.Future[int] | None = None
         # The agent is done, and its checks run.
         self._is_checking = False
+        self._round = 0
+        self._reported: dict[str, Any] | None = None
 
     async def run(self, words: str | None = None) -> int:
         """Sends `words`, if there are any, and stays until the work is over."""
@@ -113,8 +115,7 @@ class Follower:
         async with self._mac.live(self._id) as live:
             self._live = live
             detail = await self._mac.get(f"/api/sessions/{self._id}")
-            if words is None and not detail["is_active"]:
-                return await self._finish(live)
+            idle = words is None and not detail["is_active"]
             self._join(detail)
             if words is not None:
                 self._own_words = words
@@ -122,7 +123,7 @@ class Follower:
                 await live.send(json.dumps({**kind, "content": words}))
                 if detail["is_active"]:
                     self._note("Still working. Your message will run next.")
-            listening = asyncio.create_task(self._listen(live))
+            listening = asyncio.create_task(self._listen(live, idle=idle))
             ticking = asyncio.create_task(self._tick())
             try:
                 await asyncio.wait({listening, self._leave}, return_when=asyncio.FIRST_COMPLETED)
@@ -138,15 +139,24 @@ class Follower:
 
     # ---------------------------------------------------------------- listening
 
-    async def _listen(self, live: Live) -> int:
+    def _report(self, event: dict[str, Any]) -> None:
+        if self._as_json:
+            self._screen.tell(json.dumps(event, ensure_ascii=False))
+            if event["type"] == "work_updated":
+                self._reported = event["work"]
+
+    async def _listen(self, live: Live, *, idle: bool = False) -> int:
         try:
+            if idle and (code := await self._finish(live)) is not None:
+                return code
             async for raw in live:
                 event = json.loads(raw)
-                if self._as_json:
-                    self._screen.tell(json.dumps(event, ensure_ascii=False))
+                self._report(event)
                 is_over = self._take(event)
-                if is_over is not None:
-                    return await self._finish(live) if is_over else FAILED
+                if is_over is False:
+                    return FAILED
+                if is_over and (code := await self._finish(live)) is not None:
+                    return code
         except ConnectionClosed:
             pass
         raise HygProblem(i18n.t("hyg.follow._listen", "Lost connection to Hypergravity while working."))
@@ -167,6 +177,7 @@ class Follower:
         self._plan = detail["session"].get("plan_steps") or []
         if not detail["is_active"]:
             return
+        self._round = ((detail["session"].get("work") or {}).get("checks") or {}).get("fix_round", 0)
         self._has_begun = True
         if began := moment(detail.get("active_started_at")):
             self._since -= max(0.0, (datetime.now().astimezone() - began).total_seconds())
@@ -261,7 +272,11 @@ class Follower:
             self._known.add(message["id"])
         elif message["role"] in ("user", "steer"):
             self._has_begun = True
-            self._their_words(message.get("content") or "")
+            asked = message.get("asked") or {}
+            if asked.get("auto") and asked.get("do") == "fix_checks":
+                self._note(self._screen.accent("> ") + plain(message["content"], strict=True), "words")
+            else:
+                self._their_words(message.get("content") or "")
 
     def _their_words(self, words: str) -> None:
         """What was said from somewhere else. What was typed here is on the screen already."""
@@ -508,9 +523,12 @@ class Follower:
             self._status("Stopping")
             self._sending = asyncio.ensure_future(self._live.send(json.dumps({"type": "stop_generation"})))
 
-    async def _finish(self, live: Live) -> int:
+    async def _finish(self, live: Live) -> int | None:
         self._forget_question(None, quietly=True)
         session = (await self._mac.get(f"/api/sessions/{self._id}"))["session"]
+        work = await self._proven(live, session["work"])
+        if work is None:
+            return None
         words, is_good = ending_of(session)
         outcome = (session.get("last_run") or {}).get("outcome")
         code = DONE if is_good else STOPPED if outcome == "stopped" else FAILED
@@ -521,7 +539,6 @@ class Follower:
             with contextlib.suppress(HygProblem):
                 line += await self._changes()
             self._note(line if is_good or code == STOPPED else screen.bad(line), "end")
-        work = await self._proven(live, session["work"])
         if screen.is_live and not self._as_json:
             # It was read right here.
             with contextlib.suppress(HygProblem):
@@ -529,15 +546,20 @@ class Follower:
         if code == DONE and work["state"] == "needs_you":
             code = STOPPED if self._interrupts else FAILED
         if self._as_json:
-            screen.tell(json.dumps({"type": "work_updated", "work": work}, ensure_ascii=False))
+            if self._reported != work:
+                self._report({"type": "work_updated", "work": work})
             screen.tell(json.dumps({"type": "ended", "session_id": self._id, "outcome": outcome, "exit_code": code}))
         elif work["state"] == "needs_you" or (work["state"] == "ready" and work["next"]):
             if said := proof_of(screen, work, with_line=is_good or work["why"] == "limit"):
                 self._note(said, "end")
         return code
 
-    async def _proven(self, live: Live, work: dict[str, Any]) -> dict[str, Any]:
-        """The work once its checks are done and nothing is looked at any more."""
+    async def _proven(self, live: Live, work: dict[str, Any]) -> dict[str, Any] | None:
+        """None means the helper has started fixing the failed checks."""
+        replay: list[dict[str, Any]] = []
+        checks = work.get("checks") or {}
+        name = checks.get("name")
+        asked = None
         while (runs := work["state"] == "working") or any((work[fact] or {}).get("state") == "looking" for fact in _FACTS):
             self._is_checking = runs
             self._status(plain(work["line"]))
@@ -546,12 +568,34 @@ class Follower:
                     event = json.loads(await live.recv())
             except TimeoutError:
                 break
+            self._report(event)
             if event["type"] == "work_updated":
                 work = event["work"]
-            elif self._as_json:
-                self._screen.tell(json.dumps(event, ensure_ascii=False))
+                current = work.get("checks") or {}
+                name = current.get("name") or name
+                if current.get("failed"):
+                    checks = current
+                continue
+            if event["type"] == "message_created" and event["message"]["role"] == "user":
+                asked = event["message"].get("asked") or {}
+                if not (asked.get("do") == "fix_checks" and asked.get("auto")):
+                    break  # Somebody else sent a message.
+            if event["type"] != "check_output":
+                replay.append(event)
             if event["type"] == "status" and event["state"] != "idle":
-                break  # Somebody has sent the next message.
+                number = (asked or {}).get("round") or checks.get("fix_round", 0)
+                if number > self._round and (asked or checks.get("failed")):
+                    self._round = number
+                    total = (asked or {}).get("of_rounds") or checks.get("fix_rounds", 3)
+                    self._is_checking = False
+                    self._screen.status(None)
+                    line = i18n.t("hyg.fix_round", "Asked agent to fix failed checks, round {number} of {total}",
+                                  number=number, total=total)
+                    self._note(f"{sentence(texts.check_failed(one_line(name), 0))} {line}" if name else line)
+                    for pending in replay:
+                        self._take(pending)
+                    return None
+                break
         self._is_checking = False
         self._screen.status(None)
         return work
