@@ -19,7 +19,7 @@ from .hosts.base import (
     HostAuthError, HostNotFound, Issue, IssuePage, IssueState, PublishedRepo, PullRequestPage, RequestAction, RequestView,
 )
 from .local_api import require_this_mac
-from .models import SessionSummary
+from .models import SessionSummary, title_for
 from .rights import allow, caller_rights, has_rights
 from .work_api import ProjectFolder, _checked_project
 from .work_requests import SessionRequestDetail
@@ -29,6 +29,7 @@ from .work_why import NOTE_MISSING, WhyLine
 
 class SideQuestion(BaseModel, extra="forbid"):
     question: str = Field(min_length=1, max_length=20000)
+    retitle: bool = False
 
 
 class ProjectBody(BaseModel, extra="forbid"):
@@ -108,7 +109,16 @@ def register_project_routes(app: FastAPI, require_auth: Callable[..., Any]) -> N
     async def side(session: Session, body: SideQuestion) -> dict[str, str]:
         state = app.state
         writer = WorkTexts(state.db, state.lmstudio, state.agent.agents, state.agent.nets)
-        return {"answer": await _ask(writer.side(session, body.question, state.agent))}
+        question = body.question
+        if body.retitle:
+            question = ("Suggest one short title for what this conversation became, prioritizing recent decisions "
+                        "and results. Use the language of the messages. Return only the title on one line.")
+        answer = await _ask(writer.side(session, question, state.agent))
+        if body.retitle:
+            answer = title_for(answer.strip(' "#*\n'))
+            if not answer:
+                raise HTTPException(409, words.NOT_OFFERED)
+        return {"answer": answer}
 
     @app.post("/api/sessions/{session_id}/git/draft", dependencies=look)
     async def draft(session: Session, body: DraftRequest, request: Request) -> Draft:

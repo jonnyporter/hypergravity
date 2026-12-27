@@ -610,7 +610,7 @@ async def begin(desk: Desk) -> dict[str, Any]:
     if args.effort is not None:
         await check_effort(mac, agent, model, args.effort)
     body = {
-        "workspace_path": str(desk.folder),
+        "workspace_path": "hypergravity://question" if getattr(args, "no_project", False) else str(desk.folder),
         "agent_id": agent,
         "agent_mode": args.mode or "agent",
         "own_copy": args.copy,
@@ -766,6 +766,32 @@ async def watch(desk: Desk) -> int:
     session = await desk.session()
     desk.screen.say(desk.screen.bold(one_line(session["title"], 70)))
     return await follow(desk, session, None, stops=False)
+
+
+async def quiet(desk: Desk) -> int:
+    from ..config import get_config_path
+
+    marker = get_config_path().with_name("hyg-quiet")
+    try:
+        if desk.args.setting == "on":
+            if not marker.is_file():
+                marker.touch(mode=0o600, exist_ok=False)
+        else:
+            marker.unlink(missing_ok=True)
+    except OSError:
+        raise HygProblem("Couldn’t save the quiet view setting.") from None  # words: draft
+    return DONE
+
+
+async def retitle(desk: Desk) -> int:
+    session = await desk.session()
+    path = f"/api/sessions/{session['id']}"
+    answer = await desk.mac.post(path + "/side", {"question": "Title", "retitle": True}, limit=65)
+    if (await desk.mac.get(path))["session"]["title"] != session["title"]:
+        raise HygProblem("The title changed. Try again.")  # words: draft
+    updated = await desk.mac.patch(path, {"title": answer["answer"]})
+    desk.screen.tell(plain(updated["title"], strict=True))
+    return DONE
 
 
 async def side(desk: Desk) -> int:

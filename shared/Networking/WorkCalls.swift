@@ -885,11 +885,11 @@ extension APIClient: AgreedHelper, ChecksHelper, MergeQueueHelper, PullRequestHe
         try await send(method: "POST", path: "/api/project/publish", body: request, timeout: 60)
     }
 
-    func askSide(sessionID: String, question: String) async throws -> String {
-        struct Body: Encodable { let question: String }
+    func askSide(sessionID: String, question: String, retitle: Bool = false) async throws -> String {
+        struct Body: Encodable { let question: String; let retitle: Bool }
         struct Reply: Decodable { let answer: String }
         let path = "/api/sessions/\(try ProjectPath.segment(sessionID))/side"
-        let reply: Reply = try await send(method: "POST", path: path, body: Body(question: question), timeout: 65)
+        let reply: Reply = try await send(method: "POST", path: path, body: Body(question: question, retitle: retitle), timeout: 65)
         return reply.answer
     }
 

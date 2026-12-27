@@ -70,11 +70,12 @@ struct FolderChoice: View {
 
     private var title: String {
         guard let folder else { return Copy.Screen.labelChooseFolder }
+        if folder == ConversationDisplay.questionFolder { return Copy.Screen.withoutProject }
         return PathWords.name(folder) + (ownCopy ? Copy.Screen.labelCopy2 : "")
     }
 
     var body: some View {
-        ChoiceButton(choice: .folder, title: title, short: folder.map(PathWords.name), label: Copy.Screen.labelFolder) { close in
+        ChoiceButton(choice: .folder, title: title, short: folder == ConversationDisplay.questionFolder ? title : folder.map(PathWords.name), label: Copy.Screen.labelFolder) { close in
             VStack(alignment: .leading, spacing: 8) {
                 MacLabel(Copy.Screen.labelFolderOnThisMac)
                 let folders = Array(app.folders.prefix(FirstStartState.maxFolders))
@@ -98,6 +99,12 @@ struct FolderChoice: View {
                     .scrollBounceBehavior(.basedOnSize)
                     Rule()
                 }
+                MacChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
+                             isOn: folder == ConversationDisplay.questionFolder, hasRule: false) {
+                    ownCopy = false
+                    onChoose(ConversationDisplay.questionFolder)
+                    close()
+                }
                 Button(Copy.Screen.labelChooseAnotherFolder) {
                     close()
                     FolderPanel.choose(from: folder, onChoose)
@@ -110,12 +117,14 @@ struct FolderChoice: View {
                         close()
                     }
                 }
-                SessionRepositoryMenu(client: app.client, path: folder, selection: $repositories)
-                Toggle(isOn: $ownCopy) {
-                    MacRowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote, noteLines: nil)
+                if folder != ConversationDisplay.questionFolder {
+                    SessionRepositoryMenu(client: app.client, path: folder, selection: $repositories)
+                    Toggle(isOn: $ownCopy) {
+                        MacRowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote, noteLines: nil)
+                    }
+                    .toggleStyle(MacSwitchStyle())
+                    .padding(.top, 4)
                 }
-                .toggleStyle(MacSwitchStyle())
-                .padding(.top, 4)
             }
         }
     }

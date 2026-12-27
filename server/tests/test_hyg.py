@@ -1825,3 +1825,33 @@ def test_file_paste_preserves_indentation_and_final_spaces(monkeypatch: pytest.M
     assert draft == "    start\n" + middle + "end  "
     file = _review_paste(draft, Screen())
     assert "\n    start\n    replacement\n" in file and "end  \n~~~End-" in file
+
+
+def test_no_project_and_retitle(home: Home) -> None:
+    folder = home.folder("retitle")
+    result = home.hyg(folder, "ask", "--no-project", "why blue?")
+    assert result.returncode == 0, result.stderr
+    session = home.last()
+    assert session["workspace_path"] != str(folder)
+    renamed = home.hyg(folder, "retitle", session["id"])
+    assert renamed.returncode == 0, renamed.stderr
+    assert renamed.stdout.strip() == home.last()["title"] != session["title"]
+
+
+async def test_quiet_steps_persist_and_keep_failures(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from hypergravity_server.hyg import commands
+    from hypergravity_server.hyg.follow import Follower
+    from hypergravity_server.hyg.screen import Screen
+    monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(tmp_path / "config.json"))
+    tool = {"id": "1", "name": "run_command", "status": "completed", "output": "",
+            "diff_preview": None, "arguments_json": '{"command":"npm test"}'}
+    for setting in ("on", "off"):
+        await commands.quiet(SimpleNamespace(args=SimpleNamespace(setting=setting)))
+        follower = Follower(None, Screen(), None, "session")
+        notes = []
+        follower._note = lambda line, kind: notes.append(line)
+        follower._step(tool)
+        assert bool(notes) == (setting == "off")
+        follower._step(tool | {"id": "2", "status": "error", "output": "3 failed, 2 passed"})
+        assert "3 failed" in notes[-1]

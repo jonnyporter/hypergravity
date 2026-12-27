@@ -1273,7 +1273,8 @@ def register_first_start_routes(app: FastAPI, require_auth: Callable[..., Any]) 
     async def suggested_workspaces(request: Request) -> dict[str, Any]:
         database: Database = request.app.state.db
         work: WorkKeeper = request.app.state.work
-        sessions = await database.list_sessions()
+        questions = database.db_path.parent.resolve() / "Questions"
+        sessions = [s for s in await database.list_sessions() if Path(s.workspace_path).parent != questions]
         home = Path.home()
         deadline = time.monotonic() + SUGGESTED_DEADLINE
         facts_by_session = {

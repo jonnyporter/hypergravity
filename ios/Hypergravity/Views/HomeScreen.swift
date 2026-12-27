@@ -2332,7 +2332,7 @@ private struct EmptyHome: View {
 
     private var visibleFolders: [SuggestedFolder] {
         let top = FirstStartState.topFolders(suggestedFolders)
-        guard let chosenPath = draft.folder, !top.contains(where: { $0.path == chosenPath }) else {
+        guard let chosenPath = draft.folder, chosenPath != ConversationDisplay.questionFolder, !top.contains(where: { $0.path == chosenPath }) else {
             return top
         }
         let chosen = suggestedFolders.first(where: { $0.path == chosenPath })
@@ -2926,6 +2926,12 @@ private struct EmptyHome: View {
                 }
             }
 
+            ChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
+                      isOn: draft.folder == ConversationDisplay.questionFolder, hasRule: !folders.isEmpty) {
+                draft.folder = ConversationDisplay.questionFolder
+                draft.mode = .ask
+                draft.ownCopy = false
+            }
             Button { navigator.open(.folder(draft)) } label: {
                 LinkRowLabel(
                     title: folders.isEmpty ? Copy.FirstStart.chooseFolder : Copy.Screen.labelChooseAnotherFolder,
@@ -3458,6 +3464,12 @@ private struct EmptyHome: View {
 
     private func loadStarters(for path: String) {
         startersTask?.cancel()
+        if path == ConversationDisplay.questionFolder {
+            startersPath = path
+            starters = []
+            isLoadingStarters = false
+            return
+        }
         startersGeneration &+= 1
         let generation = startersGeneration
         guard let client = appState.apiClient else { return }
@@ -3544,19 +3556,22 @@ private struct EmptyReachSheet: View {
                     if mode == .auto { asksForAuto = true } else { onChooseMode(mode) }
                 }
                 .padding(.top, 20)
+                .disabled(draft.folder == ConversationDisplay.questionFolder)
                 FreelyChoices(
                     mode: draft.mode,
                     approvesFiles: $draft.approvesEverything,
                     sandbox: $draft.sandbox
                 )
                 .padding(.top, 16)
-                SessionRepositoryMenu(client: appState.apiClient, path: draft.folder, selection: $draft.repositories)
-                Toggle(isOn: $draft.ownCopy) {
-                    RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote)
+                if draft.folder != ConversationDisplay.questionFolder {
+                    SessionRepositoryMenu(client: appState.apiClient, path: draft.folder, selection: $draft.repositories)
+                    Toggle(isOn: $draft.ownCopy) {
+                        RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote)
+                    }
+                    .toggleStyle(SwitchStyle())
+                    .padding(.vertical, 12)
+                    .overlay(alignment: .top) { Rule() }
                 }
-                .toggleStyle(SwitchStyle())
-                .padding(.vertical, 12)
-                .overlay(alignment: .top) { Rule() }
                 Button(Copy.Screen.labelDone) { dismiss() }
                     .buttonStyle(.pill(.outlined))
                     .padding(.top, 16)

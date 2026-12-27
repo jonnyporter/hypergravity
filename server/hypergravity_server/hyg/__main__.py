@@ -54,6 +54,9 @@ def _help() -> str:
 hyg, Hypergravity in Terminal
 
   hyg "fix the failing test"      start a new session in this folder
+  hyg ask --no-project "why?"     ask in an empty folder
+  hyg quiet on|off               remember whether to hide routine steps
+  hyg retitle [SESSION]           name the session from recent messages
   hyg side "why this change?"     ask without adding to the session
   hyg ask "why is it slow?"       ask a question without changing files
   hyg plan "split the importer"   make a plan without changing files
@@ -268,6 +271,8 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
         parser = add(mode, c.run)
         _session_choices(parser)
         parser.set_defaults(mode=mode)
+        if mode == "ask":
+            parser.add_argument("--no-project", action="store_true")
     go = add("go", c.go)
     _session_choices(go)
     go.add_argument("-s", "--session", nargs=1)
@@ -282,6 +287,8 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     watch = add("watch", c.watch, on_session=True)
     watch.add_argument("--thoughts", action="store_true")
     watch.add_argument("--json", action="store_true")
+    add("quiet", c.quiet).add_argument("setting", choices=["on", "off"])
+    add("retitle", c.retitle, on_session=True)
     side = add("side", c.side)
     side.add_argument("question", nargs="+")
     side.add_argument("-s", "--session", nargs=1, default=[])

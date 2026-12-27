@@ -3706,3 +3706,25 @@ async def test_db_legacy_messages_thinking_seconds_migration(
     await db.update_message(new_msg)
     reloaded = await db.list_messages("sess-1")
     assert reloaded[1].thinking_seconds == 3.7
+
+
+def test_standalone_questions_have_private_empty_folders(tmp_path: Path, workspace: Path) -> None:
+    app, _, _ = _make_test_app(tmp_path, workspace)
+    with TestClient(app) as client:
+        body = {"workspace_path": "hypergravity://question", "agent_mode": "auto", "auto_approve": True}
+        def create() -> Path:
+            reply = client.post("/api/sessions", json=body, headers=_auth_headers())
+            assert reply.status_code == 200, reply.text
+            data = reply.json()
+            assert data["agent_mode"] == "ask" and not data["auto_approve"]
+            assert data["sandbox_policy"] == "read_only"
+            path = Path(data["workspace_path"])
+            assert path != workspace and not list(path.iterdir()) and not path.stat().st_mode & 0o077
+            return path
+        first = create()
+        (first / "one").write_text("only here")
+        second = create()
+        assert second != first
+        folders = client.get("/api/workspaces/suggested", headers=_auth_headers()).json()["folders"]
+        assert not {str(first), str(second)}.intersection(item["path"] for item in folders)
+        assert client.post("/api/sessions", json=body | {"own_copy": True}, headers=_auth_headers()).status_code == 409

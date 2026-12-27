@@ -1735,12 +1735,27 @@ def create_app(
         cfg: ServerConfig = request.app.state.config
         database: Database = request.app.state.db
 
+        session_id = str(uuid.uuid4())
+        # A non-directory identifier keeps old helpers from silently using the default project.
+        standalone = body.workspace_path == "hypergravity://question"
         workspace = body.workspace_path or cfg.default_workspace
+        if standalone:
+            if body.own_copy or body.repos is not None or body.issue_number is not None:
+                raise HTTPException(409, words.NOT_OFFERED)
+            parent = database.db_path.absolute().parent / "Questions"
+            try:
+                parent.mkdir(mode=0o700, exist_ok=True)
+                if parent.is_symlink():
+                    raise OSError
+                workspace = str(parent / session_id)
+                Path(workspace).mkdir(mode=0o700)
+            except OSError:
+                raise HTTPException(409, "Couldn’t make an empty folder for this question.") from None  # words: draft
+            body = body.model_copy(update={"agent_mode": "ask", "sandbox_policy": "read_only", "auto_approve": False})
         ws_path = Path(workspace).expanduser()
         if not ws_path.is_dir():
             raise HTTPException(status_code=400, detail=_no_folder(ws_path, workspace))
 
-        session_id = str(uuid.uuid4())
         folder = str(ws_path.resolve())
         issue_source = None
         copy_target = None
@@ -1791,7 +1806,12 @@ def create_app(
                 auto_approve=body.auto_approve,
             )
         except BaseException:
-            if repos:
+            if standalone:
+                try:
+                    Path(folder).rmdir()
+                except OSError:
+                    pass
+            elif repos:
                 await git_multi.remove_multi_copy(folder, repos)
             elif copy_of is not None:
                 await request.app.state.work.cancel_setup(session_id, folder)

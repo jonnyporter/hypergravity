@@ -45,6 +45,24 @@ private let knownToolsWithArguments: [(name: String, arguments: String)] = [
 ]
 
 struct StepWordsTests {
+    @Test func temporaryQuestionFoldersStayOutOfRecentProjects() {
+        #expect(ConversationDisplay.isQuestionFolder(ConversationDisplay.questionFolder))
+        #expect(ConversationDisplay.isQuestionFolder("/private/Questions/\(UUID().uuidString)"))
+        #expect(!ConversationDisplay.isQuestionFolder("/projects/Questions/Personal"))
+        #expect(!ConversationDisplay.isQuestionFolder("/projects/\(UUID().uuidString)"))
+    }
+
+    @Test func quietViewKeepsDecisionsAndFailuresVisible() {
+        let steps = allStatuses.map { TranscriptStep(id: $0.rawValue, tools: [makeTool(name: "run_command", status: $0)]) }
+        for step in steps {
+            let status = step.tools[0].status
+            let hidden = ConversationDisplay.folded([step], quiet: true, expanded: false, visible: 7)
+            #expect(hidden == (status == .completed || status == .running ? 1 : 0))
+            #expect(ConversationDisplay.folded([step], quiet: true, expanded: true, visible: 7) == 0)
+        }
+        #expect(ConversationDisplay.folded(steps, quiet: false, expanded: false, visible: 7) == 0)
+    }
+
     @Test func noKnownToolNameAppearsInTheWordsForAnyStatus() {
         for entry in knownToolsWithArguments {
             for status in allStatuses {

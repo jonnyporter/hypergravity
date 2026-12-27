@@ -55,7 +55,9 @@ final class NewSessionDraft: ObservableObject, Hashable {
         for session in sessions.sorted(by: { $0.updatedAt > $1.updatedAt })
         where !folders.contains(session.copyOf ?? session.workspacePath) {
             // A copy belongs to one session. The next one starts from the folder itself.
-            folders.append(session.copyOf ?? session.workspacePath)
+            let path = session.copyOf ?? session.workspacePath
+            guard !ConversationDisplay.isQuestionFolder(path) else { continue }
+            folders.append(path)
             if folders.count == count { break }
         }
         return folders

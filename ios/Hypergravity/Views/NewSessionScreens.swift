@@ -45,6 +45,12 @@ struct NewSessionScreen: View {
                             isOn: draft.folder == folder, hasRule: index > 0
                         ) { draft.folder = folder }
                     }
+                    ChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
+                              isOn: draft.folder == ConversationDisplay.questionFolder, hasRule: !folders.isEmpty) {
+                        draft.folder = ConversationDisplay.questionFolder
+                        draft.mode = .ask
+                        draft.ownCopy = false
+                    }
                     Button { navigator.open(.folder(draft)) } label: {
                         HStack(spacing: 14) {
                             Text(folders.isEmpty ? Copy.Screen.labelChooseFolder : Copy.Screen.labelChooseAnotherFolder)
@@ -57,12 +63,13 @@ struct NewSessionScreen: View {
                         .overlay(alignment: .top) { if !folders.isEmpty { Rule() } }
                     }
                     .buttonStyle(.row)
-                    SessionRepositoryMenu(client: appState.apiClient, path: draft.folder, selection: $draft.repositories)
-                    Toggle(isOn: $draft.ownCopy) { RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote) }
-                        .toggleStyle(SwitchStyle())
-                        .padding(.vertical, 12)
-                        .overlay(alignment: .top) { Rule() }
-
+                    if draft.folder != ConversationDisplay.questionFolder {
+                        SessionRepositoryMenu(client: appState.apiClient, path: draft.folder, selection: $draft.repositories)
+                        Toggle(isOn: $draft.ownCopy) { RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote) }
+                            .toggleStyle(SwitchStyle())
+                            .padding(.vertical, 12)
+                            .overlay(alignment: .top) { Rule() }
+                    }
                     SectionLabel(Copy.Screen.labelAgentAndModel)
                         .padding(.top, 18)
                         .overlay(alignment: .top) { Rule() }
@@ -80,6 +87,7 @@ struct NewSessionScreen: View {
                     ReachPicker(mode: mode, asksForFiles: !draft.approvesEverything) { mode in
                         if mode == .auto, draft.mode != .auto { asksForAuto = true } else { draft.mode = mode }
                     }
+                    .disabled(draft.folder == ConversationDisplay.questionFolder)
                     FreelyChoices(mode: mode, approvesFiles: $draft.approvesEverything, sandbox: $draft.sandbox)
                         .padding(.top, 14)
                     if draft.source == nil { promptBox.padding(.top, 18) }
@@ -102,10 +110,10 @@ struct NewSessionScreen: View {
         .task { await findFolders() }
         .onChange(of: draft.folder) { _, folder in
             // One from the folder browser takes the first place.
-            if let folder, !folders.contains(folder) { folders = Array(([folder] + folders).prefix(4)) }
+            if let folder, folder != ConversationDisplay.questionFolder, !folders.contains(folder) { folders = Array(([folder] + folders).prefix(4)) }
         }
         .onAppear {
-            if let folder = draft.folder, !folders.contains(folder) { folders = Array(([folder] + folders).prefix(4)) }
+            if let folder = draft.folder, folder != ConversationDisplay.questionFolder, !folders.contains(folder) { folders = Array(([folder] + folders).prefix(4)) }
         }
         .sheet(isPresented: $asksForAuto) {
             AutoSheet(sandbox: draft.sandbox, folder: draft.folder) { draft.mode = .auto }
@@ -195,7 +203,7 @@ struct NewSessionScreen: View {
                 if !result.folders.isEmpty {
                     suggestedFolders = result.folders
                     let top = FirstStartState.topFolders(result.folders).map(\.path)
-                    if let chosen = draft.folder, !top.contains(chosen) {
+                    if let chosen = draft.folder, chosen != ConversationDisplay.questionFolder, !top.contains(chosen) {
                         folders = Array(([chosen] + top).prefix(4))
                     } else {
                         folders = top

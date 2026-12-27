@@ -98,7 +98,7 @@ struct StartView: View {
                 window.new.folder = selectedFolder
                 if selectedFolder == nil && window.new.text.isEmpty { window.selectDraft(nil) }
             }
-            if window.new.text.isEmpty { window.new.mode = app.preferences.lastMode }
+            if window.new.text.isEmpty && selectedFolder != ConversationDisplay.questionFolder { window.new.mode = app.preferences.lastMode }
             voice.updateSystem(.live(client: app.client))
             voice.attachPlaybackListener()
             window.syncQueuedStartWatch(with: app.modelsWork)
@@ -478,7 +478,7 @@ struct StartView: View {
 
     private func displayedFolders(selected: String?) -> [SuggestedFolder] {
         var list = FirstStartState.topFolders(app.suggestedFolders, limit: FirstStartState.visibleFolderCount)
-        if let selected, !list.contains(where: { $0.path == selected }) {
+        if let selected, selected != ConversationDisplay.questionFolder, !list.contains(where: { $0.path == selected }) {
             let entry = app.suggestedFolders.first { $0.path == selected }
                 ?? SuggestedFolder(path: selected, source: .recent)
             list = [entry] + Array(list.prefix(FirstStartState.visibleFolderCount - 1))
@@ -646,11 +646,13 @@ struct StartView: View {
                         window.new.mode = mode
                     }
                 }
+                .disabled(selectedFolder == ConversationDisplay.questionFolder)
                 WorkerChoice(worker: worker, effort: $window.new.effort, context: $window.new.contextLength) {
                     window.new.worker = $0
                 }
                 FolderChoice(folder: selectedFolder, ownCopy: $window.new.ownCopy, repositories: $window.new.repositories) {
                     window.new.folder = $0
+                    if $0 == ConversationDisplay.questionFolder { window.new.mode = .ask }
                 }
             } actions: {
                 Button(buttonTitle) { window.send(now: false, app) }
@@ -677,7 +679,7 @@ struct StartView: View {
     // MARK: - Helpers
 
     private func loadStarters(for path: String?) async {
-        guard let path, !path.isEmpty else {
+        guard let path, !path.isEmpty, path != ConversationDisplay.questionFolder else {
             starters = FirstStartState.fallbackStarters(for: "").starters
             isLoadingStarters = false
             return

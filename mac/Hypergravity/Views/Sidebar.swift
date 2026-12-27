@@ -1990,6 +1990,7 @@ struct SidebarProjectRow: View {
 
 /// What can be done with a session, for the right mouse button.
 struct SessionMenu: View {
+    @AppStorage(ConversationDisplay.quietKey) private var quietSteps = false
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
 
@@ -2041,6 +2042,17 @@ struct SessionMenu: View {
         Button(Copy.Screen.labelShowFolderInFinder) { Outside.showInFinder(session.workspacePath) }
         Button(Copy.Screen.labelOpenTerminalInFolder) { Outside.openTerminal(in: session.workspacePath) }
         Divider()
+        Toggle(Copy.Screen.quietSteps, isOn: $quietSteps)
+        Button(Copy.Screen.retitle) {
+            guard let client = app.client else { return }
+            Task {
+                do {
+                    let next = try await client.askSide(sessionID: session.id, question: "Title", retitle: true)
+                    guard app.client === client, app.session(session.id)?.title == session.title else { return }
+                    app.choose(session.id, SessionChanges(title: next))
+                } catch { app.problem = error.localizedDescription }
+            }
+        }
         Button(Copy.Screen.labelRename) { window.ask = .rename(session.id) }
         Button(Copy.Screen.labelDelete3) { Task { await app.delete(session.id) } }
     }

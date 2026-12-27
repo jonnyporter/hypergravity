@@ -2089,7 +2089,7 @@ final class AppModel {
         var result: [String] = []
         result.reserveCapacity(min(all.count, limit))
         for path in all {
-            guard !path.isEmpty, seen.insert(path).inserted else { continue }
+            guard !path.isEmpty, !ConversationDisplay.isQuestionFolder(path), seen.insert(path).inserted else { continue }
             result.append(path)
             if result.count >= limit { break }
         }
@@ -2409,7 +2409,7 @@ final class AppModel {
                 autoApprove: new.approvesAll,
                 repos: new.repositories.ids(in: folder)
             ))
-            if !isQuick {
+            if !isQuick && folder != ConversationDisplay.questionFolder {
                 preferences.used(folder: folder)
                 preferences.lastMode = new.mode == .auto ? .agent : new.mode
             }

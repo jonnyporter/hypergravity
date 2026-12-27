@@ -12,6 +12,7 @@ struct ChatScreen: View {
 
     @FocusState private var isTyping: Bool
     @State private var height: CGFloat = 800
+    @AppStorage(ConversationDisplay.quietKey) private var quietSteps = false
     @State private var showsReach = false
     @State private var showsTip = false
     @State private var cameFromBackground = false
@@ -99,11 +100,6 @@ struct ChatScreen: View {
             move: activeMove,
             rights: appState.deviceRights
         )
-    }
-
-    private var showsSessionMenu: Bool {
-        chat.isWorking || appState.terminalSupport.showsEntry || showsShareAction || showsMoveAction || showsForkAction
-            || offersPreview || chat.work?.proof?.hasProof == true || offersGoal
     }
 
     /// Nothing agreed yet has no line of its own, so it is written down from the menu.
@@ -558,7 +554,7 @@ struct ChatScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Otherwise it is the first of the facts.
                 if facts.isEmpty { changes }
-                if showsSessionMenu { sessionMenu }
+                sessionMenu
             }
             .padding(.leading, 12)
             .padding(.trailing, Space.side)
@@ -591,6 +587,17 @@ struct ChatScreen: View {
 
     private var sessionMenu: some View {
         Menu {
+            Toggle(Copy.Screen.quietSteps, isOn: $quietSteps)
+            Button(Copy.Screen.retitle) {
+                let session = chat.session
+                Task {
+                    do {
+                        let next = try await chat.client.askSide(sessionID: session.id, question: "Title", retitle: true)
+                        guard chat.session.title == session.title, appState.apiClient === chat.client else { return }
+                        chat.choose(SessionChanges(title: next))
+                    } catch { chat.socket.lastError = error.localizedDescription }
+                }
+            }
             Button(Copy.Screen.sideQuestion) { chat.sideQuestion = SideQuestion() }
             if offersGoal {
                 Button(Copy.Agreed.goal) {

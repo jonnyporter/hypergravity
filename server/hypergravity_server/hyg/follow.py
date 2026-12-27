@@ -14,6 +14,7 @@ from typing import Any
 
 from websockets.exceptions import ConnectionClosed
 
+from ..config import get_config_path
 from .. import words as texts
 from . import computer
 from .mac import HygProblem, Live, Mac
@@ -82,6 +83,7 @@ class Follower:
         self._stops = stops
         self._as_json = as_json
         self._thoughts = thoughts
+        self._quiet_steps = not as_json and get_config_path().with_name("hyg-quiet").is_file()
 
         self._live: Live | None = None
         self._has_begun = False
@@ -291,7 +293,7 @@ class Follower:
             self._forget_question(None, quietly=bool(step_of(tool).rest))
         if tool["status"] in _OPEN:
             self._running[tool["id"]] = tool
-            if tool["status"] == "running" and tool["name"] not in _SHOWN_ELSEWHERE:
+            if not self._quiet_steps and tool["status"] == "running" and tool["name"] not in _SHOWN_ELSEWHERE:
                 self._status(str(step_of(tool)))
             return
         self._running.pop(tool["id"], None)
@@ -299,6 +301,8 @@ class Follower:
             return
         self._shown.add(tool["id"])
         step, screen = step_of(tool), self._screen
+        if self._quiet_steps and tool["status"] == "completed" and not step.is_bad:
+            return
         line = f"{screen.bad('×') if step.is_bad else screen.dim('·')} {screen.dim(step.words)}"
         if step.code:
             line += f" {step.code}"

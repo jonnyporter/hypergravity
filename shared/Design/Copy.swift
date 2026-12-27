@@ -10065,6 +10065,11 @@ extension Copy {
     }
 
     enum Screen {
+        static var showQuietSteps: String { tr("Screen.showQuietSteps", "Show steps") } // words: draft
+        static var emptyFolder: String { tr("Screen.emptyFolder", "Ask in a new empty folder on the Mac.") } // words: draft
+        static var withoutProject: String { tr("Screen.withoutProject", "Without a project") } // words: draft
+        static var retitle: String { tr("Screen.retitle", "Generate title again") } // words: draft
+        static var quietSteps: String { tr("Screen.quietSteps", "Quiet view") } // words: draft
         static var sideHint: String { tr("Screen.sideHint", "Uses recent messages. The answer stays out of the conversation.") } // words: draft
         static var sideQuestion: String { tr("Screen.sideQuestion", "Side question") } // words: draft
         static func unresolvedNotes(_ count: Int) -> String {

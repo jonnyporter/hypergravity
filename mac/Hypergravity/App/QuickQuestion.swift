@@ -78,6 +78,7 @@ final class QuickQuestion {
             defer { isStarting = false }
             var new = NewSession()
             new.text = question
+            new.folder = ConversationDisplay.questionFolder
             new.mode = .ask
             new.sandbox = .readOnly
             new.effort = .low
@@ -114,7 +115,7 @@ struct QuickView: View {
                     onSend: quick.send,
                     onPictures: { _ in },
                     onFiles: { files in
-                        quick.text += files.map { DroppedFiles.name($0.path, in: app.suggestedFolder) }.joined(separator: " ") + " "
+                        quick.text += files.map { DroppedFiles.name($0.path, in: quick.sessionID.flatMap(app.session)?.workspacePath) }.joined(separator: " ") + " "
                     }
                 )
                 .frame(height: fieldHeight)
@@ -136,7 +137,7 @@ struct QuickView: View {
                 Rule()
             }
             HStack {
-                if let folder = quick.sessionID.flatMap(app.session)?.workspacePath ?? app.suggestedFolder {
+                if let folder = quick.sessionID.flatMap(app.session)?.workspacePath {
                     Text(Copy.Screen.labelInMakesNoChanges("\(PathWords.name(folder))")).type(.macNote).foregroundStyle(HG.dim)
                 } else {
                     Text(Copy.Screen.labelMakesNoChanges).type(.macNote).foregroundStyle(HG.dim)

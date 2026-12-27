@@ -563,9 +563,34 @@ enum StepWords {
 
 // MARK: - Views
 
-/// What it did, one line per step, joined by a thin line. A tap on a line opens what is
-/// behind it.
+enum ConversationDisplay {
+    static let quietKey = "conversation.quietSteps"
+    static let questionFolder = "hypergravity://question"
+
+    static func isQuestionFolder(_ path: String) -> Bool {
+        if path == questionFolder { return true }
+        let url = URL(fileURLWithPath: path)
+        return url.deletingLastPathComponent().lastPathComponent == "Questions"
+            && UUID(uuidString: url.lastPathComponent) != nil
+    }
+
+    static func folded(_ steps: [TranscriptStep], quiet: Bool, expanded: Bool, visible: Int) -> Int {
+        if expanded { return 0 }
+        if quiet {
+            // Never fold a refusal, failure or outstanding decision into a quiet summary.
+            return steps.prefix { step in
+                (step.tools + step.subAgents.flatMap(\.tools)).allSatisfy {
+                    $0.status == .completed || $0.status == .running
+                }
+            }.count
+        }
+        return steps.count <= visible + 1 ? 0 : steps.count - visible
+    }
+}
+
+/// What it did, one line per step. A tap opens the details.
 struct StepList: View {
+    @AppStorage(ConversationDisplay.quietKey) private var quiet = false
     let steps: [TranscriptStep]
     /// How long finished steps took, by step, where it was seen.
     var seconds: [String: Double] = [:]
@@ -580,13 +605,13 @@ struct StepList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let hidden = showsAll || steps.count <= visibleCount + 1 ? 0 : steps.count - visibleCount
+        let hidden = ConversationDisplay.folded(steps, quiet: quiet, expanded: showsAll, visible: visibleCount)
         VStack(alignment: .leading, spacing: 0) {
             if hidden > 0 {
                 Button { showsAll = true } label: {
                     HStack(spacing: 12) {
                         StepDot(width: markWidth)
-                        Text(Copy.Screen.labelEarlierSteps("\(hidden)"))
+                        Text(quiet ? Copy.Screen.showQuietSteps : Copy.Screen.labelEarlierSteps("\(hidden)"))
                     }
                 }
                 .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
@@ -613,6 +638,7 @@ struct StepList: View {
                 .id(step.id)
             }
         }
+        .onChange(of: quiet) { _, _ in showsAll = false }
         .background(alignment: .topLeading) {
             // Runs from the first dot to the last, behind them.
             HG.rule
