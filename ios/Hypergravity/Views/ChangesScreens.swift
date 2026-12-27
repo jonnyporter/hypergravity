@@ -13,6 +13,7 @@ struct ChangesScreen: View {
     @State private var whyTarget: WhyLineTarget?
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.bottomSpace) private var bottomSpace
 
@@ -817,10 +818,10 @@ struct ChangesScreen: View {
         if needsLayout {
             Task { @MainActor in
                 await Task.yield()
-                withAnimation { proxy.scrollTo(path, anchor: .top) }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(path, anchor: .top) }
             }
         } else {
-            withAnimation { proxy.scrollTo(path, anchor: .top) }
+            withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(path, anchor: .top) }
         }
     }
 }

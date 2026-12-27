@@ -77,8 +77,12 @@ struct MainWindow: View {
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { drop($0) }
         .onExitCommand {
-            guard !window.isSearching, !window.isImporting, window.finding == nil, window.ask == nil,
-                  let path = window.projectPath,
+            guard !window.isSearching, !window.isImporting, window.finding == nil, window.ask == nil else { return }
+            if window.sessionID != nil, window.hasSide {
+                window.closeSide()
+                return
+            }
+            guard let path = window.projectPath,
                   let side = window.projectSide,
                   let work = app.projectWork(for: path) else {
                 return

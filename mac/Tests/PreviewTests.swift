@@ -597,6 +597,16 @@ final class PreviewTests: XCTestCase {
             XCTAssertEqual(SimulatorGeometry.point(CGPoint(x: 200, y: 200), in: bounds, image: size),
                            CGPoint(x: 0.5, y: 0.5))
         }
+        for size in [phone, landscape] {
+            let target = CGPoint(x: 0.12, y: 0.85)
+            guard let marker = SimulatorGeometry.marker(target, in: bounds, image: size),
+                  let back = SimulatorGeometry.point(marker, in: bounds, image: size) else {
+                return XCTFail("Keyboard target missed the device")
+            }
+            XCTAssertEqual(back.x, target.x, accuracy: 0.0001)
+            XCTAssertEqual(back.y, target.y, accuracy: 0.0001)
+        }
+        XCTAssertNil(SimulatorGeometry.marker(.zero, in: bounds, image: .zero))
         let left = CGPoint(x: 100, y: 200)
         XCTAssertNil(SimulatorGeometry.point(left, in: bounds, image: phone))
         XCTAssertEqual(SimulatorGeometry.point(left, in: bounds, image: landscape), CGPoint(x: 0.25, y: 0.5))

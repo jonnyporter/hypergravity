@@ -43,6 +43,7 @@ struct PlanStrip: View {
     let progress: PlanProgress
 
     @State private var isOpen = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -59,11 +60,14 @@ struct PlanStrip: View {
                         }
                         .accessibilityHidden(true)
                     }
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+                    layout {
                         // Open, the list below names the step itself.
                         Text(isOpen ? Copy.Screen.labelPlan : progress.title)
                             .foregroundStyle(isOpen ? HG.muted : HG.ink)
-                            .lineLimit(1)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if let count = progress.count {
@@ -77,6 +81,7 @@ struct PlanStrip: View {
             .buttonStyle(.row)
             .disabled(progress.steps.isEmpty)
             .accessibilityElement(children: .combine)
+            .accessibilityValue(isOpen ? Copy.Files.isOpen : Copy.Files.isClosed)
             .accessibilityHint(isOpen ? Copy.Screen.labelHidesThePlan : Copy.Screen.labelShowsThePlan)
 
             if isOpen {
@@ -91,6 +96,13 @@ struct PlanStrip: View {
                 .transition(.opacity)
             }
         }
+        #if os(macOS)
+        .onKeyPress(.escape) {
+            guard isOpen else { return .ignored }
+            isOpen = false
+            return .handled
+        }
+        #endif
         .onChange(of: progress.isWorking) { _, isWorking in
             if !isWorking { isOpen = false }
         }

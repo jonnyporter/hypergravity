@@ -1,6 +1,50 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Preview.aim": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a position"
+          }
+        }
+      }
+    },
+    "Preview.across": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From left"
+          }
+        }
+      }
+    },
+    "Preview.down": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From top"
+          }
+        }
+      }
+    },
+    "Preview.tapHere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap here"
+          }
+        }
+      }
+    },
     "Project.chooseIcon": {
       "extractionState": "manual",
       "localizations": {
@@ -40195,6 +40239,42 @@
         }
       },
       "comment": "ColorChoices.swift"
+    },
+    "Screen.contrastNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low contrast. Text uses a more readable shade. Your chosen colors are saved."
+          }
+        }
+      },
+      "comment": "ColorChoices.swift"
+    },
+    "Screen.previousChange": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous change"
+          }
+        }
+      },
+      "comment": "SettingsView.swift"
+    },
+    "Screen.nextChange": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next change"
+          }
+        }
+      },
+      "comment": "SettingsView.swift"
     },
     "Screen.labelCustomAccent": {
       "extractionState": "manual",

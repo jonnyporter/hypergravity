@@ -65,9 +65,6 @@ struct WorkRowView: View {
         ([subject ?? ""] + ([row.next].compactMap { $0 } + row.also).map(\.id) + shownQuickAnswers).joined(separator: " ")
     }
 
-    /// Without the running clock and the live words, which change all the time.
-    private var spokenState: String { row.isWorking ? "working" : "\(row.mark) \(row.line)" }
-
     var body: some View {
         Group {
             if !shownQuickAnswers.isEmpty, let onQuickAnswer {
@@ -84,9 +81,6 @@ struct WorkRowView: View {
             armed = nil
             try? await Task.sleep(for: ApprovalGuard.delay)
             if !Task.isCancelled { armed = key }
-        }
-        .onChange(of: spokenState) { _, _ in
-            AccessibilityNotification.Announcement("\(row.mark.spoken). \(row.line.withoutMarks)").post()
         }
     }
 

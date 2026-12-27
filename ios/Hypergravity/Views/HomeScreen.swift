@@ -11,6 +11,7 @@ struct HomeScreen: View {
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
 
+    @Environment(\.dynamicTypeSize) private var titleSize
     @State private var showsSearch = false
     @State private var pendingSearchTarget: (session: SessionSummary, messageID: String?)?
 
@@ -70,24 +71,28 @@ struct HomeScreen: View {
 
     private var head: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            let layout = titleSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 12))
+            layout {
                 Text(Copy.Screen.labelHypergravity)
                     .type(.brand)
                     .foregroundStyle(HG.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
+                if !titleSize.isAccessibilitySize { Spacer(minLength: 0) }
                 if hasLoadedHome, appState.isConnected || appState.connectionIssue == nil {
                     if hasNoSessionsAtAll {
                         Button(MacWords.kind(appState.connectionConfig?.macName ?? "")) { navigator.open(.mac) }
                             .buttonStyle(.quiet())
                     } else {
-                        Button(Copy.Screen.labelSearch) { showsSearch = true } // words: draft
-                            .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
-                            .fixedSize()
-                            .accessibilityLabel(Copy.Screen.labelSearchSessions) // words: draft
-                        PlusButton(label: Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft())) }
+                        HStack(spacing: 12) {
+                            Button(Copy.Screen.labelSearch) { showsSearch = true } // words: draft
+                                .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
+                                .accessibilityLabel(Copy.Screen.labelSearchSessions) // words: draft
+                            PlusButton(label: Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft())) }
+                        }
                     }
                 }
             }
@@ -667,6 +672,8 @@ private struct BusyHome: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.row)
+            .accessibilityLabel(group.title)
+            .accessibilityValue([Copy.Rules.sessionsCount(group.count), isCollapsed ? Copy.Files.isClosed : Copy.Files.isOpen].joined(separator: ", "))
             .accessibilityHint(isCollapsed ? Copy.Screen.labelShowsSessions : Copy.Screen.labelHidesSessions) // words: draft
         } else {
             SectionLabel(group.title)

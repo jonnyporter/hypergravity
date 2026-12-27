@@ -531,7 +531,7 @@ struct ChatScreen: View {
                     Text(chat.session.title)
                         .type(.bar)
                         .foregroundStyle(HG.ink)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         .accessibilityAddTraits(.isHeader)
                     Button {
                         navigator.open(.project(ProjectWork.projectPath(of: chat.session)))
@@ -674,7 +674,7 @@ struct ChatScreen: View {
                         Spacer(minLength: 8)
                         Chevron().foregroundStyle(HG.dim)
                     }
-                    .frame(minHeight: 40)
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.row)

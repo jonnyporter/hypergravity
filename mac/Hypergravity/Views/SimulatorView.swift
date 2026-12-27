@@ -16,6 +16,8 @@ struct SimulatorView: View {
     @State private var problem: String?
     @State private var lastPoint: CGPoint?
     @State private var restart = 0
+    @State private var aiming = false
+    @State private var target = CGPoint(x: 0.5, y: 0.5)
 
     private var device: SimulatorInfo? { devices.first { $0.udid == selected } }
     private var choices: [SimulatorInfo] {
@@ -62,6 +64,16 @@ struct SimulatorView: View {
                     GeometryReader { proxy in
                         Image(nsImage: image).resizable().scaledToFit()
                             .frame(width: proxy.size.width, height: proxy.size.height)
+                            .overlay {
+                                if aiming, let marker = SimulatorGeometry.marker(target, in: proxy.size, image: image.size) {
+                                    Circle().stroke(.white, lineWidth: 4)
+                                        .overlay(Circle().stroke(.black, lineWidth: 2))
+                                        .frame(width: 14, height: 14)
+                                        .position(marker)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .accessibilityLabel(Copy.Preview.simulator)
                             .contentShape(Rectangle())
                             .onTapGesture { location in
                                 guard let point = SimulatorGeometry.point(location, in: proxy.size, image: image.size) else { return }
@@ -72,6 +84,20 @@ struct SimulatorView: View {
                                     Task { await tap(device, point: point, text: nil) }
                                 }
                             }
+                    }
+                    DisclosureGroup(Copy.Preview.aim, isExpanded: $aiming) {
+                        Slider(value: $target.x, in: 0...1, step: 0.01) { Text(Copy.Preview.across) }
+                        Slider(value: $target.y, in: 0...1, step: 0.01) { Text(Copy.Preview.down) }
+                        HStack {
+                            Button(Copy.Preview.point) { controller.pinSimulator(target) }
+                            if allowInput && !controller.isPointing {
+                                Button(Copy.Preview.tapHere) {
+                                    let point = target
+                                    lastPoint = point
+                                    Task { await tap(device, point: point, text: nil) }
+                                }
+                            }
+                        }
                     }
                     if allowInput, let lastPoint {
                         TextField(Copy.Screen.labelTypeAtTheLastTap, text: $text) // words: draft
@@ -92,6 +118,8 @@ struct SimulatorView: View {
         .task { await refresh() }
         .onChange(of: selected) {
             lastPoint = nil
+            aiming = false
+            target = CGPoint(x: 0.5, y: 0.5)
             text = ""
         }
         .task(id: "\(selected ?? ""):\(screenAccess):\(restart):\(scenePhase == .active || controller.isRecording)") {

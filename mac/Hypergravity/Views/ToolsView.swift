@@ -1595,7 +1595,6 @@ struct ToolsView: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .focusable()
                 .focused($isListFocused)
-                .focusEffectDisabled()
                 .onKeyPress(.downArrow) { moveSelection(by: 1, in: overview) }
                 .onKeyPress(.upArrow) { moveSelection(by: -1, in: overview) }
                 .onKeyPress(.return) { openSelected() }

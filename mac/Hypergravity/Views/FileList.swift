@@ -75,7 +75,6 @@ struct FileList: View {
                 }
                 .focusable()
                 .focused($focus, equals: .list)
-                .focusEffectDisabled()
                 .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .return], action: walk)
                 .onChange(of: chosen) { _, new in if let new { proxy.scrollTo(new) } }
             }

@@ -203,6 +203,13 @@ struct ColorSettings: Codable, Equatable, Sendable {
         ownRemoved = value(.ownRemoved, ownRemoved)
     }
 
+    var adjustsCustomContrast: Bool {
+        let palette = Palette(self)
+        return (accent == .own && palette.accentText != ownAccent)
+            || (changedLines == .own && (palette.added.sign != ownAdded || palette.removed.sign != ownRemoved))
+            || (editorForeground.map { $0 != palette.ink } ?? false)
+    }
+
     var chosenAccent: RGB { accent.preset ?? ownAccent }
 
     /// Where the black hole's slider stands, in a word.
@@ -302,14 +309,13 @@ struct Palette: Equatable, Sendable {
             }
         }
 
-        muted = RGB(0xaba9b0).readable(on: [background, raised, code])
         dim = RGB(0x87858f).readable(on: [background, raised, code])
 
         // A very dark colour would vanish on the background, so it is lifted until the button
         // stands out. The label on it is whichever of dark and light reads better.
-        let accent = settings.chosenAccent.readable(on: [background, raised], ratio: 3)
+        let accent = settings.chosenAccent.readable(on: [background, raised, code], ratio: 3)
         self.accent = accent
-        accentText = accent.readable(on: [background, raised])
+        accentText = accent.readable(on: [background, raised, code])
         onAccent = [night, RGB(0xffffff), RGB(0x000000)].first { $0.contrast(with: accent) >= 4.5 } ?? night
         let isOriginal = settings.editorBackground == nil && settings.accent == .indigo && settings.background == .night
         let accentSoft = isOriginal ? RGB(0x1f2040) : background.mixed(with: accent, 0.17)
@@ -329,8 +335,10 @@ struct Palette: Equatable, Sendable {
         self.bad = bad
         badSoft = bad == coral && settings.background == .night && settings.editorBackground == nil ? RGB(0x38201d) : code.mixed(with: bad, 0.17)
         dot = apart([RGB(0xff5a3c), RGB(0xffc53d), RGB(0xeceae3)])
+            .readable(on: [background, raised, code], ratio: 3)
 
         let surfaces = [background, raised, code]
+        muted = RGB(0xaba9b0).readable(on: surfaces + [accentSoft, badSoft])
         let muted = self.muted
         func line(from color: RGB) -> Line {
             // A fifth of the color, or less where the line numbers could no longer be read.

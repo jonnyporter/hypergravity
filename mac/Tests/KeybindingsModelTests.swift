@@ -6,6 +6,25 @@ import XCTest
 /// generalized MainMenu.menuKey, WindowModel.activeKeyContext dispatch, and SearchPanel commands.
 @MainActor
 final class KeybindingsModelTests: XCTestCase {
+    func testShortcutGroupsListEveryCommandOnce() {
+        let entries = AppCommand.Group.allCases.flatMap(\.commands)
+        XCTAssertEqual(entries.count, AppCommand.allCases.count)
+        XCTAssertEqual(Set(entries), Set(AppCommand.allCases))
+        XCTAssertEqual(Set(KeymapStore.reservedManifestDefaults.map(\.command)), ["agreed", "whyLine"])
+    }
+
+    func testClosingAnOpenedSideKeepsTheConversation() {
+        let window = WindowModel()
+        window.show("delivery")
+        for side in [WindowModel.Side.changes, .checks, .plan, .files] {
+            window.open(side)
+            XCTAssertTrue(window.hasSide)
+            window.closeSide()
+            XCTAssertFalse(window.hasSide)
+            XCTAssertEqual(window.sessionID, "delivery")
+        }
+    }
+
     private final class MessageTextView: NSTextView {}
     private final class CodeTextView: NSTextView {}
 

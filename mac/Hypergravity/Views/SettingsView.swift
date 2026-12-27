@@ -1620,7 +1620,20 @@ private struct KeyboardPage: View {
             (Copy.Screen.labelOpenSessionsTo, Copy.Screen.labelTo),
             (Copy.Screen.labelUndoLastListChange, "⌘Z"), // words: draft
             (Copy.Screen.labelNewLine, "⌥Return"),
+            (Copy.Screen.labelClosePanel, "Esc"),
+            (Copy.Screen.labelChanges + " · " + Copy.Changes.find, "⌘F"),
+            (Copy.Screen.labelChanges + " · " + Copy.Changes.fine, "F"),
+            (Copy.Screen.nextChange, "J / ]"),
+            (Copy.Screen.previousChange, "K / ["),
         ]
+        for binding in keymap.reservedDefaults {
+            guard let key = binding.displayText else { continue }
+            switch binding.command {
+            case "agreed": all.append((Copy.Agreed.label, key))
+            case "whyLine": all.append((Copy.WhyLine.menuItem, key))
+            default: break
+            }
+        }
         if app.preferences.hasQuickQuestion {
             all.append((Copy.Screen.labelQuickQuestion, app.preferences.quickQuestionKey.text))
         }

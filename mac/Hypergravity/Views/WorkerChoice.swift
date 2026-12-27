@@ -205,7 +205,6 @@ private struct WorkerList: View {
                 .disabled(isWorking && place != worker?.agentID)
             }
             .focusable()
-            .focusEffectDisabled()
             .focused($drilledFocused)
             .onAppear { drilledFocused = true }
             .onKeyPress(.escape) {
@@ -299,7 +298,6 @@ private struct WorkerList: View {
             }
         }
         .focusable(!picker.showsSearch)
-        .focusEffectDisabled()
         .focused($listFocused)
         .onAppear {
             highlightedID = PickerNavigation.initialHighlight(

@@ -117,6 +117,7 @@ struct WorkLine: View {
     var trailing: String?
     var isStrong = false
     var hasRule = true
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Where the words begin behind a mark.
     static let indent: CGFloat = 25
@@ -135,11 +136,14 @@ struct WorkLine: View {
                         .type(isNoteCode ? Sized.mono : Sized.note)
                         .foregroundStyle(HG.muted)
                 }
+                if typeSize.isAccessibilitySize, let trailing, !trailing.isEmpty {
+                    Text(trailing).type(Sized.note).foregroundStyle(HG.muted)
+                }
             }
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let trailing {
+            if !typeSize.isAccessibilitySize, let trailing {
                 Text(trailing).type(Sized.note).foregroundStyle(HG.muted).fixedSize()
             }
         }

@@ -363,7 +363,7 @@ struct ChangesPage: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     if let changes = conversation.changes {
                         content(changes, proxy: proxy)
                     } else if let problem = conversation.changesProblem {
@@ -382,7 +382,6 @@ struct ChangesPage: View {
             }
             .focusable()
             .focused($isListFocused)
-            .focusEffectDisabled()
             .onKeyPress(characters: CharacterSet(charactersIn: "]jJ")) { press in
                 guard !isFindFocused, focusedCommentIDs.isEmpty,
                       press.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
@@ -1104,8 +1103,14 @@ struct ChangesPage: View {
             anchor = .top
         }
         scrollTask = Task { @MainActor in
-            // Let SwiftUI commit the newly opened file and mount its anchor ID before scrolling.
+            // Bring the file into the lazy stack before looking up a line inside it.
             await Task.yield()
+            guard !Task.isCancelled else { return }
+            let fileID = ChangesScrollAnchor.fileID(target.path)
+            if anchorID != fileID {
+                proxy.scrollTo(fileID, anchor: .top)
+                await Task.yield()
+            }
             guard !Task.isCancelled else { return }
             withAnimation(nil) {
                 proxy.scrollTo(anchorID, anchor: anchor)

@@ -49,6 +49,12 @@ struct ColorChoices: View {
             hole.padding(.top, 22)
             EditorThemeButton(store: store).padding(.top, 16)
             lines.padding(.top, 12)
+            if store.settings.adjustsCustomContrast {
+                Text(Copy.Screen.contrastNote)
+                    .type(.label).foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
         }
     }
 

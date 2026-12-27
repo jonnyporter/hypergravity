@@ -499,6 +499,7 @@ struct Sidebar: View {
                 }
                 .buttonStyle(.row)
                 .accessibilityLabel(group.title)
+                .accessibilityValue([Copy.Rules.sessionsCount(group.count), isCollapsed ? Copy.Files.isClosed : Copy.Files.isOpen].joined(separator: ", "))
                 .accessibilityHint(isCollapsed ? Copy.Screen.labelShowsSessions : Copy.Screen.labelHidesSessions) // words: draft
                 Button {
                     if app.supportsProjects, let path = projectPath(of: group) { window.showProject(path) }
@@ -512,6 +513,8 @@ struct Sidebar: View {
                 }
                 .buttonStyle(.row)
                 .disabled(!app.supportsProjects)
+                .accessibilityLabel(group.title)
+                .accessibilityHint(Copy.Project.openProject)
                 .help(Copy.Project.openProject)
                 .contextMenu {
                     if let path = projectPath(of: group), let project = app.projects.first(where: { $0.path == path }) {

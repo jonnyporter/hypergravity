@@ -43,6 +43,109 @@ import XCTest
         XCTAssertTrue(SessionRow.hasControls(actions, problem: "Busy", isOpen: true))
     }
 
+    private func audit(_ page: AnyView, name: String, width: Int, height: Int, size: DynamicTypeSize) {
+        let content = page.environment(\.accessibilityEnabled, true)
+            .dynamicTypeSize(size)
+            .frame(width: CGFloat(width), height: CGFloat(height))
+        let host = NSHostingView(rootView: content)
+        host.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        host.appearance = NSAppearance(named: width == 1440 || size == .accessibility5
+            ? .accessibilityHighContrastDarkAqua : .darkAqua)
+        let surface = NSWindow(contentRect: host.bounds, styleMask: .borderless, backing: .buffered, defer: true)
+        surface.contentView = host
+        defer { surface.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        XCTAssertFalse(surface.isVisible)
+        var seen = Set<ObjectIdentifier>()
+        var names: [String] = []
+        var targets: [(String, CGRect)] = []
+        var scrolls: [CGRect] = []
+        func visit(_ item: AnyObject, viewport: CGRect) {
+            guard seen.insert(ObjectIdentifier(item)).inserted else { return }
+            if let role = item.accessibilityRole?() {
+                // AppKit names native scroll bars. Their four arrow parts have no separate text.
+                if role == .scrollBar { return }
+                if role == .scrollArea, let view = item as? NSScrollView {
+                    scrolls.append(view.accessibilityFrame().intersection(surface.frame))
+                }
+                if [NSAccessibility.Role.button, .checkBox, .radioButton, .popUpButton, .menuButton, .slider,
+                    .textField, .link, .disclosureTriangle].contains(role) {
+                    // SwiftUI may return an attributed string even for a plain menu title.
+                    let label = ["accessibilityLabel", "accessibilityTitle", "accessibilityPlaceholderValue"]
+                        .compactMap { key -> String? in
+                            guard let object = item as? NSObject, object.responds(to: NSSelectorFromString(key)) else { return nil }
+                            let value = object.value(forKey: key)
+                            return (value as? NSAttributedString)?.string ?? value as? String
+                        }
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+                    let key = "\(name) \(size) \(role.rawValue) #\(names.count) after \(names.last ?? "start")"
+                    XCTAssertNotNil(label, key)
+                    if let label {
+                        XCTAssertFalse(["chevron.down", "chevron.right", "ellipsis", "xmark", "plus"].contains(label), key)
+                    }
+                    if let node = item as? NSAccessibilityElementProtocol {
+                        let frame = node.accessibilityFrame()
+                        if width == 390 {
+                            let target = key + " " + (label ?? "")
+                            XCTAssertGreaterThanOrEqual(frame.width, 44, target)
+                            XCTAssertGreaterThanOrEqual(frame.height, 44, target)
+                            XCTAssertTrue(surface.frame.insetBy(dx: -1, dy: -1).contains(frame), target)
+                            // The end of a scroll view can pass behind its fixed footer.
+                            let visible = frame.intersection(viewport)
+                            XCTAssertFalse(visible.isEmpty, target)
+                            for (other, bounds) in targets {
+                                XCTAssertFalse(bounds.intersects(visible.insetBy(dx: 0.5, dy: 0.5)), target + " overlaps " + other)
+                            }
+                            targets.append((target, visible))
+                        }
+                    }
+                    names.append(label ?? "?")
+                }
+            }
+            // AppKit can put native scroller parts in the navigation array.
+            // Read the untyped children of embedded views.
+            for child in item.accessibilityChildren?() ?? [] { visit(child as AnyObject, viewport: viewport) }
+        }
+        for node in host.accessibilityChildrenInNavigationOrder() ?? [] { visit(node, viewport: surface.frame) }
+        let ordered = targets
+        // Hosted scroll views can omit their SwiftUI descendants from accessibilityChildren.
+        // Sample the visible content through the same hit test used by assistive technology.
+        for bounds in scrolls where !bounds.isEmpty {
+            let pitch: CGFloat = width == 390 ? 22 : 30
+            for y in stride(from: bounds.maxY - pitch / 2, through: bounds.minY, by: -pitch) {
+                for x in stride(from: bounds.minX + pitch / 2, through: bounds.maxX, by: pitch) {
+                    if let item = host.accessibilityHitTest(CGPoint(x: x, y: y)) {
+                        visit(item as AnyObject, viewport: bounds)
+                    }
+                }
+            }
+        }
+        if ProcessInfo.processInfo.environment["HG_ACCESS_LOG"] != nil {
+            print("TREE", name, size, seen.count, names)
+        }
+        XCTAssertFalse(seen.isEmpty, name)
+        if name.hasPrefix("shared/checks/") {
+            XCTAssertTrue(names.contains { $0.contains(Copy.Checks.showOutput(CountWords.lines(1))) }, name)
+        }
+        if name.hasPrefix("questions/") {
+            XCTAssertEqual(names.first, Copy.Screen.labelCancel, name)
+            XCTAssertEqual(names.count, 2, name)
+        }
+        if name.hasPrefix("mac/conversation/") || name.hasPrefix("mac/home/") {
+            XCTAssertTrue(names.contains(Copy.Speaking.micMode), name)
+        }
+        if width == 390 {
+            for (before, after) in zip(ordered, ordered.dropFirst()) {
+                // Screen coordinates start at the bottom left.
+                XCTAssertTrue(before.1.midY >= after.1.midY, before.0 + " read before " + after.0)
+            }
+        }
+    }
+
+    func testAccessibility() async throws {
+        try await pages(output: nil)
+    }
+
     func testPages() async throws {
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -68,6 +171,11 @@ import XCTest
             BlackHoleView.bookPicture = nil
             BlackHoleView.bookLibrary = nil
         }
+
+        try await pages(output: URL(fileURLWithPath: destination))
+    }
+
+    private func pages(output: URL?) async throws {
         let palette = Palette()
         for foreground in [palette.ink, palette.dim, palette.muted, palette.accentText, palette.bad] {
             for surface in [palette.background, palette.raised] {
@@ -75,7 +183,6 @@ import XCTest
             }
         }
         XCTAssertGreaterThanOrEqual(palette.onAccent.contrast(with: palette.accent), 4.5)
-        let output = URL(fileURLWithPath: destination)
         let defaults = try TestDefaults.make(in: self)
         let app = AppModel(preferences: Preferences(defaults: defaults), login: LoginItem(keeper:
             LoginItem.Keeper(read: { .off }, add: {}, remove: {}, openSettings: {})))
@@ -137,7 +244,7 @@ import XCTest
         let replies = ["Shipping/Delivery.swift calculates dates in deliveryDay.", "The cutoff uses the Mac's time zone.",
                        "Boise is a day late. London and Sydney pass.", "The cutoff is 5 PM in the destination city.",
                        "A parcel shipped on Friday can slip to Saturday.", answer]
-        let readme = ProcessInfo.processInfo.environment["HG_README"] != nil
+        let readme = output != nil && ProcessInfo.processInfo.environment["HG_README"] != nil
         if readme {
             c.socket.messages = [
                 ChatMessage(id: "q", sessionID: "0", role: .user,
@@ -344,7 +451,7 @@ import XCTest
             }
             states.append((why, AnyView(MainWindow(window: main).environment(demo))))
         }
-        if readme {
+        if readme, let output {
             let pair = HStack(spacing: 32) {
                 shared[2].1.frame(width: 390, height: 760)
                     .background(HG.background).clipShape(RoundedRectangle(cornerRadius: 36))
@@ -390,6 +497,22 @@ import XCTest
                 groups += [("mac", desktop), ("pairing", pairing), ("workers", workers), ("starts", starts), ("states", states)]
             }
             for (group, pages) in groups {
+                guard let output else {
+                    let sizes: [DynamicTypeSize] = width == 390 ? [.accessibility3, .accessibility4, .accessibility5] : [.large]
+                    for (name, page) in pages {
+                        for size in sizes {
+                            let content = page.environment(app).environment(window).environment(keymap)
+                                .defaultAppStorage(defaults).environment(\.colorScheme, .dark)
+                            await withCheckedContinuation { done in
+                                DispatchQueue.main.async {
+                                    self.audit(AnyView(content), name: "\(group)/\(name)/\(width)", width: width, height: height, size: size)
+                                    done.resume()
+                                }
+                            }
+                        }
+                    }
+                    continue
+                }
                 let columns = width == 390 ? 3 : 2
                 let w = width == 390 ? 315 : 615
                 let h = w * height / width

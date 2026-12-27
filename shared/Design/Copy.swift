@@ -6313,6 +6313,14 @@ enum Copy {
         // words: draft
         static var desktop: String { tr("Preview.desktop", "Desktop") }
         // words: draft
+        static var aim: String { tr("Preview.aim", "Choose a position") }
+        // words: draft
+        static var across: String { tr("Preview.across", "From left") }
+        // words: draft
+        static var down: String { tr("Preview.down", "From top") }
+        // words: draft
+        static var tapHere: String { tr("Preview.tapHere", "Tap here") }
+        // words: draft
         static var point: String { tr("Preview.point", "Point") }
         // words: draft
         static var record: String { tr("Preview.record", "Record") }
@@ -10352,6 +10360,12 @@ extension Copy {
         static var labelCues: String { tr("Screen.labelCues", "Cues") }
         static var labelCustom: String { tr("Screen.labelCustom", "Custom") }
         static var labelCustomUrl: String { tr("Screen.labelCustomUrl", "Search address") }
+        // words: draft
+        static var previousChange: String { tr("Screen.previousChange", "Previous change") }
+        // words: draft
+        static var nextChange: String { tr("Screen.nextChange", "Next change") }
+        // words: draft
+        static var contrastNote: String { tr("Screen.contrastNote", "Low contrast. Text uses a more readable shade. Your chosen colors are saved.") }
         static var labelCustomAccent: String { tr("Screen.labelCustomAccent", "Custom accent") }
         static var labelCut: String { tr("Screen.labelCut", "Cut") }
         static var labelDash: String { tr("Screen.labelDash", "Dash") }

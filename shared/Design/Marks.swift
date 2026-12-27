@@ -75,7 +75,8 @@ struct StatusMark: View {
             Stroke(points: [(0.17, 0.53), (0.385, 0.745), (0.83, 0.27)])
                 .stroke(HG.muted, style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
                 .frame(width: side, height: side)
-                .accessibilityHidden(true)
+                .accessibilityElement()
+                .accessibilityLabel(kind.spoken)
         case .failed:
             ZStack {
                 Stroke(points: [(0.23, 0.23), (0.77, 0.77)]).stroke(HG.bad, style: StrokeStyle(lineWidth: line, lineCap: .round))
@@ -86,7 +87,8 @@ struct StatusMark: View {
             .accessibilityLabel(kind.spoken)
         case .done:
             Circle().strokeBorder(HG.dim, lineWidth: 1.5).frame(width: side, height: side)
-                .accessibilityHidden(true)
+                .accessibilityElement()
+                .accessibilityLabel(kind.spoken)
         case .unfinished:
             ZStack {
                 Circle().trim(from: 0.07, to: 0.43).stroke(HG.muted, lineWidth: 1.8)
@@ -95,7 +97,8 @@ struct StatusMark: View {
             .rotationEffect(.degrees(90))
             .padding(0.9)
             .frame(width: side, height: side)
-            .accessibilityHidden(true)
+            .accessibilityElement()
+            .accessibilityLabel(kind.spoken)
         }
     }
 }

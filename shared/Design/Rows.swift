@@ -136,33 +136,14 @@ struct SegmentRow<Value: Hashable>: View {
     @Environment(\.accessibilityShowBorders) private var showBorders
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(SegmentLayout())
-        layout {
-            ForEach(options, id: \.self) { option in
-                let isOn = option == selection
-                Button { selection = option } label: {
-                    Text(title(option))
-                        .type(isMono ? .mono : .label)
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.75)
-                        .foregroundStyle(isOn ? HG.ink : HG.muted)
-                        .padding(.horizontal, 5)
-                        .frame(maxWidth: .infinity, minHeight: minHeight)
-                        .background {
-                            if isOn { RoundedRectangle(cornerRadius: 10).fill(HG.accentSoft) }
-                        }
-                        .overlay {
-                            if showBorders || contrast == .increased {
-                                RoundedRectangle(cornerRadius: 10)
-                                    .strokeBorder(isOn ? HG.ink : HG.muted, lineWidth: isOn ? 2 : 1)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .contentShape(Rectangle())
+        Group {
+            if typeSize.isAccessibilitySize {
+                ViewThatFits(in: .horizontal) {
+                    SegmentLayout { choices }
+                    VStack(spacing: 4) { choices }
                 }
-                .buttonStyle(.row)
-                .accessibilityAddTraits(isOn ? .isSelected : [])
+            } else {
+                SegmentLayout { choices }
             }
         }
         .sensoryFeedback(.selection, trigger: selection)
@@ -170,6 +151,35 @@ struct SegmentRow<Value: Hashable>: View {
         .background { RoundedRectangle(cornerRadius: 13).fill(HG.raised) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
+    }
+
+    private var choices: some View {
+        ForEach(options, id: \.self) { option in
+            let isOn = option == selection
+            Button { selection = option } label: {
+                Text(title(option))
+                    .type(isMono ? .mono : .label)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.75)
+                    .foregroundStyle(isOn ? HG.ink : HG.muted)
+                    .padding(.horizontal, 5)
+                    .frame(maxWidth: .infinity, minHeight: minHeight)
+                    .background {
+                        if isOn { RoundedRectangle(cornerRadius: 10).fill(HG.accentSoft) }
+                    }
+                    .overlay {
+                        if showBorders || contrast == .increased {
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(isOn ? HG.ink : HG.muted, lineWidth: isOn ? 2 : 1)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.row)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+        }
     }
 }
 
