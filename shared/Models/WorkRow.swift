@@ -148,7 +148,7 @@ extension WorkRow {
     private init(_ work: Work, ending: RunEnding?) {
         let next = work.next.flatMap { $0.action == nil ? nil : $0 }
         self.init(
-            mark: work.mark, line: work.line,
+            mark: work.reason == .testsBent ? .failed : work.mark, line: work.line,
             // Sometimes the sentence has room for it.
             note: next?.note.flatMap { work.line.contains($0) ? nil : $0 }, next: next.map(Choice.step),
             also: work.also.filter { $0.action != nil }.map(Choice.step)

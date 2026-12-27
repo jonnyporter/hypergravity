@@ -565,6 +565,10 @@ struct ReviewWorkTests {
             ],
         ])
         #expect(bent.reason == .testsBent)
+        let row = try #require(WorkRow(bent, now: .init(run: .fresh)))
+        #expect(row.mark == .failed)
+        #expect(row.line == bent.line)
+        #expect(bent.mark == .waiting)
         #expect(bent.opens == .checks)
         #expect(bent.checks?.guardBlocked == 2)
         #expect(bent.checks?.guardWarned == 1)

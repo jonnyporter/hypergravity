@@ -183,7 +183,7 @@ struct WorkRowView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text.marked(short ?? row.line, code: Sized.mono)
                         .type(Sized.strong)
-                        .foregroundStyle(row.mark == .done || row.mark == .arrived ? HG.muted : HG.ink)
+                        .foregroundStyle(row.mark == .failed ? HG.bad : (row.mark == .done || row.mark == .arrived ? HG.muted : HG.ink))
                         .lineLimit(typeSize.isAccessibilitySize || showsWholeSentence ? nil : mostLines)
                         .truncationMode(.tail)
                         .multilineTextAlignment(.leading)
