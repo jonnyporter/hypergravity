@@ -553,7 +553,11 @@ def codex() -> None:
         line.tell("item/reasoning/summaryTextDelta", threadId=thread, itemId="r1", delta=told("says", "Let me see."))
         # Another thread, of a helper. Nothing of it belongs in the conversation.
         line.tell("item/agentMessage/delta", threadId="other", itemId="x", delta="NOT MINE")
-        if word == "silent edit":
+        edit = HERE / "next-edit"
+        if edit.exists():
+            write_file(edit.read_text())
+            edit.unlink()
+        elif word == "silent edit":
             write_file()
         if word == "long":
             line.tell("item/agentMessage/delta", threadId=thread, itemId="a0", delta="Working on it")

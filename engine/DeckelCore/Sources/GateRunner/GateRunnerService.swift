@@ -319,7 +319,7 @@ public actor GateRunnerService {
             var info = stat()
             return stat(path, &info) == 0 ? info.st_dev : nil
         }
-        var parent = fm.temporaryDirectory
+        var parent = fm.gitScratch
         if disk(parent.path) != disk(worktree.rootPath),
            let other = try? fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: worktree.rootURL, create: true) {
             parent = other
@@ -348,7 +348,7 @@ public actor GateRunnerService {
 
     /// Removes what programs left behind that ended in the middle of a check.
     public nonisolated static func removeLeftovers() {
-        let parent = FileManager.default.temporaryDirectory
+        let parent = FileManager.default.gitScratch
         for name in (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [] where name.hasPrefix(scratchName) {
             guard let number = pid_t(name.dropFirst(scratchName.count).prefix { $0 != "-" }), kill(number, 0) != 0, errno == ESRCH else { continue }
             remove(parent.appendingPathComponent(name, isDirectory: true))

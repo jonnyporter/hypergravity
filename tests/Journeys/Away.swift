@@ -15,6 +15,8 @@ extension Journeys {
             chat.send()
             try await until("stored \(word)") { !chat.sendingDraft && chat.socket.waiting.count == index + 1 }
         }
+        let before = try await mac.client!.fetchSessionDetail(id: conversation.id)
+        XCTAssertEqual(before.messages.filter { $0.role == .user }.map(\.content), ["hello"])
         conversation.socket.handleBackground()
         XCTAssertEqual(conversation.socket.messages.filter { $0.role == .user }.map(\.content), ["hello"])
         await conversation.socket.handleForegroundResume()

@@ -26,9 +26,13 @@ ending.resume()
 
 /// The same for everything that this person runs, whatever TMPDIR says.
 func checkRoom() -> URL {
+    #if HG_TESTING
+    let parent = store.path
+    #else
     var name = [CChar](repeating: 0, count: Int(PATH_MAX))
     let length = confstr(_CS_DARWIN_USER_TEMP_DIR, &name, name.count)
     let parent = length > 0 ? String(cString: name) : NSTemporaryDirectory()
+    #endif
     return URL(fileURLWithPath: parent, isDirectory: true).appendingPathComponent("net.oovra.check-room", isDirectory: true)
 }
 

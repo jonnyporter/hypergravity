@@ -4,6 +4,7 @@
 # any folder, writes only to the temporary folder.
 cd "$(dirname "$0")/.." || exit 1
 made="${TMPDIR:-/tmp}/hypergravity-mac-tests"
+group=
 cases=(mac/Tests)
 if [[ ${1:-} == --journeys ]]; then
   shift
@@ -11,7 +12,10 @@ if [[ ${1:-} == --journeys ]]; then
     export HYPERGRAVITY_ENGINE="$2"
     shift 2
   fi
-  if [[ $# == 0 || "$*" == *test23* || "$*" == Journeys ]]; then
+  case ${1:-full} in
+    full|short) group=${1:-full} ;;
+  esac
+  if [[ "$group" == full || "$*" == *test23* || "$*" == Journeys ]]; then
     HG_OLD_SERVER=$(tests/Before/run.sh --prepare) || exit 1
     export HG_OLD_SERVER
   fi
@@ -83,6 +87,12 @@ if [[ ${1:-} == --build-pictures ]]; then
 fi
 # One list with commas: of several -XCTest only the last would count.
 only=(); if (($#)); then names="$(printf "HypergravityTests.%s," "$@")"; only=(-XCTest "${names%,}"); fi
+if [[ -n "$group" ]]; then
+  "$HYPERGRAVITY_PYTHON" tests/Journeys/group.py "$made/HypergravityTests.xctest" "$group" > "$made/run.txt" 2>&1
+  code=$?
+  grep -E "error:|skipped|crashed|Fatal|^Journeys " "$made/run.txt" | head -60
+  exit $code
+fi
 xcrun xctest "${only[@]}" "$made/HypergravityTests.xctest" > "$made/run.txt" 2>&1; code=$?
 grep -E "error:|skipped|crashed|Fatal" "$made/run.txt" | sed "s#$PWD/##" | sort -u | head -60
 grep -E "Executed [0-9]+ tests" "$made/run.txt" | tail -1; exit $code
