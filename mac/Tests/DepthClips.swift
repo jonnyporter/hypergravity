@@ -90,6 +90,11 @@ import XCTest
                 .background(HG.background)
                 .environment(\.confirmationPage, page)
             }
+        case "widgets-1":
+            try WidgetSample.checkStills()
+            return Clip(width: 232, height: 142, duration: 1, scale: 3, pace: .still) { _ in
+                WidgetSample()
+            }
         default:
             throw CaptureError("Unknown clip \(name). Add it to DepthClips.swift.")
         }

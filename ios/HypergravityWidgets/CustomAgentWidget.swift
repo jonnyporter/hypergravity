@@ -271,7 +271,8 @@ private struct CustomAgentWidgetView: View {
                 if !isAccessory {
                     LiveMark(
                         phase: GlanceWidgetDisplay.livePhase(for: widget.status),
-                        isStale: widget.status == .failed || isExpired,
+                        isStale: isExpired,
+                        failed: widget.status == .failed,
                         size: 11,
                         palette: palette
                     )

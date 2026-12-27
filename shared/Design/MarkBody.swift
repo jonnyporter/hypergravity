@@ -44,6 +44,7 @@ struct MarkBody: View {
     let palette: Palette
     var time: Date?
     var spinner: Spinner?
+    var stale = false
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var scheme
 
@@ -78,8 +79,9 @@ struct MarkBody: View {
                 context.stroke(front, with: light(palette.bad), style: cap)
             case .unfinished:
                 let ring = circle((size - line) / 2)
+                let tint = light(stale ? palette.bad : palette.muted)
                 for start in [CGFloat(0.07), 0.57] {
-                    context.stroke(ring.trimmedPath(from: start, to: start + 0.36), with: light(palette.muted), lineWidth: line)
+                    context.stroke(ring.trimmedPath(from: start, to: start + 0.36), with: tint, style: cap)
                 }
             }
         }

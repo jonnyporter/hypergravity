@@ -165,6 +165,8 @@ targets:
       - path: ../shared/Resources/NotificationStrings.xcstrings
       - path: ../shared/Design/NotificationCopy.swift
       - path: ../shared/Design/Colors.swift
+      - path: ../shared/Design/MarkBody.swift
+      - path: ../shared/Design/LiveMark.swift
       - path: ../shared/Design/Typography.swift
       - path: ../shared/Fonts
     settings:
