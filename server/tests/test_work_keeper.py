@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
 
-from hypergravity_server import git_work, words
+from hypergravity_server import git_work, words, work_keeper
 from hypergravity_server.engine import Engine, EngineGone, EngineProblem
 from hypergravity_server.models import SessionSummary, UserQuestion, Work
 from hypergravity_server.projects import Projects
@@ -173,6 +173,19 @@ async def test_work_is_followed_into_main_after_a_question_about_it(office: Offi
     assert (await office.settled(session)).why == "in_main"
 
 
+async def test_what_the_system_lost_is_found_within_one_round(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(work_keeper, "_ROUND", 1.0)
+    session = await office.copy()
+    await office.writes(session)
+    await office.settled(session)
+    office.keeper._engine.on_change = lambda path: None  # From here on macOS tells nothing.
+    record = office.keeper.record_of(session.id)
+    assert record is not None and record.facts is not None
+    before = record.facts.files
+    put(Path(session.workspace_path), 5, "from another program")
+    await office.desk.until(lambda: record.facts.files == before + 1, "the other file")
+
+
 async def test_what_the_system_never_told_shows_to_the_one_who_has_it_in_front(office: Office) -> None:
     session = await office.copy()
     await office.writes(session)
@@ -184,15 +197,22 @@ async def test_what_the_system_never_told_shows_to_the_one_who_has_it_in_front(o
     before = record.facts.files
     put(Path(session.workspace_path), 5, "from another program")
 
+    def is_quiet() -> bool:
+        return not live.is_looking and (live.later is None or live.later.done())
+
+    await office.desk.until(is_quiet, "the looks from before")
+    if record.facts.files > before:
+        pytest.skip("macOS had told of it already")
     looked = live.looked_at
     keeper.is_in_front(session.id)
-    assert live.later is None or live.later.done(), "A fresh picture is not made again"
+    assert is_quiet(), "A fresh picture is not made again"
     live.looked_at -= 60
     keeper.is_in_front(session.id)
     await office.desk.until(lambda: live.looked_at > looked and record.facts.files == before + 1, "the other file")
+    await office.desk.until(is_quiet, "the end of that look")
     live.looked_at, live.look_took = live.looked_at - 60, 1.0
     keeper.is_in_front(session.id)
-    assert live.later is None or live.later.done(), "A large project is looked at less often"
+    assert is_quiet(), "A large project is looked at less often"
 
 
 async def test_a_commit_that_comes_before_the_first_look_is_followed_into_main(office: Office) -> None:

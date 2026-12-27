@@ -135,6 +135,8 @@ _TELL_AFTER = 0.05
 _PAUSE, _PAUSE_WHILE_WORKING, _PAUSE_TIMES = 1.0, 5.0, 4.0
 # After this many seconds, how the work stands counts as old for the one who has it in front of them.
 _OLD_IN_FRONT = 15.0
+# So many seconds pass until each watched folder counts as changed once, whatever macOS says.
+_ROUND = 300.0
 # A message waits no longer than this for a look at the folder.
 _MOST_WAIT = 5.0
 # When a look had no time to look for every line in main, so many more follow by themselves, each with this time.
@@ -312,6 +314,7 @@ class WorkKeeper:
         self._local_models_failures: int = 0
         self._local_models_lock = asyncio.Lock()
         engine.on_change = self._changed
+        self._rounds: asyncio.Task[Any] | None = None
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
         base_register = getattr(agent.approvals.register, "__hg_base__", agent.approvals.register)
@@ -3631,6 +3634,16 @@ class WorkKeeper:
         for folder in new:
             # Something may have happened before anyone was watching.
             self._changed(folder)
+        if self._rounds is None or self._rounds.done():
+            self._rounds = self.in_background(self._go_round())
+
+    async def _go_round(self) -> None:
+        """While much happens at once, macOS loses some of its notes about changed files and says nothing
+        about it (measured on macOS 27.2: 7 of 36). So nothing waits longer than one round."""
+        while folders := list(self._watched):
+            for folder in folders:
+                await asyncio.sleep(_ROUND / len(folders))
+                self._changed(folder)
 
     # Telling and keeping
 
