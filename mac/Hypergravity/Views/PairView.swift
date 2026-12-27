@@ -28,10 +28,13 @@ struct PairView: View {
         .frame(width: 880)
         .frame(minHeight: 460)
         .background(alignment: .leading) {
-            // Behind the code only half as bright, so the code stands out.
-            BlackHoleView(state: work.arrived == nil ? .opening : .running, size: 520, framing: .open)
-                .opacity(showsCode ? 0.5 : 1)
-                .offset(x: -30)
+            // Behind the code its disk is darker, so the code stands out. The small body goes
+            // round the code while a device is awaited, and never in front of it.
+            BlackHoleView(
+                state: work.arrived == nil ? .opening : .running, size: 560, framing: .open,
+                touch: .turn, companion: showsCode ? .aroundCard : HoleCompanion(), light: showsCode ? 0.4 : 1, edge: 0.8
+            )
+                .offset(x: -50, y: 7)
                 .accessibilityHidden(true)
         }
         .clipped()
@@ -55,8 +58,6 @@ struct PairView: View {
 
     private var code: some View {
         ZStack {
-            OrbitRing(size: 340, dotSize: 14, lineWidth: 2, color: HG.ink, period: 14)
-                .accessibilityHidden(true)
             if showsCode {
                 if let link = work.link, let code = QRCode(link) {
                     QRView(code: code)

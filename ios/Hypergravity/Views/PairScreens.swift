@@ -57,11 +57,9 @@ struct PairScreen: View {
                 size: ring * 1.875,
                 framing: .open,
                 touch: .turnAndRipple,
+                companion: HoleCompanion(),
                 isCovered: !navigator.path.isEmpty
             )
-            OrbitRing(size: ring, dotSize: 14, lineWidth: 1.5, color: HG.ink.opacity(0.55), period: 14)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
         }
         .frame(width: ring, height: ring)
         .padding(.top, max(16, min(67, height * 0.09)))

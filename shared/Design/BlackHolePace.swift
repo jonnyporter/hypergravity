@@ -12,6 +12,8 @@ struct BlackHolePace: Equatable, Sendable {
     /// It is seen, and nothing happens.
     static let resting = BlackHolePace(perSecond: 12)
     static let touched = BlackHolePace(perSecond: 60)
+    /// With a small body on its way round. It crosses the picture, and twelve would show as steps.
+    static let circled = BlackHolePace(perSecond: 30)
 
     /// Below this many points it is a small copy in a list or beside a title, and never moves.
     static let smallest: CGFloat = 72
@@ -37,6 +39,8 @@ struct BlackHolePace: Equatable, Sendable {
         var isTouched = false
         /// Nothing has happened for a while.
         var isAsleep = false
+        /// A small body circles it.
+        var isCircled = false
         var reducesMotion = false
         var savesPower = false
         var isHot = false
@@ -46,6 +50,7 @@ struct BlackHolePace: Equatable, Sendable {
         guard now.isSeen, now.isInFront, now.size >= smallest,
               !now.reducesMotion, !now.savesPower, !now.isHot else { return .still }
         if now.isTouched { return .touched }
-        return now.isAsleep && !now.isWorking ? .still : .resting
+        if now.isAsleep, !now.isWorking { return .still }
+        return now.isCircled ? .circled : .resting
     }
 }

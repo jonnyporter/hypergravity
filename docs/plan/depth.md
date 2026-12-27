@@ -65,3 +65,18 @@ Lengths are in Schwarzschild radii, rₛ = 1. A ray of light follows u″ + u = 
 ## 7. How it is judged
 
 Off screen, at 1x, 2x and 3x, still and moving, beside what was there before. It is not good enough while one can see a step in a gradient, a line that crawls, a glow without a source, or an effect before the content.
+
+## 8. The orange body
+
+It is the app's dot (`HG.dot`), a small hot sphere on a real orbit. In the hole's own picture the shader draws it (`HoleCompanion`, `meetBody`). A small mark without a hole draws the same body with these numbers.
+
+1. **Size.** Its radius is 0.22 rₛ, or 1/23 of the distance to the hole. In a mark of 18 pt it has a diameter of 5 pt, because less would not be seen.
+2. **Orbit.** A circle in perspective, once in 14 s (3 s in a mark), always right, behind, left, front. Its distance is 5 rₛ and its lean against the disk 0.14 rad, so its axes stand as 1 to 0.22. Around the pairing card it is 6.8 rₛ and 0.74 rad. A mark keeps 0.34 from section 5.
+3. **Nearness.** Its size and its light behind are 26 / (26 − z), z being how far it stands in front of the hole in rₛ: 1.23 in front, 0.84 behind.
+4. **Colour curve.** k = 1 / (1 − 0.35 s), s = 1 on the left where it comes towards us, −1 on the right where it leaves. Its light grows with k^1.5, its warmth is that of 2600 K × k. The hot middle goes with k and 2800 K × √k, so it stays orange on the bright gas.
+5. **In front and behind (k = 1).** Middle 255 197 135, edge 231 66 43, the side turned to the hole 255 213 153.
+6. **On the left (k = 1.55).** 255 226 192, 252 106 72 and 255 239 208. **On the right (k = 0.74).** 249 173 85, 214 44 4 and 253 191 101.
+7. **Form.** The edge has 0.42 of the dot's light, and the middle 0.45 more by √(1 − d²), plus a hot core that falls with its third power. The side turned to the hole is the hottest. In front of the hole we see its night side, behind it its day side.
+8. **Tail.** On the orbit behind the body, from half its radius narrowing by e^(−a / 0.30), its light falling by e^(−a / 0.26), a in radians. After 50° nothing is left. It cools from 2600 K to 1950 K, so it ends in a dark orange and not in red.
+9. **Line and glow.** The rest of the orbit is a line of one pixel with 0.8% of the dot's light. Around the body lies a glow of 3.5% that falls with (1 − d / 6)^5 and is gone after six radii.
+10. **Still.** 45° after the right side, at the upper right. With 30 pictures a second it moves by itself, and it stands still with reduced motion, low power and heat.
