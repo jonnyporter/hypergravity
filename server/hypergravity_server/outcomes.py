@@ -388,7 +388,7 @@ class Outcomes:
         self._db = db
         self._ready_for: str | None = None
 
-    async def _ensure_table(self) -> None:
+    async def ensure_table(self) -> None:
         target = str(self._db.db_path)
         if self._ready_for == target:
             return
@@ -426,7 +426,7 @@ class Outcomes:
         extra_folders: Sequence[str] = (),
     ) -> None:
         """Accumulate usage counts for a run, scrubbing text against fresh project `Values`."""
-        await self._ensure_table()
+        await self.ensure_table()
         canonical_project = _canonical_project(project_path)
         raw_model = (model_id or "").strip()
         values = await load_project_values(canonical_project, *extra_folders)
@@ -552,7 +552,7 @@ class Outcomes:
         extra_folders: Sequence[str] = (),
     ) -> None:
         """Finalize a run's outcome, duration, and cost in `session_outcomes`."""
-        await self._ensure_table()
+        await self.ensure_table()
         canonical_project = _canonical_project(project_path)
         raw_model = (model_id or "").strip()
         add_in = _clean_opt_int(tokens_in)
@@ -690,7 +690,7 @@ class Outcomes:
 
     async def record_landed(self, session_id: str) -> int:
         """Mark unlanded runs for `session_id` as having reached the target branch."""
-        await self._ensure_table()
+        await self.ensure_table()
 
         async def _op() -> int:
             async with self._db._connect() as conn:
@@ -709,7 +709,7 @@ class Outcomes:
 
     async def undo_last_revert(self, session_id: str) -> bool:
         """Delete the most recent revert row for `session_id` after undoing a restore."""
-        await self._ensure_table()
+        await self.ensure_table()
 
         async def _op() -> bool:
             async with self._db._connect() as conn:
@@ -742,7 +742,7 @@ class Outcomes:
         extra_folders: Sequence[str] = (),
     ) -> str:
         """Record a user revert triggered by `go_back`."""
-        await self._ensure_table()
+        await self.ensure_table()
         canonical_project = _canonical_project(project_path)
         values = await load_project_values(canonical_project, *extra_folders)
         clean_model = scrub_with_values(values, (model_id or "").strip()) or ""
@@ -785,7 +785,7 @@ class Outcomes:
         days: int | None = None,
     ) -> AgentRecord:
         """Aggregate landed, median duration, median rounds, and revert stats for one agent."""
-        await self._ensure_table()
+        await self.ensure_table()
         where, params = _where_clause(agent_id=agent_id, project_path=project_path, days=days)
         async with self._db._connect() as conn:
             conn.row_factory = aiosqlite.Row
@@ -849,7 +849,7 @@ class Outcomes:
         days: int | None = 7,
     ) -> AgentCost:
         """Aggregate token counts and API-equivalent cost estimate for one agent."""
-        await self._ensure_table()
+        await self.ensure_table()
         where, params = _where_clause(
             agent_id=agent_id, project_path=project_path, days=days, runs_only=True
         )
@@ -903,7 +903,7 @@ class Outcomes:
 
     async def session_cost(self, session_id: str) -> dict[str, Any]:
         """Return token totals, estimated USD, and elapsed seconds for one session."""
-        await self._ensure_table()
+        await self.ensure_table()
         async with self._db._connect() as conn:
             conn.row_factory = aiosqlite.Row
             await self._db._configure_conn(conn)
@@ -961,7 +961,7 @@ class Outcomes:
         offset: int = 0,
     ) -> OutcomeRuns:
         """List session summaries behind record and cost numbers, flagging deleted sessions."""
-        await self._ensure_table()
+        await self.ensure_table()
         page_limit = max(1, min(200, int(limit)))
         page_offset = max(0, int(offset))
         where, params = _where_clause(agent_id=agent_id, project_path=project_path, days=days)

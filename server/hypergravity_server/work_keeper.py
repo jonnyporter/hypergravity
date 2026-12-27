@@ -1810,6 +1810,10 @@ class WorkKeeper:
     # The beginning and the end
 
     async def start(self) -> None:
+        # Creating tables as the first turn ends can interrupt an FTS5 search.
+        await self._agent.outcomes.ensure_table()
+        if store := self._week_store_for():
+            await store.ensure_tables()
         self._records = {id: WorkRecord.model_validate_json(data) for id, data in (await self._db.load_work()).items()}
         async with self._db._connect() as conn:
             await self._db._configure_conn(conn, synchronous="FULL")
