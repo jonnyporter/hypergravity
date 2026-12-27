@@ -542,7 +542,7 @@ struct MessageRichTests {
             argumentsJSON: #"{"path":"scan.pdf","page_start":3,"page_end":3,"ocr":true}"#,
             status: .running
         )
-        #expect(StepWords.describe(ocrRunning).plain == "Running OCR on page 3 of scan.pdf")
+        #expect(StepWords.describe(ocrRunning).plain == "Reading text from page 3 of scan.pdf")
 
         let ocrRange = ToolCallItem(
             id: "t3",
@@ -550,7 +550,7 @@ struct MessageRichTests {
             argumentsJSON: #"{"path":"scan.pdf","page_start":2,"page_end":4,"ocr":true}"#,
             status: .completed
         )
-        #expect(StepWords.describe(ocrRange).plain == "Ran OCR on pages 2 to 4 of scan.pdf")
+        #expect(StepWords.describe(ocrRange).plain == "Read text from pages 2 to 4 of scan.pdf")
 
         // Numeric 1 and boolean true must not coerce across JSON types.
         let fakeOCR = ToolCallItem(
@@ -566,7 +566,7 @@ struct MessageRichTests {
             argumentsJSON: #"{"path":"scan.pdf","ocr":true,"page_start":true}"#,
             status: .running
         )
-        #expect(StepWords.describe(fakePage).plain == "Running OCR on scan.pdf")
+        #expect(StepWords.describe(fakePage).plain == "Reading text from scan.pdf")
 
         let writeRunning = ToolCallItem(
             id: "t6",

@@ -2052,7 +2052,7 @@ async def agents(desk: Desk) -> int:
                     screen.tell(f"{id} → {release['latest']}   {command}")
                     return DONE
                 if not release.get("latest"):
-                    screen.tell(i18n.t("hyg.no_update", "No update found."))  # words: draft
+                    screen.tell(i18n.t("hyg.no_update", "No update found"))  # words: draft
                     return DONE
                 screen.tell(f"{id} → {release['latest']}   hyg agents update {id}")
                 if what[0] == "check":

@@ -222,7 +222,7 @@ struct LimitsTests {
         #expect(response.settings.handOverAuto == false)
         #expect(response.settings.suggestLocalWhenLow == true)
         #expect(response.settings.guards.isValid)
-        #expect(response.settings.guards.summaryLine == "A model going in circles is told after 4 times. Work ends under 2 GB free")
+        #expect(response.settings.guards.summaryLine == "Warns an agent if the same error happens 4 times. Stops work below 2 GB of free disk space.")
     }
 
     @Test func pacingAdviceCostRecordAndBoundsHandleEdgeCases() throws {

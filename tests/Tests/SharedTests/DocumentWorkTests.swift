@@ -781,7 +781,7 @@ struct DocumentWorkTests {
         #expect(Copy.Docs.windowChip(app: "Safari", size: "4.2 KB") == "Window: Safari, text 4.2 KB")
         #expect(Copy.Docs.readingDoc("pricing.xlsx") == "Reading pricing.xlsx")
         #expect(Copy.Docs.writingDoc("report.docx") == "Writing report.docx")
-        #expect(Copy.Docs.ocrPage(3, of: "scan.pdf") == "Running OCR on page 3 of scan.pdf")
+        #expect(Copy.Docs.ocrPage(3, of: "scan.pdf") == "Reading text from page 3 of scan.pdf")
 
         let staticSamples = [
             Copy.Docs.emptySheet,

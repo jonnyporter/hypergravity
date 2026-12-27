@@ -252,7 +252,7 @@ def test_the_answer_alone_goes_to_the_output(home: Home) -> None:
     done = home.hyg(home.folder("answer"), "what is this")
     assert done.returncode == 0, done.stderr
     assert done.stdout == "You wrote: what is this\n"
-    assert "Muse Glimmer 1.5 30B. Auto: uses automatic review" in done.stderr
+    assert "Muse Glimmer 1.5 30B. Auto: works on its own with automatic review" in done.stderr
     assert "Done" in done.stderr
     assert "\x1b" not in done.stdout + done.stderr
 
@@ -359,7 +359,7 @@ def test_auto_explains_automatic_review(home: Home) -> None:
     assert "ask, plan, confirm, auto or bypass" in help_text.stdout
     done = home.hyg(repo, "--mode", "auto", "hello")
     assert done.returncode == 0
-    assert "Auto: uses automatic review" in done.stderr
+    assert "Auto: works on its own with automatic review" in done.stderr
 
 
 def test_saved_bypass_is_only_for_new_sessions_on_this_mac(home: Home) -> None:
@@ -2186,7 +2186,7 @@ def test_doctor(home: Home) -> None:
     folder = home.folder("doctor")
     for flags in ([], ["--fix"]):
         result = home.hyg(folder, "doctor", *flags)
-        assert "The helper is responding." in result.stdout, result.stderr
+        assert "Hypergravity on this Mac is responding." in result.stdout, result.stderr
         assert "Conversations passed the storage check." in result.stdout
         assert "The relay is off." in result.stdout
         assert home.token not in result.stdout

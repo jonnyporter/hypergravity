@@ -133,6 +133,10 @@ _BEFORE, _AFTER = 0.05, 0.25
 _TELL_AFTER = 0.05
 # A folder is looked at again after a second at the earliest, and after several times what it took.
 _PAUSE, _PAUSE_WHILE_WORKING, _PAUSE_TIMES = 1.0, 5.0, 4.0
+# After this many seconds, how the work stands counts as old for the one who has it in front of them.
+_OLD_IN_FRONT = 15.0
+# So many seconds pass until each watched folder counts as changed once, whatever macOS says.
+_ROUND = 300.0
 # A message waits no longer than this for a look at the folder.
 _MOST_WAIT = 5.0
 # When a look had no time to look for every line in main, so many more follow by themselves, each with this time.
@@ -310,6 +314,7 @@ class WorkKeeper:
         self._local_models_failures: int = 0
         self._local_models_lock = asyncio.Lock()
         engine.on_change = self._changed
+        self._rounds: asyncio.Task[Any] | None = None
         agent.keeper = self
         agent.broadcaster.on_event = self.hear
         base_register = getattr(agent.approvals.register, "__hg_base__", agent.approvals.register)
@@ -975,6 +980,15 @@ class WorkKeeper:
 
     def look_soon(self, session_id: str) -> None:
         self._look_later(session_id)
+
+    def is_in_front(self, session_id: str) -> None:
+        """Somebody has it before their eyes, again and again. A busy macOS tells minutes late what other
+        programs changed, so an old picture is made anew. That takes a hundredth of the time at the most."""
+        if session_id not in self._records:
+            return
+        live = self.live(session_id)
+        if time.monotonic() - live.looked_at >= max(_OLD_IN_FRONT, live.look_took * 100):
+            self._look_later(session_id)
 
     async def refresh_project(self, root: str) -> None:
         """Reassigns sessions owned by `root` after Git starts there, rebases open paths, and refreshes watches."""
@@ -3620,6 +3634,16 @@ class WorkKeeper:
         for folder in new:
             # Something may have happened before anyone was watching.
             self._changed(folder)
+        if self._rounds is None or self._rounds.done():
+            self._rounds = self.in_background(self._go_round())
+
+    async def _go_round(self) -> None:
+        """While much happens at once, macOS loses some of its notes about changed files and says nothing
+        about it (measured on macOS 27.2: 7 of 36). So nothing waits longer than one round."""
+        while folders := list(self._watched):
+            for folder in folders:
+                await asyncio.sleep(_ROUND / len(folders))
+                self._changed(folder)
 
     # Telling and keeping
 

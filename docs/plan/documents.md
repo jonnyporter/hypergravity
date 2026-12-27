@@ -211,7 +211,7 @@ Follows [voice.md](../voice.md): US English, sentence case, curly quotes, no em 
 | Window capture chip | `Window: Safari, text 4.2 KB` |
 | Outside document source | `Read outside text from report.pdf.` |
 | Older helper notice | `Update Hypergravity on your Mac for previews.` |
-| Step lines (`StepWords`) | `Reading pricing.xlsx` / `Writing report.docx` / `Running OCR on page 3 of scan.pdf` |
+| Step lines (`StepWords`) | `Reading pricing.xlsx` / `Writing report.docx` / `Reading text from page 3 of scan.pdf` |
 | `hyg` help lines | `hyg doc info FILE`, `hyg doc read FILE [--page N \| --rows A:B]` |
 
 ## 7. Pieces to build

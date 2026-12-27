@@ -234,6 +234,6 @@ def test_hyg_says_what_is_missing_and_writes_the_message() -> None:
         **check.model_dump(), "points": [p.model_dump() for p in in_order(check.points)],
         "verdict": verdict(check), "open": [check.points[1].id],
     }
-    assert hyg_asked.headline(shown) == "1 of 2 points are missing"
+    assert hyg_asked.headline(shown) == "1 of 2 points missing"
     message = hyg_asked.finish_words(shown)
     assert "make it ask before signing out" in message and "Add a Sign out button" not in message

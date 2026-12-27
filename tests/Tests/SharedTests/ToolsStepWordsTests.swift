@@ -662,9 +662,9 @@ struct ToolsStepWordsTests {
         #expect(Copy.Tools.approveSearch("swift actors") == "Waiting to search the web for “swift actors”")
         #expect(Copy.Tools.approveFetch("docs.rs/tokio") == "Waiting to read docs.rs/tokio")
         #expect(Copy.Tools.approveTool("list_issues", on: "Linear") == "Waiting to run `list_issues` on Linear")
-        #expect(Copy.Tools.outsideReadNotice("docs.rs") == "Read outside text from docs.rs. Every command asks first again.")
-        #expect(Copy.Tools.outsideReadNotice("docs.rs", moreCount: -1) == "Read outside text from docs.rs. Every command asks first again.")
-        #expect(Copy.Tools.outsideReadNotice("docs.rs", moreCount: 2) == "Read outside text from docs.rs and 2 more. Every command asks first again.")
+        #expect(Copy.Tools.outsideReadNotice("docs.rs") == "Read outside text from docs.rs. Every command now asks for approval.")
+        #expect(Copy.Tools.outsideReadNotice("docs.rs", moreCount: -1) == "Read outside text from docs.rs. Every command now asks for approval.")
+        #expect(Copy.Tools.outsideReadNotice("docs.rs", moreCount: 2) == "Read outside text from docs.rs and 2 more. Every command now asks for approval.")
         #expect(Copy.Tools.serverFailed("GitHub") == "GitHub couldn’t start. Other MCP servers still work.")
 
         let all = [

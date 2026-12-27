@@ -193,7 +193,7 @@ struct ToolsWorkTests {
             "outside_read": ["https://docs.rs/tokio", "", "  ", 42, NSNull(), "github.com/org/repo#12"],
         ])
         #expect(tainted.outsideRead == ["https://docs.rs/tokio", "github.com/org/repo#12"])
-        #expect(ToolsText.outsideReadNotice(for: tainted, mode: .agent) == "Read outside text from docs.rs and 1 more. Every command asks first again.")
+        #expect(ToolsText.outsideReadNotice(for: tainted, mode: .agent) == "Read outside text from docs.rs and 1 more. Every command now asks for approval.")
         // It changes nothing there, so nothing is said.
         for mode in [AgentMode.ask, .plan, .auto, .bypass] { #expect(ToolsText.outsideReadNotice(for: tainted, mode: mode) == nil) }
         #expect(try JSONDecoder().decode(Work.self, from: JSONEncoder().encode(tainted)) == tainted)
@@ -201,10 +201,10 @@ struct ToolsWorkTests {
         let duplicateHost = try Made.work("needs_you", "approval", "Waiting", [
             "outside_read": ["https://docs.rs/tokio", "https://DOCS.RS/serde"],
         ])
-        #expect(ToolsText.outsideReadNotice(for: duplicateHost, mode: .agent) == "Read outside text from docs.rs. Every command asks first again.")
+        #expect(ToolsText.outsideReadNotice(for: duplicateHost, mode: .agent) == "Read outside text from docs.rs. Every command now asks for approval.")
 
         let document = try Made.work("needs_you", "approval", "Waiting", ["outside_read": ["file:Lease 2027.pdf"]])
-        #expect(ToolsText.outsideReadNotice(for: document, mode: .agent) == "Read outside text from Lease 2027.pdf. Every command asks first again.")
+        #expect(ToolsText.outsideReadNotice(for: document, mode: .agent) == "Read outside text from Lease 2027.pdf. Every command now asks for approval.")
     }
 
     // MARK: - Filtering, sorting, and capping at 8

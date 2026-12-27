@@ -16,11 +16,11 @@ async def doctor(desk: Desk) -> int:
         changed = False
         for row in rows:
             if row.get("action") == "kept":
-                if await desk.review(i18n.t("doctor.clear", "Clear saved model states? Messages stay here.")):  # words: draft
+                if await desk.review(i18n.t("doctor.clear", "Clear saved model states? Your messages won’t be deleted.")):  # words: draft
                     await desk.mac.post("/api/storage", {"kind": "kept", "confirm": True}, limit=60)
                     changed = True
             elif row.get("action") == "processes":
-                if await desk.review(i18n.t("doctor.stop", "Stop commands left by the previous helper?")):  # words: draft
+                if await desk.review(i18n.t("doctor.stop", "Stop commands left running from an earlier run of Hypergravity?")):  # words: draft
                     await desk.mac.post("/api/doctor", {"action": "processes", "confirm": True}, limit=60)
                     changed = True
         if changed:
