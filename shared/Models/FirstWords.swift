@@ -39,7 +39,7 @@ extension FirstWords? {
         guard let words = self else { return pictures }
         return Binding { words.shown(of: pictures.wrappedValue) } set: {
             // The box tells what it shows. That it shows none for now is no reason to forget them.
-            if $0 != words.shown(of: pictures.wrappedValue) { pictures.wrappedValue = $0 }
+            if words.shown(of: pictures.wrappedValue) != $0 { pictures.wrappedValue = $0 }
         }
     }
 }

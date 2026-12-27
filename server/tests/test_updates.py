@@ -290,7 +290,7 @@ async def test_provider_requests_stop_before_auto_or_a_question(tmp_path: Path, 
     session = SimpleNamespace(agent_mode="auto", bypass=False, sandbox_policy="unrestricted", workspace_path=str(tmp_path / "build"), id="s")
     turn = SimpleNamespace(folder=str(tmp_path), step=AsyncMock(), has_step=lambda _: True, parent_of=lambda _: None,
                            may=AsyncMock(return_value=True), refuse_step=AsyncMock(), session_now=AsyncMock(return_value=session),
-                           _runner=SimpleNamespace(tainted_by=lambda _: []))
+                           _runner=SimpleNamespace(tainted_by=lambda _: []), is_given=lambda *_: False)
     codex = Codex("codex", {}, turn, "thread")
     assert codex._limits(session) == ("on-request", "workspaceWrite", "auto_review")
     home = SimpleNamespace(agent_mode="auto", bypass=False, sandbox_policy="workspace", workspace_path=str(tmp_path), id="s")

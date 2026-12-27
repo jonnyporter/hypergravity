@@ -1199,6 +1199,10 @@ class AgentTurn:
         saved = await keep_ignored(session.workspace_path, session.id, name, path, self.scrub_text)
         return saved and runtime.saved_before == name
 
+    def given_folder(self) -> Path | None:
+        """Where the files lie that the person sent along, unless they are in the folder of the session itself."""
+        return None if self.session.without_project else self._runner.given.folder(self.session.id)
+
     def is_given(self, name: str, paths: Sequence[Any]) -> bool:
         """Looking at a file that the person sent along with a message. Giving it was the yes."""
         return name in GIVEN_READS and bool(paths) and all(

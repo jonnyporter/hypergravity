@@ -31,6 +31,7 @@ from .agents.process import AgentProblem
 from .engine import EngineProblem
 from .files.hiding import Values, looks_secret
 from .git_run import GitProblem
+from .guards import GuardSettings
 from .lmstudio import LMStudioError
 from .localmodels.process import EngineError
 from .models import SessionSummary
@@ -971,6 +972,24 @@ class _ReviewTurn:
         if self._chunks and not self._chunks[-1].endswith("\n\n") and self._length < _MAX_REVIEW_OUTPUT_CHARS:
             self._chunks.append("\n\n")
             self._length += 2
+
+    def suggest(self, text: str) -> None:
+        return
+
+    def given_folder(self) -> None:
+        return None
+
+    def is_given(self, name: str, paths: Sequence[Any]) -> bool:
+        return False
+
+    def guard_settings(self) -> GuardSettings:
+        return GuardSettings()
+
+    def is_guard_saved(self) -> bool:
+        return False
+
+    async def keep_emptied(self, guard: Any) -> bool:
+        return False
 
     def has_step(self, id: str) -> bool:
         return False

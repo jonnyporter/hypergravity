@@ -171,8 +171,8 @@ class ClaudeCode:
         if mode not in ("ask", "plan"):
             allow_mcp += [f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS]
         # Files that the person sends along with a message lie beside the project. Giving them was the yes.
-        if not session.without_project:
-            allow_mcp.append(f"Read(/{self._turn._runner.given.folder(session.id)}/**)")
+        if (given := self._turn.given_folder()) is not None:
+            allow_mcp.append(f"Read(/{given}/**)")
         settings: dict[str, Any] = {
             "showThinkingSummaries": True,
             "fastMode": False,
