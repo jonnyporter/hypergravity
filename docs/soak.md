@@ -61,6 +61,8 @@ grew by 0.175 per 100 turns. These runs do not establish flat memory or WAL use.
 | Sessions | 14 / 41 | Line history | 146 / 360 |
 | Night | 8 / 21 | Delete session | 41 / 215 |
 
-The Mac refused disk image creation. Only the SQLite quota case ran.
-The local mirror contained no release tags or ship commits. Of the four
-snapshots, only `fcc08aeb` was confirmed as the exact installed version.
+The SQLite quota and APFS cases both recovered. At 200,052,736 bytes free
+a turn completed. A one-byte append failed with 7,233,536 still reported
+free. Both messages survived and the database passed its integrity check.
+The mirror had no release tags or ship commits. Of the four snapshots,
+only `fcc08aeb` was confirmed as the exact installed version.

@@ -372,12 +372,11 @@ def git(h: Home, project: Path) -> None:
 
 
 def disk(h: Home, project: Path, space: Callable[[int | None], None]) -> None:
-
     with h.running():
         sid = h.new(project, "Storage")["id"]
         space(200_000_000)
         h.say(sid, "Just enough space")
-        # A new SQLite overflow page cannot fit when max_page_count equals the current size.
+        # Saving the message needs overflow pages even if a few bytes still fit.
         text = "Remember the paragraph. " * 3000
         with h.socket(sid) as live:
             space(0)
@@ -395,7 +394,11 @@ def disk(h: Home, project: Path, space: Callable[[int | None], None]) -> None:
         assert work["state"] == "needs_you" and work["why"] == "stopped"
         assert work["next"]["do"] == "go_on"
         h.call("POST", f"sessions/{sid}/do", json={"do": "go_on", "why": work["why"]})
-        assert complete(h, sid, text)["session"]["last_run"]["outcome"] == "completed"
+        saved = complete(h, sid, text)
+        assert saved["session"]["last_run"]["outcome"] == "completed"
+        assert [m["content"] for m in saved["messages"] if m["role"] == "user"] == ["Just enough space", text]
+    with closing(sqlite3.connect(h.db)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 
 
 def quota(h: Home, project: Path) -> None:
@@ -414,16 +417,26 @@ def quota(h: Home, project: Path) -> None:
 
 
 def apfs(h: Home, project: Path) -> None:
-    image = h.root / "year.sparseimage"
-
     def tool(*args: str | Path) -> None:
-        subprocess.run(["hdiutil", *args], env=h.env, cwd=h.root, check=True, timeout=20)
+        subprocess.run(args, env=h.env, cwd=h.root, check=True, timeout=20)
 
-    tool("create", "-size", "320m", "-type", "SPARSE", "-fs", "APFS", "-volname", "YearTest", image)
+    help_text = subprocess.run(["diskutil", "image", "create", "blank", "--help"], capture_output=True,
+                               env=h.env, cwd=h.root, timeout=10)
+    modern = b"ASIF" in help_text.stdout + help_text.stderr
+    if modern:
+        image = h.root / "year.asif"
+        tool("diskutil", "image", "create", "blank", "--size", str(320 << 20), "--volumeName", "YearTest",
+             "--format", "ASIF", "--fs", "APFS", image)
+    else:
+        image = h.root / "year.sparseimage"
+        tool("hdiutil", "create", "-size", "320m", "-type", "SPARSE", "-fs", "APFS", "-volname", "YearTest", image)
     # Keep the mount outside the directory that the runner removes recursively.
     mount = Path(tempfile.mkdtemp(prefix="volume-")).resolve()
     try:
-        tool("attach", "-nobrowse", "-noautoopen", "-mountpoint", mount, image)
+        if modern:
+            tool("diskutil", "image", "attach", "--nobrowse", "--mountPoint", mount, image)
+        else:
+            tool("hdiutil", "attach", "-nobrowse", "-noautoopen", "-mountpoint", mount, image)
         if not mount.is_mount() or not 200_000_000 < shutil.disk_usage(mount).total < 400_000_000:
             raise RuntimeError("Expected a small private volume")
         device = mount.stat().st_dev
@@ -439,24 +452,33 @@ def apfs(h: Home, project: Path) -> None:
             with filler.open("ab", buffering=0) as f:
                 if os.fstat(f.fileno()).st_dev != device or device == h.root.stat().st_dev:
                     raise RuntimeError("Wrong volume")
-                try:
-                    while f.tell() < 340_000_000:
-                        if target and shutil.disk_usage(mount).free <= target + len(block):
-                            break
+                while f.tell() < 340_000_000:
+                    if target and shutil.disk_usage(mount).free <= target + len(block):
+                        break
+                    try:
                         if not f.write(block):
                             raise RuntimeError("No progress filling the private image")
-                except OSError as exc:
-                    if exc.errno != errno.ENOSPC or target:
-                        raise
+                    except OSError as exc:
+                        if exc.errno != errno.ENOSPC or target:
+                            raise
+                        # APFS can report free bytes even when a one-byte append fails.
+                        if len(block) == 1:
+                            print("ENOSPC at one byte, reported free", shutil.disk_usage(mount).free)
+                            return
+                        block = block[:4096 if len(block) > 4096 else 1]
             left = shutil.disk_usage(mount).free
             print("volume free", left)
-            assert target <= left < target + 2 * len(block)
+            assert target and target <= left < target + 2 * len(block)
 
         disk(h, project, space)
     finally:
         if mount.is_mount():
-            tool("detach", mount)
-        mount.rmdir()
+            if modern:
+                tool("diskutil", "eject", mount)
+            else:
+                tool("hdiutil", "detach", mount)
+        with suppress(FileNotFoundError):
+            mount.rmdir()
 
 
 def schedule() -> None:
