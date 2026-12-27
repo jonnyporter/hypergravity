@@ -151,7 +151,7 @@ struct ManualScreen: View {
                         line(Copy.Screen.labelRelayRoom, text: $pairing.room, example: "", field: .room)
                     }
                     if !appState.isPaired {
-                        Text(Copy.Screen.whereTheLinkIs(Copy.Places.pairDevice))
+                        Text(Copy.Screen.whereTheLinkIs(Copy.Screen.labelPairAPhone))
                             .type(.label)
                             .foregroundStyle(HG.dim)
                     }
