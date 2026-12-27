@@ -100,3 +100,5 @@ Part operations (in EngineKit, not yet in DeckelCore)
   EngineKit/Parts.swift                new: canonical non-ignore_space Git hunks with offset-independent part_id, typechange grouping, HEAD-matching untracked filtering, tagged safe hashing, and serialized single-hunk undo keeping staged index in sync via IndexPublisher
   EngineKit/Engine.swift               routes parts and undo_part, holds per-worktree part lock state
   EngineKitTests/PartsTests.swift      new
+
+  FolderFacts.swift                 Recover the start of a landed copy for piece details from branch creation.

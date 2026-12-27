@@ -199,6 +199,18 @@ extension LandedWorkService {
         let fork = try await git.line(["merge-base", point, target.commit.oid])
         let isContained = fork == point
         let isInside = isContained && !hasOpenFiles
+        var range = range
+        // A fast-forward has no merge to name the work in a copy. Only trust an actual
+        // creation entry, since the oldest remaining entry can be much newer.
+        if isThorough, isContained, range.start == nil, range.tip == nil, !worktree.isMain,
+           let branch = worktree.branch, branch != target.name {
+            let log = try await git.run(["log", "-g", "--max-count=1000", "--format=%H %gs", "refs/heads/\(branch)", "--"])
+            if let first = log.stdoutString.split(separator: "\n").last,
+               let space = first.firstIndex(of: " "), first[space...].hasPrefix(" branch: Created from ") {
+                let origin = String(first[..<space])
+                if origin != point, try await Self.isAncestor(origin, of: point, git: git) { range.start = origin }
+            }
+        }
         let hasTakenIn = fork != nil && range.start != nil && range.start != fork && (isMerging || worktree.branch != target.name)
         var survey = LandedSurvey(
             git: git, workspace: workspace, options: LandedOptions(target: target.name, timeLimitSeconds: timeLimitSeconds), started: started, scratchObjects: objects
