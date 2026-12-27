@@ -534,12 +534,13 @@ def test_notice(findings: list[GuardFinding]) -> str:
 
 
 def test_differences(findings: list[GuardFinding]) -> str:
-    lines = [str(test_notice(findings))]
-    for item in sorted(findings, key=lambda f: f.kind != "reversed")[:3]:
-        left, right = (plain(x, strict=True).strip() for x in (item.before, item.after))
-        lines.append(f"{plain(item.path, strict=True)}  {left or '∅'}  →  {right or '∅'}")
-    if len(findings) > 3:
-        lines.append(words.more_tests(len(findings) - 3))
+    first = min(findings, key=lambda f: f.kind != "reversed")
+    lines = [str(test_notice(findings)), plain(first.path, strict=True)]
+    for sign, code in (("-", first.before), ("+", first.after)):
+        if code.strip():
+            lines.append(f"{sign} {plain(code, strict=True).strip()}")
+    if len(findings) > 1:
+        lines.append(words.more_tests(len(findings) - 1))
     return "\n".join(lines)
 
 

@@ -116,8 +116,11 @@ struct ChangesScreen: View {
                                         heading
                                         if let findings = answer?.guardFindings, !findings.isEmpty {
                                             ForEach(findings.prefix(3)) { finding in
-                                                Text(verbatim: "\(finding.before) → \(finding.after)")
-                                                    .foregroundStyle(HG.bad)
+                                                Button { openFile(finding.path, expanded: true, proxy: proxy) } label: {
+                                                    TestComparison(finding: finding).padding(.vertical, 6)
+                                                }
+                                                .buttonStyle(.row)
+                                                .accessibilityHint(finding.fact)
                                             }
                                             .task(id: findings) {
                                                 await chat.client.sawTests(findings.map(\.id), sessionID: chat.session.id)

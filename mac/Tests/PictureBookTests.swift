@@ -25,6 +25,25 @@ import XCTest
         func setCheckRounds(_ rounds: Int, project path: String) async throws {}
     }
 
+    func testChangedTestAtPhoneAndDesktopWidths() throws {
+        let prefix = String(repeating: "input.", count: 30)
+        let finding = GuardFinding(id: "gate", path: "test_door.py", name: "entry",
+                                   before: prefix + "assertFalse(B13)", after: prefix + "assertTrue(B13)")
+        let parts = TestComparison.parts(finding.before, against: finding.after, full: false)
+        XCTAssertTrue(parts.contains { $0.1 && $0.0 == "assertFalse" })
+        XCTAssertLessThan(parts.map(\.0).joined().count, finding.before.count)
+        for width in [CGFloat(280), 410] {
+            func render(_ size: DynamicTypeSize) throws -> CGImage {
+                let block = TestComparison(finding: finding).frame(width: width).dynamicTypeSize(size)
+                return try XCTUnwrap(ImageRenderer(content: block).cgImage)
+            }
+            let normal = try render(.large)
+            let large = try render(.accessibility5)
+            XCTAssertEqual(large.width, Int(width))
+            XCTAssertGreaterThan(large.height, normal.height)
+        }
+    }
+
     func testChangedRowsGrowWithTheirText() throws {
         for width in [CGFloat(340), 680] {
             for size in [DynamicTypeSize.small, .large, .accessibility2] {

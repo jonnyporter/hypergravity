@@ -52081,6 +52081,50 @@
         }
       }
     },
+    "Sure.moreInTest.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more change in this test"
+          }
+        }
+      }
+    },
+    "Sure.moreInTest.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more changes in this test"
+          }
+        }
+      }
+    },
+    "Sure.moreInTest.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more changes in this test"
+          }
+        }
+      }
+    },
+    "Sure.moreInTest.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more changes in this test"
+          }
+        }
+      }
+    },
     "Sure.pairTitle": {
       "extractionState": "manual",
       "localizations": {

@@ -29,6 +29,7 @@ struct Sure: Decodable, Equatable, Sendable {
     let destructive: Bool
     var checks: Checks?
     var warning: String?
+    var comparison: [GuardFinding]?
     var code: String?
     var tasks: [Item]?
     var afterwards: String?
@@ -56,7 +57,11 @@ struct Sure: Decodable, Equatable, Sendable {
 
     var spoken: String {
         let ordered = consequence.map { first in [first] + facts.filter { $0 != first } } ?? facts
-        return ([title, warning] + ordered + [checks?.text, undo]).compactMap { $0 }.joined(separator: ". ")
+        let change = comparison?.first
+        let code = [change?.path, change?.name,
+                    change.map { Copy.Checks.guardBefore + " " + $0.before },
+                    change.map { Copy.Checks.guardAfter + " " + $0.after }]
+        return ([title, warning] + code + ordered + [checks?.text, undo]).compactMap { $0 }.joined(separator: ". ")
     }
 
     static func decode(_ data: Data) throws -> Self? {

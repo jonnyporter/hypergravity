@@ -186,6 +186,7 @@ struct SureSheet: View {
     var cancel: (() -> Void)?
     var retry: (() -> Void)?
     @State private var changes: Sure.Item?
+    @State private var reviewing = false
     @Environment(\.dynamicTypeSize) private var size
     @FocusState private var cancelFocused: Bool
     @AccessibilityFocusState private var reading: Bool
@@ -253,10 +254,27 @@ struct SureSheet: View {
             cancelFocused = true
             reading = true
         }
+        .sheet(isPresented: $reviewing) {
+            VStack(alignment: .leading) {
+                Button(Copy.Sure.back) { reviewing = false }.keyboardShortcut(.cancelAction).frame(minHeight: 44)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        ForEach(Array((facts.comparison ?? []).enumerated()), id: \.offset) { _, finding in
+                            TestComparison(finding: finding, full: true)
+                        }
+                    }
+                }
+            }
+            .padding(20)
+            #if os(macOS)
+            .frame(width: 560, height: 490)
+            #endif
+            .background(HG.raised)
+        }
         .sheet(item: $changes) { item in
             SureChanges(item: item, client: prompt.client)
         }
-        .onDisappear { if editor == nil && changes == nil { prompt.cancel() } }
+        .onDisappear { if editor == nil && changes == nil && !reviewing { prompt.cancel() } }
     }
 
     private var details: some View {
@@ -288,6 +306,20 @@ struct SureSheet: View {
             .accessibilityElement(children: .combine)
             .accessibilitySortPriority(2)
             .accessibilityFocused($reading)
+            if let findings = facts.comparison, let first = findings.first {
+                VStack(alignment: .leading, spacing: 0) {
+                    TestComparison(finding: first)
+                    if findings.count > 1 {
+                        let same = findings.allSatisfy { $0.path == first.path && $0.name == first.name }
+                        Button(same ? Copy.Sure.moreInTest(findings.count - 1) : Copy.Checks.showMoreFindings(findings.count - 1)) {
+                            reviewing = true
+                        }
+                        .plainButton(HG.muted)
+                        .frame(minHeight: 44)
+                    }
+                }
+                .accessibilitySortPriority(1)
+            }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 10) {
                 let tasks = facts.tasks ?? []
                 let sameProject = Set(tasks.map(\.project)).count == 1
@@ -614,5 +646,71 @@ private struct SureName: View {
             .onTapGesture { expanded.toggle() }
             // VoiceOver reads the complete name without having to expand it.
             .accessibilityRepresentation { Text(verbatim: text) }
+    }
+}
+
+/// Keep the changed words, trimming only shared context.
+struct TestComparison: View {
+    let finding: GuardFinding
+    var full = false
+    @Environment(\.dynamicTypeSize) private var size
+
+    static func parts(_ text: String, against other: String, full: Bool) -> [(String, Bool)] {
+        func words(_ line: String) -> [String] {
+            line.matches(of: #/\w+|\W/#).map { String($0.output) }
+        }
+        let tokens = words(text)
+        let reference = words(other)
+        // Bound the cost on generated or minified input.
+        guard max(tokens.count, reference.count) <= 500 else { return [(text, true)] }
+        let changed = Set(tokens.difference(from: reference).insertions.compactMap { edit -> Int? in
+            if case let .insert(offset, _, _) = edit { return offset }
+            return nil
+        })
+        var runs: [(String, Bool)] = []
+        for (i, token) in tokens.enumerated() {
+            let mark = changed.contains(i)
+            if runs.last?.1 == mark { runs[runs.count - 1].0 += token }
+            else { runs.append((token, mark)) }
+        }
+        guard !full, !changed.isEmpty else { return runs }
+        return runs.map { part, mark in
+            if !mark && part.count > 36 { return (String(part.prefix(15)) + "…" + part.suffix(15), false) }
+            return (part, mark)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: [finding.path, finding.name].filter { !$0.isEmpty }.joined(separator: "  "))
+                .type(.monoSmall).foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true).padding(.bottom, 6)
+            line(finding.before, against: finding.after, added: false)
+            line(finding.after, against: finding.before, added: true)
+        }
+        .multilineTextAlignment(.leading)
+    }
+
+    @ViewBuilder private func line(_ text: String, against other: String, added: Bool) -> some View {
+        let code = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !code.isEmpty {
+            let color = added ? HG.added : HG.removed
+            let parts = Self.parts(code, against: other.trimmingCharacters(in: .whitespacesAndNewlines),
+                                   full: full || size.isAccessibilitySize)
+            let value = parts.reduce(into: AttributedString()) { result, part in
+                var run = AttributedString(part.0)
+                if part.1 { run.backgroundColor = color.opacity(0.32) }
+                result.append(run)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(verbatim: added ? "+" : "-").foregroundStyle(color)
+                Text(value).foregroundStyle(HG.ink).fixedSize(horizontal: false, vertical: true)
+            }
+            .type(.monoSmall)
+            .padding(7).frame(maxWidth: .infinity, alignment: .leading)
+            .background(added ? HG.addedBack : HG.removedBack)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: (added ? Copy.Checks.guardAfter : Copy.Checks.guardBefore) + " " + code))
+        }
     }
 }

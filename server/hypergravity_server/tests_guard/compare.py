@@ -416,6 +416,17 @@ class _Change:
                     and (f.kind == "test_removed" and len([x for x in before.test.read().checks if x.op != "call"]) == 1
                          or f.before_line == a.line and f.kind in {"expected_changed", "check_removed"})
                 )]
+                # Do not count the rename or new setup twice. Shared fixtures and
+                # independent losses still need their own review.
+                sole = sum(h.path == before.path and not h.test.helper for h in self.old) == 1
+                self.results = [f for f in self.results if not (
+                    not f.clear and (
+                        f.kind == "test_removed" and f.path == before.path and f.before_line == before.test.line
+                        and before.test.name != new.test.name and bool(f.after)
+                        or sole and f.path == new.path and f.kind == "fixture_changed" and not f.before
+                        and f.name in _SETUP
+                    )
+                )]
                 self._add(before, new, "reversed", False, "The test now expects the opposite answer.", a.line, c.line)  # words: draft
 
     def _add(self, old: _Held, new: _Held | None, kind: str, clear: bool, fact: str,

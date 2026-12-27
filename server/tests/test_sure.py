@@ -312,8 +312,15 @@ def test_merge_names_changed_tests_and_remembers_only_those_seen(
     for end in ("/land", "/request/merge", "/request/squash", "/git/pull-request", "/git/bring-back"):
         first = see(client, "POST", path + end)
         assert first["changed_tests"] and first["warning"].startswith(str(words.TEST_CHANGED))
-        assert "old0  →  new0" in first["warning"] and "new2" in first["warning"]
-        assert "old3" not in first["warning"] and words.more_tests(2) in first["warning"]
+        assert "- old0\n+ new0" in first["warning"] and "new1" not in first["warning"]
+        assert "old3" not in first["warning"] and words.more_tests(4) in first["warning"]
+        rich = client.post("/api/sure", json={"method": "POST", "path": path + end},
+                           headers={**CURRENT, "X-Hypergravity-Test-Diff": "1"}).json()
+        assert rich["warning"].splitlines()[0] == words.TEST_CHANGED
+        assert "old0" not in rich["warning"]
+        assert [(f["before"], f["after"]) for f in rich["comparison"]] == [
+            (f"old{i}", f"new{i}") for i in range(5)
+        ]
         assert not first["checks"] or first["checks"]["state"] != "passed"
     ids = first["tasks"][0]["tests"]
     assert client.post(path + "/seen", json={"tests": ids}).is_success
@@ -379,3 +386,15 @@ def test_test_notice_inventory() -> None:
         "MultiRepoScreens.swift": 4, "ChecksWork.swift": 2, "MainWork.swift": 1,
         "WorkFacts.swift": 2, "MultiRepo.swift": 3, "SureSheet.swift": 1,
     }
+
+
+async def test_terminal_shows_both_sides_and_still_requires_confirmation() -> None:
+    from io import StringIO
+    from hypergravity_server.hyg.confirm import Review, Screen, NotConfirmed
+
+    output = StringIO()
+    view = dict(required=True, code="receipt", title="Merge?", facts=[], changed_tests=True,
+                warning="Changed", comparison=[dict(path="gate.py", name="entry", before="deny()", after="allow()")])
+    with pytest.raises(NotConfirmed):
+        await Review(Screen(output, output), None, yes=True).ask(view, changed=False)
+    assert "gate.py  entry\n- deny()\n+ allow()" in output.getvalue()

@@ -11730,6 +11730,9 @@ extension Copy {
 
 extension Copy {
     enum Sure {
+        static func moreInTest(_ count: Int) -> String {
+            trPlural("Sure.moreInTest", count, "{1} more change in this test", "{1} more changes in this test", "\(CountWords.number(count))") // words: draft
+        }
         static var pairTitle: String { tr("Sure.pairTitle", "Pair this iPhone?") }  // words: draft
         static var pairUndo: String { tr("Sure.pairUndo", "You can unpair it in Settings.") }  // words: draft
         static var localOnly: String { tr("Sure.localOnly", "Your Mac may still list this iPhone. You can remove it on your Mac.") }  // words: draft

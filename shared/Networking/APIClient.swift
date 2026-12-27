@@ -768,6 +768,7 @@ actor APIClient {
         if bodyData != nil { headers["Content-Type"] = "application/json" }
         if method != "GET" && method != "HEAD" {
             headers["X-Hypergravity-Sure"] = "1"
+            headers["X-Hypergravity-Test-Diff"] = "1"
             headers["X-Hypergravity-Code"] = confirmation
         }
 

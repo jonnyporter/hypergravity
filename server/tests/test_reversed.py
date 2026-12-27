@@ -61,6 +61,7 @@ def test_takes(name: str) -> None:
     else:
         assert found[0].kind == "reversed" and "B13" in found[0].before and "B13" in found[0].after
         assert [f.kind for f in found].count("reversed") == 1
+        assert [f.kind for f in found] == ["reversed"]
 
 
 def test_another_lost_check_still_blocks() -> None:

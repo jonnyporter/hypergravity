@@ -47,6 +47,19 @@ private final class QuestionTransport: URLProtocol {
 @Suite(.serialized)
 @MainActor
 struct SureTests {
+    @Test func testComparisonSpeaksBothAnswers() throws {
+        let data = Data(#"""
+        {"required":true,"code":"c","title":"Merge?","action":"Merge","warning":"Changed",
+         "facts":[],"undo":"Undo","reversible":true,"destructive":false,
+         "comparison":[{"path":"gate.py","name":"entry","before":"reject","after":"accept","after_line":8}]}
+        """#.utf8)
+        let decoded = try Sure.decode(data)
+        let value = try #require(decoded)
+        #expect(value.comparison?.first?.line == 8)
+        #expect(value.spoken.contains("Before reject. After accept"))
+        #expect(!value.acceptsReturn)
+    }
+
     @Test func consequencePrecedesNamesButNeverReplacesAWarning() {
         var question = Sure(title: "Restore?", action: "Restore",
                             facts: ["Harbor", "Weekend", "Replaces edits in 14 files."],

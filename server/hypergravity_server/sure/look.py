@@ -16,7 +16,7 @@ from ..computer import words as computer_words
 from ..files.api import place_for
 from ..files.spots import Refused, find
 from ..lifecycle import CommandRegistry
-from ..work import GuardFinding, active_guard_findings, test_differences
+from ..work import GuardFinding, active_guard_findings, test_differences, test_notice
 from ..words import clean_said
 
 TEST_ACTIONS = {"merge", "merge_all", "pull", "pulls", "merge_pr", "squash", "auto_merge", "commit", "commit_push", "push"}
@@ -55,16 +55,25 @@ class View:
     approved: dict[str, tuple[str | None, ...]] = field(default_factory=dict)
     push: dict[str, str | None] = field(default_factory=dict)
 
-    def show(self) -> dict[str, Any]:
+    def show(self, *, structured: bool = True) -> dict[str, Any]:
         verb = words.SURE_ACTIONS[self.kind]
         if self.kind == "push" and self.commits > 0:
             verb = words.sure_push(self.commits)
         title = words.sure_question(verb, self.subject)
         if self.kind in {"merge", "merge_all"} and self.branch:
             title = words.sure_merge(_short(self.branch))
-        return dict(required=True, title=title, action=verb, facts=list(dict.fromkeys(filter(None, self.facts))),
+        extra = {}
+        warning = self.warning
+        if self.tests:
+            ordered = sorted(self.tests, key=lambda f: f.kind != "reversed")
+            notice = test_notice(ordered) if structured else test_differences(ordered)
+            warning = "\n".join(filter(None, [notice, warning]))
+            extra["changed_tests"] = True
+            if structured:
+                extra["comparison"] = [f.model_dump() for f in ordered]
+        return dict(**extra, required=True, title=title, action=verb, facts=list(dict.fromkeys(filter(None, self.facts))),
                     tasks=self.tasks, afterwards=self.afterwards,
-                    checks=self.checks, warning=self.warning, undo=self.undo, reversible=self.reversible,
+                    checks=self.checks, warning=warning, undo=self.undo, reversible=self.reversible,
                     destructive=self.kind in LOSS and not self.reversible)
 
 
@@ -583,7 +592,6 @@ async def look(
     if not view.subject:
         view.subject = _short(next(iter(path.values()), None))
     if view.tests:
-        view.warning = "\n".join(filter(None, [test_differences(view.tests), view.warning]))
         if view.checks and view.checks["state"] == "passed":
             view.checks = None
     return view

@@ -73,6 +73,16 @@ class Review:
         warning = _text(view.get("warning")) or (texts.SURE_CHANGED if changed else "")
         if warning and (view.get("changed_tests") or not (changed and prompt)):
             screen.say(screen.bad(warning), "asked")
+        if changes := view.get("comparison"):
+            if not isinstance(changes, list) or not isinstance(changes[0], dict):
+                raise NotConfirmed(texts.SURE_UNAVAILABLE)
+            first = changes[0]
+            screen.say(screen.dim("  ".join(_text(first.get(k)) for k in ("path", "name"))), "asked")
+            for sign, key in (("-", "before"), ("+", "after")):
+                if line := _text(first.get(key)).strip():
+                    screen.say(f"{sign} {line}", "asked")
+            if len(changes) > 1:
+                screen.say(texts.more_tests(len(changes) - 1), "asked")
         screen.say(screen.bad(title) if view.get("destructive") else screen.bold(title), "asked")
         tasks = view.get("tasks")
         if isinstance(tasks, list) and len(tasks) > 1:
@@ -119,6 +129,7 @@ async def send(
     mac: Mac, request: httpx.Request, prompt: Prompt | None = None, before_send: Callable[[], None] | None = None,
 ) -> httpx.Response:
     request.headers["X-Hypergravity-Sure"] = "1"
+    request.headers["X-Hypergravity-Test-Diff"] = "1"
     body = json.loads(request.content) if request.content else {}
     kind = _kind(request, body)
     review = mac.review or Review(Screen(), None)

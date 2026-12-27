@@ -887,22 +887,8 @@ struct ChangesPage: View {
                 Button {
                     jump(to: ChangesTarget(path: finding.path, line: finding.line, side: ChangesScrollAnchor.jumpSide(for: finding)), proxy: proxy)
                 } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: finding.line.map { "\(finding.path):\($0)" } ?? finding.path)
-                            .type(.macMonoSmall)
-                            .foregroundStyle(finding.isWarning ? HG.bad : HG.muted)
-                            .lineLimit(1)
-                            .truncationMode(.head)
-                        let detail = finding.fact.isEmpty ? finding.name : finding.fact
-                        if !detail.isEmpty {
-                            Text(verbatim: detail)
-                                .type(Sized.note)
-                                .foregroundStyle(finding.clear ? HG.ink : HG.muted)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    TestComparison(finding: finding)
+                        .accessibilityHint(finding.fact)
                 }
                 .buttonStyle(.row)
             }

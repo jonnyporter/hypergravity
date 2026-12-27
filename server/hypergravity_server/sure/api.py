@@ -141,9 +141,7 @@ class Confirmations:
         require_rights(request, route_scopes(route)[0])
         if route.path.endswith("/do") or "approval_id" in params or label.endswith("/mcp/requests/{id}"):
             require_rights(request, "all")
-        shown = view.show()
-        if view.tests:
-            shown["changed_tests"] = True
+        shown = view.show(structured=request.headers.get("X-Hypergravity-Test-Diff") == "1")
         now = time.monotonic()
         facts, targets = self._digest((view.seen, shown)), self._digest(view.targets)
         if previous and previous.until > now:
@@ -161,10 +159,10 @@ class Confirmations:
                 return shown
             moved = targets != previous.targets and identity == previous.request
             shown["warning_code"] = "moved" if moved else "changed"
-            shown["warning"] = "\n".join(filter(None, [view.warning if view.tests else None, words.SURE_MOVED if moved else words.SURE_CHANGED]))
+            shown["warning"] = "\n".join(filter(None, [shown["warning"] if view.tests else None, words.SURE_MOVED if moved else words.SURE_CHANGED]))
         elif code and not preview:
             shown["warning_code"] = "expired"
-            shown["warning"] = "\n".join(filter(None, [view.warning if view.tests else None, words.SURE_EXPIRED]))
+            shown["warning"] = "\n".join(filter(None, [shown["warning"] if view.tests else None, words.SURE_EXPIRED]))
         while self._codes:
             oldest = next(iter(self._codes))
             if len(self._codes) < 1024 and self._codes[oldest].until > now:
