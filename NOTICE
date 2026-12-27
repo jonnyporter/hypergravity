@@ -1,0 +1,36 @@
+Hypergravity
+Copyright 2026 Oovra Corp.
+
+Third-party works keep their own terms. Keep the following notices with copies.
+
+The applications
+  Ghostty VT (MIT), mac/licenses/ghostty.txt and vendor/README.md.
+  SwiftMath (MIT), vendor/SwiftMath/LICENSE and mac/licenses/swiftmath.txt.
+  Latin Modern Math, GUST Font License under LPPL 1.3c or later,
+  vendor/SwiftMath/mathFonts.bundle/GUST-FONT-LICENSE.txt.
+  Newsreader, Geist and Geist Mono, SIL Open Font License 1.1,
+  shared/Fonts/LICENSES.txt. These font licenses cover the fonts themselves.
+
+The Mac helper
+  CPython (PSF and included notices), its LICENSE.txt and mac/licenses/python-parts.txt.
+  The latter covers OpenSSL, SQLite, XZ, bzip2, libffi, Expat and mpdecimal.
+  server/uv.lock identifies Python dependencies. Their installed notices and
+  versions go into Acknowledgements.txt in the app via mac/tools/licenses.py.
+  The certifi CA bundle is under MPL 2.0. Its source is available by version
+  at https://pypi.org/project/certifi/ and https://github.com/certifi/python-certifi.
+
+Optional model engines
+  MLX, mlx-dspark and mlx-serve (MIT), mac/licenses/mlx*.txt.
+  The pinned Python distributions in mac/engines/mlx-packages.txt include
+  Jinja2, MarkupSafe, MLX, MLX Metal, mlx-vlm, NumPy, Pillow, safetensors,
+  Hugging Face tokenizers (Apache 2.0) and tqdm (MPL 2.0 and MIT).
+  Source for tqdm by version is at https://github.com/tqdm/tqdm/releases.
+  mac/engines/build.sh collects notices for llama.cpp (modified by llama.patch),
+  JSON for Modern C++, cpp-httplib, Wuffs, rotate-bits and xxHash.
+  The app includes these notices alongside those from the installed wheels.
+  Model weights are obtained separately and have their own terms.
+
+Relay development
+  relay/package-lock.json records tools and optional platform packages.
+  These include sharp and libvips components with LGPL terms. They are
+  development dependencies, separate from the Worker source and the apps.
