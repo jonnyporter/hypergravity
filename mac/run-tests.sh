@@ -7,6 +7,14 @@ made="${TMPDIR:-/tmp}/hypergravity-mac-tests"
 cases=(mac/Tests)
 if [[ ${1:-} == --journeys ]]; then
   shift
+  if [[ ${1:-} == --engine ]]; then
+    export HYPERGRAVITY_ENGINE="$2"
+    shift 2
+  fi
+  if [[ $# == 0 || "$*" == *test23* || "$*" == Journeys ]]; then
+    HG_OLD_SERVER=$(tests/Before/run.sh --prepare) || exit 1
+    export HG_OLD_SERVER
+  fi
   made="${TMPDIR:-/tmp}/journey"
   cases=(mac/Tests/{RealHelperTests,TestDefaults}.swift tests/Journeys tests/Phone/Sources/Phone/NoKeychain.swift
     ios/Hypergravity/App/{AppState,PairingModel,Overview,ChatModel}.swift)

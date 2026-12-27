@@ -51,8 +51,13 @@ final class Journeys: XCTestCase {
             "HYPERGRAVITY_LANG": "en", "LANG": "en_US.UTF-8"
         ]
         environment = isolated
+        var helper = isolated
+        if name.contains("test23") {
+            helper["PYTHONPATH"] = try XCTUnwrap(env["HG_OLD_SERVER"])
+        }
+        let startup = helper
         let launcher = BundledHelper(executable: python, arguments: ["-B", "-m", "hypergravity_server.cli",
-            "--no-lms-autostart"], files: files, environment: { isolated })
+            "--no-lms-autostart"], files: files, environment: { startup })
         let supervisor = HelperSupervisor(files: files, launcher: launcher)
         previous = SurePrompt.presenter
         SurePrompt.presenter = { [weak self] prompt in
