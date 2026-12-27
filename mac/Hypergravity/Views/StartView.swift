@@ -100,13 +100,19 @@ struct StartView: View {
                 window.new.folder = selectedFolder
                 if selectedFolder == nil && window.new.text.isEmpty { window.selectDraft(nil) }
             }
-            if window.new.text.isEmpty && selectedFolder != ConversationDisplay.questionFolder { window.new.mode = app.preferences.lastMode }
+            if window.new.text.isEmpty && selectedFolder != ConversationDisplay.questionFolder { window.new.mode = app.startMode }
             voice.updateSystem(.live(client: app.client))
             voice.attachPlaybackListener()
             window.syncQueuedStartWatch(with: app.modelsWork)
             advanceQueuedStartIfPossible()
             syncSelectedDownloadWorker()
             window.focus()
+        }
+        .onChange(of: app.startMode) { _, mode in
+            if !hasChosenMode, window.queuedStart == nil, window.new.text.isEmpty,
+               window.new.pictures.isEmpty, selectedFolder != ConversationDisplay.questionFolder {
+                window.new.mode = mode
+            }
         }
         .onChange(of: app.connectionGeneration) { _, _ in
             voice.updateSystem(.live(client: app.client))
@@ -649,7 +655,7 @@ struct StartView: View {
                 onSend: { window.send(now: false, app) }
             ) {
                 ModeChoice(mode: window.new.mode, bypassModes: app.status?.bypassModes == true,
-                           agent: app.agents.first { $0.id == worker?.agentID }, approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in
+                           agent: worker?.modeAgent(in: app.agents), approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in
                     hasChosenMode = true
                     window.new.mode = mode
                 }

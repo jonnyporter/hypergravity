@@ -412,9 +412,24 @@ actor APIClient {
         return response.sessions
     }
 
-    func createSession(_ requestBody: CreateSessionRequest) async throws -> SessionSummary {
+    func prepareBypass(_ request: CreateSessionRequest, on serverID: String) async throws -> Sure.Decision {
+        let epoch = networkEpoch
+        guard request.agentMode == .bypass, config.serverID == serverID, !serverID.isEmpty,
+              let decision = try await prepare(path: "/api/sessions", body: request),
+              decision.facts.code != nil, epoch == networkEpoch else { throw APIError.notConfigured }
+        return decision
+    }
+
+    func createSession(_ requestBody: CreateSessionRequest, bypassDefault: String? = nil) async throws -> SessionSummary {
+        // A device default covers only new sessions on the same Mac. Bind each write to its own preview.
+        if requestBody.agentMode == .bypass, let bypassDefault {
+            let decision = try await prepareBypass(requestBody, on: bypassDefault)
+            return try await Sure.$approval.withValue(decision) {
+                try await send(method: "POST", path: "/api/sessions", body: requestBody, timeout: 300)
+            }
+        }
         // The project may prepare several worktrees before the first message.
-        try await send(method: "POST", path: "/api/sessions", body: requestBody, timeout: 300)
+        return try await send(method: "POST", path: "/api/sessions", body: requestBody, timeout: 300)
     }
 
     func fetchSessionDetail(id: String) async throws -> SessionDetail {

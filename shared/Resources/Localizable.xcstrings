@@ -4449,6 +4449,39 @@
         }
       }
     },
+    "Freely.defaultTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start new sessions in Bypass?"
+          }
+        }
+      }
+    },
+    "Freely.defaultScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This applies to every agent and folder you choose on this device. New sessions will start without asking again."
+          }
+        }
+      }
+    },
+    "Freely.startsIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New sessions start in"
+          }
+        }
+      }
+    },
     "Freely.asksForFiles": {
       "extractionState": "manual",
       "localizations": {

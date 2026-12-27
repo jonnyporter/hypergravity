@@ -84,7 +84,7 @@ struct NewSessionScreen: View {
                     ReachPicker(mode: draft.mode, bypassModes: appState.offersBypass,
                                 asksForFiles: !draft.approvesEverything) { draft.mode = $0 }
                         .disabled(draft.folder == ConversationDisplay.questionFolder)
-                    FreelyChoices(mode: draft.mode, agent: appState.agents.first { $0.id == worker?.agentID },
+                    FreelyChoices(mode: draft.mode, agent: worker?.modeAgent(in: appState.agents),
                                   approvesFiles: $draft.approvesEverything, sandbox: $draft.sandbox)
                         .padding(.top, 14)
                     if draft.source == nil { promptBox.padding(.top, 18) }

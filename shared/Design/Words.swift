@@ -126,13 +126,29 @@ struct PendingChanges: Sendable {
 }
 
 extension AgentMode {
+    static func lastChoice(in defaults: UserDefaults) -> Self {
+        guard let raw = defaults.string(forKey: "LastMode"), let mode = Self(rawValue: raw) else { return .auto }
+        return mode.wire
+    }
+
+    func starting(on status: ServerStatus?, approved: String?) -> Self {
+        guard let approved, !approved.isEmpty, status?.bypassModes == true,
+              status?.serverID == approved else { return wire }
+        return .bypass
+    }
+
+    func remembered(after choice: Self?, in folder: String) -> Self {
+        guard let choice, choice != .bypass, !ConversationDisplay.isQuestionFolder(folder) else { return self }
+        return choice
+    }
+
     func showsSandbox(for agent: AgentInfo?) -> Bool {
         self == .agent || (self == .auto && (agent == nil || agent?.id == Worker.local || agent?.kind == .api))
     }
 
     func reviewNote(for agent: AgentInfo?) -> String? {
         guard let agent else { return nil }
-        if agent.name.lowercased() == "pi" { return Copy.Freely.pi }
+        if agent.id == "pi" || agent.parentID == "pi" { return Copy.Freely.pi }
         guard self == .auto, !showsSandbox(for: agent) else { return nil }
         return Copy.Freely.review(agent.name)
     }
@@ -176,7 +192,6 @@ extension SandboxPolicy {
         case .unrestricted: return tr("SandboxPolicy.summary.3", "Shell anywhere on your Mac")
         }
     }
-
 }
 
 extension ReasoningEffort {

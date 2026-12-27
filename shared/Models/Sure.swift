@@ -338,3 +338,25 @@ extension Sure {
         return try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: data), options: .sortedKeys)
     }
 }
+
+/// The device remembers the Mac it was paired with. A preview code is only for one request.
+extension ServerStatus {
+    @MainActor
+    func confirmBypassDefault(
+        using client: APIClient, worker: Worker?, folder: String?, presenter: SurePrompt.Present? = nil
+    ) async throws -> String {
+        guard bypassModes, let serverID, let present = presenter ?? SurePrompt.presenter else {
+            throw APIError.notConfigured
+        }
+        let sample = CreateSessionRequest(title: nil, workspacePath: folder ?? defaultWorkspace,
+                                          agentID: worker?.agentID ?? Worker.local, modelID: worker?.modelID ?? Worker.anyModel,
+                                          reasoningEffort: .medium, agentMode: .bypass, contextLength: 0, autoApprove: false)
+        let decision = try await client.prepareBypass(sample, on: serverID)
+        let facts = decision.facts
+        let question = Sure(title: Copy.Freely.defaultTitle, action: facts.action,
+                            facts: facts.facts + [Copy.Freely.defaultScope], undo: Copy.Sure.changeBack,
+                            reversible: false, destructive: true, warning: facts.warning)
+        guard try await present(SurePrompt(question, client: client)) != nil else { throw CancellationError() }
+        return serverID
+    }
+}

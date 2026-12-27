@@ -167,7 +167,7 @@ struct HypergravityApp: App {
     }
 
     private func prepare(_ prompt: PreparedPrompt) {
-        let draft = NewSessionDraft()
+        let draft = NewSessionDraft(mode: .agent)
         draft.folder = prompt.folder ?? openDraft?.folder
         draft.prompt = prompt.text
         draft.source = prompt.source

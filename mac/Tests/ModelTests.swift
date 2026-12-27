@@ -931,7 +931,7 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(Set(listed), Set(AppCommand.allCases))
     }
 
-    func testChoicesAreKeptButAutoIsNot() throws {
+    func testChoicesIncludeAutoAndIgnoreUnconfirmedBypass() throws {
         let defaults = try TestDefaults.make(name: "net.oovra.hypergravity.mac.tests.choices", in: self)
 
         let first = Preferences(defaults: defaults)
@@ -940,6 +940,19 @@ final class ModelTests: XCTestCase {
         first.hasQuickQuestion = true
         first.keepsAwake = false
         first.quickQuestionKey = KeyChoice(code: 5, modifiers: NSEvent.ModifierFlags.control.rawValue, character: "g")
+        let codex = Worker(agentID: "codex", modelID: "default").modeAgent(in: [])
+        XCTAssertFalse(AgentMode.auto.showsSandbox(for: codex))
+        let endpoint = Worker(agentID: "api:local", modelID: "default").modeAgent(in: [])
+        XCTAssertTrue(AgentMode.auto.showsSandbox(for: endpoint))
+        let pi = Worker(agentID: "pi", modelID: "default").modeAgent(in: [])
+        XCTAssertEqual(AgentMode.auto.reviewNote(for: pi), Copy.Freely.pi)
+        XCTAssertEqual(NewSession().mode, .auto)
+        XCTAssertEqual(first.lastMode, .auto)
+        XCTAssertEqual(AgentMode.plan.remembered(after: .bypass, in: "/repo"), .plan)
+        XCTAssertEqual(AgentMode.plan.remembered(after: .auto, in: "/repo"), .auto)
+        XCTAssertEqual(AgentMode.auto.remembered(after: .ask, in: ConversationDisplay.questionFolder), .auto)
+        first.lastMode = .plan
+        XCTAssertEqual(Preferences(defaults: defaults).lastMode, .plan)
         first.lastMode = .auto
         first.used(folder: "/a")
         first.used(folder: "/b")
@@ -949,7 +962,11 @@ final class ModelTests: XCTestCase {
         XCTAssertTrue(second.hasQuickQuestion)
         XCTAssertFalse(second.keepsAwake)
         XCTAssertEqual(second.quickQuestionKey.text, "⌃G")
-        XCTAssertEqual(second.lastMode, .agent)
+        XCTAssertEqual(second.lastMode, .auto)
+        defaults.set("bypass", forKey: "LastMode")
+        XCTAssertEqual(Preferences(defaults: defaults).lastMode, .auto)
+        defaults.set("future", forKey: "LastMode")
+        XCTAssertEqual(Preferences(defaults: defaults).lastMode, .auto)
         XCTAssertEqual(second.recentFolders, ["/a", "/b"])
     }
 

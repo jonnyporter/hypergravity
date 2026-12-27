@@ -354,7 +354,7 @@ final class WindowModel {
         place = .project(normalized)
     }
 
-    func startNew(folder: String? = nil, mode: AgentMode = .agent) {
+    func startNew(folder: String? = nil, mode: AgentMode = .auto) {
         isSearching = false
         isImporting = false
         focusedArea = nil
@@ -770,7 +770,7 @@ final class WindowModel {
 
     func resetNew(_ app: AppModel) {
         var next = NewSession()
-        next.mode = app.preferences.lastMode
+        next.mode = app.startMode
         startVoice.cancelAll()
         startVoice.removeClip()
         MessageDrafts.shared.put(MessageDrafts.project(new.folder), "")

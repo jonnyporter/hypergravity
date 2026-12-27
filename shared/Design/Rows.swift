@@ -257,6 +257,7 @@ struct SessionHeading: View {
 struct ReachPicker: View {
     let mode: AgentMode
     var bypassModes = false
+    var label = Copy.Screen.labelAgentMode2
     /// Off when changes to files need no answer.
     var asksForFiles = true
     /// Called with the stop it was let go on. Whoever owns the value decides whether to take
@@ -331,7 +332,7 @@ struct ReachPicker: View {
         }
         .frame(height: 42 + labelHeight)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Copy.Screen.labelAgentMode2)
+        .accessibilityLabel(label)
         .accessibilityValue(mode.label)
         .accessibilityAdjustableAction { direction in
             step(direction == .increment ? 1 : -1)

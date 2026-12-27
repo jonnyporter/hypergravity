@@ -663,6 +663,15 @@ extension Worker {
         agents.first { $0.id == agentID && matchesPlace(of: $0) }
     }
 
+    /// The session can arrive before the list of available agents.
+    func modeAgent(in agents: [AgentInfo]) -> AgentInfo? {
+        guard !isLocal else { return nil }
+        if let known = matchingAgent(in: agents) { return known }
+        var agent = AgentInfo(id: agentID, name: AgentInfo.name(of: agentID, in: []))
+        if agentID.hasPrefix("api:") { agent.kind = .api }
+        return agent
+    }
+
     /// "Claude Code, Opus", or the name of the model on this Mac.
     func name(models: [ModelInfo], agents: [AgentInfo]) -> String {
         if isLocal {

@@ -91,7 +91,7 @@ struct HomeScreen: View {
                             Button(Copy.Screen.labelSearch) { showsSearch = true } // words: draft
                                 .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
                                 .accessibilityLabel(Copy.Screen.labelSearchSessions) // words: draft
-                            PlusButton(label: Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft())) }
+                            PlusButton(label: Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft(mode: appState.startMode))) }
                         }
                     }
                 }
@@ -2470,6 +2470,11 @@ private struct EmptyHome: View {
                 syncDownloadsAndQueuedStart()
             }
         }
+        .onChange(of: appState.startMode, initial: true) { _, mode in
+            if !hasChosenMode, queuedStart == nil, draft.folder != ConversationDisplay.questionFolder {
+                draft.mode = mode
+            }
+        }
         .onChange(of: currentQueuedDraft) { _, _ in
             disarmIfChanged()
         }
@@ -3540,7 +3545,7 @@ private struct EmptyReachSheet: View {
             .disabled(draft.folder == ConversationDisplay.questionFolder)
             FreelyChoices(
                 mode: draft.mode,
-                agent: appState.agents.first { $0.id == (draft.worker ?? appState.suggestedWorker)?.agentID },
+                agent: (draft.worker ?? appState.suggestedWorker)?.modeAgent(in: appState.agents),
                 approvesFiles: $draft.approvesEverything,
                 sandbox: $draft.sandbox
             )

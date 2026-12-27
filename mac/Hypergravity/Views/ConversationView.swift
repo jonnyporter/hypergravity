@@ -833,7 +833,7 @@ struct ConversationView: View {
                 computer: socket,
                 mode: session.agentMode,
                 bypassModes: app.status?.bypassModes == true && session.isWritableHere,
-                agent: app.agents.first { $0.id == session.worker.agentID },
+                agent: session.worker.modeAgent(in: app.agents),
                 approvesFiles: value(\.autoApprove) { SessionChanges(approvesEverything: $0) },
                 sandbox: value(\.sandboxPolicy) { SessionChanges(sandbox: $0) }
             ) { mode in

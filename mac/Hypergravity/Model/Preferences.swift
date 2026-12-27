@@ -48,6 +48,7 @@ final class Preferences {
     /// The choices of the last new session, for the next one.
     private(set) var lastFolder: String? { didSet { defaults.set(lastFolder, forKey: "LastFolder") } }
     private(set) var recentFolders: [String] { didSet { defaults.set(recentFolders, forKey: "RecentFolders") } }
+    var bypassDefault: String? { didSet { defaults.set(bypassDefault, forKey: "BypassDefault") } }
     var lastMode: AgentMode { didSet { defaults.set(lastMode.rawValue, forKey: "LastMode") } }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -76,9 +77,8 @@ final class Preferences {
         listOrder = defaults.string(forKey: "ListOrder").flatMap(ListOrder.init) ?? .state
         lastFolder = defaults.string(forKey: "LastFolder")
         recentFolders = defaults.stringArray(forKey: "RecentFolders") ?? []
-        // Auto is never carried over by itself.
-        let mode = defaults.string(forKey: "LastMode").flatMap(AgentMode.init) ?? .agent
-        lastMode = mode == .auto ? .agent : mode
+        bypassDefault = defaults.string(forKey: "BypassDefault")
+        lastMode = AgentMode.lastChoice(in: defaults)
     }
 
     func used(folder: String) {

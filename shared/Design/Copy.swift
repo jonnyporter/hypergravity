@@ -721,6 +721,9 @@ enum Copy {
             bypass ? tr("Freely.unknown", "Unknown mode “{1}”. Use Ask, Plan, Agent, Auto, or Bypass.", mode) // words: draft
                 : Screen.labelUnknownModeUseAskPlanAgentOr(mode)
         }
+        static var defaultTitle: String { tr("Freely.defaultTitle", "Start new sessions in Bypass?") } // words: draft
+        static var defaultScope: String { tr("Freely.defaultScope", "This applies to every agent and folder you choose on this device. New sessions will start without asking again.") } // words: draft
+        static var startsIn: String { tr("Freely.startsIn", "New sessions start in") } // words: draft
         static var bypassLabel: String { tr("Freely.bypassLabel", "Bypass") } // words: draft
         static var bypass: String { tr("Freely.bypass", "Works without asking and can read anything you can.") } // words: draft
         static func review(_ name: String) -> String { tr("Freely.reviewer", "{1} reviews each step. Hypergravity takes over if needed.", name) } // words: draft

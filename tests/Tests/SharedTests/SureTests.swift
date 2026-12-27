@@ -18,7 +18,10 @@ private final class QuestionTransport: URLProtocol {
         switch request.url?.path {
         case "/health":
             status = 200
-            text = #"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#
+            text = #"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0","server_id":"mac"}"#
+        case "/api/sessions" where request.value(forHTTPHeaderField: "X-Hypergravity-Code") == "first":
+            status = 200
+            text = #"{"id":"new","title":"Draft","workspace_path":"/project","model_id":"local","created_at":"","updated_at":"","message_count":0,"agent_mode":"auto","bypass":true,"reasoning_effort":"medium","sandbox_policy":"workspace","auto_approve":false,"context_length":0,"plan_steps":[]}"#
         case "/api/sessions/one/restore" where request.httpMethod == "GET":
             status = 200
             text = #"{"files":[{"path":"menu.txt","change":"removed"}]}"#
@@ -80,7 +83,7 @@ struct SureTests {
         QuestionTransport.clear()
         let session = URLSessionConfiguration.ephemeral
         session.protocolClasses = [QuestionTransport.self]
-        return APIClient(config: ConnectionConfig(macName: "Test", lanURL: "http://127.0.0.1:28931", token: "local"),
+        return APIClient(config: ConnectionConfig(macName: "Test", lanURL: "http://127.0.0.1:28931", token: "local", serverID: "mac"),
                          urlSessionConfiguration: session, presenter: review)
     }
 
@@ -110,6 +113,48 @@ struct SureTests {
                 #expect(sent.compactMap { $0.url?.path } == [mode == .auto ? target : "/api/sure"])
             }
         }
+    }
+
+    @Test func defaultConsentCoversOnlyNewSessionsOnTheSameMac() async throws {
+        let status = try JSONDecoder().decode(ServerStatus.self, from: Data(#"{"server_id":"mac","bypass_modes":true}"#.utf8))
+        let api = client { prompt in
+            #expect(prompt.facts.action == Copy.Sure.bypass)
+            throw CancellationError()
+        }
+        do {
+            _ = try await status.confirmBypassDefault(using: api, worker: nil, folder: "/project") { _ in
+                throw CancellationError()
+            }
+            Issue.record("Cancel granted access")
+        } catch is CancellationError {}
+        let id = try await status.confirmBypassDefault(using: api, worker: nil, folder: "/project") { prompt in
+            #expect(!prompt.facts.acceptsReturn)
+            #expect(prompt.facts.facts.contains(Copy.Freely.defaultScope))
+            return prompt.facts
+        }
+        #expect(QuestionTransport.sent.filter { $0.httpMethod != "GET" }.compactMap { $0.url?.path } == ["/api/sure", "/api/sure"])
+        #expect(AgentMode.plan.starting(on: status, approved: id) == .bypass)
+        #expect(AgentMode.plan.starting(on: status, approved: "other") == .plan)
+        #expect(AgentMode.plan.starting(on: nil, approved: id) == .plan)
+        QuestionTransport.clear()
+        let request = CreateSessionRequest(title: nil, workspacePath: "/project", modelID: "local",
+                                           reasoningEffort: .medium, agentMode: .bypass, contextLength: 0, autoApprove: false)
+        do {
+            _ = try await api.createSession(request, bypassDefault: "other")
+            Issue.record("The wrong Mac received access")
+        } catch APIError.notConfigured {}
+        #expect(QuestionTransport.sent.isEmpty)
+        for _ in 0..<2 {
+            let created = try await api.createSession(request, bypassDefault: id)
+            #expect(created.agentMode == .bypass)
+        }
+        let posts = QuestionTransport.sent.filter { $0.httpMethod == "POST" }
+        #expect(posts.compactMap { $0.url?.path } == ["/api/sure", "/api/sessions", "/api/sure", "/api/sessions"])
+        do {
+            _ = try await api.updateSession(id: "one", request: .init(agentMode: .bypass))
+            Issue.record("Default consent changed an existing session")
+        } catch is CancellationError {}
+        #expect(!QuestionTransport.sent.contains { $0.httpMethod == "PATCH" })
     }
 
     @Test func everySeriousWriteWaitsForTheSheet() async throws {

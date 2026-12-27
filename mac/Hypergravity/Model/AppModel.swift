@@ -2417,6 +2417,25 @@ final class AppModel {
 
     // MARK: - Sessions
 
+    var startMode: AgentMode {
+        preferences.lastMode.starting(on: status, approved: preferences.bypassDefault)
+    }
+
+    func setStartMode(_ mode: AgentMode) async {
+        guard mode != startMode else { return }
+        if mode != .bypass {
+            preferences.bypassDefault = nil
+            preferences.lastMode = mode
+            return
+        }
+        guard let status, let client else { return }
+        do {
+            let id = try await status.confirmBypassDefault(using: client, worker: suggestedWorker, folder: suggestedFolder)
+            guard self.client === client, self.status?.serverID == id else { return }
+            preferences.bypassDefault = id
+        } catch { say(error) }
+    }
+
     /// Starts a session and sends its first message. `nil` when it did not work, with the
     /// reason in `problem`.
     /// - Parameter isQuick: a quick question leaves the choices for the next session alone.
@@ -2457,10 +2476,10 @@ final class AppModel {
                 contextLength: new.contextLength,
                 autoApprove: new.approvesAll,
                 repos: new.repositories.ids(in: folder)
-            ))
+            ), bypassDefault: startMode == .bypass ? preferences.bypassDefault : nil)
             if !isQuick && folder != ConversationDisplay.questionFolder {
                 preferences.used(folder: folder)
-                preferences.lastMode = new.mode.wire == .auto ? .agent : new.mode
+                preferences.lastMode = preferences.lastMode.remembered(after: new.mode, in: folder)
             }
             savedCount += 1
             replace(session)
@@ -2501,7 +2520,10 @@ final class AppModel {
             if let client {
                 do {
                     let session = try await client.updateSession(id: id, request: UpdateSessionRequest(change))
-                    _ = self.applySessionSaveReply(session, without: number, deleteGeneration: deleteGen)
+                    if self.applySessionSaveReply(session, without: number, deleteGeneration: deleteGen),
+                       let mode = change.mode, mode == session.agentMode {
+                        preferences.lastMode = preferences.lastMode.remembered(after: mode, in: session.workspacePath)
+                    }
                 } catch {
                     if self.deleteGenerations[id, default: 0] == deleteGen {
                         self.say(error)
@@ -3420,7 +3442,7 @@ struct NewSession: Equatable {
     var worker: Worker?
     var ownCopy = false
     var repositories = SessionRepositories()
-    var mode: AgentMode = .agent
+    var mode: AgentMode = .auto
     var effort: ReasoningEffort = .medium
     var sandbox: SandboxPolicy = .workspace
     var contextLength = 0

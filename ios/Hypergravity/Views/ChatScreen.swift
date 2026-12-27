@@ -1665,7 +1665,7 @@ struct ReachSheet: View {
             .padding(.top, 20)
             FreelyChoices(
                 mode: session.agentMode,
-                agent: appState.agents.first { $0.id == session.worker.agentID },
+                agent: session.worker.modeAgent(in: appState.agents),
                 approvesFiles: Binding(get: { session.autoApprove }, set: { chat.choose(SessionChanges(approvesEverything: $0)) }),
                 sandbox: Binding(get: { session.sandboxPolicy }, set: { chat.choose(SessionChanges(sandbox: $0)) })
             )
