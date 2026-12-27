@@ -1,42 +1,5 @@
 import SwiftUI
 
-struct SessionIndex: View {
-    @ObservedObject var chat: ChatModel
-    @EnvironmentObject private var app: AppState
-    @EnvironmentObject private var navigator: Navigator
-    @EnvironmentObject private var tips: TipJarManager
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(app.sessions.filter { !$0.isArchived }) { session in
-                        let selected = session.id == chat.session.id
-                        Button {
-                            if !selected { navigator.openSession(id: session.id, in: app, tipJar: tips) }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(session.workspaceName).type(.label).foregroundStyle(HG.muted).lineLimit(1)
-                                Text(session.title).type(.body).foregroundStyle(HG.ink).lineLimit(3)
-                            }
-                            .padding(.horizontal, Space.side)
-                            .padding(.vertical, 12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(selected ? HG.raised : HG.background)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .id(session.id)
-                    }
-                }
-            }
-            .onAppear { proxy.scrollTo(chat.session.id, anchor: .center) }
-        }
-        .background(HG.background)
-    }
-}
-
 /// One session: what was said, what it did, and the field to answer in.
 struct ChatScreen: View {
     @ObservedObject var chat: ChatModel

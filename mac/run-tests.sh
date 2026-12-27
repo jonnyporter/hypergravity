@@ -93,7 +93,8 @@ PLIST
 if [[ ${1:-} == --build-pictures ]]; then
   # Keep ordinary test runs independent of the optional Metal toolchain.
   sdk=$(xcrun --sdk macosx --show-sdk-path) || exit 1
-  compiler=(xcrun --sdk macosx metal); linker=(xcrun --sdk macosx metallib)
+  # Not with --sdk: that way xcrun does not find a toolchain that Xcode loaded later.
+  compiler=(xcrun metal); linker=(xcrun metallib)
   if [[ -n ${METAL_TOOLCHAIN_BIN:-} ]]; then
     compiler=("$METAL_TOOLCHAIN_BIN/metal"); linker=("$METAL_TOOLCHAIN_BIN/metallib")
   fi

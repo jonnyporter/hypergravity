@@ -2088,6 +2088,73 @@ private struct SessionRow: View {
     }
 }
 
+/// The sessions beside an open conversation, in the order and with the look of the start page. What a row asks is answered in its conversation.
+struct SessionIndex: View {
+    @ObservedObject var chat: ChatModel
+
+    @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var navigator: Navigator
+    @EnvironmentObject private var tips: TipJarManager
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let groups = app.sessionGroups.groups
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(groups) { group in
+                        SectionLabel(group.title)
+                            .padding(.horizontal, Space.side)
+                            .padding(.top, group.id == groups.first?.id ? 14 : 22)
+                            .padding(.bottom, 8)
+                        ForEach(group.sessions) { session in
+                            row(session).id(session.id)
+                        }
+                    }
+                }
+                .padding(.bottom, 24)
+            }
+            .onAppear { proxy.scrollTo(chat.session.id, anchor: .center) }
+        }
+        .background(HG.background)
+    }
+
+    private func row(_ session: SessionSummary) -> some View {
+        let isOpen = session.id == chat.session.id
+        let need = session.isWaiting ? app.needs[session.id] : nil
+        let line = SessionLine(session, approval: need?.approval, question: need?.question)
+        return Button {
+            if !isOpen { navigator.openSession(id: session.id, in: app, tipJar: tips) }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                StatusMark(kind: session.mark, size: 14)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.title)
+                        .type(.rowStrong)
+                        .foregroundStyle(HG.ink)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    SessionReason(line: line, code: .monoSmall, lines: typeSize.isAccessibilitySize ? nil : 1)
+                        .type(.label)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 10)
+            .frame(minHeight: 58)
+            .padding(.horizontal, Space.side)
+            .background { if isOpen { HG.raised } }
+            .overlay(alignment: .top) { Rule().padding(.horizontal, Space.side) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.row)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(session.title), \(session.mark.spoken)")
+        .accessibilityValue(line.plain)
+        .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
 /// The Mac at a glance: its memory as a ring, its model and what is free in words.
 private struct MacHero: View {
     let isCovered: Bool
