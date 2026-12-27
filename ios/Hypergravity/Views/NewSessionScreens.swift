@@ -149,7 +149,7 @@ struct NewSessionScreen: View {
             VoiceMicControls(voice: draft.voice, draft: $draft.prompt, acceptsAudio: acceptsAudio, source: source)
         }
         .padding(14)
-        .background { RoundedRectangle(cornerRadius: 18).fill(HG.raised) }
+        .raisedCard(radius: 18)
     }
 
     private var currentModels: [ModelInfo] { appState.modelsWork?.rows ?? appState.models }

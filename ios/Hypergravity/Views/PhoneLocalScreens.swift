@@ -624,7 +624,7 @@ private struct PhoneLocalChatScreen: View {
             .padding(.horizontal, 16)
             .padding(.top, 14)
             .padding(.bottom, 12)
-            .background { RoundedRectangle(cornerRadius: 18).fill(HG.raised) }
+            .raisedCard(radius: 18, held: isTyping)
         }
         .padding(.horizontal, Space.side)
         .padding(.top, 10)

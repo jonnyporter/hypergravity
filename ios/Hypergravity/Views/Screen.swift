@@ -132,6 +132,7 @@ private struct ScreenModifier: ViewModifier {
 private struct ScreenTouches: UIViewRepresentable {
     let pull: ScreenPull
     let writing: WritingArea
+    @Environment(\.confirmationPage) private var page
 
     func makeCoordinator() -> Coordinator { Coordinator(pull: pull, writing: writing) }
 
@@ -139,6 +140,7 @@ private struct ScreenTouches: UIViewRepresentable {
         let probe = Probe()
         probe.isUserInteractionEnabled = false
         probe.coordinator = context.coordinator
+        probe.page = page
         return probe
     }
 
@@ -149,10 +151,12 @@ private struct ScreenTouches: UIViewRepresentable {
     /// Finds the view of the screen it stands on.
     final class Probe: UIView {
         weak var coordinator: Coordinator?
+        weak var page: ConfirmationPage?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            guard window != nil else { return }
+            guard let window else { return }
+            page?.register(window)
             var next: UIResponder? = self
             while let current = next, !(current is UIViewController) { next = current.next }
             if let screen = (next as? UIViewController)?.viewIfLoaded { coordinator?.watch(screen) }

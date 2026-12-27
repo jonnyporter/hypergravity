@@ -694,8 +694,7 @@ private struct BusyHome: View {
         .padding(.leading, 16)
         .padding(.trailing, 14)
         .frame(minHeight: 44)
-        .background { RoundedRectangle(cornerRadius: 12).fill(HG.raised) }
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(HG.rule, lineWidth: 1) }
+        .raisedCard(radius: 12)
         .padding(.horizontal, Space.side)
         .padding(.vertical, 6)
         .frame(maxWidth: ScreenWidth.column)
@@ -733,8 +732,7 @@ private struct BusyHome: View {
         .padding(.leading, 16)
         .padding(.trailing, 4)
         .padding(.vertical, 4)
-        .background { RoundedRectangle(cornerRadius: Space.cardRadius).fill(HG.raised) }
-        .overlay { RoundedRectangle(cornerRadius: Space.cardRadius).strokeBorder(HG.rule, lineWidth: 1) }
+        .raisedCard(held: appState.listUndo.isUndoing)
         .padding(.horizontal, Space.side)
         .padding(.bottom, 10)
         .frame(maxWidth: ScreenWidth.column)
@@ -3068,8 +3066,8 @@ private struct EmptyHome: View {
             .padding(.horizontal, 16)
             .padding(.top, 14)
             .padding(.bottom, 12)
-            .background { RoundedRectangle(cornerRadius: 18).fill(HG.raised) }
             .clipShape(RoundedRectangle(cornerRadius: 18))
+            .raisedCard(radius: 18, held: isTyping)
         }
     }
 

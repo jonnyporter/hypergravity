@@ -82,6 +82,7 @@ struct HypergravityApp: App {
                     get: { linkError != nil },
                     set: { if !$0 { linkError = nil } }
                 )) {}
+                .modifier(PhonePage())
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
@@ -277,6 +278,14 @@ private struct WindowReader: ViewModifier {
                     }
                 }
             }
+    }
+}
+
+private struct PhonePage: ViewModifier {
+    @State private var page = ConfirmationPage()
+
+    func body(content: Content) -> some View {
+        content.environment(\.confirmationPage, page)
     }
 }
 

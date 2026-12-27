@@ -910,7 +910,7 @@ struct NoticeView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(20)
-        .background { RoundedRectangle(cornerRadius: Space.cardRadius).fill(HG.raised) }
+        .raisedCard()
     }
 
     private func perform(_ action: HelperNotice.Action) {

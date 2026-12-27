@@ -224,8 +224,8 @@ struct ComposerBar: View {
                 .padding(.top, 14)
                 .padding(.bottom, 12)
             }
-            .background { RoundedRectangle(cornerRadius: 18).fill(HG.raised) }
             .clipShape(RoundedRectangle(cornerRadius: 18))
+            .raisedCard(radius: 18, held: isTyping.wrappedValue)
             if hasFooter {
                 Text(Copy.Screen.labelSteerNowInterruptsTheAgent).type(.label).foregroundStyle(HG.dim).padding(.top, 8)
             }

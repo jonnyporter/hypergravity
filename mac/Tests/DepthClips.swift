@@ -41,6 +41,55 @@ import XCTest
                     .modelFlow(reading ? read : write)
                     .environment(\.depthTime, Date(timeIntervalSinceReferenceDate: time))
             }
+
+        case "marks-1":
+            try MarkSample.checkShapes()
+            return Clip(width: 320, height: 410, duration: 3, stills: [0, 0.75, 1.5]) { _ in
+                MarkSample()
+            }
+        case "load-1", "load-1-1x", "load-1-3x", "load-mac":
+            let size = name == "load-mac" ? 250 : 300
+            let scale = ["load-1-1x": 1, "load-1-3x": 3][name] ?? 2
+            return Clip(width: size + 16, height: size + 16, duration: 3, scale: scale,
+                        stills: [0.45, 1.5, 2.75]) { seconds in
+                ModelLoadingHole(progress: seconds / 3, size: CGFloat(size))
+            }
+        case "load-rates":
+            let share = MemoryShare(total: 64, model: 20, free: 31)
+            let read = ModelNow(modelID: "local", displayName: "Local", doing: .reading, readPerSecond: 175)
+            let write = ModelNow(modelID: "local", displayName: "Local", doing: .writing, writePerSecond: 12)
+            let change = 2.0
+            let ratio = try XCTUnwrap(read.diskSpeed) / XCTUnwrap(write.diskSpeed)
+            return Clip(width: 250, height: 250, duration: 4) { seconds in
+                let reading = seconds < change
+                let time = reading ? seconds : change * ratio + seconds - change
+                MemoryHole(share: share, size: 250, lineWidth: 5)
+                    .modelFlow(reading ? read : write)
+                    .environment(\.depthTime, Date(timeIntervalSinceReferenceDate: time))
+            }
+        case "press-1":
+            let page = ConfirmationPage()
+            page.show(UUID())
+            let question = SurePrompt(Sure(title: "Merge into main?", action: "Merge", // words: draft
+                facts: ["Harbor", "2 files, 13 additions and 4 deletions"],
+                undo: "You can undo this merge.", reversible: true, destructive: false))
+            return Clip(width: 560, height: 420, duration: 0.6, stills: [0, 0.075, 0.28]) { _ in
+                VStack(spacing: 28) {
+                    HStack(spacing: 10) {
+                        StatusMark(kind: .ready, size: 14)
+                        Text("Harbor").type(.macRow).foregroundStyle(HG.ink)
+                        Spacer()
+                        Text(Copy.Mark.ready).type(.macRow).foregroundStyle(HG.muted)
+                    }
+                    .padding(16)
+                    .raisedCard()
+                    SureSheet(prompt: question)
+                }
+                .padding(.horizontal, 24)
+                .frame(maxHeight: .infinity)
+                .background(HG.background)
+                .environment(\.confirmationPage, page)
+            }
         default:
             throw CaptureError("Unknown clip \(name). Add it to DepthClips.swift.")
         }

@@ -122,7 +122,11 @@ final class SurePrompt {
     private func present(_ done: @escaping (Result<Sure?, Error>) -> Void) {
         resolve = done
         #if os(macOS)
-        let controller = NSHostingController(rootView: SureSheet(prompt: self))
+        let parent = beforeFirstWindow ? nil : (NSApp.keyWindow ?? NSApp.mainWindow)
+        var base = parent
+        while let previous = base?.sheetParent { base = previous }
+        let controller = NSHostingController(rootView: SureSheet(prompt: self)
+            .environment(\.confirmationPage, ConfirmationPage.find(base)))
         let sheet = NSWindow(contentViewController: controller)
         sheet.styleMask = [.titled, .fullSizeContentView]
         sheet.titlebarAppearsTransparent = true
@@ -138,7 +142,7 @@ final class SurePrompt {
             sheet.makeKeyAndOrderFront(nil)
             return
         }
-        guard var host = NSApp.keyWindow ?? NSApp.mainWindow, host.isVisible else {
+        guard var host = parent, host.isVisible else {
             cancel()
             return
         }
@@ -160,7 +164,8 @@ final class SurePrompt {
             cancel()
             return
         }
-        let sheet = UIHostingController(rootView: SureSheet(prompt: self))
+        let sheet = UIHostingController(rootView: SureSheet(prompt: self)
+            .environment(\.confirmationPage, ConfirmationPage.find(host.viewIfLoaded?.window)))
         sheet.modalPresentationStyle = .pageSheet
         let large = host.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         sheet.sheetPresentationController?.detents = large ? [.large()] : [.medium(), .large()]
@@ -187,6 +192,8 @@ struct SureSheet: View {
     var retry: (() -> Void)?
     @State private var changes: Sure.Item?
     @State private var reviewing = false
+    @State private var sheetID = UUID()
+    @Environment(\.confirmationPage) private var page
     @Environment(\.dynamicTypeSize) private var size
     @FocusState private var cancelFocused: Bool
     @AccessibilityFocusState private var reading: Bool
@@ -238,7 +245,7 @@ struct SureSheet: View {
         #else
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         #endif
-        .background(HG.raised.ignoresSafeArea())
+        .background { SheetBacking().ignoresSafeArea() }
         .foregroundStyle(HG.ink)
         .tint(HG.accent)
         .preferredColorScheme(.dark)
@@ -251,6 +258,7 @@ struct SureSheet: View {
             await prompt.arm()
         }
         .onAppear {
+            page?.show(sheetID)
             cancelFocused = true
             reading = true
         }
@@ -269,12 +277,15 @@ struct SureSheet: View {
             #if os(macOS)
             .frame(width: 560, height: 490)
             #endif
-            .background(HG.raised)
+            .background { SheetBacking().ignoresSafeArea() }
         }
         .sheet(item: $changes) { item in
             SureChanges(item: item, client: prompt.client)
         }
-        .onDisappear { if editor == nil && changes == nil && !reviewing { prompt.cancel() } }
+        .onDisappear {
+            page?.close(sheetID)
+            if editor == nil && changes == nil && !reviewing { prompt.cancel() }
+        }
     }
 
     private var details: some View {
@@ -512,7 +523,7 @@ private struct SureChanges: View {
         #else
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         #endif
-        .background(HG.raised.ignoresSafeArea())
+        .background { SheetBacking().ignoresSafeArea() }
         .foregroundStyle(HG.ink)
         .task {
             value = try? await client?.fetchMultiRepoChanges(sessionID: item.id)

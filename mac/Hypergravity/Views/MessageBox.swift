@@ -145,7 +145,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 10)
-        .background { RoundedRectangle(cornerRadius: Space.cardRadius).fill(HG.raised) }
+        .raisedCard(held: isTarget)
         .overlay {
             if isTarget { RoundedRectangle(cornerRadius: Space.cardRadius).strokeBorder(HG.accent, lineWidth: 1.5) }
         }
