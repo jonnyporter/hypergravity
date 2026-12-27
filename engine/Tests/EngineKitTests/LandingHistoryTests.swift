@@ -163,3 +163,21 @@ extension LandingHistoryTests {
         #expect(facts.removed.whole == 1)
     }
 }
+
+extension LandingHistoryTests {
+    @Test("A fast-forward keeps the revert on main when both sides removed the same line")
+    func parallelRemoval() async throws {
+        let talk = try Talk("""
+        copy first
+        (cd ../first; print 'cache.clear(contents)' >> numbers.txt; commit Mine)
+        git merge -q --no-ff --no-edit first
+        copy second
+        git revert -m 1 --no-edit HEAD
+        (cd ../second; sed -i '' '$d' numbers.txt; print second > other; commit Other; git merge -q --no-edit main)
+        git merge -q --ff-only second
+        """)
+        let start = try talk.run("git rev-list --max-parents=0 HEAD")
+        let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("first"))", "target": "main", "from": start]).ok
+        #expect(detail.lost.items.flatMap { $0.lines.items.map(\.words) } == ["cache.clear(contents)"])
+    }
+}

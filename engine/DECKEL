@@ -109,3 +109,4 @@ Part operations (in EngineKit, not yet in DeckelCore)
   LandedPath.swift                  Check both the spelling and destination before treating edits as shared.
   LandedVerdict.swift               Ignore later copies and mode-only edits when identifying overwritten text.
   LandedPath.swift                  Keep unrelated deletions when removing duplicate additions.
+  LandedPath.swift, LandedRun.swift  Follow the recorded target parent when both sides edited landed work.

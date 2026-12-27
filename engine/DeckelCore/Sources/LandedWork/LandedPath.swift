@@ -110,9 +110,21 @@ extension LandedRun {
             route.members.formUnion(parents.keys)
             var current = end
             while current != start {
-                guard let all = parents[current], let index = all.firstIndex(where: route.members.contains) else {
+                guard let all = parents[current], var index = all.firstIndex(where: route.members.contains) else {
                     isThere = false
                     break
+                }
+                // A fast-forward can put the previous target on the second side.
+                // Follow its edits when both parents knew the work.
+                if all.dropFirst(index + 1).contains(where: route.members.contains) {
+                    if previousTarget == nil {
+                        let log = try await git.run(["rev-list", "--walk-reflogs", "--max-count=1000", targetName, "--"])
+                        let tips = log.stdoutString.split(separator: "\n").map(String.init)
+                        previousTarget = Dictionary(zip(tips, tips.dropFirst()), uniquingKeysWith: { newest, _ in newest })
+                    }
+                    if let prior = previousTarget?[current], route.members.contains(prior), let recorded = all.firstIndex(of: prior) {
+                        index = recorded
+                    }
                 }
                 var others = all
                 others.remove(at: index)

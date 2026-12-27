@@ -42,6 +42,7 @@ actor LandedRun {
     private(set) var couldNotSearchEverything = false
 
     // What is known about the way of finished work through the history. See LandedPath.swift.
+    var previousTarget: [String: String]?
     var routes: [String: Route?] = [:]
     var editCache: [String: [String: [Edit]]] = [:]
     var baseCache: [String: [String]] = [:]
