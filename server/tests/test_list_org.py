@@ -438,6 +438,23 @@ def test_undo_delete_prechecks_copy_and_preserves_work_record(
     assert copy.exists()
 
 
+@pytest.mark.parametrize("undo", [False, True])
+def test_removed_sessions_need_no_work_at_shutdown(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, undo: bool,
+) -> None:
+    monkeypatch.setattr(main, "UNDO_DELETE_SECONDS", 0.05)
+    state = client.app.state  # type: ignore[attr-defined]
+    sid = client.post("/api/sessions", json={"workspace_path": str(tmp_path)}).json()["id"]
+    assert client.delete(f"/api/sessions/{sid}", params={"undo": undo}).is_success
+    assert client.portal is not None
+    deadline = time.monotonic() + 4
+    while (sid in state.work.records or sid in state.agent._runtimes) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert sid not in state.work.records
+    assert sid not in state.agent._runtimes
+    assert sid not in state.work._steps
+
+
 def test_delayed_purge_removes_copy_snapshots_and_broadcasts_new_kept(
     client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -341,7 +341,7 @@ async def _purge_session(
         )
         if defer_guest_revokes is not None:
             defer_guest_revokes.extend(dropped)
-    agent.nets.forget(session_id)
+    agent.forget(session_id)
     await app.state.lmstudio.forget(session_id)
     if broadcast and ((kept and kept != pre_kept) or (note and note != pre_note)):
         event: dict[str, Any] = {"type": "session_purged", "session_id": session_id}
@@ -2133,7 +2133,7 @@ def create_app(
             await request.app.state.guests.on_session_deleted(
                 session_id, proof_hashes=guest_proof_hashes
             )
-            agent.nets.forget(session_id)
+            agent.forget(session_id)
             await request.app.state.lmstudio.forget(session_id)
             await request.app.state.terminal_sockets.close_session(session_id)
             await request.app.state.terminals.close_session(session_id, remove_logs=True)

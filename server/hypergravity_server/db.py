@@ -2535,6 +2535,11 @@ class Database:
                             (session_id,),
                         )
                     await conn.execute("COMMIT")
+                    if removed:
+                        self.disk_paused.discard(session_id)
+                        for mid, item in list(self._unsaved.items()):
+                            if item.message.session_id == session_id:
+                                del self._unsaved[mid]
                     return removed
                 except Exception:
                     await conn.execute("ROLLBACK")

@@ -2257,6 +2257,13 @@ class AgentRunner:
             },
         )
 
+    def forget(self, session_id: str) -> None:
+        """A permanently removed session has already stopped."""
+        self._runtimes.pop(session_id, None)
+        self._disk_inputs.pop(session_id, None)
+        self._rule_sessions.discard(session_id)
+        self.nets.forget(session_id)
+
     async def shutdown(self) -> None:
         session_ids = set(self._runtimes.keys()) | set(self._load_tasks.keys())
         for session_id in list(session_ids):

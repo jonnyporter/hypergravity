@@ -17,6 +17,7 @@ import subprocess
 import time
 import unicodedata
 import uuid
+import weakref
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
@@ -276,7 +277,7 @@ class WorkKeeper:
         self.terminals: TerminalManager | None = None
         self._settle_locks: dict[str, asyncio.Lock] = {}
         self._setup_tasks: dict[str, set[asyncio.Task[None]]] = {}
-        self._cancelled_setup: set[str] = set()
+        self._setup_stops: weakref.WeakValueDictionary[str, asyncio.Event] = weakref.WeakValueDictionary()
         from .work_agreed import WorkAgreed
 
         self.agreed = WorkAgreed(agent, projects, self)
@@ -284,7 +285,7 @@ class WorkKeeper:
         self.checkpoints = WorkCheckpoints(agent, engine, self)
         self.clashes = WorkClashes(agent, engine, self)
         self.origins = WorkWhy(self._db, nets=agent.nets)
-        self._steps: dict[str, asyncio.Lock] = {}
+        self._steps: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
         self.cleaner = WorkCleaner(agent, projects, self, lock_for=self.step_lock)
         self._hook_folders: dict[str, tuple[str, str]] = {}
         self.lander = WorkLander(agent, projects, self)
@@ -1948,7 +1949,8 @@ class WorkKeeper:
         self.browser_commands.detach(session_id)
         self.lander.drop(session_id)
         self.checker.drop(session_id)
-        self._cancelled_setup.add(session_id)
+        if stop := self._setup_stops.pop(session_id, None):
+            stop.set()
         for task in list(self._setup_tasks.pop(session_id, ())):
             task.cancel()
         record = self._records.pop(session_id, None)
@@ -2725,6 +2727,7 @@ class WorkKeeper:
         allow_missing: bool = False,
     ) -> copy_setup.SetupRun:
         """Runs copy setup hooks after `make_copy` and persists progress."""
+        stop = self._setup_stops.setdefault(session_id, asyncio.Event())
         project = await project_of(project_root)
         resolved_copy = (
             await git_run.ask(copy_path, "rev-parse", "--show-toplevel")
@@ -2735,7 +2738,7 @@ class WorkKeeper:
         chosen = self._chosen.of(project)
 
         async def on_update(run: copy_setup.SetupRun) -> None:
-            if session_id in self._cancelled_setup or session_id in self._paused:
+            if stop.is_set() or session_id in self._paused:
                 return
             if not allow_missing and await self._db.get_session(session_id) is None:
                 return
@@ -2789,7 +2792,8 @@ class WorkKeeper:
 
     async def cancel_setup(self, session_id: str, copy_path: str | None = None) -> None:
         """Cancels in-flight setup tasks for `session_id` and removes its persisted setup rows."""
-        self._cancelled_setup.add(session_id)
+        if stop := self._setup_stops.pop(session_id, None):
+            stop.set()
         tasks = list(self._setup_tasks.pop(session_id, ()))
         for task in tasks:
             task.cancel()
