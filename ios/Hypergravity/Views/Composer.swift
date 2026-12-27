@@ -212,12 +212,12 @@ struct ComposerBar: View {
                 VStack(alignment: .leading, spacing: 0) {
                     VoiceStatusStrip(voice: chat.voice, draft: $chat.draft, acceptsAudio: chat.acceptsAudio,
                                      source: source, imported: chat.session.isImportedPhone)
-                    if !chat.pictures.isEmpty || chat.isAddingPictures { pictures }
+                    if !chat.socket.firstWords.inBox($chat.pictures).wrappedValue.isEmpty || chat.isAddingPictures { pictures }
                     if !chat.pins.isEmpty {
                         PinLines(pins: chat.pins) { pin in chat.pins.removeAll { $0.id == pin.id } }
                             .padding(.bottom, 8)
                     }
-                    PasteFiles(draft: $chat.draft)
+                    PasteFiles(draft: chat.socket.firstWords.inBox($chat.draft))
                     if !isTight, let offered {
                         SuggestionLine(text: offered) { chat.draft = offered; isTyping.wrappedValue = true }
                             .padding(.bottom, 4)
@@ -577,7 +577,7 @@ struct ComposerBar: View {
 
     private var field: some View {
         TextField(
-            "", text: PastedDraft.field($chat.draft),
+            "", text: PastedDraft.field(chat.socket.firstWords.inBox($chat.draft)),
             prompt: Text(ChoiceWords.prompt(isWorking: chat.isWorking, isWaiting: chat.need != nil)).foregroundStyle(HG.dim),
             axis: .vertical
         )

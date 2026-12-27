@@ -377,7 +377,7 @@ final class ChatModel: ObservableObject, Hashable {
     /// Nothing was said in it yet. Before the Mac has answered, only its count of messages
     /// tells.
     var isBlank: Bool {
-        guard socket.messages.isEmpty, !isWorking else { return false }
+        guard socket.messages.isEmpty, socket.firstWords == nil, !isWorking else { return false }
         return socket.hasHistory || session.messageCount == 0
     }
 
@@ -1109,10 +1109,14 @@ final class ChatModel: ObservableObject, Hashable {
         resetTargetRefresh()
         targetMessageID = nil
         sentCount += 1
+        socket.says(words, pictures: sentPictures, audio: audio)
         Task {
-            defer { sendingDraft = false }
+            var arrived = false
+            defer {
+                socket.hasSaid(arrived)
+                sendingDraft = false
+            }
             guard !session.isImportedPhone, audio == nil || acceptsAudio, socket.turnWorker == worker else { return }
-            let arrived: Bool
             if let kept = await socket.keepIfOffline(words, images: sentPictures, hasExtras: !sentPins.isEmpty || audio != nil, interrupt: steer == .interrupt) {
                 arrived = kept
             } else if !(await socket.checkWorker(worker)) {

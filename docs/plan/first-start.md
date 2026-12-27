@@ -67,6 +67,7 @@ The page with projects says more than it did: 12 of its words name the open work
 - The black hole stands above it, 64 to 260 points tall as the window allows, and stays away where there is no room. In a low window the box gives way next, and only then does what is below it scroll. The box itself is never out of sight.
 - Below the box stands exactly one thing: what the helper has to say, or how to get somebody who works, or a few things to begin with.
 - When a session begins the box moves down to its place in the conversation, as one movement. With Reduce Motion it is simply there.
+- What was sent stands above it at once, as a bubble where it stands in the conversation too, until the Mac tells the message itself. The box holds the words until they have arrived and only does not show them twice. If they do not arrive, they are in it again.
 - The one filled button is the arrow. While nobody can work, the filled one is the nearest step instead, and the arrow still takes the message.
 
 **Things to begin with** fill the box and never start anything. They step back as soon as somebody writes something of their own, so that no click can take those words away, and they are there again when the box is empty. On the Mac the names of the other projects leave with them, so the box stands alone.
@@ -124,6 +125,7 @@ A model that is here already and does not fit is not passed over in silence. One
 - Three chips: how freely, who, where. Each opens a sheet, and closing it leads back to the text.
 - While nobody can work, the same short choice as on the Mac stands above the box. A program that can only be signed in to on the Mac says so in its row: "With Claude Code, sign in on your Mac".
 - Without any session the home screen is this page. With sessions the same box stands closed at the foot of the list, and one tap opens it. It is one draft: what was begun on one of them stands in the other.
+- What was sent stands there as a bubble from the first moment on, as on the Mac.
 - What waits for a sign-in or a download goes on waiting while somebody looks at other pages. It starts while the app is open and opens nothing by itself.
 
 A conversation in which nothing was said yet, such as one that was begun in the terminal, offers the same things to begin with, on both.

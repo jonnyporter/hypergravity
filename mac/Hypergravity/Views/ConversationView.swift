@@ -28,6 +28,8 @@ struct ConversationView: View {
     @State private var speechError: String?
 
     static let column: CGFloat = 720
+    /// Something the person wrote, at the right.
+    static let ownWidth: CGFloat = 480
     static let defaultVisibleStepCount = 7
 
     private var isWorking: Bool { socket.agentState.isActive }
@@ -531,6 +533,7 @@ struct ConversationView: View {
                             if !done.isEmpty { ComputerStepLines(steps: done, socket: socket) }
                         }
                     }
+                    if let first = socket.saidFirst { SentMessage(message: first, maxWidth: Self.ownWidth) }
                     // While it works they would only be on the move.
                     if !made.shown.isEmpty, !isWorking, let files = app.files { WhatWasMade(made: made, session: session, files: files) }
                     WaitingMessages(socket: socket)
@@ -642,7 +645,7 @@ struct ConversationView: View {
                             Button(Copy.Screen.labelTryAgain) { socket.reconnectNow() }
                                 .buttonStyle(.macQuiet(HG.accentText))
                         }.padding(24)
-                    } else {
+                    } else if socket.saidFirst == nil {
                         OpeningSession(step: socket.connectionState.isConnected ? .history : .connecting)
                     }
                 }
@@ -738,7 +741,7 @@ struct ConversationView: View {
     /// Nothing was said in it yet. Before the Mac has answered, only its count of messages tells.
     private var isBlank: Bool {
         guard socket.messages.isEmpty, socket.queuedSteers.isEmpty, socket.forks?.isEmpty != false,
-              socket.waiting.isEmpty, !isWorking else { return false }
+              socket.waiting.isEmpty, socket.firstWords == nil, !isWorking else { return false }
         return socket.hasHistory
     }
 
@@ -866,8 +869,8 @@ struct ConversationView: View {
                               busy: isWorking || now.approval != nil || now.question != nil) : nil
         return MessageBox(
             prompt: ChoiceWords.prompt(isWorking: isWorking, isWaiting: now.approval != nil || now.question != nil),
-            text: $conversation.draft,
-            pictures: $conversation.pictures,
+            text: socket.firstWords.inBox($conversation.draft),
+            pictures: socket.firstWords.inBox($conversation.pictures),
             folder: session.workspacePath,
             seesPictures: session.worker.seesPictures(models: app.models),
             recall: conversation.recall,
@@ -1628,7 +1631,7 @@ private struct TranscriptItemView: View {
                 SentMessage(
                     message: message,
                     note: message.role == .steer ? Copy.Screen.labelSentWhileWorking2 : nil,
-                    maxWidth: 480
+                    maxWidth: ConversationView.ownWidth
                 )
                 .contextMenu {
                     Button(Copy.Screen.labelCopyMessage) { Clipboard.copy(message.content) }

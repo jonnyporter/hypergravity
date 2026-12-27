@@ -25,6 +25,10 @@ struct StartView: View {
     private var somebody: StartPage.Somebody {
         StartPage.somebody(window.new.worker ?? app.suggestedWorker, agents: app.agents, hasLoaded: hasLooked)
     }
+    /// What was sent and is on its way.
+    private var said: FirstWords? {
+        window.isStarting ? FirstWords(window.new.text, pictures: window.new.pictures, audio: voice.state.attachedClip) : nil
+    }
     private var hasLooked: Bool { app.hasSessions && app.hasOverview && app.modelsWork?.hasLoaded != false }
     private var notice: HelperNotice? { HelperNotice(app.supervisor.state) }
 
@@ -53,6 +57,15 @@ struct StartView: View {
                 .accessibilityHidden(window.isStarting)
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: grown)
+            // Where it stands in the conversation too, so only the box moves.
+            .background(alignment: .top) {
+                if let said {
+                    SentMessage(message: said.message, maxWidth: ConversationView.ownWidth)
+                        .frame(maxWidth: ConversationView.column)
+                        .padding(.horizontal, StartPlaces.side)
+                        .padding(.top, 24)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -95,8 +108,8 @@ struct StartView: View {
         let onlyAsks = WithoutProject.onlyAsks(folder, on: app.status)
         return MessageBox(
             prompt: Copy.FirstStart.prompt,
-            text: $window.new.text,
-            pictures: $window.new.pictures,
+            text: said.inBox($window.new.text),
+            pictures: said.inBox($window.new.pictures),
             folder: project,
             seesPictures: download != nil ? true : (worker?.seesPictures(models: app.models) ?? true),
             focusRequest: window.focusRequest,

@@ -73,6 +73,11 @@ struct FirstMessage<More: View>: View {
         )
     }
 
+    /// What was sent and is on its way.
+    private var said: FirstWords? {
+        first.isStarting ? FirstWords(draft.prompt, pictures: draft.pictures, audio: draft.voice.state.attachedClip) : nil
+    }
+
     private var waiting: QueuedStart? { first.isWaiting(from: draft) ? first.waiting : nil }
 
     /// The keyboard leaves none for what is not needed to write.
@@ -97,21 +102,26 @@ struct FirstMessage<More: View>: View {
     var body: some View {
         ScreenPage {
             VStack(alignment: .leading, spacing: 0) {
-                if !typesAtOnce, hasRoom, waiting == nil, !typeSize.isAccessibilitySize {
-                    BlackHoleView(state: .opening, size: 148, framing: .open, touch: .turnAndRipple)
-                        .frame(maxWidth: .infinity)
-                        .padding(.bottom, 12)
-                        .accessibilityHidden(true)
-                        .transition(.opacity)
-                }
-                if let source = draft.source { sourceNote(source).padding(.bottom, 16) }
-                if somebody == .nobody {
-                    ways
+                if let said {
+                    // About where it stands in the conversation.
+                    SentMessage(message: said.message).padding(.top, 6)
                 } else {
-                    points
-                    if hasRoom { others.padding(.top, 6) }
+                    if !typesAtOnce, hasRoom, waiting == nil, !typeSize.isAccessibilitySize {
+                        BlackHoleView(state: .opening, size: 148, framing: .open, touch: .turnAndRipple)
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, 12)
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+                    }
+                    if let source = draft.source { sourceNote(source).padding(.bottom, 16) }
+                    if somebody == .nobody {
+                        ways
+                    } else {
+                        points
+                        if hasRoom { others.padding(.top, 6) }
+                    }
+                    more.padding(.top, 18)
                 }
-                more.padding(.top, 18)
             }
             .padding(.top, 12)
             .padding(.horizontal, Space.side)
@@ -256,8 +266,8 @@ struct FirstMessage<More: View>: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 VoiceStatusStrip(voice: draft.voice, draft: $draft.prompt, acceptsAudio: acceptsAudio, source: source)
-                if !draft.pictures.isEmpty || isAddingPictures { pictures }
-                PasteFiles(draft: $draft.prompt)
+                if !said.inBox($draft.pictures).wrappedValue.isEmpty || isAddingPictures { pictures }
+                PasteFiles(draft: said.inBox($draft.prompt))
                 HStack(alignment: .top, spacing: 8) {
                     field
                     IconButton(.picture, Copy.Box.addPicture) { picksPictures = true }
@@ -277,7 +287,7 @@ struct FirstMessage<More: View>: View {
     }
 
     private var field: some View {
-        TextField("", text: PastedDraft.field($draft.prompt), prompt: Text(Copy.FirstStart.prompt).foregroundStyle(HG.dim), axis: .vertical)
+        TextField("", text: PastedDraft.field(said.inBox($draft.prompt)), prompt: Text(Copy.FirstStart.prompt).foregroundStyle(HG.dim), axis: .vertical)
             .type(.body)
             .foregroundStyle(HG.ink)
             .tint(HG.accent)

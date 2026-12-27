@@ -43,7 +43,26 @@ final class SessionSocket: ObservableObject {
         if item.isPending, !reviewedSuggestions.contains(item.id) { guestSuggestions.append(item) }
     }
 
-    @Published var messages: [ChatMessage] = []
+    @Published var messages: [ChatMessage] = [] {
+        didSet { if firstWords != nil, !messages.isEmpty { firstWords = nil } }
+    }
+    @Published private(set) var firstWords: FirstWords?
+
+    /// The first message until the Mac tells it itself, or it stands among those that wait.
+    var saidFirst: ChatMessage? {
+        messages.isEmpty && queuedSteers.isEmpty && waiting.isEmpty ? firstWords?.message : nil
+    }
+
+    /// Something leaves the box. As the first message of a conversation it stands there at once.
+    func says(_ text: String, pictures: [String], audio: AudioPayload?) {
+        guard messages.isEmpty, queuedSteers.isEmpty, waiting.isEmpty else { return }
+        firstWords = FirstWords(text, pictures: pictures, audio: audio)
+    }
+
+    /// What did not arrive is back in the box.
+    func hasSaid(_ arrived: Bool) {
+        if arrived { firstWords?.isOnItsWay = false } else { firstWords = nil }
+    }
     @Published private(set) var forks: [ForkLink]?
     @Published private(set) var delivery: DeliveryAddress?
     private var conversationTitle = ""

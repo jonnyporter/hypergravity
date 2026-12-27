@@ -300,6 +300,11 @@ import XCTest
             window.new.text = "Check the cutoff for Boise"
             window.isStarting = true
         }
+        // The same words right after it, before the Mac has told anything about them.
+        let sent = try app(sessions, [claudeWithPlan()])
+        let latest = try XCTUnwrap(sessions.first)
+        try XCTUnwrap(sent.conversation(latest.id)).socket.says("Check the cutoff for Boise", pictures: [], audio: nil)
+        add("sent", sent) { $0.show(latest.id) }
         // The end of a conversation without a project.
         let own = "/Users/sam/Hypergravity/2026-12-27 Letter to my landlord"
         let answered = #"{"state":"ready","why":"answered","line":"Answered","order":4}"#

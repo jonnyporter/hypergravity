@@ -137,6 +137,7 @@ final class Conversation: Identifiable {
         defer { sendingDraft = false }
         let text = draft
         let images = pictures
+        socket.says(text, pictures: images, audio: audio)
         let sentPins = pins
         sendingPins += sentPins.count
         defer { sendingPins -= sentPins.count }
@@ -154,6 +155,7 @@ final class Conversation: Identifiable {
         } else {
             didSend = await socket.sendMessage(content: text, images: images, pins: sentPins, audio: audio, worker: worker)
         }
+        socket.hasSaid(didSend)
         guard didSend else {
             pins = Array((sentPins + pins).prefix(PreviewPin.maxPerMessage))
             return
