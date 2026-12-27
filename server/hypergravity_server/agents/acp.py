@@ -308,7 +308,6 @@ class AcpAgent:
         if self._needs_rules:
             rules = for_agent(await self._turn.session_now())
             text = f"{rules}\n\n{text}" if text else rules
-        text = self._bridge.with_apps(text)
         content: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []
         for url in images:
             if match := re.match(r"data:([\w/+.-]+);base64,(.*)", url, re.S):

@@ -63,6 +63,17 @@ def test_revoke_one_app_permission_shows_which_one(client: TestClient, tmp_path:
     assert client.post("/api/computer/stop", headers=CURRENT).status_code == 200
 
 
+def test_a_permission_for_work_without_a_project_can_be_taken_back(client: TestClient) -> None:
+    allowed = client.app.state.computer.allowed
+    allowed.allow("a", "", "com.example.mail", "Mail", "project")
+    row = client.get("/api/computer/grants", headers=CURRENT).json()["grants"][0]
+    assert (row["owner"], row["title"]) == ("", computer_words.WITHOUT_PROJECT)
+    path, body = "/api/computer/revoke", {"owner": "", "what": "com.example.mail", "until": "project"}
+    view = see(client, "POST", path, body)
+    assert "Mail" in view["title"] and computer_words.WITHOUT_PROJECT in view["facts"]
+    assert client.post(path, json=body, headers=yes(view)).json() == {"grants": []}
+
+
 def test_new_outside_text_retires_the_permission_to_restore_mode(client: TestClient, tmp_path: Path) -> None:
     assert client.portal
     path = session(client, tmp_path)
@@ -156,8 +167,24 @@ def test_session_change_code_replay_and_old_client(client: TestClient, tmp_path:
     assert client.delete(session(client, tmp_path)).is_success
 
 
+def test_apps_for_the_whole_mac_ask_once(client: TestClient, tmp_path: Path) -> None:
+    here, on, off = session(client, tmp_path) + "/computer", {"is_on": True}, {"is_on": False}
+    # It is on, so one session only goes back to what holds for all.
+    assert client.patch(here, json=off, headers=CURRENT).is_success
+    assert see(client, "PATCH", here, on) == {"required": False}
+    assert client.patch(here, json=on, headers=CURRENT).json()["is_on"] is True
+    assert see(client, "PATCH", "/api/computer", off) == {"required": False}
+    assert client.patch("/api/computer", json=off, headers=CURRENT).is_success
+    assert client.get(here).json()["is_on"] is False
+    assert client.patch("/api/computer", json=on, headers=CURRENT).status_code == 409
+    shown = see(client, "PATCH", "/api/computer", on)
+    assert shown["reversible"] and client.patch("/api/computer", json=on, headers=yes(shown)).is_success
+    assert client.get(here).json()["is_on"] is True
+
+
 def test_switch_target_and_body_are_bound(client: TestClient, tmp_path: Path) -> None:
     here, there = (session(client, tmp_path) + "/computer" for _ in range(2))
+    assert client.patch("/api/computer", json={"is_on": False}, headers=CURRENT).is_success
     on = {"is_on": True}
     assert see(client, "PATCH", here, {"is_on": False}) == {"required": False}
     assert client.patch(there, json=on, headers=yes(see(client, "PATCH", here, on))).status_code == 409

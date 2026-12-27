@@ -461,10 +461,10 @@ extension Driver {
         let socket = SessionSocket(sessionID: "bills", apiClient: client)
         let decoder = JSONDecoder()
         let about = try decoder.decode(ComputerAbout.self, from: Data("""
-        {"is_there":true,"permissions":[
-          {"name":"accessibility","is_given":true,"is_needed":true,"title":"Work in other apps",
+        {"is_there":true,"is_on":true,"permissions":[
+          {"name":"accessibility","is_given":true,"is_needed":true,"title":"Use your apps",
            "text":"macOS calls this Accessibility. Without it no agent can use another app."},
-          {"name":"screen","is_given":false,"title":"See windows of other apps",
+          {"name":"screen","is_given":false,"title":"See their windows",
            "text":"macOS calls this Screen Recording. Without it there are no pictures, only words."}
         ]}
         """.utf8))
@@ -497,7 +497,7 @@ extension Driver {
                                     summary: "Use Expenses?", argumentsJSON: """
         {"kind":"app","title":"Use Expenses?",
          "text":"It can read its windows and work in them. It asks again before it sends, buys or deletes something.",
-         "choices":[{"decision":"approve","words":"This time"},{"decision":"approve_session","words":"In this session"},
+         "choices":[{"decision":"approve_session","words":"Allow"},
                     {"decision":"approve_always","words":"Always here"},{"decision":"reject","words":"Don't allow"}]}
         """)
         guard let access = ComputerQuestion(first) else { throw CocoaError(.coderInvalidValue) }
@@ -551,6 +551,7 @@ extension Driver {
                 }
                 card("Steps") { ComputerStepLines(steps: steps, socket: socket) }
                 card("Other apps in Settings") {
+                    ComputerEverywhere(about: about) { _ in }
                     ComputerPermissions(permissions: about.permissions) { _ in }
                     ComputerGrantRows(grants: grants) { _ in }
                 }

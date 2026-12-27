@@ -116,6 +116,7 @@ enum StartPage {
             case "open": .talk
             case "document", "summarize": .document
             case "table": .table
+            case "app": .mac
             case "tidy", "organize", "empty_project": .folder
             case "plan": .plan
             case "uncommitted": .changes
@@ -156,7 +157,8 @@ enum StartPage {
     static func starters(_ found: FolderStartersResponse) -> [FolderStarter] {
         guard found.kind == .empty else { return found.starters }
         return forEverybody.compactMap { point in
-            guard case let .write(words) = point.does else { return nil }
+            // An app of its own has nothing to do with this folder.
+            guard point.id != "app", case let .write(words) = point.does else { return nil }
             return FolderStarter(id: point.id, label: point.label, prompt: words, mode: .agent)
         } + found.starters.prefix(1)
     }
@@ -191,6 +193,7 @@ enum StartPage {
         [
             Point(id: "document", label: Copy.StartPage.document, does: .write(Copy.StartPage.documentText)),
             Point(id: "table", label: Copy.StartPage.table, does: .write(Copy.StartPage.tableText)),
+            Point(id: "app", label: Copy.StartPage.app, does: .write(Copy.StartPage.appText)),
             Point(id: "tidy", label: Copy.StartPage.tidy, does: .writeInFolder(Copy.StartPage.tidyText)),
             Point(id: "plan", label: Copy.StartPage.plan, does: .write(Copy.StartPage.planText)),
         ]

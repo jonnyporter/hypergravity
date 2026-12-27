@@ -15,7 +15,7 @@ import secrets
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from ..computer.tools import COMPUTER_TOOLS, DEFINITIONS, PROMPT
+from ..computer.tools import COMPUTER_TOOLS, DEFINITIONS
 from ..docs.tools import (
     READ_DOCUMENT_TOOL_NAME,
     bridge_read_document_definition,
@@ -52,6 +52,13 @@ HELPING_INPUTS = {
 APP_INPUTS = {
     tool["function"]["name"]: frozenset(tool["function"]["parameters"]["properties"]) for tool in DEFINITIONS
 }
+# Agents that only read the names of the tools until they need one have to know what these are for. How to work with them
+# comes with the first answer, see `AgentTurn.in_apps`.
+_ABOUT_APPS = (
+    "With these tools you can also work in other apps on this Mac, such as Notes, Numbers or Mail, in the background while "
+    "the person goes on working. When they name an app or want what only an app can do, begin with app_look and its name. "
+    "Use these tools for it, not osascript, screencapture or others that control the screen."
+)
 _PRIVATE_KEY_BLOCK = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?"
     r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)",
@@ -366,11 +373,6 @@ class PermissionBridge:
     def apps_on(self) -> bool:
         return self._computer is not None and self._computer.apps_on()
 
-    def with_apps(self, text: str) -> str:
-        if not self.is_running or not self.apps_on():
-            return text
-        return f"{PROMPT}\nUse only the {SERVER_NAME} MCP tools to work in Mac apps.\n\n{text}"
-
     def _tools(self) -> list[dict[str, Any]]:
         tools: list[dict[str, Any]] = []
         if self._answer is not None:
@@ -454,6 +456,7 @@ class PermissionBridge:
                     "protocolVersion": params.get("protocolVersion") or "2025-06-18",
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": self._server_name, "version": "1"},
+                    **({"instructions": _ABOUT_APPS} if self.apps_on() else {}),
                 }
             }
         if method == "ping":

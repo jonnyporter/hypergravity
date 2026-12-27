@@ -91,7 +91,7 @@ def test_everything_that_is_allowed_in_words(tmp_path: Path) -> None:
 
 def test_the_switch_of_a_session(tmp_path: Path) -> None:
     allowed = Allowed(tmp_path / "allowed.json")
-    assert not allowed.is_on("a")
+    assert allowed.is_on("a") and allowed.chosen("a") is None
     allowed.switch("a", True)
     allowed.allow("a", "/work", MAIL, "Mail", "session")
     allowed.allow("a", "/work", NUMBERS, "Numbers", "run")
@@ -104,13 +104,34 @@ def test_the_switch_of_a_session(tmp_path: Path) -> None:
     assert "a" not in json.loads((tmp_path / "allowed.json").read_text())["sessions"]
 
 
-@pytest.mark.parametrize("broken", ["", "no json", "[]", "null", '{"sessions": null}'])
+def test_the_switch_of_the_whole_mac(tmp_path: Path) -> None:
+    file = tmp_path / "allowed.json"
+    # A file from before this switch was there.
+    file.write_text(json.dumps({"sessions": {"old": {"is_on": True}}, "projects": {}}))
+    allowed = Allowed(file)
+    assert allowed.is_on_here and allowed.is_on("anybody")
+    allowed.switch("quiet", False)
+    allowed.keep_out(["old", "night"])
+    assert [allowed.is_on(one) for one in ("old", "night", "quiet")] == [True, False, False]
+    allowed.allow("old", "/work", MAIL, "Mail", "run")
+    allowed.switch_here(False)
+    # Off is off for everybody, and stays it after the next start.
+    assert not Allowed(file).is_on_here and not any(allowed.is_on(one) for one in ("old", "night", "quiet", "new"))
+    assert allowed.until("old", "/work", MAIL) is None
+    allowed.switch("alone", True)
+    assert allowed.is_on("alone") and not allowed.is_on("new")
+    allowed.switch_here(True)
+    assert [Allowed(file).is_on(one) for one in ("old", "new", "night", "quiet")] == [True, True, False, False]
+
+
+@pytest.mark.parametrize("broken", ["", "no json", "[]", "null", '{"is_on": 1}', '{"is_on": null, "sessions": null}'])
 def test_a_broken_file_allows_nothing(tmp_path: Path, broken: str) -> None:
     (tmp_path / "allowed.json").write_text(broken)
     allowed = Allowed(tmp_path / "allowed.json")
     assert not allowed.is_on("a") and allowed.until("a", "/work", MAIL) is None
     allowed.switch("a", True)
-    assert Allowed(tmp_path / "allowed.json").is_on("a")
+    again = Allowed(tmp_path / "allowed.json")
+    assert again.is_on("a") and not again.is_on("b")
 
 
 # ---------------------------------------------------------------- the record
@@ -411,7 +432,7 @@ def test_every_text_for_the_person_is_as_long_as_it_says() -> None:
         *(text for _, text in words.PERMISSIONS.values()),
     ]  # fmt: skip
     assert all(text.endswith(".") and len(text) <= 170 for text in sentences)
-    buttons = [words.STOP, words.ONCE, words.FOR_THE_TASK, words.IN_THE_PROJECT, words.NO, words.DO_IT, words.DO_NOT, words.GO_ON]
+    buttons = [words.STOP, words.ONCE, words.ALLOW, words.FOR_THE_TASK, words.IN_THE_PROJECT, words.NO, words.DO_IT, words.DO_NOT, words.GO_ON]
     assert all(len(text.split()) <= 3 for text in buttons) and len(words.MARK) <= 26
     assert len(words.site_in(long, long)) <= 54
     everything = Path(words.__file__).read_text()

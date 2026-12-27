@@ -26,15 +26,19 @@ public enum Rules {
         "com.runningwithcrayons.alfred", "com.raycast.macos", "org.hammerspoon.hammerspoon", "com.stairways.keyboardmaestro.engine",
         "com.stairways.keyboardmaestro.editor", "com.hegenberg.bettertouchtool", "com.apple.spotlight", "com.apple.dock",
         "com.apple.systemuiserver", "com.apple.controlcenter", "com.apple.loginwindow", "com.apple.screensharing",
+        // Other agents. What is written there is an order to a program that runs commands.
+        "com.anthropic.claudefordesktop", "com.openai.codex", "com.google.antigravity",
         "com.apple.remotedesktop", "com.apple.universalcontrol", "com.utmapp.utm", "com.vmware.fusion", "com.parallels.desktop.console",
     ]
 
-    private static let neverBeginning = ["net.oovra.hypergravity", "net.oovra.deckel", "com.jetbrains.", "com.google.android.studio"]
+    private static let neverBeginning = ["net.oovra.hypergravity", "net.oovra.deckel", "com.jetbrains.", "com.google.android.studio", "ai.elementlabs."]
 
-    /// Words in the name of an app that say it is about money or keys. Banks have an app each, so no list is complete.
+    /// Words in the name of an app that say it is about money or keys, or that it runs commands. Banks have an app each, so
+    /// no list is complete.
     private static let neverNamed: Set = [
         "bank", "banking", "password", "passwords", "authenticator", "wallet", "keychain", "brokerage", "paypal", "venmo",
         "revolut", "robinhood", "coinbase", "binance", "metamask", "electrum", "ledger",
+        "terminal", "claude", "codex", "antigravity", "opencode",
     ]
 
     /// The app that the tests of the hands use. It is one of our own, so it is allowed only when nothing else is.

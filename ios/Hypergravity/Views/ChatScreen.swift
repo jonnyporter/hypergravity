@@ -1534,13 +1534,22 @@ private struct Conversation: View {
                     .background { RoundedRectangle(cornerRadius: Space.cardRadius).fill(HG.raised) }
                 }
                 if let question = ComputerQuestion(approval) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(Copy.Computer.lookAtIt).type(.label).foregroundStyle(HG.muted)
-                        Text(verbatim: question.title).type(.body).foregroundStyle(HG.ink)
-                        Button(Copy.Screen.labelOpen) { navigator.open(.chatApproval(chat, approvalID: approval.id)) }
-                            .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
+                    if question.fitsInConversation {
+                        ComputerCard(question: question) { await chat.socket.computerPicture($0) }
+                        ComputerChoices(question: question, isSending: chat.socket.submittingApprovalIDs.contains(approval.id)) { decision in
+                            Task { await chat.decide(approval, decision) }
+                        }
+                        .id(approval.id + approval.argumentsJSON)
+                        .padding(.top, 6)
+                    } else {
+                        // The row above the message box leads to all of it.
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: question.title).type(.body).foregroundStyle(HG.ink)
+                            if !question.text.isEmpty { Text(verbatim: question.text).type(.small).foregroundStyle(HG.muted) }
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     ApprovalBox(
                         approval: approval, folder: chat.session.workspacePath,

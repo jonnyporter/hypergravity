@@ -14,7 +14,7 @@ from ..git_api import Session
 from ..rights import allow as scope, writable_session
 from ..models import SessionSummary
 from . import words
-from .allowed import Until
+from .allowed import WITHOUT_PROJECT, Until
 from .computer import Computer, in_short
 from .desk import Project
 from .hands import HandsGone, HandsProblem
@@ -60,13 +60,13 @@ async def _tried[T](work: Coroutine[Any, Any, T]) -> T:
 
 async def _about(computer: Computer, ask: str | None = None) -> dict[str, Any]:
     if not computer.hands.is_there:
-        return {"is_there": False, "text": words.NO_HANDS, "permissions": []}
+        return {"is_there": False, "is_on": False, "text": words.NO_HANDS, "permissions": []}
     given = await _tried(computer.permissions(ask))
     permissions = [
         {"name": name, "is_given": given[name], "is_needed": name == "accessibility", "title": title, "text": text}
         for name, (title, text) in words.PERMISSIONS.items()
     ]
-    return {"is_there": True, "text": "", "permissions": permissions}
+    return {"is_there": True, "is_on": computer.allowed.is_on_here, "text": "", "permissions": permissions}
 
 
 def _shown(computer: Computer, session: SessionSummary) -> dict[str, Any]:
@@ -106,6 +106,8 @@ def register_computer_routes(app: FastAPI, require_auth: Callable[..., Any]) -> 
                     owners[owner] = await request.app.state.db.get_session(owner, include_deleted=True)
                 session = owners[owner]
                 project, title = (Project.of(session).home, session.title) if session else ("", owner)
+            elif owner == WITHOUT_PROJECT:
+                title = words.WITHOUT_PROJECT
             rows.append({"owner": owner, "project": project, "title": title, "allowed": allowed})
         return {"grants": rows}
 
@@ -118,6 +120,12 @@ def register_computer_routes(app: FastAPI, require_auth: Callable[..., Any]) -> 
     @app.get("/api/computer", dependencies=guards)
     async def get_computer(computer: Its) -> dict[str, Any]:
         """Whether agents can work in other apps here, and what macOS still has to allow."""
+        return await _about(computer)
+
+    @app.patch("/api/computer", dependencies=[Depends(require_auth), scope("all")])
+    async def switch_here(body: Switch, computer: Its) -> dict[str, Any]:
+        """The switch for this whole Mac. Off ends all work in apps at once."""
+        computer.switch_here(body.is_on)
         return await _about(computer)
 
     @app.post("/api/computer/permissions", dependencies=[Depends(require_auth), scope("mac_only")])

@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .. import tools_web, update_paths, words
 from ..computer.local import do_in_apps
-from ..computer.tools import COMPUTER_TOOLS
+from ..computer.tools import COMPUTER_TOOLS, PROMPT
 from ..db import utc_now
 from ..docs.extract import with_ocr_status
 from ..docs.extract import document_format
@@ -1842,6 +1842,8 @@ class AgentTurn:
         step_id = f"app_{uuid.uuid4().hex}"
         await self.step(step_id, name, cleaned)
         message, call = self._steps[step_id]
+        desk = computer.desk(sid)
+        was_working = desk.is_working
         try:
             if not self.apps_on():
                 await self.refuse_step(step_id, blocked[0])
@@ -1858,7 +1860,11 @@ class AgentTurn:
         picture = None
         if name == "app_picture" and call.status == "completed" and (file := computer.picture_of(sid, step_id)):
             picture = base64.b64encode(file.read_bytes()).decode("ascii")
-        return call.output or "", call.status != "completed", picture
+        text = call.output or ""
+        if desk.is_working and not was_working:
+            # With the first look of every run and not before every message, because most of them need no app.
+            text = f"{PROMPT}\n\nWhat this step gave:\n{text}"
+        return text, call.status != "completed", picture
 
     async def call_proxy_tool(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool]:
         """Execute a PermissionBridge tool with taint tracking and secret scrubbing."""

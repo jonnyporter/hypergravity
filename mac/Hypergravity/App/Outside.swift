@@ -39,6 +39,16 @@ enum Outside {
         #endif
     }
 
+    /// Where a person lets Hypergravity Hands work in other apps, or see their windows.
+    static func openComputerPermission(_ name: String) {
+        #if !HG_TESTING
+        let pane = name == "screen" ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+            NSWorkspace.shared.open(url)
+        }
+        #endif
+    }
+
     /// Opens Notifications in System Settings when macOS blocks alerts from this app.
     static func openNotificationsSettings() {
         #if !HG_TESTING

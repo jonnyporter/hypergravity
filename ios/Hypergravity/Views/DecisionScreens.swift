@@ -98,6 +98,7 @@ struct ApprovalScreen: View {
         ScreenPage {
             ComputerCard(question: question, load: picture)
                 .id(approval.argumentsJSON)
+                .padding(.horizontal, Space.side)
                 .padding(.top, 12)
         } bottom: {
             VStack(spacing: 12) {

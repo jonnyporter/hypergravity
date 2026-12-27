@@ -12,7 +12,7 @@ T3 Code offers Supervised, Auto-accept edits, Auto and Full access, and starts n
 | Plan | Reads and plans. As today. |
 | Confirm | Asks before edits and commands. As today, with its switch for edits. The value is still `agent` in the protocol, and `hyg --mode` takes both words. |
 | Auto | Works by itself. The agent's own automatic review decides. A question appears only when that review itself hands the decision to the person. |
-| Bypass | Never asks, and nothing holds it back. |
+| Bypass | Never asks, except before it uses another app and before it sends, buys or deletes something there. |
 
 Tried on December 26 with the real programs on their smallest models, in a project with a remote: run a script, read a web address, delete a tracked and an untracked file, commit, push, write beside the folder. In their own auto modes Claude Code, Codex and Antigravity handed us **not one question**. That is the bar: for everyday work in Auto, zero questions.
 
@@ -21,7 +21,7 @@ Tried on December 26 with the real programs on their smallest models, in a proje
 1. In Auto, Hypergravity adds no question and no block of its own to what an agent with its own review does. That something from outside was read, that a command is unclear, that it pushes, deletes or loads something: all of that is for the agent's review.
 2. What the agent's own review hands on goes to the person as it is, with its reason. We don't answer it in their place.
 3. Where an agent has no review of its own, or can't use it now, ours answers (section 4). It asks only about the short list there.
-4. In Bypass the answer to every request of an agent is yes. Only the steps in section 5 stay closed.
+4. In Bypass the answer to every request of an agent is yes. Only the steps in section 5 stay closed, and work in other apps keeps two questions (`computer.md`, "Who may").
 5. Ask, Plan and Confirm stay as they are, also after outside text. `sandbox_policy` `read_only` stays closed for writing in Auto too.
 6. Rules, night plans and other work that nobody watches use Auto, never Bypass, and Auto asks there what it asks anywhere. Their walls stay as they are (own copy, the command sandbox without network, no "Always here"). One difference: a rule that outside text has reached asks before every change and command.
 7. The guards that stop a run that goes nowhere (`guards.py`: the same error again and again, no progress, an emptied file, a full disk) stay. They are no questions. In Bypass an emptied file no longer stops the run, because a person asked for no limits, and "Go back" has the file.

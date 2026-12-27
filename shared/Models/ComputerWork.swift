@@ -63,14 +63,17 @@ struct ComputerPermission: Decodable, Equatable, Identifiable, Sendable {
 /// `GET /api/computer`.
 struct ComputerAbout: Decodable, Equatable, Sendable {
     let isThere: Bool
+    /// The switch for the whole Mac. Nothing from a helper that only knows the one of each session.
+    let isOn: Bool?
     let text: String
     let permissions: [ComputerPermission]
 
-    enum CodingKeys: String, CodingKey { case isThere = "is_there", text, permissions }
+    enum CodingKeys: String, CodingKey { case isThere = "is_there", isOn = "is_on", text, permissions }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         isThere = c.kindly(.isThere) ?? false
+        isOn = c.kindly(.isOn)
         text = c.kindly(.text) ?? ""
         permissions = c.kindly(all: .permissions)
     }
@@ -437,6 +440,15 @@ struct ComputerQuestion: Equatable, Sendable {
         let picture: String?
         let frame: [Double]?
         let choices: [Choice]?
+    }
+
+    /// Short enough to be read and answered in the conversation of a phone. Whatever is sent, run or was read from others
+    /// has a page of its own, with the buttons below all of it.
+    var fitsInConversation: Bool {
+        switch kind {
+        case .app, .clipboard, .typing: return picture == nil && read == nil && lines.isEmpty
+        case .site, .files, .script, .step, .other: return false
+        }
     }
 
     /// The lines of what will happen, for whoever can't see the picture, and all of what would be typed or run.

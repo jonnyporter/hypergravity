@@ -93,7 +93,8 @@ extension WorkRow {
         if let approval = now.approval {
             self.init(work, asks: approval, isInSight: now.isInSight)
         } else if let question = now.question {
-            let next = work?.reason == .question ? work?.offers(.answer) : nil
+            let known = work?.reason == .question ? work?.offers(.answer) : nil
+            let next = question.onlyAnswer.map { Work.Step(.answer, $0) } ?? known
             self.init(
                 mark: .waiting, line: question.question.inOneLine, next: .step(next ?? Work.Step(.answer, Copy.Row.answer)),
                 // Nobody has to answer to get out of it.

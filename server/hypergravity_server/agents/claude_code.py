@@ -299,8 +299,7 @@ class ClaudeCode:
             })
         self._commands.clear()
         process = self._process
-        prompt = self._bridge.with_apps(text)
-        content: list[dict[str, Any]] = [{"type": "text", "text": prompt}] if prompt else []
+        content: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []
         for url in images:
             if match := re.match(r"data:([\w/+.-]+);base64,(.*)", url, re.S):
                 source = {"type": "base64", "media_type": match[1], "data": match[2]}

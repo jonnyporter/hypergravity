@@ -2045,6 +2045,14 @@ class Database:
 
         await self._run_write(_op)
 
+    async def unattended(self) -> list[str]:
+        """Sessions of rules, of the night and of helping agents."""
+        async with self._connect() as conn:
+            return [str(row[0]) for row in await conn.execute_fetchall(
+                """SELECT session_id FROM rule_runs WHERE owner_kind IN ('night', 'rule') AND session_id IS NOT NULL
+                   UNION SELECT id FROM sessions WHERE helper_of IS NOT NULL"""
+            )]
+
     async def unattended_or_handed_over(self, sid: str) -> bool:
         async with self._connect() as conn:
             return bool(await conn.execute_fetchall(

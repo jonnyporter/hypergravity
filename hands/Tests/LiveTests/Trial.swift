@@ -42,6 +42,10 @@ final class Person: Senses, @unchecked Sendable {
         let now = now
         return [now.above].compactMap { $0 } + real.windows.filter { now.only == nil || $0.pid == now.only }
     }
+    func app(at point: CGPoint) -> pid_t? {
+        if let above = now.above, above.frame.contains(point) { return above.pid }
+        return real.app(at: point)
+    }
 }
 
 extension Trait where Self == ConditionTrait {

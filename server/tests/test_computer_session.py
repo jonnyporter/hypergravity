@@ -87,12 +87,13 @@ def stage(tmp_path: Path) -> Stage:
 
 @pytest.fixture
 async def begin(tmp_path: Path, stage: Stage) -> AsyncIterator[Callable[..., Any]]:
-    """Makes a session for a model. `begin(model, is_on=False)` is one that may not use apps."""
+    """Makes a session for a model. `begin(model, is_on=False)` is one that may not use apps, and with `None` nobody has
+    said anything about it."""
     made: list[Session] = []
     db = Database(tmp_path / "test.db")
     await db.init()
 
-    async def begin(model: ScriptedModel, *, is_on: bool = True, **settings: Any) -> Session:
+    async def begin(model: ScriptedModel, *, is_on: bool | None = True, **settings: Any) -> Session:
         runner = AgentRunner(
             db=db, lmstudio=model, broadcaster=SessionBroadcaster(), approvals=ApprovalManager(), questions=QuestionManager()
         )
@@ -101,7 +102,8 @@ async def begin(tmp_path: Path, stage: Stage) -> AsyncIterator[Callable[..., Any
         folder = tmp_path / "project"
         folder.mkdir(exist_ok=True)
         found = await db.create_session(title="Expenses", workspace_path=str(folder), model_id=MODEL, **{"agent_mode": "agent", **settings})
-        computer.switch(found.id, is_on)
+        if is_on is not None:
+            computer.switch(found.id, is_on)
         made.append(Session(runner, computer, model, found.id))
         return made[-1]
 
@@ -165,8 +167,12 @@ async def test_a_model_works_in_an_app(begin: Any, stage: Stage) -> None:
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-async def test_bypass_uses_only_enabled_apps(begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch, enabled: bool) -> None:
-    session = await begin(ScriptedModel(LOOK, "Done."), is_on=enabled, agent_mode="auto")
+async def test_bypass_asks_for_the_app_and_before_it_sends(
+    begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch, enabled: bool,
+) -> None:
+    write = lambda told: ("app_write", {"thing": told.number('field "Email"'), "text": "jane@example.com"})  # noqa: E731
+    turns = [LOOK, write, SEND, "Done."] if enabled else [LOOK, "I can't."]
+    session = await begin(ScriptedModel(*turns), is_on=enabled, agent_mode="auto")
     original = session.runner.db.get_session
 
     async def current(sid: str, **kwargs: Any) -> Any:
@@ -174,11 +180,22 @@ async def test_bypass_uses_only_enabled_apps(begin: Any, stage: Stage, monkeypat
         return row.model_copy(update={"bypass": True}) if row else None
 
     monkeypatch.setattr(session.runner.db, "get_session", current)
-    await session.says("Look")
+    await session.says("Send it")
+    if enabled:
+        assert json.loads((await session.question())["arguments_json"])["kind"] == "app"
+        await session.answers("approve_always")
+        step = json.loads((await session.question(2))["arguments_json"])
+        assert (step["kind"], step["stakes"]) == ("step", ["sends"]) and not stage.did("sent")
+        await session.answers("approve", 2)
     assert await session.done() == "completed"
-    assert not session.of("approval_required")
-    assert (await session.calls())[0].status == ("completed" if enabled else "rejected")
-    assert bool(stage.asked("look")) == enabled
+    assert len(session.of("approval_required")) == (2 if enabled else 0)
+    assert bool(stage.did("sent")) == bool(stage.asked("look")) == enabled
+    if enabled:
+        # "Always here" holds in Bypass too, so the next session only asks before it sends.
+        other = await begin(ScriptedModel(LOOK, "Done."), agent_mode="auto")
+        other.computer.allowed = session.computer.allowed
+        await other.says("Look")
+        assert await other.done() == "completed" and not other.of("approval_required")
 
 
 async def test_without_the_switch_there_are_no_tools(begin: Any, stage: Stage) -> None:
@@ -189,6 +206,33 @@ async def test_without_the_switch_there_are_no_tools(begin: Any, stage: Stage) -
     assert not COMPUTER_TOOLS & set(model.requests[0]["tools"]) and PROMPT not in model.requests[0]["messages"][0]["content"]
     assert (await session.calls())[0].status == "rejected" and "switched off in this session" in model.told.last
     assert not stage.asked()
+
+
+async def test_nobody_has_to_switch_anything_on(begin: Any, stage: Stage) -> None:
+    """A model only sees the way in until it has used an app, and the first look brings the rest."""
+    model = ScriptedModel(LOOK, "There it is.", "And again.")
+    session = await begin(model, is_on=None)
+    await session.says("What stands in the form?")
+    await session.answers("approve_session")
+    assert await session.done() == "completed"
+    first, second = model.requests[:2]
+    assert COMPUTER_TOOLS & set(first["tools"]) == {"list_apps", "app_look"} and PROMPT not in first["messages"][0]["content"]
+    # This one can't see pictures.
+    everything = COMPUTER_TOOLS - {"app_picture"}
+    assert everything <= set(second["tools"]) and PROMPT in second["messages"][0]["content"]
+    await session.says("Thanks")
+    assert await session.done() == "completed" and everything <= set(model.requests[-1]["tools"])
+
+
+async def test_work_that_nobody_watches_gets_no_apps(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel(LOOK, "I can't."), is_on=None)
+    session.runner.without_apps(session.id)
+    await session.says("Send it")
+    assert await session.done() == "completed" and not stage.asked()
+    # A person can still switch it on there, and the next start of the helper leaves that alone.
+    session.computer.switch(session.id, True)
+    session.runner.without_apps(session.id)
+    assert session.computer.is_on(session.id)
 
 
 async def test_mistakes_in_a_call_come_back(begin: Any, stage: Stage) -> None:
@@ -750,7 +794,9 @@ def test_whether_it_is_possible_here(helper: Helper, stage: Stage) -> None:
 
 def test_without_hands(helper: Helper) -> None:
     helper.computer.hands._program = None
-    assert helper.asks("GET", "/api/computer").json() == {"is_there": False, "text": words.NO_HANDS, "permissions": []}
+    assert helper.asks("GET", "/api/computer").json() == {
+        "is_there": False, "is_on": False, "text": words.NO_HANDS, "permissions": [],
+    }  # fmt: skip
     said = helper.asks("GET", "/api/computer/apps")
     assert (said.status_code, said.json()["detail"]) == (503, words.NO_HANDS)
     state = helper.asks("PATCH", helper.place, is_on=True).json()
@@ -772,7 +818,7 @@ def test_nobody_gets_anything_without_the_key(helper: Helper, stage: Stage) -> N
 
 def test_what_a_session_may_use(helper: Helper) -> None:
     assert helper.get().json() == {
-        "is_there": True, "is_on": False, "is_working": False, "app": None, "now": "", "waits_for": None, "work_list": None,
+        "is_there": True, "is_on": True, "is_working": False, "app": None, "now": "", "waits_for": None, "work_list": None,
         "allowed": [], "steps": [],
     }  # fmt: skip
     assert helper.asks("PATCH", helper.place, is_on=True).json()["is_on"] is True

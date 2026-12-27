@@ -38,20 +38,36 @@ import Testing
         // Commands of an agent run in a sandbox.
         #expect(try await firstLine("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", Built.hands]) == refusal)
 
-        // Packed as in the app, with a shell in the place of the app and one in the place of the helper.
+        // Packed as in the app, with a small program in the place of the app and in the place of the helper, which starts
+        // what it is given. A copy of a program of macOS, such as a shell, would be stopped at once.
         let files = FileManager.default, contents = files.temporaryDirectory.appending(path: "\(UUID().uuidString)/Build/Contents")
         defer { try? files.removeItem(at: contents.deletingLastPathComponent().deletingLastPathComponent()) }
         let hands = contents.appending(path: "Helpers/Hands/Contents/MacOS/hypergravity-hands")
         let helper = contents.appending(path: "Resources/helper/bin/hypergravity-helper"), app = contents.appending(path: "MacOS/Hypergravity")
-        for (from, to) in [(Built.hands, hands), ("/bin/bash", helper), ("/bin/bash", app)] {
-            try files.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try files.copyItem(atPath: from, toPath: to.path)
+        let starter = contents.deletingLastPathComponent().appending(path: "starter")
+        try files.createDirectory(at: contents, withIntermediateDirectories: true)
+        try """
+        #include <spawn.h>
+        #include <sys/wait.h>
+        extern char **environ;
+        int main(int count, char **given) {
+            pid_t child; int end = 0;
+            if (count < 2 || posix_spawn(&child, given[1], 0, 0, given + 1, environ)) return 1;
+            waitpid(child, &end, 0);
+            return WEXITSTATUS(end);
+        }
+        """.write(to: starter.appendingPathExtension("c"), atomically: true, encoding: .utf8)
+        let compiler = try Process.run(URL(filePath: "/usr/bin/cc"), arguments: ["-o", starter.path, starter.path + ".c"])
+        compiler.waitUntilExit()
+        #expect(compiler.terminationStatus == 0)
+        for (from, to) in [(Built.hands, hands.path), (starter.path, helper.path), (starter.path, app.path)] {
+            try files.createDirectory(atPath: (to as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try files.copyItem(atPath: from, toPath: to)
         }
         #expect(try await firstLine(hands.path, []) == refusal)
         // Anybody can run the helper with something of their own in it.
-        let run = #""$0" "$@"; exit $?"#
-        #expect(try await firstLine(helper.path, ["-c", run, hands.path]) == refusal)
-        #expect(try await firstLine(app.path, ["-c", run, helper.path, "-c", run, hands.path])?["ok"]?["is_own"] == 1)
+        #expect(try await firstLine(helper.path, [hands.path]) == refusal)
+        #expect(try await firstLine(app.path, [helper.path, hands.path])?["ok"]?["is_own"] == 1)
     }
 
     /// It answers for itself, so a permission for Hypergravity is none for the hands, and the other way round. It asks

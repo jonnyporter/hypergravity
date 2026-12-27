@@ -111,7 +111,9 @@ import Testing
 
     @Test func withoutAProjectThereIsSomethingForEverybody() {
         let points = StartPage.points(in: WithoutProject.folder, starters: [FolderStarter(id: "checks", label: "Checks", prompt: "Run", mode: .ask)], sessions: [])
-        #expect(points.count == 4 && Set(points.map(\.id)).count == 4)
+        #expect(points.count == 5 && Set(points.map(\.id)).count == 5)
+        // Whoever opens the page the first time learns from it that an agent can use apps.
+        #expect(StartPage.Offer(points)?.points.map(\.id) == ["document", "table", "app"])
         #expect(!points.contains { $0.id == "checks" })
         var asksForFolder = 0
         for point in points {
@@ -165,7 +167,7 @@ import Testing
 
     @Test func whatCanBeBegunWithCarriesASign() {
         let points = StartPage.points(in: WithoutProject.folder, starters: [], sessions: [])
-        #expect(points.map(\.icon) == [.document, .table, .folder, .plan])
+        #expect(points.map(\.icon) == [.document, .table, .mac, .folder, .plan])
         // What the helper offers in a project, and what a newer one may add.
         let offered = [
             "uncommitted", "checks", "tests", "overview", "summarize", "organize", "web_colors", "web_mobile", "web_overview",
@@ -194,7 +196,7 @@ import Testing
         #expect(StartPage.points(for: inProject, starters: starters).map(\.does) == [.write("Run the tests")])
         // Its folder stands already, so it doesn't ask for another one, and nothing speaks of a project.
         let alone = try session("alone", in: "/Users/sam/Hypergravity/2026-12-03 New", begun: "2026-12-03T10:00:00Z", ["without_project": true])
-        #expect(StartPage.points(for: alone, starters: starters).map(\.id) == ["document", "table", "plan"])
+        #expect(StartPage.points(for: alone, starters: starters).map(\.id) == ["document", "table", "app", "plan"])
     }
 
     // MARK: - Waiting

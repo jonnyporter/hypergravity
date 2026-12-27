@@ -13,7 +13,7 @@ import base64
 import logging
 import os
 import time
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,7 +23,7 @@ from ..config import get_config_path, get_db_path
 from ..files.hiding import looks_secret
 from ..stakes import Outside, Step, judge
 from . import asking, scripts, words
-from .allowed import AFTER_OUTSIDE, CLIPBOARD, Until, files, kind, site, typing
+from .allowed import AFTER_OUTSIDE, CLIPBOARD, WITHOUT_PROJECT, Until, files, kind, site, typing
 from .hands import HandsProblem
 from .kinds import App, kind_of
 from .looks import Look, Thing, cut, difference, find, framed, in_short, lines, outside_texts
@@ -49,6 +49,8 @@ _LONGEST_TEXT = 12_000
 # So long it waits for somebody who types a password, before it asks them.
 _PATIENCE = 60.0
 _PAUSE = 1.0
+# How often it looks whether macOS allows it by now.
+_LOOK_AGAIN = 1.5
 _MOST_TRIES = 4
 # After so many times no, one after the other, nothing more is asked before the person says something themselves.
 _MOST_NOES = 3
@@ -108,7 +110,9 @@ class Project(NamedTuple):
 
     @classmethod
     def of(cls, session: SessionSummary) -> Project:
-        return cls(Path(session.workspace_path).expanduser(), session.copy_of or session.workspace_path)
+        # Work without a project gets a new folder each time, and "always" has to hold for the next one too.
+        home = WITHOUT_PROJECT if session.without_project else session.copy_of or session.workspace_path
+        return cls(Path(session.workspace_path).expanduser(), home)
 
 
 @dataclass
@@ -872,16 +876,48 @@ class Desk:
         self._show(line, waits_for)
         await self._ask.say(line)
 
-    async def _wait(self, waits_for: str, text: str) -> None:
-        """Nothing goes on until the person says so."""
+    async def _wait(self, waits_for: str, text: str, until: Callable[[], Coroutine[Any, Any, None]] | None = None) -> None:
+        """Nothing goes on until the person says so, or until something is there that can be seen from here."""
         now = self.now
         self._show(text, waits_for)
         try:
-            await self._while_on(self._ask.wait(text, words.GO_ON))
+            await self._while_on(self._either(self._ask.wait(text, words.GO_ON), until))
         finally:
             self._show(now)
         if now:
             await self._ask.say(now)
+
+    @staticmethod
+    async def _either(asked: Coroutine[Any, Any, None], until: Callable[[], Coroutine[Any, Any, None]] | None) -> None:
+        """Whichever comes first. The question goes away when it is not needed any more."""
+        if until is None:
+            return await asked
+        waiting = {asyncio.create_task(asked), asyncio.create_task(until())}
+        try:
+            done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+            for one in done:
+                one.result()
+        finally:
+            for one in waiting:
+                one.cancel()
+            await asyncio.gather(*waiting, return_exceptions=True)
+
+    async def _until_macos_allows(self) -> None:
+        """Whoever switches it on in the settings has said yes there, and should not have to come back and say it again."""
+        while True:
+            await asyncio.sleep(_LOOK_AGAIN)
+            try:
+                if (await self._computer.permissions())["accessibility"]:
+                    return
+            except HandsProblem:
+                continue
+
+    async def _ask_macos(self) -> None:
+        """macOS has a question of its own for this, with a button that leads to the right place in its settings."""
+        try:
+            await self._computer.permissions("accessibility")
+        except HandsProblem as problem:
+            logger.warning("macOS could not be asked: %s", problem.why)
 
     # ------------------------------------------------------------ asking the hands
 
@@ -911,8 +947,10 @@ class Desk:
                         patience = None
                         await self._wait("password", words.PASSWORD_IS_TYPED)
                     case "no_permission" if what != "picture" and entry.asked_for_permission < 3:
+                        if not entry.asked_for_permission:
+                            await self._ask_macos()
                         entry.asked_for_permission += 1
-                        await self._wait("permission", words.NEEDS_PERMISSION)
+                        await self._wait("permission", words.NEEDS_PERMISSION, self._until_macos_allows)
                     case _:
                         raise
                 if is_step:

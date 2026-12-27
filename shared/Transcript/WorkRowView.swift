@@ -6,7 +6,8 @@ enum QuickQuestionAnswers {
     static let maxLength = 48
 
     static func options(from question: UserQuestion?, work: Work?) -> [String] {
-        guard let question, work == nil || work?.reason == .question else { return [] }
+        // The one button of the row says a single answer itself.
+        guard let question, question.onlyAnswer == nil, work == nil || work?.reason == .question else { return [] }
         return options(from: question.choices)
     }
 

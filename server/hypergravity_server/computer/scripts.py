@@ -46,6 +46,11 @@ _ACTS = re.compile(
     r"eject|sync|refresh|install|url|javascript|shell|script|choose|read(?! status)|list (?:folder|disks)|path to|info for|"
     r"system (?:info|attribute))\b"
 )
+# Something goes to somebody else, or is gone afterwards.
+_LOSES = re.compile(
+    r"(?i)\b(?:delete|send|reply|forward|redirect|remove|empty|erase|move|print|publish|post|share|upload|pay|buy|order|submit|"
+    r"javascript|perform|open location|mailto)\b"
+)
 _PROFILE = """(version 1)
 (allow default)
 (deny file-write*)
@@ -114,6 +119,11 @@ def is_reading(script: str) -> bool:
             return False
         names.update(re.findall(r"^\s*set (\w+) to", line))
     return bool(script.strip())
+
+
+def may_lose(script: str) -> bool:
+    """Whether it may send, delete or publish something. The texts in it count too, because an app may run them."""
+    return any(_LOSES.search(text) for _, text in pieces(script))
 
 
 async def run(script: str, *, limit: float = _LIMIT) -> tuple[bool, str]:

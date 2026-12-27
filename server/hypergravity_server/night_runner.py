@@ -1121,6 +1121,7 @@ class NightRunner:
                 sandbox_policy=sandbox_policy,  # type: ignore[arg-type]
                 auto_approve=auto_approve,
             )
+            self.agent.without_apps(session_id)
             await self._ensure_taint(session, task)
             await self.store.update_task(
                 task_id,

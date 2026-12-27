@@ -753,11 +753,11 @@ extension Desk {
             if case .place = question.to { try mustBeNameless(end, view, orAlso: ["row"]) }
         }
         // Dragged files and rows land in whatever lies on top, also when it is another app.
-        let windows = room.watch.senses.windows
+        let senses = room.watch.senses, windows = senses.windows
         for step in 0...20 {
             let part = CGFloat(step) / 20
             let point = CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part)
-            guard !Stage.isCovered(view.id, at: point, in: windows) else {
+            guard !Stage.isCovered(view.id, at: point, in: windows, app: senses.app) else {
                 throw Trouble(.notPossible, "Another window lies over the way. Dragging works only where nothing covers it.")
             }
         }

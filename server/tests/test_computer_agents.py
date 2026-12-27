@@ -35,7 +35,7 @@ async def test_only_the_enabled_session_gets_the_desk(desk: Desk, stage: Stage, 
     computer = desk.runner.computer
     assert computer is not None
     session = await desk.session(agent)
-    computer.switch(session.id, True)
+    # Nobody had to switch anything on.
     await desk.runner.handle_user_message(session.id, "apps")
 
     def awaiting(tool: str) -> dict | None:
@@ -63,10 +63,13 @@ async def test_only_the_enabled_session_gets_the_desk(desk: Desk, stage: Stage, 
     assert "Wrapped result" not in str(messages) and "image/jpeg" not in str(desk.seen.events)
     assert len([event for event in desk.seen.events if event["type"] == "tool_call_started"]) == 3
     assert len([event for event in desk.seen.events if event["type"] == "approval_required"]) == 2
-    if agent == "claude":
-        assert PROMPT in desk.notes("prompt")[-1]
+    # How to work in them comes with the first answer, and only there.
+    results = desk.notes("app_result")
+    assert results[0].startswith(PROMPT) and not any(PROMPT in result for result in results[1:])
+    assert not any(PROMPT in str(prompt) for prompt in desk.notes("prompt"))
 
     other = await desk.session(agent)
+    computer.switch(other.id, False)
     assert await desk.says(other, "apps-off") == "completed"
     assert set(desk.notes("app_tools")[-1]).isdisjoint(COMPUTER_TOOLS)
     assert desk.notes("app_error") == [-32601]

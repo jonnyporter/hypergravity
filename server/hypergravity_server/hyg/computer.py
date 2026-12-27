@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 # words: draft
 HELP = """  hyg computer           check Mac permissions, --ask accessibility or screen
                          --apps [NAME] lists apps and their IDs
+                         --all --on or --all --off for this whole Mac
   hyg computer SESSION   show steps, work list and questions, --last N
                          --on or --off for this session
                          --allow APP_ID [--project] or --revoke WHAT
@@ -42,10 +43,15 @@ def add_parser(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--go-on")
     group.add_argument("--last", type=int)
     parser.add_argument("--project", action="store_true")
+    parser.add_argument("--all", action="store_true")
 
 
 def _line(value: Any) -> str:
     return plain(str(value or ""), strict=True).replace("\n", r"\n").replace("\t", r"\t")
+
+
+def _state(is_on: Any) -> str:
+    return i18n.t("hyg.computer.on", "On") if is_on else i18n.t("hyg.computer.off", "Off")  # words: draft
 
 
 def _path(value: str) -> str:
@@ -141,6 +147,8 @@ async def computer(desk: Desk) -> int:
         raise HygProblem(i18n.t("hyg.computer.last", "Use --last with a number from 0 to 2000."))  # words: draft
     if args.session and (args.apps is not None or args.ask):
         raise HygProblem(i18n.t("hyg.computer.session", "Use --apps or --ask without a session."))  # words: draft
+    if args.all and (args.session or not (args.on or args.off)):
+        raise HygProblem(i18n.t("hyg.computer.all", "Use --all with --on or --off, without a session."))  # words: draft
     if args.apps is not None:
         data = await mac.get("/api/computer/apps", params={"search": args.apps})
         for app in data.get("apps") or []:
@@ -149,15 +157,17 @@ async def computer(desk: Desk) -> int:
         if not data.get("apps"):
             tell("No matching apps.")  # words: draft
         return 0
-    specific = args.session or args.on or args.off or args.answer or any(
+    specific = args.session or ((args.on or args.off) and not args.all) or args.answer or any(
         item is not None for item in (args.allow, args.revoke, args.last, args.go_on)
     )
     if not specific:
-        if args.ask:
+        if args.all:
+            data = await mac.patch("/api/computer", {"is_on": args.on})
+        elif args.ask:
             data = await mac.post("/api/computer/permissions", {"ask": args.ask})
         else:
             data = await mac.get("/api/computer")
-        tell(_line(data.get("text")) or (i18n.t("hyg.computer.available", "Available") if data.get("is_there") else i18n.t("hyg.computer.unavailable", "Unavailable")))  # words: draft
+        tell(_line(data.get("text")) or (_state(data.get("is_on", True)) if data.get("is_there") else i18n.t("hyg.computer.unavailable", "Unavailable")))  # words: draft
         for entry in data.get("permissions") or []:
             state = i18n.t("hyg.computer.allowed", "allowed") if entry.get("is_given") else i18n.t("hyg.computer.needed", "needed") if entry.get("is_needed") else i18n.t("hyg.computer.optional", "optional")  # words: draft
             tell(f"{_line(entry.get('title') or entry['name'])}  {state}")
@@ -190,8 +200,7 @@ async def computer(desk: Desk) -> int:
             return 0
         data = await mac.get(path, params={"last": args.last if args.last is not None else 200})
 
-    state = i18n.t("hyg.computer.on", "On") if data.get("is_on") else i18n.t("hyg.computer.off", "Off")  # words: draft
-    tell(f"{sid}  {state}")
+    tell(f"{sid}  {_state(data.get('is_on'))}")
     if data.get("is_there") is False:
         tell(i18n.t("hyg.computer.unavailable_here", "Work in apps is unavailable on this Mac."))  # words: draft
     if data.get("now"):

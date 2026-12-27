@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..stakes import Outside
-from . import words
+from . import scripts, words
 from .kinds import App
 from .looks import Look, Thing, cut, shorten
 
@@ -20,6 +20,23 @@ _YES, _FOR_SESSION, _FOR_PROJECT, _NO = "approve", "approve_session", "approve_a
 _FIELDS = ("field", "search", "textarea", "date", "combobox", "popup", "checkbox", "switch", "radio", "slider", "stepper")
 _MOST_FIELDS = 14
 _LONGEST_FIELD = 2_000
+
+
+# What even Bypass asks about: it goes to somebody else, or it is gone.
+_FOR_A_PERSON = frozenset(("sends", "buys", "deletes", "publishes", "gives_access"))
+
+
+def needs_person(question: Question) -> bool:
+    """Whether somebody has to answer this in Bypass too. There nothing asks for a folder, a site or a click, but which app
+    it may use and what can't be undone are for the person in every mode."""
+    match question["kind"]:
+        case "app":
+            return True
+        case "step":
+            return not _FOR_A_PERSON.isdisjoint(question["stakes"])
+        case "script":
+            return scripts.may_lose(question["script"])
+    return False
 
 
 def _choices(*pairs: tuple[str, str]) -> list[dict[str, str]]:
@@ -45,8 +62,18 @@ def use_app(app: App) -> Question:
     # Screens that know nothing of this yet ask "Use <tool>?", and that is right here.
     return {
         "kind": "app", "app": app.as_data(), "tool": app.name, "title": words.use_app(app.name), "text": words.USE_APP,
-        "choices": _choices((_YES, words.ONCE), (_FOR_SESSION, words.FOR_THE_TASK), (_FOR_PROJECT, words.IN_THE_PROJECT), (_NO, words.NO)),
+        "choices": _choices((_FOR_SESSION, words.ALLOW), (_FOR_PROJECT, words.IN_THE_PROJECT), (_NO, words.NO)),
     }  # fmt: skip
+
+
+def only_now(question: Question, *, keeps_session: bool) -> Question:
+    """The same question without a yes that lasts: never for the project, and for the session only where that is said. A yes
+    for this time takes the place of what is gone, so that there is always one."""
+    gone = {_FOR_PROJECT} if keeps_session else {_FOR_PROJECT, _FOR_SESSION}
+    choices = [choice for choice in question["choices"] if choice["decision"] not in gone]
+    if all(choice["decision"] == _NO for choice in choices):
+        choices = [*_choices((_YES, words.ONCE)), *choices]
+    return {**question, "choices": choices}
 
 
 def use_site(site: str, app: App, look: Look, outside: Sequence[Outside]) -> Question:

@@ -4576,7 +4576,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Works without asking and can read anything you can."
+            "value": "Works without asking and can read anything you can. In other apps it asks which one, and before it sends or deletes."
           }
         }
       }
@@ -55731,6 +55731,72 @@
           "stringUnit": {
             "state": "translated",
             "value": "Chooses this voice and plays a sample"
+          }
+        }
+      }
+    },
+    "Computer.onHere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents can work in your apps in every session. They ask before they use an app."
+          }
+        }
+      }
+    },
+    "Computer.offHere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents can’t see or use your apps."
+          }
+        }
+      }
+    },
+    "Computer.macSettings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Mac settings"
+          }
+        }
+      }
+    },
+    "StartPage.app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Work in an app"
+          }
+        }
+      }
+    },
+    "StartPage.appText": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Notes and"
+          }
+        }
+      }
+    },
+    "Computer.fromMacOS": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What macOS allows"
           }
         }
       }

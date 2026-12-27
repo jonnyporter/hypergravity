@@ -1,7 +1,8 @@
 """Which sessions may use apps at all, and which apps each of them may use.
 
-A person says so, and nobody else. Three kinds of yes: until the work on this message is over, in this session, and always
-in this project. The first one is never written down.
+Every session may, unless a person has switched it off for this Mac or for that session. Work that nobody watches may not,
+unless a person has switched it on there. Which apps is for a person to say, and for nobody else. Three kinds of yes: until
+the work on this message is over, in this session, and always in this project. The first one is never written down.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import json
 import os
 import tempfile
 from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -18,6 +20,8 @@ from . import words
 Until = Literal["run", "session", "project"]
 Kind = Literal["app", "clipboard", "typing", "files", "site"]
 CLIPBOARD = "clipboard"
+# In place of a folder, for all work that belongs to no project.
+WITHOUT_PROJECT = ""
 # A yes from before something from outside was read does not count afterwards. The new one has this at the end.
 AFTER_OUTSIDE = " after outside"
 
@@ -49,21 +53,49 @@ class Allowed:
         self._runs: defaultdict[str, dict[str, str]] = defaultdict(dict)
         try:
             known = json.loads(file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except FileNotFoundError:
             known = {}
+        except (OSError, ValueError):
+            known = None
+        # What can't be read allows nothing, or a switch that somebody turned off would be on again.
+        self.is_on_here = isinstance(known, dict) and known.get("is_on", True) is True
         known = known if isinstance(known, dict) else {}
         self._sessions: dict[str, dict[str, Any]] = known.get("sessions") or {}
         self._projects: dict[str, dict[str, str]] = known.get("projects") or {}
 
+    def chosen(self, session: str) -> bool | None:
+        """What was said for this session alone. Nothing for nearly all of them."""
+        said = self._sessions.get(session, {}).get("is_on")
+        return said if isinstance(said, bool) else None
+
     def is_on(self, session: str) -> bool:
         """Whether this session may use apps. If not, it does not even see the tools for it."""
-        return bool(self._sessions.get(session, {}).get("is_on"))
+        said = self.chosen(session)
+        return self.is_on_here if said is None else said
 
     def switch(self, session: str, is_on: bool) -> None:
         self._sessions.setdefault(session, {})["is_on"] = is_on
         if not is_on:
             self._runs.pop(session, None)
         self._save()
+
+    def switch_here(self, is_on: bool) -> None:
+        """For this whole Mac. Off is off everywhere, and what was off alone stays off when it is switched on again."""
+        self.is_on_here = is_on
+        if not is_on:
+            for known in self._sessions.values():
+                if known.get("is_on"):
+                    del known["is_on"]
+            self._runs.clear()
+        self._save()
+
+    def keep_out(self, sessions: Iterable[str]) -> None:
+        """Nobody watches these, so they get no apps by themselves. A switch that somebody has set stays as it is."""
+        new = [session for session in sessions if self.chosen(session) is None]
+        for session in new:
+            self._sessions.setdefault(session, {})["is_on"] = False
+        if new:
+            self._save()
 
     def allow(self, session: str, project: str, what: str, name: str, until: Until) -> None:
         what = what.casefold()
@@ -137,5 +169,6 @@ class Allowed:
         self._file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         number, name = tempfile.mkstemp(dir=self._file.parent, prefix=".allowed-")
         with os.fdopen(number, "w", encoding="utf-8") as file:
-            json.dump({"sessions": self._sessions, "projects": self._projects}, file, ensure_ascii=False)
+            known = {"is_on": self.is_on_here, "sessions": self._sessions, "projects": self._projects}
+            json.dump(known, file, ensure_ascii=False)
         os.replace(name, self._file)

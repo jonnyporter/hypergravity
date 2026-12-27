@@ -186,7 +186,12 @@ struct ComposerBar: View {
                     onOpen: more.map { route in { navigator.open(route) } }
                 ) { choice in
                     switch choice {
-                    case let .step(step): navigator.take(step, in: chat)
+                    case let .step(step):
+                        if step.action == .answer, let only = chat.need?.question?.onlyAnswer {
+                            chat.answerQuick(only)
+                        } else {
+                            navigator.take(step, in: chat)
+                        }
                     case .look: look()
                     case .others:
                         isTyping.wrappedValue = false
@@ -432,7 +437,7 @@ struct ComposerBar: View {
     /// otherwise on a page of its own.
     private func look() {
         guard let approval = chat.need?.approval else { return }
-        if !chat.isAtEnd, ComputerQuestion(approval) == nil, ApprovalBox.fits(approval) {
+        if !chat.isAtEnd, ComputerQuestion(approval)?.fitsInConversation ?? ApprovalBox.fits(approval) {
             chat.goToEnd()
         } else {
             navigator.open(.chatApproval(chat, approvalID: approval.id))

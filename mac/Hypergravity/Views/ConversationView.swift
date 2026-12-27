@@ -1412,6 +1412,12 @@ private struct NextStep: View {
     private func answerForm(_ question: UserQuestion) -> some View {
         let form = QuestionForm(question: question, draft: answer, focusRequest: window.answerRequest, isCompact: true)
             .disabled(now.sending != nil)
+        if conversation.socket.computer.state?.waitsFor == .permission {
+            // It goes on by itself once that is done, so this is the only button that matters.
+            Button(Copy.Computer.macSettings) { Outside.openComputerPermission("accessibility") }
+                .buttonStyle(.macPill(isFilled: true))
+                .accessibilityIdentifier("computer.permission")
+        }
         if question.choices.count > 5 {
             ScrollView { form }.frame(height: 240)
         } else {

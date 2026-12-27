@@ -168,7 +168,7 @@ class Codex:
         if mode == "auto":
             return "on-request", "readOnly" if policy == "read_only" else "workspaceWrite", "auto_review"
         if policy == "read_only":
-            tainted = self._bridge.apps_on() or self._turn._runner.tainted_by(session.id)
+            tainted = self._turn._runner.tainted_by(session.id)
             return "untrusted" if tainted else "on-request", "readOnly", "user"
         return "untrusted", "workspaceWrite", "user"
 
@@ -207,7 +207,6 @@ class Codex:
         policy: dict[str, Any] = {"type": sandbox}
         if sandbox == "workspaceWrite":
             policy["writableRoots"] = [self._turn.folder]
-        text = self._bridge.with_apps(text)
         words = text
         if note := _LOOK_ONLY.get(session.agent_mode):
             words = f"{text}\n\n({note})"
