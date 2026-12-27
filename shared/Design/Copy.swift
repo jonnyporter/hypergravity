@@ -3449,6 +3449,7 @@ enum Copy {
     }
 
     enum PullRequest {
+        static var openPage: String { tr("PullRequest.openPage", "Walk through") } // words: draft
         static var bitbucketSignIn: String { tr("PullRequest.bitbucketSignIn", "Add your Bitbucket Cloud key in Task tools on your Mac.") } // words: draft
         // words: draft
         static func tab(_ number: Int) -> String { tr("PullRequest.tab", "PR {1}", "\(number)") }

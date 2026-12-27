@@ -161,11 +161,11 @@ from .tools import (
 )
 from .tools_api import prune_allowed_tools, register_tools_routes
 from .tools_store import ToolsStore
-from .work_api import register_work_routes
+from .work_api import _asked_of_app, register_work_routes
 from .host_api import register_host_routes
 from .host_keys import keys as host_keys
 from .work_keeper import WorkKeeper
-from . import change_ranges, doctor, git_multi, git_run, git_work, storage, work_multi_api
+from . import change_ranges, doctor, git_multi, git_run, git_work, request_page, storage, work_multi_api
 from .work import RepoRecord
 from .work_review import changes_for
 from .work_steps import WorkSteps
@@ -2466,6 +2466,40 @@ def create_app(
             )
         except RuntimeError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.get("/api/sessions/{session_id}/page", dependencies=look_guards)
+    async def get_session_page(
+        session_id: str,
+        request: Request,
+    ) -> Response:
+        database: Database = request.app.state.db
+        session = await database.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        try:
+            facts = await request_page.facts_of(
+                session,
+                db=database,
+                keeper=request.app.state.work,
+                agent=request.app.state.agent,
+                asked=_asked_of_app(request.app),
+            )
+        except GitProblem as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if not facts["files"]:
+            raise HTTPException(status_code=409, detail=str(words.PAGE_NO_CHANGES))
+        html = request_page.page_of(facts, words.page_words())
+        filename = request_page.safe_filename(facts["project"], facts["branch"])
+        return Response(
+            content=html,
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": request_page.content_security_policy(),
+                "Content-Disposition": f'inline; filename="{filename}"',
+            },
+        )
 
     @app.get("/api/sessions/{session_id}/file", dependencies=look_guards)
     async def get_session_file(
