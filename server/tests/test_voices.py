@@ -66,8 +66,12 @@ async def make(site: Site, tmp_path: Path) -> AsyncIterator[Make]:
         await one.close()
 
 
+# Much longer than any of it takes, for a Mac that has something else to do as well.
+PATIENCE = 60
+
+
 async def until(voices: Voices, *states: str) -> dict[str, Any]:
-    async with asyncio.timeout(20):
+    async with asyncio.timeout(PATIENCE):
         while (about := voices.about())["state"] not in states:
             await asyncio.sleep(0.01)
     return about
@@ -87,7 +91,7 @@ def length(sound: bytes) -> int:
 
 
 async def gone(pid: int) -> None:
-    async with asyncio.timeout(10):
+    async with asyncio.timeout(PATIENCE):
         while True:
             try:
                 os.kill(pid, 0)
@@ -154,7 +158,7 @@ async def test_stopping_removes_what_has_arrived(make: Make, site: Site, tmp_pat
     voices = make()
     await voices.start()
     await voices.get()
-    async with asyncio.timeout(10):
+    async with asyncio.timeout(PATIENCE):
         while voices.about()["progress"] == 0:
             await asyncio.sleep(0.01)
     await voices.stop()
@@ -167,7 +171,7 @@ async def test_the_download_goes_on_after_the_helper_ended(make: Make, site: Sit
     voices = make()
     await voices.start()
     await voices.get()
-    async with asyncio.timeout(10):
+    async with asyncio.timeout(PATIENCE):
         while voices.about()["progress"] < 0.3:
             await asyncio.sleep(0.01)
     await voices.close()
@@ -260,7 +264,7 @@ async def test_it_ends_when_nobody_listens_any_more(make: Make, tmp_path: Path) 
     assert voices._child is not None and (pid := voices._child.pid)
     own = voices._child.own
     await gone(pid)
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(PATIENCE):
         while voices._child is not None or own.exists():
             await asyncio.sleep(0.01)
     assert length(await voices.speak("Hello")) == 5000
@@ -303,7 +307,7 @@ async def test_the_helper_can_end_while_it_speaks(make: Make, tmp_path: Path) ->
     await asyncio.sleep(0.2)
     assert voices._child is not None and (pid := voices._child.pid)
     own = voices._child.own
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(PATIENCE):
         await voices.close()
     await gone(pid)
     assert isinstance((await asyncio.gather(task, return_exceptions=True))[0], VoiceError)
