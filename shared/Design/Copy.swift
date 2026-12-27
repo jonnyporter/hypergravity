@@ -1600,6 +1600,30 @@ enum Copy {
                 : tr("Pairing.noAnswer.5", "Couldn’t reach your Mac, and this QR code or link has no relay. Join your Mac’s Wi-Fi and try again, or turn on “Relay” in Hypergravity Settings on your Mac and scan the new QR code or paste the new link.")
         }
         /// Where: the same place. When: someone chose "Paste link" and has copied nothing. Longest: 120.
+        // words: draft
+        /// Where: large, beside the QR code in the pairing window on the Mac. Longest: 26.
+        static var scan: String { tr("Pairing.scan", "Scan with your iPhone") }
+        // words: draft
+        /// Where: below it. Longest: 170.
+        static var scanNote: String { tr("Pairing.scanNote", "Open Hypergravity on your iPhone and scan this QR code. Anyone with this QR code can access this Mac’s sessions, so keep it private.") }
+        // words: draft
+        /// Where: in place of the QR code, for a moment. Longest: 24.
+        static var creatingCode: String { tr("Pairing.creatingCode", "Creating QR code") }
+        // words: draft
+        /// Where: before the choice "View only", "Answer" or "Everything". Longest: 28.
+        static var phoneAccess: String { tr("Pairing.phoneAccess", "Access for this iPhone") }
+        // words: draft
+        /// Where: the same place, for another Mac. Longest: 26.
+        static var macAccess: String { tr("Pairing.macAccess", "Access for the other Mac") }
+        // words: draft
+        /// Where: a quiet button in the pairing window, and its title then. Longest: 24.
+        static var anotherMac: String { tr("Pairing.anotherMac", "Pair another Mac") }
+        // words: draft
+        /// Where: a quiet button that leads back to the QR code. Longest: 24.
+        static var phone: String { tr("Pairing.phone", "Pair an iPhone") }
+        // words: draft
+        /// Where: large in the pairing window, once the other Mac is in. Longest: 26.
+        static var macConnected: String { tr("Pairing.macConnected", "Mac connected") }
         static var nothingToPaste: String { tr("Pairing.nothingToPaste", "Nothing to paste. Copy the pairing link in Hypergravity on your Mac first.") }
     }
 

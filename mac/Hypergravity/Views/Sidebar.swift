@@ -1040,7 +1040,7 @@ private struct PhoneButton: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Button(Copy.Places.pairDevice) {
+        Button(Copy.Screen.labelPairAPhone) {
             Desk.shared.openPairing()
         }
     }

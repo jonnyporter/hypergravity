@@ -52737,6 +52737,94 @@
           }
         }
       }
+    },
+    "Pairing.scan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan with your iPhone"
+          }
+        }
+      }
+    },
+    "Pairing.scanNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Hypergravity on your iPhone and scan this QR code. Anyone with this QR code can access this Mac’s sessions, so keep it private."
+          }
+        }
+      }
+    },
+    "Pairing.creatingCode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creating QR code"
+          }
+        }
+      }
+    },
+    "Pairing.phoneAccess": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access for this iPhone"
+          }
+        }
+      }
+    },
+    "Pairing.macAccess": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access for the other Mac"
+          }
+        }
+      }
+    },
+    "Pairing.anotherMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair another Mac"
+          }
+        }
+      }
+    },
+    "Pairing.phone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair an iPhone"
+          }
+        }
+      }
+    },
+    "Pairing.macConnected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac connected"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

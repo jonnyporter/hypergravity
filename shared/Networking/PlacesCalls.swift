@@ -521,3 +521,14 @@ extension APIClient {
 }
 
 extension APIClient: PlacesSender, PlacesHelper {}
+
+extension APIClient {
+    /// For the window that says what the device may do and lets nobody in before the code is used. That
+    /// window is the question, so its answer goes along and no second one is asked.
+    func makeShownPairingCode(kind: DeviceKind, rights: DeviceRights) async throws -> PlacesPairingCode {
+        let answer = try await prepare(path: "/api/pairing", body: PairingRequest(kind: kind, rights: rights))
+        return try await Sure.$approval.withValue(answer) {
+            try await makePairingCode(kind: kind, rights: rights)
+        }
+    }
+}

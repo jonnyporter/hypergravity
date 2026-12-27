@@ -38,7 +38,8 @@ cat > "$bundle/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>BNDL</string>
 </dict></plist>
 PLIST
-only=(); for name in "$@"; do only+=(-XCTest "HypergravityTests.$name"); done
+# One list with commas: of several -XCTest only the last would count.
+only=(); if (($#)); then names="$(printf "HypergravityTests.%s," "$@")"; only=(-XCTest "${names%,}"); fi
 xcrun xctest "${only[@]}" "$made/HypergravityTests.xctest" > "$made/run.txt" 2>&1; code=$?
 grep -E "error:|skipped|crashed|Fatal" "$made/run.txt" | sed "s#$PWD/##" | sort -u | head -60
 grep -E "Executed [0-9]+ tests" "$made/run.txt" | tail -1; exit $code

@@ -14,6 +14,8 @@ final class RealHelperTests: XCTestCase {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "server")
 
+    private var asked: SurePrompt.Present?
+
     override func setUp() async throws {
         let python = Self.server.appending(path: ".venv/bin/python")
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: python.path), "server/.venv is missing")
@@ -27,9 +29,18 @@ final class RealHelperTests: XCTestCase {
         let start = Int.random(in: 20000...50000)
         let free = await HelperProbe().freePort(after: start)
         port = try XCTUnwrap(free)
+        // Where the app asks a person first, these tests look at the facts and say yes.
+        asked = SurePrompt.presenter
+        SurePrompt.presenter = { prompt in
+            await prompt.load()
+            if prompt.finished { return nil }
+            guard prompt.ready else { throw CancellationError() }
+            return prompt.facts
+        }
     }
 
     override func tearDown() async throws {
+        SurePrompt.presenter = asked
         for supervisor in supervisors { await supervisor.stop() }
         supervisors = []
         if let folder { try? FileManager.default.removeItem(at: folder) }
@@ -163,6 +174,84 @@ final class RealHelperTests: XCTestCase {
         } catch APIError.unauthorized {}
         there = try await mac.fetchPhones()
         XCTAssertTrue(there.phones.isEmpty)
+    }
+
+    /// The window for pairing: a code at once, with no second question on top, and it sees who comes in.
+    func testThePairingWindowHasACodeAtOnceAndSeesWhoComesIn() async throws {
+        host = "0:0:0:0:0:0:0:1"
+        let here = "http://[::1]:\(port)"
+        let defaults = try TestDefaults.make(in: self)
+        let supervisor = make()
+        supervisor.start(newPort: port)
+        try await wait(for: "running") { supervisor.running != nil }
+        let keeper = LoginItem.Keeper(read: { .off }, add: {}, remove: {}, openSettings: {})
+        let app = AppModel(supervisor: supervisor, preferences: Preferences(defaults: defaults), login: LoginItem(keeper: keeper))
+        app.start()
+        try await wait(for: "connected") { app.isConnected }
+        let before = SurePrompt.presenter
+        var questions = 0
+        SurePrompt.presenter = { _ in
+            questions += 1
+            return nil
+        }
+        defer { SurePrompt.presenter = before }
+
+        let work = PairingWork()
+        XCTAssertEqual(work.rights, .all)
+        let first = Task { await work.keepFresh(app) }
+        try await wait(for: "a code") { work.link != nil }
+        let everything = try XCTUnwrap(work.link)
+
+        // Less is allowed from now on, so the code from before is worth nothing.
+        first.cancel()
+        work.allow(.look)
+        XCTAssertNil(work.link)
+        let second = Task { await work.keepFresh(app) }
+        try await wait(for: "another code") { work.link != nil }
+        let looking = try XCTUnwrap(work.link)
+        XCTAssertNotEqual(everything, looking)
+        do {
+            _ = try await comeIn(everything, at: here)
+            XCTFail("The code from before still lets somebody in")
+        } catch {}
+        await app.lookForPhones()
+        work.look(at: app.phones)
+        XCTAssertNil(work.arrived)
+
+        try await comeIn(looking, at: here)
+        await app.lookForPhones()
+        work.look(at: app.phones)
+        XCTAssertEqual(work.arrived?.rights, "look")
+        XCTAssertNil(work.link)
+        second.cancel()
+
+        // The next one: who is here already is no news.
+        work.pairAnother()
+        let third = Task { await work.keepFresh(app) }
+        try await wait(for: "a code for the next one") { work.link != nil }
+        work.look(at: app.phones)
+        XCTAssertNil(work.arrived)
+        third.cancel()
+
+        // Another Mac begins with looking and has a link to take along.
+        work.pair(.mac)
+        XCTAssertEqual(work.rights, .look)
+        let fourth = Task { await work.keepFresh(app) }
+        try await wait(for: "a link for the Mac") { work.link != nil }
+        fourth.cancel()
+        XCTAssertEqual(questions, 0)
+        await app.stop()
+    }
+
+    @discardableResult
+    private func comeIn(_ link: String, at address: String) async throws -> APIClient {
+        var config = try XCTUnwrap(ConnectionConfig.parsePairingURI(link))
+        config.lanURL = address
+        config.tailscaleURL = ""
+        let device = APIClient(config: config)
+        _ = try await device.probeFastestRoute()
+        _ = try await device.fetchSessions()
+        return device
     }
 
     func testAChoiceShowsAtOnceIsSavedAndComesBackWhenRefused() async throws {
