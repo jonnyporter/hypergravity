@@ -1135,8 +1135,8 @@ final class ChatModel: ObservableObject, Hashable {
             guard arrived else { return }
             if socket.turnWorker?.id == worker?.id { socket.turnWorker = nil }
             appState.requestNotificationPermissionIfNeededForFirstMessage()
-            if draft == words && linkSource == source {
-                draft = history.afterSend()
+            if linkSource == source {
+                draft = history.afterSend(draft, sent: words)
                 linkSource = nil
             }
             if !socket.waiting.isEmpty { MessageDrafts.shared.flush() }

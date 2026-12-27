@@ -21,3 +21,12 @@ import Testing
     #expect(history.afterSend() == draft)
     #expect(history.afterSend() == "")
 }
+
+@Test func whatWasSentDoesNotStayBehindWhatWasTypedSince() {
+    var history = PromptHistory()
+    #expect(history.afterSend("Run the tests", sent: "Run the tests") == "")
+    #expect(history.afterSend("Run the tests\nthen commit", sent: "Run the tests") == "then commit")
+    #expect(history.afterSend("Running late", sent: "Run") == "Running late")
+    #expect(history.afterSend("Something else", sent: "Run the tests") == "Something else")
+    #expect(history.afterSend("Typed with a picture only", sent: "") == "Typed with a picture only")
+}

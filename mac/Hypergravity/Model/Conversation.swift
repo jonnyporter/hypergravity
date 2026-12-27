@@ -159,7 +159,7 @@ final class Conversation: Identifiable {
             return
         }
         if socket.turnWorker?.id == worker?.id { socket.turnWorker = nil }
-        if draft == text { draft = history.afterSend() }
+        draft = history.afterSend(draft, sent: text)
         if !socket.waiting.isEmpty { MessageDrafts.shared.flush() }
         if pictures == images { pictures = [] }
         if voice.state.attachedClip == audio { voice.removeClip() }
