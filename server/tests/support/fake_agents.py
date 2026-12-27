@@ -504,6 +504,8 @@ def codex() -> None:
         line.tell("item/reasoning/summaryTextDelta", threadId=thread, itemId="r1", delta=told("says", "Let me see."))
         # Another thread, of a helper. Nothing of it belongs in the conversation.
         line.tell("item/agentMessage/delta", threadId="other", itemId="x", delta="NOT MINE")
+        if word == "silent edit":
+            write_file()
         if word == "long":
             line.tell("item/agentMessage/delta", threadId=thread, itemId="a0", delta="Working on it")
             line.stopped.wait(60)
@@ -833,6 +835,8 @@ def _run_acp(
         line.stopped.clear()
         word = params["prompt"][0]["text"].rsplit("\n", 1)[-1]
         update("agent_thought_chunk", content={"type": "text", "text": told("says", "Let me see.")})
+        if word == "silent edit":
+            write_file()
         if word == "long":
             update("agent_message_chunk", content={"type": "text", "text": "Working on it"})
             line.stopped.wait(60)

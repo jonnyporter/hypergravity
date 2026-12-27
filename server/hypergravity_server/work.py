@@ -757,9 +757,10 @@ def _case(
         return Work(state="done", why="stopped", line=line, next=_quiet(_go_on_step()), **facts)
     if work := _own_work(session, record, now, facts):
         return work
+    looking = WorkChecks(state="looking") if now.is_looking else None
     if record.seen:
-        return Work(state="done", why="answered", line=words.ANSWERED)
-    return Work(state="ready", why="answered", line=words.ANSWERED_UNREAD)
+        return Work(state="done", why="answered", line=words.ANSWERED, checks=looking)
+    return Work(state="ready", why="answered", line=words.ANSWERED_UNREAD, checks=looking)
 
 
 def _with_unseen(facts: Facts, files: int) -> Facts:
