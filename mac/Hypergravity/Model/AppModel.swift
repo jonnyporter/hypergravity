@@ -720,7 +720,7 @@ final class AppModel {
         syncPreviewStores()
         keepPlaces(shown)
         let sorted = groupCache.groups(order: preferences.listOrder, kept: kept) {
-            SessionGroups(shown, kept: kept, order: preferences.listOrder)
+            SessionGroups(shown, kept: kept, order: preferences.listOrder, projects: projects)
         }
         if groups != sorted { groups = sorted }
         // Reconcile queued merges even when neither ProjectView nor ProjectSidePanel is mounted.
@@ -2247,7 +2247,11 @@ final class AppModel {
     func applyProjects(_ result: ProjectListResult) {
         if supportsProjects != result.isSupported { supportsProjects = result.isSupported }
         if result.isSupported {
-            if projects != result.projects { projects = result.projects }
+            if projects != result.projects {
+                projects = result.projects
+                groupCache.invalidate()
+                showSessions()
+            }
         } else if !projects.isEmpty {
             projects = []
         }
@@ -2432,6 +2436,13 @@ final class AppModel {
     /// Shows a choice at once and saves it behind that. If the helper refuses, the old one comes
     /// back with the reason.
     func choose(_ id: String, _ change: SessionChanges) {
+        if let path = change.folder, let row = session(id), row.workspacePath != path {
+            let displaced = listUndo.push(sessionID: id, title: row.title, action: .folder(previous: row.workspacePath))
+            applyDeleteNotices(displaced)
+            scheduleUndoExpiry()
+            saveOrganizationChange(id, change, undoToken: listUndo.current?.token)
+            return
+        }
         let number = changes[id, default: PendingChanges()].add(change)
         let deleteGen = deleteGenerations[id, default: 0]
         showSessions()
@@ -2461,6 +2472,21 @@ final class AppModel {
     func update(_ id: String, _ change: SessionChanges) async {
         choose(id, change)
         await saving[id]?.value
+    }
+
+    func organize(_ project: ProjectRow, _ move: ProjectMove) async {
+        guard project.canOrganize, let service = client else { return }
+        do {
+            _ = try await service.changeProject(move.change, path: project.path)
+            guard client === service else { return }
+            let displaced = listUndo.push(sessionID: project.path, title: project.name, action: .project(move))
+            applyDeleteNotices(displaced)
+            scheduleUndoExpiry()
+            await loadProjects()
+        } catch {
+            guard client === service else { return }
+            say(error)
+        }
     }
 
     func setPinned(_ id: String, _ pinned: Bool, now: Date = Date()) {
@@ -2665,6 +2691,23 @@ final class AppModel {
         }
         let change: SessionChanges?
         switch entry.action {
+        case let .project(move):
+            guard let service = client else {
+                handleUndoFailure(entry.token, error: APIError.notConfigured)
+                return
+            }
+            do {
+                _ = try await service.changeProject(move.inverse.change, path: entry.sessionID)
+                guard client === service else { return }
+                listUndo.finishUndo(entry.token)
+                await loadProjects()
+            } catch {
+                guard client === service else { return }
+                handleUndoFailure(entry.token, error: error)
+            }
+            return
+        case let .folder(previous):
+            change = SessionChanges(folder: previous)
         case let .pin(previous):
             change = SessionChanges(pinned: previous)
         case let .later(previous, _):

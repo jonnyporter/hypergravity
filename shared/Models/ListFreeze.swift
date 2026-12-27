@@ -621,6 +621,8 @@ struct ListUndo: Equatable, Sendable {
     static let duration: TimeInterval = 6
 
     enum Action: Equatable, Sendable {
+        case project(ProjectMove)
+        case folder(previous: String)
         case pin(previous: Bool)
         case later(previous: String?, isOff: Bool = false)
         case archive(previous: Bool)
@@ -637,6 +639,8 @@ struct ListUndo: Equatable, Sendable {
         var summary: String {
             let verb: String
             switch action {
+            case let .project(move): verb = move.verb
+            case .folder: verb = Copy.List.movedVerb
             case let .pin(previous):
                 verb = previous ? Copy.List.unpinnedVerb : Copy.List.pinnedVerb
             case let .later(_, isOff):
@@ -645,6 +649,18 @@ struct ListUndo: Equatable, Sendable {
                 verb = previous ? Copy.List.unarchivedVerb : Copy.List.archivedVerb
             case .delete:
                 verb = Copy.List.deletedVerb
+            }
+            return Copy.List.undidMove(verb, title)
+        }
+
+        var receipt: String {
+            let verb: String
+            switch action {
+            case let .project(move): verb = move.inverse.verb
+            case let .pin(previous): verb = previous ? Copy.List.pinnedVerb : Copy.List.unpinnedVerb
+            case let .archive(previous): verb = previous ? Copy.List.archivedVerb : Copy.List.unarchivedVerb
+            case let .later(previous, _): verb = previous == nil ? Copy.List.broughtBackVerb : Copy.List.laterVerb
+            case .delete, .folder: verb = Copy.List.broughtBackVerb
             }
             return Copy.List.undidMove(verb, title)
         }
@@ -660,6 +676,12 @@ struct ListUndo: Equatable, Sendable {
         let note: String?
     }
 
+    private var receipt: String?
+    private var completedAt: Date?
+    var completed: String? {
+        guard let completedAt, Date().timeIntervalSince(completedAt) < 3 else { return nil }
+        return receipt
+    }
     private(set) var current: Entry?
     private(set) var isUndoing = false
     private var nextToken = 0
@@ -682,6 +704,7 @@ struct ListUndo: Equatable, Sendable {
         now: Date = Date(),
         serverDeadline: Date? = nil
     ) -> [Outcome] {
+        receipt = nil
         var notices: [Outcome] = []
         if let existing = current, inFlight[existing.token] == nil, let notice = existing.deferredDeleteNotice {
             notices.append(notice)
@@ -723,6 +746,8 @@ struct ListUndo: Equatable, Sendable {
     mutating func finishUndo(_ token: Int) {
         inFlight.removeValue(forKey: token)
         guard current?.token == token else { return }
+        receipt = current?.receipt
+        completedAt = Date()
         current = nil
         isUndoing = false
     }

@@ -106,6 +106,7 @@
 		48BD5D3BE3ACC39F87A8B2D7 /* TerminalWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F8B8DFB066B2CC8A9297C44 /* TerminalWork.swift */; };
 		48FDA8282BABD7CAA706B7C9 /* ChecksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87928F119162B159398D5919 /* ChecksView.swift */; };
 		4962F68998825DDCCEE0716D /* ConnectionIssue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 297AF558FC61F5EB92F775A8 /* ConnectionIssue.swift */; };
+		4969F376143CB7F22E58C391 /* ProjectMoves.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0CA3A239CB4C1F9DC690CD6 /* ProjectMoves.swift */; };
 		49FB4849D1F829E7DC777F3A /* ModelScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A6DCE6682F666077420D1F /* ModelScreens.swift */; };
 		4A0A69F35CAA021DD06D3D9F /* MovingInCalls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68C623E07E1AB4BF4A0B10C8 /* MovingInCalls.swift */; };
 		4A9ABBAEBB27629EB4C8B2D4 /* PushBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2613DA15659955604307F908 /* PushBox.swift */; };
@@ -653,6 +654,7 @@
 		CECC6EA0F93CF56460918C39 /* ToolsCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolsCalls.swift; sourceTree = "<group>"; };
 		CFFE78B42A6351D09FDF1F31 /* MacLine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLine.swift; sourceTree = "<group>"; };
 		D02E3BE517A8DDB2D575D914 /* ProjectPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectPageView.swift; sourceTree = "<group>"; };
+		D0CA3A239CB4C1F9DC690CD6 /* ProjectMoves.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectMoves.swift; sourceTree = "<group>"; };
 		D0E442DC5C03E1871974653C /* FoundWords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoundWords.swift; sourceTree = "<group>"; };
 		D108F0A3762339611FC467A0 /* BlackHoleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlackHoleView.swift; sourceTree = "<group>"; };
 		D12951231A8557364B935181 /* KeyFinder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyFinder.swift; sourceTree = "<group>"; };
@@ -875,6 +877,7 @@
 				A435CCA6407AF1663EC76C18 /* ProjectActionsSection.swift */,
 				CC81C8F2A3D26932CBAB9143 /* ProjectCheckpointsView.swift */,
 				C7180A7D6637D7D88F6EFDF9 /* ProjectGraphView.swift */,
+				D0CA3A239CB4C1F9DC690CD6 /* ProjectMoves.swift */,
 				D02E3BE517A8DDB2D575D914 /* ProjectPageView.swift */,
 				1AFA808C18859C17FEDB7F8F /* ProjectPieceView.swift */,
 				C780C7FA452153463AAE3135 /* ProjectSpaceSection.swift */,
@@ -1731,6 +1734,7 @@
 				E5E51F4F2FC635CA0780107C /* ProjectGraph.swift in Sources */,
 				62D95B9D9FA04A9E2EC2057B /* ProjectGraphView.swift in Sources */,
 				11D604162EA574AFE0F5A9F5 /* ProjectModels.swift in Sources */,
+				4969F376143CB7F22E58C391 /* ProjectMoves.swift in Sources */,
 				B63E65D8DEDC640515198AA9 /* ProjectPageView.swift in Sources */,
 				797A4DEB617CAB6DB11E7981 /* ProjectPieceView.swift in Sources */,
 				81AA740CC92DBA9210799F38 /* ProjectScreen.swift in Sources */,

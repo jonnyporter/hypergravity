@@ -277,6 +277,8 @@ private struct BusyHome: View {
         .overlay(alignment: .bottom) {
             if let entry = appState.listUndo.current {
                 undoStrip(entry)
+            } else if let receipt = appState.listUndo.completed {
+                MoveReceipt(message: receipt)
             }
         }
         .pullForNews { await appState.refreshAll() }
@@ -702,6 +704,7 @@ private struct BusyHome: View {
                 }
             }
             .buttonStyle(.quiet(HG.accentText, .small, alignment: .trailing))
+            .keyboardShortcut("z", modifiers: .command)
             .disabled(appState.listUndo.isUndoing)
             .fixedSize()
             Button { appState.dismissListUndo() } label: {

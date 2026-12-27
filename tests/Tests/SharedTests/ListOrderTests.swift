@@ -28,6 +28,31 @@ struct ListOrderTests {
 
     // MARK: - Grouping by state and project
 
+    @Test func projectMovesKeepUrgentWorkAndReportUndo() throws {
+        let rows = try JSONDecoder().decode([ProjectRow].self, from: Data(#"""
+        [{"path":"/a","archived":true,"pinned":false},{"path":"/b","archived":false,"pinned":true}]
+        """#.utf8))
+        #expect(rows[0].canOrganize)
+        let work = try [session("a", state: "done", workspace: "/a"),
+                        session("b", state: "done", workspace: "/b"),
+                        session("c", state: "ready", workspace: "/c")]
+        let grouped = SessionGroups(work, order: .project, projects: rows)
+        #expect(grouped.groups.map(\.title) == ["b", "c"])
+        let urgent = try session("new", state: "needs_you", workspace: "/a")
+        #expect(SessionGroups(work + [urgent], order: .project, projects: rows).groups.first?.title == "a")
+        #expect(SessionGroups(work, order: .state, projects: rows).groups.flatMap(\.sessions).count == 3)
+        let move = ProjectMove.archive(true)
+        #expect(move.inverse.change.archived == false)
+        #expect(move.inverse.change.pinned == nil)
+        var undo = ListUndo()
+        _ = undo.push(sessionID: "/a", title: "alpha", action: .project(move))
+        let begun = undo.beginUndo()
+        let entry = try #require(begun)
+        undo.finishUndo(entry.token)
+        #expect(undo.completed == Copy.List.undidMove(Copy.List.unarchivedVerb, "alpha"))
+        #expect(undo.beginUndo() == nil)
+    }
+
     @Test func stateOrderKeepsNeedsYouAbovePinnedAndExcludesLaterAndArchived() throws {
         let sessions = [
             try session("needs-plain", state: "needs_you", order: 2),

@@ -1167,6 +1167,28 @@
         }
       }
     },
+    "List.movedVerb": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moved"
+          }
+        }
+      }
+    },
+    "List.archivedProjects": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived projects"
+          }
+        }
+      }
+    },
     "List.archived": {
       "extractionState": "manual",
       "localizations": {

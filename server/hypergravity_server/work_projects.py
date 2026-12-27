@@ -94,6 +94,8 @@ class ProjectRow(BaseModel):
 
     path: str
     name: str
+    pinned: bool = False
+    archived: bool = False
     needs_you: int = 0
     ready: int = 0
     working: int = 0
@@ -261,6 +263,8 @@ class ProjectChange(HostBinding):
         return [_validate_allowed_command(command) for command in value]
     auto_trash_hours: int | None = None
     strip_agent_names: bool | None = None
+    pinned: bool | None = None
+    archived: bool | None = None
     fetch_before_merge: bool | None = None
     revoke_hooks: list[str] | Literal["all"] | None = None
 
@@ -330,6 +334,8 @@ class ProjectPicture(HostBinding):
     merge_queue: MergeQueue = Field(default_factory=MergeQueue)
     auto_trash_hours: int | None = 24
     strip_agent_names: bool = False
+    pinned: bool = False
+    archived: bool = False
     checkpoint_ignored: list[str] = Field(default_factory=list)
     fetch_before_merge: bool = True
     host: ProjectHost = Field(default_factory=ProjectHost)
@@ -370,8 +376,11 @@ class WorkProjects:
             state = self._keeper.work_for(self._agent.with_status(session)).state
             setattr(row, state, getattr(row, state) + 1)
             row.updated_at = max(row.updated_at, session.updated_at)
+        for row in rows.values():
+            chosen = self._chosen.of(row.path)
+            row.pinned, row.archived = chosen.pinned, chosen.archived
         newest = sorted(rows.values(), key=lambda row: row.updated_at, reverse=True)
-        return sorted(newest, key=lambda row: (not row.needs_you, not row.ready, not row.working))
+        return sorted(newest, key=lambda row: (row.archived, not row.needs_you, not row.pinned, not row.ready, not row.working))
 
     async def picture(self, path: str, *, wait: float = _WAIT) -> ProjectPicture:
         root = await project_of(path)
@@ -409,6 +418,7 @@ class WorkProjects:
             takes_requests=takes_requests, always_allowed=chosen.always_allowed, default_env_mode=default_env_mode,
             allowed_since={cmd: chosen.allowed_since[cmd] for cmd in chosen.always_allowed if cmd in chosen.allowed_since},
             auto_trash_hours=chosen.auto_trash_hours, strip_agent_names=chosen.strip_agent_names,
+            pinned=chosen.pinned, archived=chosen.archived,
             checkpoint_ignored=chosen.checkpoint_ignored,
             fetch_before_merge=chosen.fetch_before_merge, host=host,
         )  # fmt: skip
@@ -491,7 +501,7 @@ class WorkProjects:
         if wanted.checks is not None:
             await self._keeper.checker.choose_in(root, root, wanted.checks)
         values: dict[str, Any] = wanted.model_dump(
-            include={"checks_by_itself", "lands_by", "rounds", "strip_agent_names", "fetch_before_merge"},
+            include={"checks_by_itself", "lands_by", "rounds", "strip_agent_names", "fetch_before_merge", "pinned", "archived"},
             exclude_none=True,
         )
         binding = wanted.model_dump(include=set(HostBinding.model_fields), exclude_unset=True)

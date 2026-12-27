@@ -4,6 +4,9 @@ import Foundation
 struct ProjectRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let path: String
     var name: String
+    var pinned = false
+    var archived = false
+    var canOrganize = false
     var needsYou = 0
     var ready = 0
     var working = 0
@@ -13,7 +16,7 @@ struct ProjectRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var id: String { path }
 
     enum CodingKeys: String, CodingKey {
-        case path, name, ready, working, done
+        case path, name, ready, working, done, pinned, archived
         case needsYou = "needs_you"
         case updatedAt = "updated_at"
     }
@@ -41,6 +44,9 @@ struct ProjectRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
         path = try c.decode(String.self, forKey: .path)
         let decodedName: String? = c.kindly(.name)
         name = (decodedName?.isEmpty == false ? decodedName : nil) ?? PathWords.name(path)
+        canOrganize = c.contains(.pinned) && c.contains(.archived)
+        pinned = c.kindly(.pinned) ?? false
+        archived = c.kindly(.archived) ?? false
         needsYou = c.kindly(.needsYou) ?? 0
         ready = c.kindly(.ready) ?? 0
         working = c.kindly(.working) ?? 0
@@ -417,14 +423,44 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
 }
 
 /// Only non-nil fields are encoded so `PATCH /api/project` updates one setting at a time.
+enum ProjectMove: Equatable, Sendable {
+    case pin(Bool)
+    case archive(Bool)
+
+    var change: ProjectChange {
+        var change = ProjectChange()
+        switch self {
+        case let .pin(value): change.pinned = value
+        case let .archive(value): change.archived = value
+        }
+        return change
+    }
+
+    var inverse: ProjectMove {
+        switch self {
+        case let .pin(value): return .pin(!value)
+        case let .archive(value): return .archive(!value)
+        }
+    }
+
+    var verb: String {
+        switch self {
+        case let .pin(value): return value ? Copy.List.pinnedVerb : Copy.List.unpinnedVerb
+        case let .archive(value): return value ? Copy.List.archivedVerb : Copy.List.unarchivedVerb
+        }
+    }
+}
+
 struct ProjectChange: Encodable, Equatable, Sendable {
+    var pinned: Bool?
+    var archived: Bool?
     var checks: [ChosenCheck]?
     var checksByItself: Bool?
     var landsBy: ProjectPicture.LandsBy?
     var noLongerAllowed: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case checks
+        case checks, pinned, archived
         case checksByItself = "checks_by_itself"
         case landsBy = "lands_by"
         case noLongerAllowed = "no_longer_allowed"
@@ -618,7 +654,7 @@ enum ProjectEntryRoute: Equatable, Sendable {
     case projects
 
     init(_ projects: [ProjectRow]) {
-        if projects.count == 1 {
+        if projects.count == 1 && !projects[0].canOrganize {
             self = .project(projects[0].path)
         } else {
             self = .projects

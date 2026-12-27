@@ -324,6 +324,9 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
         add(name, command, on_session=True)
     project = add("project", work.project)
     project.add_argument("where", nargs="*")
+    position = project.add_mutually_exclusive_group()
+    for flag in ("pin", "unpin", "archive", "unarchive"):
+        position.add_argument("--" + flag, dest="position", action="store_const", const=flag)
     permissions = project.add_mutually_exclusive_group()
     permissions.add_argument("--allowed", action="store_true")
     permissions.add_argument("--revoke", metavar="COMMAND")

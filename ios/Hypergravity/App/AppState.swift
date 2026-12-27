@@ -46,7 +46,7 @@ final class AppState: ObservableObject {
     }
     private let groupCache = SessionGroups.Cache()
     var sessionGroups: SessionGroups {
-        groupCache.groups(order: listOrder) { SessionGroups(sessions, order: listOrder) }
+        groupCache.groups(order: listOrder) { SessionGroups(sessions, order: listOrder, projects: projects) }
     }
     @Published private(set) var hasLoadedSessions = false
     @Published private(set) var listOrder: ListOrder
@@ -61,7 +61,7 @@ final class AppState: ObservableObject {
     /// Cached archived sessions so open conversations and search hits survive list refreshes.
     @Published private(set) var cachedSessions: [String: SessionSummary] = [:]
     @Published private(set) var listUndo = ListUndo()
-    @Published private(set) var projects: [ProjectRow] = []
+    @Published private(set) var projects: [ProjectRow] = [] { didSet { groupCache.invalidate() } }
     @Published private(set) var supportsProjects = true
     @Published private(set) var rulesSupport = RulesPhoneEntry.SupportState()
     var rulesOverview: RulesOverviewResponse? { rulesSupport.overview }
@@ -2646,6 +2646,7 @@ final class AppState: ObservableObject {
         }
         let expectedGeneration = pairingGeneration
         let deleteGen = deleteGenerations[id, default: 0]
+        let priorFolder = session(id: id)?.workspacePath
         let req = UpdateSessionRequest(
             title: title,
             agentID: worker?.agentID,
@@ -2666,6 +2667,11 @@ final class AppState: ObservableObject {
         }
         guard deleteGenerations[id, default: 0] == deleteGen else {
             return updated
+        }
+        if workspacePath != nil, let priorFolder, priorFolder != updated.workspacePath {
+            let displaced = listUndo.push(sessionID: id, title: updated.title, action: .folder(previous: priorFolder))
+            applyDeleteNotices(displaced)
+            scheduleUndoExpiry()
         }
         upsertLocalSession(updated)
         return updated
@@ -2753,6 +2759,21 @@ final class AppState: ObservableObject {
                 return
             }
             archivedError = message(for: error)
+        }
+    }
+
+    func organize(_ project: ProjectRow, _ move: ProjectMove) async {
+        guard project.canOrganize, let service = apiClient else { return }
+        do {
+            _ = try await service.changeProject(move.change, path: project.path)
+            guard apiClient === service else { return }
+            let displaced = listUndo.push(sessionID: project.path, title: project.name, action: .project(move))
+            applyDeleteNotices(displaced)
+            scheduleUndoExpiry()
+            await refreshProjects()
+        } catch {
+            guard apiClient === service else { return }
+            lastError = message(for: error)
         }
     }
 
@@ -2949,6 +2970,23 @@ final class AppState: ObservableObject {
         }
         let change: SessionChanges?
         switch entry.action {
+        case let .project(move):
+            guard let service = apiClient else {
+                handleUndoFailure(entry.token, error: APIError.notConfigured)
+                return
+            }
+            do {
+                _ = try await service.changeProject(move.inverse.change, path: entry.sessionID)
+                guard apiClient === service else { return }
+                listUndo.finishUndo(entry.token)
+                await refreshProjects()
+            } catch {
+                guard apiClient === service else { return }
+                handleUndoFailure(entry.token, error: error)
+            }
+            return
+        case let .folder(previous):
+            change = SessionChanges(folder: previous)
         case let .pin(previous):
             change = SessionChanges(pinned: previous)
         case let .later(previous, _):
@@ -2986,7 +3024,7 @@ final class AppState: ObservableObject {
                         sandboxPolicy: nil,
                         contextLength: nil,
                         autoApprove: nil,
-                        workspacePath: nil,
+                        workspacePath: change.folder,
                         pinned: change.pinned,
                         later: change.later,
                         archived: change.archived

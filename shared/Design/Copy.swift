@@ -96,6 +96,8 @@ enum Copy {
     // MARK: - The list of sessions
 
     enum List {
+        static var archivedProjects: String { tr("List.archivedProjects", "Archived projects") }  // words: draft
+        static var movedVerb: String { tr("List.movedVerb", "Moved") }  // words: draft
         /// Where: the heading of the first group. When: these sessions cannot go on without a
         /// person: an approval, a question, failed checks, a clash, a used up limit. Longest: 24.
         static var needsYou: String { tr("List.needsYou", "Needs you") }

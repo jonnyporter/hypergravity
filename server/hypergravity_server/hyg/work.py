@@ -551,6 +551,10 @@ def check_project_args(args: argparse.Namespace) -> None:
         raise HygProblem(words.NOT_OFFERED)
     where: list[str] = list(args.where)
     sub = None if args.open else (where[0] if where and where[0] in _PROJECT_SUBCOMMANDS else None)
+    if getattr(args, "position", None) and (
+        sub or args.open or args.all or args.revoke or args.allowed or args.repos is not None
+    ):
+        raise HygProblem(words.NOT_OFFERED)
     if sub != "save" and (getattr(args, "keep_ignored", None) or getattr(args, "no_ignored", False)):
         raise HygProblem(words.NOT_OFFERED)
     if args.file is not None:
@@ -913,6 +917,21 @@ async def project(desk: Desk) -> int:
                 return await _restore_checkpoint(desk, args.where[1])
         args.folder = " ".join(args.where)
     params = {"path": str(desk.folder)}
+    if move := getattr(args, "position", None):
+        key, value, verb = {
+            "pin": ("pinned", True, hyg_words.PINNED),
+            "unpin": ("pinned", False, hyg_words.UNPINNED),
+            "archive": ("archived", True, hyg_words.ARCHIVED),
+            "unarchive": ("archived", False, hyg_words.UNARCHIVED),
+        }[move]
+        picture = await desk.mac.call("PATCH", "/api/project", params=params, json={key: value})
+        if picture.get(key) is not value:
+            raise HygProblem(words.NOT_OFFERED)
+        if args.json:
+            _json(desk, picture)
+        else:
+            desk.screen.tell(f"{verb} “{one_line(picture['name'], 60)}”")
+        return DONE
     if getattr(args, "allowed", False) or getattr(args, "revoke", None) is not None:
         picture = await desk.mac.get("/api/project", params=params, limit=60)
         if args.revoke is not None:

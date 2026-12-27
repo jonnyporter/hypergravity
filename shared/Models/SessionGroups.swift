@@ -164,7 +164,7 @@ struct SessionGroups: Equatable, Sendable {
     ///   - kept: how a session stood when someone opened it. It keeps its place in the
     ///     list while it is being read, so that it does not move away under the pointer.
     ///   - order: whether to group by state or by project.
-    init(_ sessions: [SessionSummary], kept: [String: Work] = [:], order: ListOrder = .state) {
+    init(_ sessions: [SessionSummary], kept: [String: Work] = [:], order: ListOrder = .state, projects: [ProjectRow] = []) {
         self.order = order
         archived = sessions.filter(\.isArchived).sorted {
             (($0.archivedAt ?? $0.updatedAt), $0.id) > (($1.archivedAt ?? $1.updatedAt), $1.id)
@@ -238,7 +238,9 @@ struct SessionGroups: Equatable, Sendable {
 
         case .project:
             let bucketed = Dictionary(grouping: active) { Self.normalizedProjectPath($0.effectiveProjectPath) }
-            let projectGroups: [Group] = bucketed.map { path, members in
+            let archived = Set(projects.filter { $0.archived }.map { Self.normalizedProjectPath($0.path) })
+            let pinned = Set(projects.filter { $0.pinned }.map { "project:" + Self.normalizedProjectPath($0.path) })
+            let projectGroups: [Group] = bucketed.compactMap { path, members in
                 let ordered = members.sorted { a, b in
                     let (sa, sb) = (sessionState(of: a), sessionState(of: b))
                     let aNeeds = sa == .needsYou
@@ -249,6 +251,7 @@ struct SessionGroups: Equatable, Sendable {
                     return byOrderThenTime(a, b)
                 }
                 let topState = ordered.map(sessionState(of:)).min { $0.rank < $1.rank } ?? .done
+                if archived.contains(path), topState != .needsYou { return nil }
                 let nonDone = Set(ordered.filter { sessionState(of: $0) != .done }.map(\.id))
                 return Group(
                     id: "project:\(path)",
@@ -264,6 +267,8 @@ struct SessionGroups: Equatable, Sendable {
                 (group: group, recent: group.sessions.lazy.map(\.updatedAt).max() ?? "", name: group.title.lowercased())
             }
             groups = ranked.sorted { a, b in
+                if (a.group.state == .needsYou) != (b.group.state == .needsYou) { return a.group.state == .needsYou }
+                if pinned.contains(a.group.id) != pinned.contains(b.group.id) { return pinned.contains(a.group.id) }
                 if a.group.state != b.group.state { return a.group.state.rank < b.group.state.rank }
                 if a.recent != b.recent { return a.recent > b.recent }
                 return (a.name, a.group.id) < (b.name, b.group.id)

@@ -651,3 +651,20 @@ def test_talk_archive_undo_does_not_inject_active_session(
         (c.archive, ["active-1"], False),
         (c.archive, [], True),
     ]
+
+
+def test_project_moves(home: Home) -> None:
+    folder = home.folder("group")
+    session = home.api("POST", "/api/sessions", json={"workspace_path": str(folder)})
+    for flag, pinned, archived in (
+        ("pin", True, False), ("archive", True, True), ("unarchive", True, False), ("unpin", False, False),
+    ):
+        result = home.hyg(folder, "project", "--" + flag, "--json")
+        assert result.returncode == 0, result.stderr
+        picture = json.loads(result.stdout)
+        projects = home.api("GET", "/api/projects")["projects"]
+        listed = next(row for row in projects if row["path"] == str(folder))
+        for row in (picture, listed):
+            assert row["pinned"] is pinned and row["archived"] is archived
+        current = home.api("GET", f"/api/sessions/{session['id']}")["session"]
+        assert not current.get("archived_at") and not current.get("pinned")

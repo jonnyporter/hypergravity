@@ -21,6 +21,7 @@ struct Sidebar: View {
     @State private var undoingSessionID: String?
     @State private var rowProblems: [String: String] = [:]
     @State private var menuObservers: [NSObjectProtocol] = []
+    @State private var showsArchivedProjects = false
     @State private var showsAllProjects = false
 
     static let fewProjects = 4
@@ -107,6 +108,8 @@ struct Sidebar: View {
                 .overlay(alignment: .bottom) {
                     if let entry = app.listUndo.current {
                         undoStrip(entry)
+                    } else if let receipt = app.listUndo.completed {
+                        MoveReceipt(message: receipt)
                     }
                 }
             }
@@ -213,7 +216,8 @@ struct Sidebar: View {
     }
 
     private var projects: some View {
-        let all = quietProjects
+        let archived = quietProjects.filter { $0.archived }
+        let all = quietProjects.filter { !$0.archived }
         let shown = showsAllProjects || all.count <= Self.fewProjects ? all : Array(all.prefix(Self.fewProjects))
         return VStack(alignment: .leading, spacing: 0) {
             MacLabel(Copy.Project.name).padding(.horizontal, 20).padding(.bottom, 4)
@@ -224,7 +228,19 @@ struct Sidebar: View {
                 ) {
                     window.showProject(project.path)
                 }
+                .contextMenu { ProjectMoveMenu(project: project) { await app.organize(project, $0) } }
                 .padding(.horizontal, 10)
+            }
+            if !archived.isEmpty {
+                DisclosureGroup(Copy.List.archivedProjects, isExpanded: $showsArchivedProjects) {
+                    ForEach(archived) { project in
+                        SidebarProjectRow(project: project, isOpen: window.projectPath == project.path) {
+                            window.showProject(project.path)
+                        }
+                        .contextMenu { ProjectMoveMenu(project: project) { await app.organize(project, $0) } }
+                    }
+                }
+                .padding(.horizontal, 20)
             }
             if all.count > Self.fewProjects {
                 Button(showsAllProjects ? Copy.List.fewer : Copy.List.all(all.count)) {
@@ -489,6 +505,11 @@ struct Sidebar: View {
                 .buttonStyle(.row)
                 .disabled(!app.supportsProjects)
                 .help(Copy.Project.openProject)
+                .contextMenu {
+                    if let path = projectPath(of: group), let project = app.projects.first(where: { $0.path == path }) {
+                        ProjectMoveMenu(project: project) { await app.organize(project, $0) }
+                    }
+                }
             }
         } else {
             MacLabel(group.title)
@@ -621,6 +642,7 @@ struct Sidebar: View {
                 }
             }
             .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 24))
+            .keyboardShortcut("z", modifiers: .command)
             .disabled(app.listUndo.isUndoing)
             .fixedSize()
         }

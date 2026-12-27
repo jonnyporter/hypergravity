@@ -6,6 +6,7 @@ struct ProjectsScreen: View {
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
 
+    @State private var showsArchived = false
     @State private var dismissedOfflineKey: String?
 
     private var isOnTop: Bool { navigator.path.last == .projects }
@@ -21,6 +22,18 @@ struct ProjectsScreen: View {
             }
         }
         .screen()
+        .safeAreaInset(edge: .bottom) {
+            if let entry = appState.listUndo.current {
+                HStack {
+                    Text(entry.summary)
+                    Button(Copy.List.undo) { Task { await appState.undoLastListAction() } }
+                        .keyboardShortcut("z", modifiers: .command)
+                        .disabled(appState.listUndo.isUndoing)
+                }.padding(12)
+            } else if let message = appState.listUndo.completed {
+                MoveReceipt(message: message)
+            }
+        }
         .task(id: scenePhase == .active && isOnTop) {
             guard scenePhase == .active, isOnTop else { return }
             if appState.isConnected {
@@ -37,6 +50,14 @@ struct ProjectsScreen: View {
         .onChange(of: appState.isConnected) { _, isConnected in
             if isConnected { dismissedOfflineKey = nil }
         }
+    }
+
+    private func row(_ project: ProjectRow) -> some View {
+        ProjectListRow(project: project, hasRule: true) {
+            navigator.open(.project(project.path))
+        }
+        .contextMenu { ProjectMoveMenu(project: project) { await appState.organize(project, $0) } }
+        .accessibilityActions { ProjectMoveMenu(project: project) { await appState.organize(project, $0) } }
     }
 
     private var content: some View {
@@ -75,10 +96,13 @@ struct ProjectsScreen: View {
                         .padding(.top, Sized.top)
                     } else {
                         VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(appState.projects.enumerated()), id: \.element.id) { index, project in
-                                ProjectListRow(project: project, hasRule: index > 0) {
-                                    navigator.open(.project(project.path))
+                            ForEach(appState.projects.filter { !$0.archived }) { project in row(project) }
+                            let archived = appState.projects.filter { $0.archived }
+                            if !archived.isEmpty {
+                                DisclosureGroup(Copy.List.archivedProjects, isExpanded: $showsArchived) {
+                                    ForEach(archived) { project in row(project) }
                                 }
+                                .padding(.vertical, 12)
                             }
                             Rule()
                         }

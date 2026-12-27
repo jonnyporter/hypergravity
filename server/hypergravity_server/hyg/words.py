@@ -655,6 +655,8 @@ FIRST_START_NO_WORKER = (
 # words: draft
 HELP_WITH_PROJECT = _i.Word("hyg.HELP_WITH_PROJECT", """\
                        --open [FOLDER], init, checkpoints, save [LABEL]
+                       save --keep-ignored PATH or --no-ignored
+                       --pin, --unpin, --archive or --unarchive
                        restore ID [--file PATH] [--undo]
                        --allowed lists commands, --revoke COMMAND asks again""")  # words: draft
 
@@ -1777,6 +1779,8 @@ def clone_size(size: int) -> str:
     return _i.t("hyg.clone_size", "About {size} bytes", size=size)  # words: draft
 
 
+UNPINNED = _i.Word("hyg.UNPINNED", "Unpinned")  # words: draft
+UNARCHIVED = _i.Word("hyg.UNARCHIVED", "Unarchived")  # words: draft
 __getattr__ = _i.constants(globals())
 
 
