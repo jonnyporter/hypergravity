@@ -1285,3 +1285,22 @@ def test_ls_keeps_groups_whole_at_cap_and_handles_multiple_blockers() -> None:
         ["ls"],
     )
     assert scode == 0 and "2 waiting for Parse input" in sout
+
+
+def test_usage_by_model() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/workers" and request.url.params["days"] == "7"
+        day = {"day": "2026-12-10", "by_model": [
+            {"model_id": "small", "tokens_in": 10, "tokens_cached": 5, "tokens_out": 3, "estimated_usd": 0.1},
+            {"model_id": "large", "tokens_in": 5, "tokens_cached": 0, "tokens_out": 7, "estimated_usd": None},
+        ]}
+        return httpx.Response(200, json={"agents": [{"id": "a", "cost": {"by_day": [day]}}]})
+
+    code, out, err = _run_cli(handler, ["usage", "--by", "model"])
+    assert code == 0 and err == ""
+    assert "2026-12-10" in out and "small" in out and "50% cached" in out and "3 written" in out
+    assert "large" in out and out.count("about") == 1
+    code, out, err = _run_cli(handler, ["usage", "--by", "model", "--json"])
+    rows = json.loads(out)["usage"]
+    assert code == 0 and [r["model_id"] for r in rows] == ["small", "large"]
+    assert rows[0]["is_estimate"] and rows[1]["estimated_usd"] is None

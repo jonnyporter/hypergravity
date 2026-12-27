@@ -405,6 +405,13 @@ struct MacScreen: View {
             .buttonStyle(.row)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
+            if let days = entry.cost?.byDay, !days.isEmpty {
+                DisclosureGroup(Copy.Workers.usageHeading) {
+                    ForEach(days) { day in UsageDay(day: day, local: entry.isLocal) }
+                }
+                .type(.small)
+                .padding(.bottom, 10)
+            }
         } else {
             LinkRowLabel(title: name, note: costLine, minHeight: 58, hasRule: hasRule, hasArrow: false)
                 .accessibilityElement(children: .combine)

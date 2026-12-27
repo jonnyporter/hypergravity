@@ -743,21 +743,7 @@ struct WorkersUsageSection: View {
             if isExpanded && !cost.byDay.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(cost.byDay) { day in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text(verbatim: day.day)
-                                .type(.macMonoSmall)
-                                .foregroundStyle(HG.dim)
-                                .frame(minWidth: 96, alignment: .leading)
-                            Text(verbatim: Copy.Screen.labelRead("\(WorkerFormatting.tokenCount(day.tokensIn))"))
-                                .type(.macMonoSmall)
-                                .foregroundStyle(HG.muted)
-                            if let usd = day.estimatedUSD {
-                                Text(verbatim: entry.isLocal ? "$0" : WorkerFormatting.usd(usd))
-                                    .type(.macMonoSmall)
-                                    .foregroundStyle(HG.muted)
-                            }
-                            Spacer(minLength: 0)
-                        }
+                        UsageDay(day: day, local: entry.isLocal).type(.macMonoSmall)
                     }
                     Button(Copy.Screen.labelShowSessions) { onOpenRuns(entry.id, title) } // words: draft
                         .buttonStyle(.macQuiet(HG.accentText, .macNote, height: 24))

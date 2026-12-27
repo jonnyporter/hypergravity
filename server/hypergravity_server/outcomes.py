@@ -115,8 +115,20 @@ class AgentRecord(BaseModel):
     undone: int = 0
 
 
+class ModelCost(BaseModel):
+    model_id: str
+    tokens_in: int = 0
+    tokens_cached: int = 0
+    tokens_out: int = 0
+    estimated_usd: float | None = None
+    is_estimate: bool = True
+
+
 class DailyCost(BaseModel):
     day: str
+    tokens_out: int = 0
+    tokens_cached: int = 0
+    by_model: list[ModelCost] = Field(default_factory=list)
     tokens_in: int = 0
     estimated_usd: float | None = None
 
@@ -833,7 +845,7 @@ class Outcomes:
             await self._db._configure_conn(conn)
             async with conn.execute(
                 f"""
-                SELECT tokens_in, tokens_cached, tokens_out, estimated_usd, created_at
+                SELECT model_id, tokens_in, tokens_cached, tokens_out, estimated_usd, created_at
                 FROM session_outcomes {where}
                 ORDER BY created_at ASC
                 """,
@@ -846,6 +858,7 @@ class Outcomes:
         total_out = 0
         usd_total = 0.0
         any_usd = False
+        models: dict[str, dict[str, ModelCost]] = {}
         by_day: dict[str, dict[str, Any]] = {}
 
         for row in rows:
@@ -856,6 +869,16 @@ class Outcomes:
             if t_in is None and t_cached is None and t_out is None:
                 continue
             day = str(row["created_at"])[:10]
+            name = str(row["model_id"] or "")
+            by_model = models.setdefault(day, {})
+            if name not in by_model:
+                by_model[name] = ModelCost(model_id=name, estimated_usd=0.0 if agent_id == "local" else None)
+            model = by_model[name]
+            model.tokens_in += int(t_in or 0)
+            model.tokens_cached += int(t_cached or 0)
+            model.tokens_out += int(t_out or 0)
+            if usd is not None and agent_id != "local":
+                model.estimated_usd = (model.estimated_usd or 0.0) + float(usd)
             bucket = by_day.setdefault(day, {"tokens_in": 0, "usd": 0.0, "any_usd": False})
             if t_in is not None:
                 total_in += int(t_in)
@@ -871,9 +894,16 @@ class Outcomes:
                 bucket["any_usd"] = True
 
         is_local = agent_id == "local"
+        for entries in models.values():
+            for model in entries.values():
+                if model.estimated_usd is not None:
+                    model.estimated_usd = round(model.estimated_usd, 4)
         daily = [
             DailyCost(
                 day=day,
+                tokens_cached=sum(m.tokens_cached for m in models[day].values()),
+                tokens_out=sum(m.tokens_out for m in models[day].values()),
+                by_model=[models[day][key] for key in sorted(models[day])],
                 tokens_in=bucket["tokens_in"],
                 estimated_usd=0.0 if is_local else (round(bucket["usd"], 4) if bucket["any_usd"] else None),
             )

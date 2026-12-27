@@ -248,6 +248,7 @@
 		B31EAFFEA79C455D0659EC89 /* Newsreader-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 56C535065DFADBC3C6169BEC /* Newsreader-Italic.ttf */; };
 		B3A1964EA5ADA4A1EB56B6F6 /* VoiceControlState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DD630C6F3133423C6D14CE3 /* VoiceControlState.swift */; };
 		B3B73C716B92A417DBF713CB /* TextChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = F35D207A5734EC4F7EC89BEA /* TextChanges.swift */; };
+		B3F108581CE7709E11FE3E25 /* UsageDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6040DDDFBD78F1C6EB8D0EF /* UsageDay.swift */; };
 		B49FAAA998CE508C6CBA0420 /* PhoneKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B9DD4B7DA34D4DB19316000 /* PhoneKeys.swift */; };
 		B4D2D3A4F9CAEAB297C79CCE /* GlanceCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BDD6ECB9900C853BDB49361 /* GlanceCopy.swift */; };
 		B5558D75F5BA637303F82C39 /* Localize.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76F2060C3553F2CA260DBBB5 /* Localize.swift */; };
@@ -639,6 +640,7 @@
 		C408B4EBC203728F15AB7933 /* MultiRepoCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiRepoCalls.swift; sourceTree = "<group>"; };
 		C528E32CBD835B3A19BED780 /* RulesListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesListView.swift; sourceTree = "<group>"; };
 		C533FD61A95BD4E1008EF28B /* ProjectModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectModels.swift; sourceTree = "<group>"; };
+		C6040DDDFBD78F1C6EB8D0EF /* UsageDay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageDay.swift; sourceTree = "<group>"; };
 		C7180A7D6637D7D88F6EFDF9 /* ProjectGraphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectGraphView.swift; sourceTree = "<group>"; };
 		C780C7FA452153463AAE3135 /* ProjectSpaceSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectSpaceSection.swift; sourceTree = "<group>"; };
 		C7D644861F9DBDFD74AA5A36 /* LineStarts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineStarts.swift; sourceTree = "<group>"; };
@@ -1027,6 +1029,7 @@
 				4DD0152F7F980C80E9722CCD /* SureSheet.swift */,
 				2E56EE58C977FD92D04CFDDC /* Turning.swift */,
 				110A5A52B76935BC99F438DC /* Typography.swift */,
+				C6040DDDFBD78F1C6EB8D0EF /* UsageDay.swift */,
 				35E6D26707E2FB9AD1F74488 /* Words.swift */,
 			);
 			path = Design;
@@ -1808,6 +1811,7 @@
 				5E8C54A813AAB663324E915D /* Turning.swift in Sources */,
 				6989D3F2F8F9B35FBFCF10F9 /* Typography.swift in Sources */,
 				222E26A2E8A3BED13ED62CA9 /* Unseen.swift in Sources */,
+				B3F108581CE7709E11FE3E25 /* UsageDay.swift in Sources */,
 				6298247649EEE6398F11B0E5 /* VTCanvas.swift in Sources */,
 				BB7C7BE8BA9E6CB802EE34AC /* VTGrid.swift in Sources */,
 				8C84EA75C24B2D4C71A671FD /* VTInput.swift in Sources */,

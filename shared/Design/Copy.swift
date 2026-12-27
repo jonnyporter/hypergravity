@@ -3742,6 +3742,8 @@ enum Copy {
         // words: draft
         static var usageHeading: String { tr("Workers.usageHeading", "Usage, last 7 days") }
         // words: draft
+        static func writtenTokens(_ value: String) -> String { tr("Workers.writtenTokens", "{1} written", value) }  // words: draft
+        static var unknownModel: String { tr("Workers.unknownModel", "Model not reported") }  // words: draft
         static var noUsageRecorded: String { tr("Workers.noUsageRecorded", "No usage recorded in the last 7 days") }
         // words: draft
         static var noCostReported: String { tr("Workers.noCostReported", "Doesn’t report cost") }

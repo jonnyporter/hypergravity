@@ -1293,3 +1293,20 @@ struct AgentRowSummaryAndPickerNavigationTests {
         #expect(PickerNavigation.enterAction(entries: [], highlightedID: nil, currentWorker: current, isWorking: false) == nil)
     }
 }
+
+struct DailyUsageTests {
+    @Test func modelTokensAndEstimatesSurviveDecoding() throws {
+        let payload = Data(#"""
+        {"by_day":[{"day":"2026-12-01","tokens_in":5},{"day":"2026-12-02","by_model":[
+            {"model_id":"small","tokens_in":10,"tokens_out":3,"tokens_cached":5,"estimated_usd":0.12}
+        ]}]}
+        """#.utf8)
+        let cost = try JSONDecoder().decode(WorkerCost.self, from: payload)
+        #expect(cost.byDay[0].models.isEmpty)
+        let model = try #require(cost.byDay[1].models.first)
+        #expect(model.id == "small")
+        #expect(model.line(isLocal: false).contains("50%"))
+        #expect(model.line(isLocal: false).contains("about"))
+        #expect(model.line(isLocal: false).contains("3 written"))
+    }
+}

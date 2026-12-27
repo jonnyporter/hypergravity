@@ -886,6 +886,8 @@ async def test_record_cost_and_pagination(tmp_path: Path) -> None:
             model_id="sonnet",
         )
 
+    # All three runs belong to the same UTC day, even when the test starts near midnight.
+    end = (datetime.now(UTC) - timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0)
     # s1: steered run (same run_id twice must not double-count rounds) + second run, landed.
     await runner.outcomes.record_usage(
         session_id="s1",
@@ -914,8 +916,8 @@ async def test_record_cost_and_pagination(tmp_path: Path) -> None:
         agent_id="claude",
         model_id="default",
         outcome="completed",
-        started_at=(datetime.now(UTC) - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        ended_at=utc_now(),
+        started_at=(end - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        ended_at=end.strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
     await runner.outcomes.finish_run(
         session_id="s1",
@@ -924,8 +926,8 @@ async def test_record_cost_and_pagination(tmp_path: Path) -> None:
         agent_id="claude",
         model_id="sonnet",
         outcome="completed",
-        started_at=(datetime.now(UTC) - timedelta(minutes=4)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        ended_at=utc_now(),
+        started_at=(end - timedelta(minutes=4)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        ended_at=end.strftime("%Y-%m-%dT%H:%M:%SZ"),
         tokens_in=500,
         tokens_cached=0,
         tokens_out=50,
@@ -940,8 +942,8 @@ async def test_record_cost_and_pagination(tmp_path: Path) -> None:
         agent_id="claude",
         model_id="sonnet",
         outcome="completed",
-        started_at=(datetime.now(UTC) - timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        ended_at=utc_now(),
+        started_at=(end - timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        ended_at=end.strftime("%Y-%m-%dT%H:%M:%SZ"),
         tokens_in=1000,
         tokens_cached=500,
         tokens_out=100,
@@ -1583,3 +1585,39 @@ async def test_limit_usage_excludes_resets_and_overlapping_runs(tmp_path: Path) 
         await runner._stop_guard(a.id, "a")
     finally:
         await runner.shutdown()
+
+
+async def test_daily_model_cost(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path / "proj")
+    db, runner = await _make_runner(tmp_path)
+    await db.create_session(session_id="s", title="Work", workspace_path=str(repo), agent_id="claude", model_id="sonnet")
+    for i, name in enumerate(["claude-sonnet-4-5-20250929", "other", "other"]):
+        await runner.outcomes.record_usage(
+            session_id="s", run_id=f"r{i}", project_path=str(repo), agent_id="claude", model_id=name,
+            tokens_in=10, tokens_cached=2, tokens_out=5,
+        )
+    cost = await runner.outcomes.cost_for("claude", project_path=str(repo), days=7)
+    assert sum(model.tokens_in for day in cost.by_day for model in day.by_model) == cost.tokens_in == 30
+    assert sum(day.tokens_cached for day in cost.by_day) == 6
+    assert sum(day.tokens_out for day in cost.by_day) == 15
+    models = {model.model_id: model for day in cost.by_day for model in day.by_model}
+    assert models["other"].tokens_cached == 4 and models["other"].tokens_out == 10
+    assert models["other"].estimated_usd is None
+    known = models["claude-sonnet-4-5-20250929"]
+    assert known.is_estimate and known.estimated_usd is not None
+
+
+async def test_usage_crosses_utc_midnight(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path / "proj")
+    db, runner = await _make_runner(tmp_path)
+    await db.create_session(session_id="s", title="Work", workspace_path=str(repo), agent_id="local", model_id="one")
+    midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    for n in (1, 2):
+        stamp = (midnight + timedelta(minutes=2 * n - 3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        await runner.outcomes.finish_run(
+            session_id="s", run_id=f"r{n}", project_path=str(repo), agent_id="local", model_id="one",
+            started_at=stamp, ended_at=stamp, outcome="completed", tokens_in=n, tokens_out=n * 2,
+        )
+    cost = await runner.outcomes.cost_for("local", project_path=str(repo), days=7)
+    assert [(d.tokens_in, d.by_model[0].tokens_out) for d in cost.by_day] == [(1, 2), (2, 4)]
+    assert all(d.by_model[0].estimated_usd == 0.0 for d in cost.by_day)

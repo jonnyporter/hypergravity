@@ -212,14 +212,41 @@ struct WorkerRecord: Codable, Equatable, Sendable {
 }
 
 struct WorkerCost: Codable, Equatable, Sendable {
+    struct Model: Codable, Equatable, Identifiable, Sendable {
+        let id: String
+        let tokensIn: Int
+        let tokensCached: Int
+        let tokensOut: Int
+        let estimatedUSD: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case id = "model_id"
+            case tokensIn = "tokens_in"
+            case tokensCached = "tokens_cached"
+            case tokensOut = "tokens_out"
+            case estimatedUSD = "estimated_usd"
+        }
+
+        func line(isLocal: Bool) -> String {
+            let cost = WorkerCost(tokensIn: tokensIn, tokensCached: tokensCached, tokensOut: tokensOut, estimatedUSD: estimatedUSD)
+            return cost.line(isLocal: isLocal) + " · " + Copy.Workers.writtenTokens(WorkerFormatting.tokenCount(tokensOut))
+        }
+    }
+
     struct Day: Codable, Equatable, Identifiable, Sendable {
         var id: String { day }
         let day: String
+        var models: [Model] = []
+        var tokensOut = 0
+        var tokensCached = 0
         var tokensIn: Int
         var estimatedUSD: Double?
 
         enum CodingKeys: String, CodingKey {
             case day
+            case models = "by_model"
+            case tokensOut = "tokens_out"
+            case tokensCached = "tokens_cached"
             case tokensIn = "tokens_in"
             case estimatedUSD = "estimated_usd"
         }
@@ -232,6 +259,9 @@ struct WorkerCost: Codable, Equatable, Sendable {
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            models = c.kindly(all: .models)
+            tokensOut = max(0, c.kindly(.tokensOut) ?? 0)
+            tokensCached = max(0, c.kindly(.tokensCached) ?? 0)
             day = try c.decode(String.self, forKey: .day)
             tokensIn = max(0, c.kindly(.tokensIn) ?? 0)
             estimatedUSD = c.kindly(.estimatedUSD)

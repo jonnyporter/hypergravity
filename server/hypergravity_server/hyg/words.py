@@ -1435,6 +1435,7 @@ HELP_WORKERS_LAND = _i.Word("hyg.HELP_WORKERS_LAND", "                       --g
 # words: draft
 HELP_WITH_WORKERS = _i.Word("hyg.HELP_WITH_WORKERS", """\
 Limits, races, and split plans
+  hyg usage --by model  see daily tokens and estimated API costs
   hyg workers          show limits, pacing, record, and 7-day usage
                        --project PATH, --days N, --hand-over on|off, --json
   hyg race -a A -a B "prompt"  run the same task on 2 or 3 agents

@@ -35,6 +35,13 @@ _MAX_RACE_AGENTS = 3
 
 
 def add_parsers(add: Callable[..., argparse.ArgumentParser]) -> None:
+    usage_parser = add("usage", usage)
+    usage_parser.add_argument("--by", choices=("model", "day"), default="day")
+    usage_parser.add_argument("--days", type=int)
+    usage_parser.add_argument("--project")
+    usage_parser.add_argument("--json", action="store_true")
+    usage_parser.set_defaults(hand_over=None)
+
     workers_parser = add("workers", workers)
     workers_parser.add_argument("--project")
     workers_parser.add_argument("--days", type=int, default=None)
@@ -317,6 +324,8 @@ def _cost_line(agent_id: str, cost: dict[str, Any] | None) -> str | None:
         if tokens_cached is not None and tokens_cached > 0:
             pct = max(0, min(100, round(tokens_cached / tokens_in * 100)))
             parts.append(i18n.t("hyg.workers._cost_line.1", "{pct}% cached", pct=pct))
+    if tokens_out and "day" in cost:
+        parts.append(i18n.t("hyg.usage.output", "{count} written", count=_format_count_short(tokens_out)))  # words: draft
     if agent_id == "local":
         parts.append("$0")
     elif _is_num(usd):
@@ -383,6 +392,36 @@ def _print_workers(screen: Screen, payload: dict[str, Any], *, project_path: str
         screen.tell("")
         screen.tell(screen.dim(f"{hyg_words.WORKERS_AUTO_HANDOVER}: {auto}"))
         screen.tell(screen.dim(f"{hyg_words.WORKERS_SUGGEST_LOCAL}: {suggest}"))
+
+
+async def usage(desk: Desk) -> int:
+    args = desk.args
+    check_args("workers", args)
+    params: dict[str, Any] = {"days": args.days or 7}
+    if args.project is not None:
+        params["path"] = _resolve_project_arg(args.project)
+    elif args.folder is not None:
+        params["path"] = str(desk.folder)
+    found = await _request(desk.mac.get("/api/workers", params=params))
+    rows = []
+    for agent in found.get("agents", []):
+        for day in (agent.get("cost") or {}).get("by_day", []):
+            parts = (day.get("by_model") or [day]) if args.by == "model" else [day]
+            for part in parts:
+                row = {"agent_id": agent["id"], "day": day["day"], "is_estimate": True}
+                row.update({key: value for key, value in part.items() if key != "by_model"})
+                rows.append(row)
+    if args.json:
+        _json(desk, {"usage": rows})
+    elif not rows:
+        desk.screen.tell(hyg_words.workers_no_usage(params["days"]))
+    else:
+        for item in rows:
+            model = plain(str(item.get("model_id") or ""), strict=True)
+            agent_id = plain(item["agent_id"], strict=True)
+            line = _cost_line(agent_id, item) or hyg_words.WORKERS_NO_COST
+            desk.screen.tell(f"{plain(item['day'])}  {agent_id}  {model}  {line}")
+    return DONE
 
 
 async def workers(desk: Desk) -> int:
