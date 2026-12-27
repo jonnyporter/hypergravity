@@ -622,6 +622,9 @@ extension LandedRun {
         let added = Self.lines(.addition, of: file.hunks).map(\.key)
         for rival in rivals where rival.tip != segment.tip {
             guard let change = try await rawChanges(rival.base, rival.tip).first(where: { $0.path == file.path }), !change.isDeleted, !change.isSubmodule else { continue }
+            // A mode change did not supply the text. A copy descended from
+            // this edit inherited it and cannot have caused it either.
+            guard change.oldOID != change.newOID, try await mergeBase(commit.oid, rival.tip) != commit.oid else { continue }
             let texts = try await files([change.oldOID, change.newOID])
             guard let tip = texts[change.newOID] else { continue }
             func has(_ key: [UInt8]) -> Bool { tip.countWrapped(key) > 0 }

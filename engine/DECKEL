@@ -107,3 +107,4 @@ Part operations (in EngineKit, not yet in DeckelCore)
   GitWorkspace and LandedWork       Include conflict paths from merge-tree messages for directory moves.
   LandedVerdict.swift               Follow surviving lines from an exact file snapshot after a squash.
   LandedPath.swift                  Check both the spelling and destination before treating edits as shared.
+  LandedVerdict.swift               Ignore later copies and mode-only edits when identifying overwritten text.

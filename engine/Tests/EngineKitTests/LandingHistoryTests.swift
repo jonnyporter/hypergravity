@@ -118,3 +118,22 @@ extension LandingHistoryTests {
         #expect(facts.landed.missing.whole == 0)
     }
 }
+
+extension LandingHistoryTests {
+    @Test("A later permission change cannot be the source of an earlier replacement")
+    func futureCopy() async throws {
+        let talk = try Talk("""
+        copy first
+        (cd ../first; print original >> numbers.txt; commit Original)
+        git merge -q --ff-only first
+        sed -i '' 's/original/replacement/' numbers.txt; commit Replace
+        copy later
+        (cd ../later; chmod +x numbers.txt; commit Executable)
+        """)
+        let start = try talk.run("git rev-parse first^")
+        let facts = await talk.ask("facts", ["path": talk.path("first"), "target": "main", "from": start]).ok
+        #expect(facts.landed.state.words == "arrived")
+        #expect(facts.landed.changed.whole == 1)
+        #expect(facts.landed.missing.whole == 0)
+    }
+}
