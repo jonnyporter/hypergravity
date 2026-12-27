@@ -10046,6 +10046,9 @@ extension Copy {
     }
 
     enum Screen {
+        static var widgetHold: String { tr("Screen.widgetHold", "1. Touch and hold an empty spot on your Home Screen.") } // words: draft
+        static var widgetChoose: String { tr("Screen.widgetChoose", "2. Tap Edit, then Add Widget. Search for Hypergravity.") } // words: draft
+        static var widgetAdd: String { tr("Screen.widgetAdd", "3. Choose a widget and size, then tap Add Widget.") } // words: draft
         static var showQuietSteps: String { tr("Screen.showQuietSteps", "Show steps") } // words: draft
         static var emptyFolder: String { tr("Screen.emptyFolder", "Ask in a new empty folder on the Mac.") } // words: draft
         static var withoutProject: String { tr("Screen.withoutProject", "Without a project") } // words: draft

@@ -1,6 +1,39 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Screen.widgetHold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. Touch and hold an empty spot on your Home Screen."
+          }
+        }
+      }
+    },
+    "Screen.widgetChoose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2. Tap Edit, then Add Widget. Search for Hypergravity."
+          }
+        }
+      }
+    },
+    "Screen.widgetAdd": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3. Choose a widget and size, then tap Add Widget."
+          }
+        }
+      }
+    },
     "Main.returnLines": {
       "extractionState": "manual",
       "localizations": {
