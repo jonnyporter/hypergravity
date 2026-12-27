@@ -12,6 +12,7 @@ import re
 import signal
 from collections.abc import Iterator
 
+from ..git_run import talk
 from ..tools import _key_rules
 
 _LIMIT = 60.0
@@ -124,7 +125,7 @@ async def run(script: str, *, limit: float = _LIMIT) -> tuple[bool, str]:
     )  # fmt: skip
     try:
         async with asyncio.timeout(limit):
-            said, trouble = await process.communicate(script.encode())
+            said, trouble = await talk(process, script.encode())
     except BaseException as exc:
         try:
             os.killpg(process.pid, signal.SIGKILL)

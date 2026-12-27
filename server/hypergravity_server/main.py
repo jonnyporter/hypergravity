@@ -31,6 +31,7 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.websockets import WebSocketDisconnected
 from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
@@ -2269,7 +2270,7 @@ def create_app(
                 payload = await websocket.receive_json()
                 if isinstance(payload, dict) and payload.get("type") == "ping":
                     await events.send_pong(websocket)
-        except (WebSocketDisconnect, asyncio.CancelledError):
+        except (WebSocketDisconnect, WebSocketDisconnected, asyncio.CancelledError):
             pass
         finally:
             events.disconnect(websocket)
@@ -2344,7 +2345,7 @@ def create_app(
                     websocket=websocket,
                     is_phone="phone" in websocket.scope or "guest" in websocket.scope,
                 )
-        except WebSocketDisconnect:
+        except (WebSocketDisconnect, WebSocketDisconnected):
             pass
         finally:
             hub = agent.keeper.browser_commands if agent.keeper is not None else browser_commands

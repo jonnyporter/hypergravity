@@ -23,6 +23,7 @@ import aiosqlite
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketDisconnected
 from pydantic import BaseModel, Field
 
 from . import words
@@ -1782,7 +1783,7 @@ def register_guest_routes(
                     with suppress(Exception):
                         await asyncio.wait_for(websocket.close(code=1013), timeout=1.0)
                     return
-        except (WebSocketDisconnect, asyncio.CancelledError, ValueError):
+        except (WebSocketDisconnect, WebSocketDisconnected, asyncio.CancelledError, ValueError):
             pass
         finally:
             guests.disconnect_socket(sub)

@@ -14,6 +14,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
+from starlette.websockets import WebSocketDisconnected
 from pydantic import BaseModel, Field, model_validator
 
 from .. import words
@@ -570,7 +571,7 @@ def register_file_routes(
             while True:
                 payload = await websocket.receive_json()
                 await hear(websocket, page, payload)
-        except (WebSocketDisconnect, asyncio.CancelledError):
+        except (WebSocketDisconnect, WebSocketDisconnected, asyncio.CancelledError):
             pass
         finally:
             state.files.disconnect(page, websocket)

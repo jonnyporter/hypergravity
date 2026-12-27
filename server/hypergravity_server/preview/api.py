@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
+from starlette.websockets import WebSocketDisconnected
 from pydantic import BaseModel, Field, StrictBool, ValidationError
 
 from .. import words
@@ -938,7 +939,7 @@ def register_preview_routes(
                             udid = candidate
                         paused = False
                         wake.set()
-            except (WebSocketDisconnect, asyncio.CancelledError):
+            except (WebSocketDisconnect, WebSocketDisconnected, asyncio.CancelledError):
                 pass
             except Exception:
                 pass

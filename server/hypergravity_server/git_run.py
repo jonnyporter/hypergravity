@@ -6,7 +6,7 @@ import asyncio
 import os
 import signal
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -58,6 +58,28 @@ async def start(
     )
 
 
+async def talk(process: asyncio.subprocess.Process, given: bytes | None = None) -> tuple[bytes, bytes]:
+    """Everything a program says. One that ends before it has read what it is given is no fault: git does so outside a repository.
+
+    `communicate` raises then, because uvloop, which the helper runs on, has closed the pipe by itself already.
+    """
+    if given is None:
+        return await process.communicate()
+    stdin, stdout, stderr = process.stdin, process.stdout, process.stderr
+    assert stdin is not None and stdout is not None and stderr is not None
+
+    async def tell() -> None:
+        with suppress(RuntimeError, BrokenPipeError, ConnectionResetError):
+            stdin.write(given)
+            await stdin.drain()
+        with suppress(RuntimeError):
+            stdin.close()
+
+    _, out, err = await asyncio.gather(tell(), stdout.read(), stderr.read())
+    await process.wait()
+    return out, err
+
+
 async def end(process: asyncio.subprocess.Process) -> None:
     """Asked to end, git takes its lock files away. Killed, it leaves them behind."""
     for how, patience in ((signal.SIGTERM, 2.0), (signal.SIGKILL, None)):
@@ -82,9 +104,7 @@ async def run(
 ) -> tuple[int, str, str]:
     process = await start(argv, folder, takes_input=given is not None, env=env)
     try:
-        out, err = await asyncio.wait_for(
-            process.communicate(given.encode() if given is not None else None), limit
-        )
+        out, err = await asyncio.wait_for(talk(process, given.encode() if given is not None else None), limit)
     except BaseException as exc:
         await end(process)
         if isinstance(exc, TimeoutError):

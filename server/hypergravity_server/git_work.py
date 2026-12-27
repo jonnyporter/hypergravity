@@ -36,6 +36,7 @@ from .git_run import do as _do
 from .git_run import end as _end_process
 from .git_run import run as _run
 from .git_run import start as _start
+from .git_run import talk as _talk
 from .git_run import with_store
 from .hyg.words import span
 from .words import FETCH_FAILED, HOOK_CHANGED, files_named, hook_runs, strip_escapes
@@ -924,7 +925,7 @@ async def _run_bytes(
 ) -> tuple[int, bytes, bytes]:
     process = await _start(["git", *args], folder, takes_input=given is not None, env=env)
     try:
-        out, err = await asyncio.wait_for(process.communicate(given), limit)
+        out, err = await asyncio.wait_for(_talk(process, given), limit)
     except BaseException as exc:
         await _end_process(process)
         if isinstance(exc, TimeoutError):

@@ -1460,7 +1460,7 @@ async def _git_bytes(
         env=env,
     )
     try:
-        out, err = await asyncio.wait_for(proc.communicate(given), 30)
+        out, err = await asyncio.wait_for(git_run.talk(proc, given), 30)
     except BaseException:
         await git_run.end(proc)
         raise

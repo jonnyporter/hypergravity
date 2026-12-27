@@ -2112,7 +2112,7 @@ async def trash(desk: Desk) -> int:
         if not await desk.review(str(asked)):
             return FAILED
         await desk.mac.post("/api/models/trash", {"model_id": model["id"], "confirmed": True}, limit=60)
-    desk.screen.tell(i18n.t("hyg.commands.trash", "Moved {value1} to the Trash", value1=model['display_name']))
+    desk.screen.tell(i18n.t("hyg.commands.trash", "Moved {value1} to the Trash.", value1=model['display_name']))
     return DONE
 
 
