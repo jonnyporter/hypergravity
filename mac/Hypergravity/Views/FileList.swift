@@ -63,12 +63,16 @@ struct FileList: View {
                             if found.items.isEmpty { quiet(Copy.Files.nothing) }
                         } else if let problem = tree.problem {
                             Text(problem).type(.macRow).foregroundStyle(HG.bad).padding(.horizontal, 20).padding(.vertical, 8)
+                            Button(Copy.Files.tryAgain) { Task { await tree.load() } }
+                                .buttonStyle(.macQuiet())
+                                .padding(.horizontal, 20)
                         } else {
                             ForEach(tree.rows) { row in
                                 FileRow(row: row, isOpen: tree.open.contains(row.id), isChosen: focus == .list && row.id == chosen) { open(row) }
                                     .contextMenu { actions(row) }
                             }
                             if tree.isLoaded, tree.rows.isEmpty { quiet(Copy.Files.empty) }
+                            if !tree.isLoaded { quiet(Copy.Models.loading) }
                         }
                     }
                     .padding(.vertical, 6)

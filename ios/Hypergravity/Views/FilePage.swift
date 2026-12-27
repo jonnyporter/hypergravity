@@ -234,7 +234,11 @@ struct FilesScreen: View {
                         line(Copy.Env.title, Copy.Env.whatItIs) { navigator.open(.chatEnv(chat)) }
                         Rule().padding(.horizontal, Space.side)
                         if let problem = tree.problem, UpdateNote.isOne(problem) { UpdateNote(text: problem) { Task { await tree.load() } } }
-                        else if let problem = tree.problem { quiet(problem) } else if tree.isLoaded, tree.rows.isEmpty { quiet(Copy.Files.empty) }
+                        else if let problem = tree.problem {
+                            quiet(problem)
+                            Button(Copy.Files.tryAgain) { Task { await tree.load() } }.buttonStyle(.quiet(HG.muted)).pageMargins()
+                        } else if !tree.isLoaded { quiet(Copy.Models.loading) }
+                        else if tree.rows.isEmpty { quiet(Copy.Files.empty) }
                         ForEach(tree.rows) { row in
                             TreeLine(row: row, isOpen: tree.open.contains(row.file.path)) {
                                 if row.file.isFolder { Task { await tree.toggle(row.file.path) } } else { open(row.file.path) }
