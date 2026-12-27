@@ -5,10 +5,12 @@ struct ReferenceQuery: Hashable {
     let search: String
     let prefix: String
 
-    init?(_ draft: String) {
+    init?(_ message: String) {
+        let pasted = PastedDraft(message)
+        let draft = pasted.prompt
         let token = draft[(draft.lastIndex(where: \.isWhitespace).map { draft.index(after: $0) } ?? draft.startIndex)...]
         guard let marker = token.first, "@#$/".contains(marker), token.count <= 201,
-              marker != "/" || token.count == draft.count else { return nil }
+              marker != "/" || (token.count == draft.count && pasted.files.isEmpty) else { return nil }
         self.marker = marker
         search = String(token.dropFirst())
         prefix = String(draft.dropLast(token.count))
@@ -18,7 +20,12 @@ struct ReferenceQuery: Hashable {
         choices.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
     }
 
-    func inserting(_ item: ComposerReference) -> String { prefix + item.text + " " }
+    func inserting(_ item: ComposerReference, into message: String) -> String {
+        guard ReferenceQuery(message) == self else { return message }
+        var pasted = PastedDraft(message)
+        pasted.prompt = prefix + item.text + " "
+        return pasted.message
+    }
 }
 
 struct ComposerReference: Identifiable, Hashable {
@@ -51,8 +58,7 @@ struct ComposerReferences: View {
                     LazyVStack(alignment: .leading) {
                         ForEach(rows) { row in
                             Button {
-                                guard ReferenceQuery(draft) == query else { return }
-                                draft = query.inserting(row)
+                                draft = query.inserting(row, into: draft)
                             } label: {
                                 HStack {
                                     Text(row.kind).foregroundStyle(HG.muted)

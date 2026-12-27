@@ -7,13 +7,16 @@ struct AnswerQuote: Equatable {
 
     func appending(to draft: String) -> String {
         let lines = words.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
-        return draft + (draft.isEmpty ? "" : "\n\n") + "> [message \(id)]\n" + lines + "\n\n"
+        var pasted = PastedDraft(draft)
+        if !pasted.prompt.isEmpty { pasted.prompt += "\n\n" }
+        pasted.prompt += "> [message \(id)]\n" + lines + "\n\n"
+        return pasted.message
     }
 
     static func references(in text: String) -> [Self] {
         let prefix = "> [message "
         guard text.contains(prefix) else { return [] }
-        let lines = text.components(separatedBy: "\n")
+        let lines = PastedDraft(text).prompt.components(separatedBy: "\n")
         return lines.indices.compactMap { i in
             let line = lines[i]
             guard line.hasPrefix(prefix), line.hasSuffix("]"), i + 1 < lines.count,

@@ -547,6 +547,7 @@ struct ComposerBar: View {
         .foregroundStyle(HG.ink)
         .tint(HG.accent)
         .lineLimit(1...(typeSize.isAccessibilitySize || isTight ? 2 : 7))
+        .fixedSize(horizontal: false, vertical: true)
         .focused(isTyping)
         .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) {
             editor.input = $0.object as? UITextView
