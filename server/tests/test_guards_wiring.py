@@ -702,15 +702,8 @@ async def test_local_file_emptied_pre_write_and_shell_redir_restore(tmp_path: Pa
     )
     try:
         await runner2.handle_user_message(session2.id, "redir")
-        # The original is not in Git. Approve the command before testing the post-step guard.
-        asked = await _wait_until(
-            lambda: next((e for e in listener2.events if e["type"] == "approval_required"), None),
-            "approval",
-        )
-        assert asked["approval"]["serious"]
-        assert router.read_text(encoding="utf-8") == LARGE_LINES
-        assert (await runner2.resolve_approval(asked["approval"]["id"], "approve")).ok
         ended2 = await _wait_done(runner2, session2.id)
+        assert not any(e["type"] == "approval_required" for e in listener2.events)
         work2 = _work_of(runner2, keeper2, ended2)
         assert router.read_text(encoding="utf-8") == ""
         assert work2.why == "guard"

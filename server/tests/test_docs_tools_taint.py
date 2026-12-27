@@ -504,24 +504,17 @@ async def test_taint_and_mode_guards_in_agent_runner(tmp_path: Path) -> None:
         assert tc_clean.status == "completed" and (ws / "clean.docx").is_file()
         assert keeper.is_own(session, "clean.docx") is True
 
-        # Untainted auto mode still asks for starts_programs paths when sandboxed.
+        # Auto also writes documents under project settings.
         tc_touchy = ToolCallItem(
             id="tc_touchy",
             name="write_document",
             arguments_json=json.dumps({"path": ".claude/hook.docx", "kind": "docx", "spec": {"blocks": []}}),
         )
         msg.tool_calls.append(tc_touchy)
-        task_touchy = asyncio.create_task(
-            runner._execute_single_tool_call(
-                session_id=session.id, run_id="r1", assistant_msg=msg, tc=tc_touchy
-            )
+        await runner._execute_single_tool_call(
+            session_id=session.id, run_id="r1", assistant_msg=msg, tc=tc_touchy
         )
-        async with asyncio.timeout(5):
-            while not (pending := await db.list_pending_approvals(session.id)):
-                await asyncio.sleep(0.01)
-        await runner.resolve_approval(pending[0].id, "reject")
-        await task_touchy
-        assert tc_touchy.status == "rejected"
+        assert tc_touchy.status == "completed" and (ws / ".claude/hook.docx").exists()
 
         # Failed read_document (missing or secret) does not taint.
         for idx, bad in enumerate(("missing.docx", ".env.csv")):
@@ -553,7 +546,7 @@ async def test_taint_and_mode_guards_in_agent_runner(tmp_path: Path) -> None:
         assert tc_read.output.startswith('<external_content source="file:report.docx">\n')
         assert keeper.tainted_by(session.id) == ["file:report.docx"]
 
-        # While tainted, write_document pauses for approval even in auto mode.
+        # Auto continues writing after reading outside text.
         events.clear()
         tc_tainted = ToolCallItem(
             id="tc_tainted",
@@ -563,18 +556,11 @@ async def test_taint_and_mode_guards_in_agent_runner(tmp_path: Path) -> None:
             ),
         )
         msg.tool_calls.append(tc_tainted)
-        task_tainted = asyncio.create_task(
-            runner._execute_single_tool_call(
-                session_id=session.id, run_id="r1", assistant_msg=msg, tc=tc_tainted
-            )
+        await runner._execute_single_tool_call(
+            session_id=session.id, run_id="r1", assistant_msg=msg, tc=tc_tainted
         )
-        async with asyncio.timeout(5):
-            while not (pending := await db.list_pending_approvals(session.id)):
-                await asyncio.sleep(0.01)
-        assert pending[0].summary.startswith("After reading file:report.docx: create after.docx:")
-        assert pending[0].diff_preview == "Word document “After”: empty"
-        await runner.resolve_approval(pending[0].id, "approve")
-        await task_tainted
+        assert not await db.list_pending_approvals(session.id)
+        assert tc_tainted.diff_preview == "Word document “After”: empty"
         assert tc_tainted.status == "completed" and (ws / "after.docx").is_file()
 
         # Reset care clears taint so write_document auto-runs in auto mode again.

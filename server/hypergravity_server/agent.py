@@ -341,7 +341,7 @@ MODE_INSTRUCTIONS: dict[str, str] = {
         "Use update_plan for multi-step work and update_focus to communicate your current activity."
     ),
     "auto": (
-        "Mode: AUTO (autonomous workspace execution). All tools run automatically inside the workspace sandbox. "
+        "Mode: AUTO (autonomous workspace execution). Work independently. The helper reviews steps that need permission. "
         "Use update_plan and update_focus to keep the user informed, and ask_user only when blocked on an ambiguous requirement."
     ),
 }
@@ -1522,7 +1522,7 @@ class AgentRunner:
         if rt is None or rt.guard is None or rt.guard_run_id != run_id:
             return None
         session = await self.db.get_session(session_id)
-        if session is None:
+        if session is None or getattr(session, "bypass", False):
             return None
         return await asyncio.to_thread(
             check_post_step_baseline,
@@ -6269,13 +6269,21 @@ class AgentRunner:
         pinned_sandbox_policy = session.sandbox_policy
         read_only_paths, git_paths, repos = self._repo_security(session)
         approved_by_person = False
-        note_run: Callable[[], None] | None = None
         start_tainted = False
+
+        async def retry() -> None:
+            # The tool has not run. Rebuild the preview with the new permissions.
+            tc.approval_id = None
+            await self._execute_single_tool_call(
+                session_id=session_id, run_id=run_id, assistant_msg=assistant_msg, tc=tc,
+                app_binding=app_binding, scrub_text=scrub_text, delta_scrubber_factory=delta_scrubber_factory,
+            )
 
         # Mutating / execution tools: enforce agent_mode, policy revision, rule gates, and approval gates.
         await self._wait_pending_taint(session_id)
         tainted = self.tainted_by(session_id)
         is_rule = await self.is_rule_session(session_id)
+        bypass = session.agent_mode == "auto" and getattr(session, "bypass", False) and not is_rule
         exec_sandbox_policy = pinned_sandbox_policy
         if (
             tc.name in APPROVAL_REQUIRED_TOOLS - PREVIEW_TOOLS
@@ -6288,7 +6296,9 @@ class AgentRunner:
             pinned_workspace = session.workspace_path
             pinned_sandbox_policy = session.sandbox_policy
             read_only_paths, git_paths, repos = self._repo_security(session)
+            bypass = session.agent_mode == "auto" and getattr(session, "bypass", False) and not is_rule
             exec_sandbox_policy = (
+                "unrestricted" if bypass else
                 "workspace" if is_rule and pinned_sandbox_policy == "unrestricted" else pinned_sandbox_policy
             )
 
@@ -6313,6 +6323,13 @@ class AgentRunner:
             if tc.name in WEB_TOOLS and (self.tools is None or not self.tools.config.web.enabled):
                 await self._emit_tool_validation_error(
                     session_id, assistant_msg, tc, app_words.WEB_DISABLED
+                )
+                return
+
+            if (exec_sandbox_policy == "read_only" and session.agent_mode == "auto"
+                    and tc.name in {"edit_file", "write_file", "write_document"}):
+                await self._emit_tool_validation_error(
+                    session_id, assistant_msg, tc, "This session is read-only.", status="rejected"  # words: draft
                 )
                 return
 
@@ -6344,6 +6361,8 @@ class AgentRunner:
                 pinned_mcp_client = self.tools._clients.get(mcp_target[0].id)
 
             guard_cfg = self.guard_settings()
+            if bypass:
+                guard_cfg = guard_cfg.allowing_empty_files()
             try:
                 preview = await asyncio.to_thread(
                     build_tool_preview,
@@ -6351,8 +6370,7 @@ class AgentRunner:
                     tc.name,
                     arguments,
                     sandbox_policy=exec_sandbox_policy,
-                    read_only_paths=read_only_paths,
-
+                    read_only_paths=() if bypass else read_only_paths,
                     guard_settings=guard_cfg,
                 )
             except FileEmptiedError as exc:
@@ -6414,6 +6432,8 @@ class AgentRunner:
                     },
                 )
                 return
+            if bypass != (session.agent_mode == "auto" and getattr(session, "bypass", False) and not is_rule):
+                return await retry()
             git_paths, repos = fresh_git_paths, fresh_repos
 
             # Capture taint and policy revision together right before checking or waiting.
@@ -6426,22 +6446,26 @@ class AgentRunner:
                 str(arguments.get("path") or ""), pinned_workspace
             )
 
-            # C01: In `agent` mode, `auto_approve` only auto-approves file edits;
-            # `run_command` always requires per-command approval unless in `auto` mode.
-            # What could start programs later on is always asked about, as long as there are limits.
-            # Rule sessions, protected rule/AGENTS.md writes, and tainted calls always ask.
             is_touchy = (
-                tc.name in ("edit_file", "write_file", "write_document")
+                session.agent_mode != "auto"
+                and tc.name in ("edit_file", "write_file", "write_document")
                 and session.sandbox_policy != "unrestricted"
                 and starts_programs(str(arguments.get("path") or ""), pinned_workspace)
             )
-            if start_tainted and self.computer and session.agent_mode == "auto":
-                asks, note_run = self.computer.judge(
-                    session_id, tc.name, arguments, pinned_workspace, sources=tainted
-                )
-                taint_gated |= asks
-            serious = tc.name == "run_command" and await self.serious_command(session, preview.command)
-            if serious or taint_gated or is_rule or touches_protected:
+            reason = None
+            auto = session.agent_mode == "auto"
+            serious = not auto and tc.name == "run_command" and await self.serious_command(session, preview.command)
+            if auto and not is_rule:
+                if not bypass:
+                    from .stakes.alone import asks_first
+                    from .stakes.facts import Step
+
+                    record = self.keeper.record_of(session_id) if self.keeper else None
+                    main = record.facts.target if record and record.facts else ""
+                    step = Step(name=tc.name, arguments=arguments, project=Path(pinned_workspace))
+                    reason = await asyncio.to_thread(asks_first, step, tainted, main or "")
+                requires_approval = bool(reason) and not self.is_always_allowed(session, preview.command)
+            elif serious or taint_gated or is_rule or touches_protected:
                 requires_approval = True
             elif tc.name == "call_tool":
                 assert mcp_target is not None
@@ -6458,8 +6482,6 @@ class AgentRunner:
                     )
                 )
                 requires_approval = not (server_allowed or project_allowed)
-            elif session.agent_mode == "auto":
-                requires_approval = is_touchy
             elif tc.name == "run_command":
                 requires_approval = not self.is_always_allowed(session, preview.command)
             elif tc.name in WEB_TOOLS or tc.name == "write_document":
@@ -6468,8 +6490,7 @@ class AgentRunner:
                 requires_approval = is_touchy or not session.auto_approve
 
             if requires_approval:
-                note_run = None
-                approval_summary = preview.summary
+                approval_summary = reason or preview.summary
                 if tc.name == "call_tool":
                     assert mcp_target is not None and pinned_server_fingerprint is not None
                     srv, tool_rec = mcp_target
@@ -6730,6 +6751,8 @@ class AgentRunner:
                     )
                     return
 
+                if not is_rule and getattr(fresh_session, "bypass", False):
+                    return await retry()
                 approved_by_person = True
                 if tc.name in WEB_TOOLS and (self.tools is None or not self.tools.config.web.enabled):
                     tc.status = "rejected"
@@ -6840,7 +6863,22 @@ class AgentRunner:
             session_id, "running_tool", f"Running {tc.name}..."
         )
         await self._wait_pending_taint(session_id)
-        if (not approved_by_person or not start_tainted) and _is_taint_gated(tc.name) and self.tainted_by(session_id):
+        if session.agent_mode == "auto" and not is_rule:
+            current = await self.db.get_session(session_id)
+            if current is None:
+                return
+            if current.workspace_path != pinned_workspace or current.sandbox_policy != pinned_sandbox_policy:
+                await self._emit_tool_validation_error(
+                    session_id, assistant_msg, tc, "The workspace or sandbox changed before execution.",  # words: draft
+                    status="rejected",
+                )
+                return
+            if current.agent_mode != session.agent_mode or getattr(current, "bypass", False) != bypass:
+                return await retry()
+            # Outside text can arrive while the tool start is being broadcast.
+            if not bypass and not start_tainted and not approved_by_person and tc.name == "run_command" and self.tainted_by(session_id):
+                return await retry()
+        elif (not approved_by_person or not start_tainted) and _is_taint_gated(tc.name) and self.tainted_by(session_id):
             tc.status = "rejected"
             tc.stop_reason = "Blocked"
             tc.output = "Blocked: this session read outside content before this step ran."
@@ -6907,6 +6945,8 @@ class AgentRunner:
             return rt.stopping_run_id == run_id or rt.pending_interrupt
 
         guard_cfg = self.guard_settings()
+        if bypass:
+            guard_cfg = guard_cfg.allowing_empty_files()
         emptied_guard: Guard | None = None
         try:
             if tc.name in PREVIEW_TOOLS:
@@ -6931,7 +6971,7 @@ class AgentRunner:
                     mutation_plan=mutation_plan,
                     is_cancelled=_is_cancelled,
                     guard_settings=guard_cfg,
-                    read_only_paths=read_only_paths,
+                    read_only_paths=() if bypass else read_only_paths,
                 )
                 commit_task = asyncio.create_task(commit_coro)
                 rt.in_flight_commit = commit_task
@@ -6958,11 +6998,11 @@ class AgentRunner:
                     if tc.name == "run_command" and not is_rule else None,
                     on_output_delta=_on_output_delta if tc.name == "run_command" else None,
                     sandbox_policy=exec_sandbox_policy,
-                    # Where nobody looked at the command, less is possible.
-                    is_alone=session.agent_mode == "auto" or is_rule,
+                    is_alone=is_rule,
+                    bypass=bypass,
                     is_rule_run=is_rule,
                     guard_settings=guard_cfg,
-                    read_only_paths=read_only_paths,
+                    read_only_paths=() if bypass else read_only_paths,
                     git_paths=git_paths,
                     repos=repos,
                 )
@@ -6981,8 +7021,6 @@ class AgentRunner:
             tc.status = "error" if exec_res.is_error else "completed"
             tc.timed_out = exec_res.timed_out
             tc.output = scrub(exec_res.output)
-            if note_run is not None and not exec_res.is_error:
-                note_run()
             if tc.name in ("read_file", "edit_file", "write_file") and not exec_res.is_error:
                 if told := await self._instructions_below(session, str(arguments.get("path") or "")):
                     tc.output += f"\n\n{scrub(told)}"

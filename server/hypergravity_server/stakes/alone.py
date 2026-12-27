@@ -12,6 +12,7 @@ from .facts import Effects, Step
 from .files import UNKNOWN, Arg, Files, Index
 from .serious import _read
 from .shell import Pipe, Simple, Unclear, parse
+from .texts import sql_of
 from .walk import State, Vars, Walk
 
 _FILES = "Removes or replaces a file outside the project."  # words: draft
@@ -64,7 +65,7 @@ def _shared(name: str, args: list[str]) -> bool:
         name, *args = [a for a in args if a not in {"-y", "--yes"}] or [""]
     if name == "gh":
         return args[:2] in (["pr", "merge"], ["release", "create"], ["release", "upload"], ["release", "edit"])
-    if name in _CLOUD and any(_CHANGE.match(a) for a in args):
+    if name in _CLOUD and any(_CHANGE.match(a) and not (a == "run" and name == "gcloud") for a in args):
         return True
     if name in {"aws", "gsutil"} and set(args) & {"cp", "mv", "sync", "rsync"}:
         return bool(args and args[-1].startswith(("s3://", "gs://")))
@@ -179,6 +180,9 @@ class _Review(Walk):
             return UNKNOWN
         if name in {"sudo", "doas", "shutdown", "reboot"} or name == "osascript" and "login item" in where.lower():
             self.reason = _MAC
+        if name in {"psql", "mysql"} and re.search(r"\$\{?\w*(?:DATABASE_URL|DB_HOST|PGHOST|DB_URL)", where):
+            if any(sql_of(a)[0] for prev, a in zip(args, args[1:]) if prev in {"-c", "--command", "-e", "--execute"}):
+                self.reason = _SHARED
         if _shared(name, args):
             self.reason = _SHARED
         if self.downloads:
@@ -190,9 +194,16 @@ class _Review(Walk):
         if name in {"cat", "env", "printenv", "security"} or name in {"echo", "printf"} and "$" in where:
             self.stream = "data"
         if name in {"curl", "wget", "scp", "rsync", "sftp", "nc", "ssh", "http"}:
+            # A variable used as the entire URL is a destination, not a payload.
+            content = where
+            if name in {"curl", "wget"} and not any(
+                a.startswith(("-d", "-H", "-F", "--data", "--header", "--form")) for a in args
+            ):
+                content = re.sub(r"""\s["']?\$\{?\w+\}?["']?\s*$""", "", where)
             if self.outside and (
                 self.stream == "data" or name in {"scp", "rsync"} and args and ":" in args[-1]
-                or re.search(r"\$\{?\w|\$\(|(?:^|\s)(?:-T|--upload-file|--post-file)|(?:^|[=\s]|-d)@|(?:authorization|api[-_]?key|token)[:=]|<\s*\S", where, re.I)
+                or any(a.startswith(("@", "-d@", "-T")) or "=@" in a for a in args)
+                or re.search(r"\$\{?\w|\$\(|(?:^|\s)(?:-T|--upload-file|--post-file)|(?:authorization|api[-_]?key|token)[:=]|<\s*\S", content, re.I)
             ):
                 self.reason = _SEND
             if name in {"curl", "wget"}:
