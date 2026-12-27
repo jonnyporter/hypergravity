@@ -752,7 +752,7 @@ struct ConversationView: View {
                                     + AgentMode.allCases.map { "/mode " + $0.rawValue })
                     .id(session.id)
             }
-            QuoteLinks(text: conversation.draft) { window.setTargetMessage($0) }
+            QuoteLinks(text: conversation.draft, socket: socket) { window.setTargetMessage($0) }
             box(now)
                 .looksForKeys(in: conversation.draft, window.keys)
                 .task(id: isWorking) { app.files?.runChanged(in: .session(session.id), isWorking: isWorking) }
@@ -1550,7 +1550,7 @@ private struct TranscriptItemView: View {
                 )
                 .contextMenu { branchMenu(message) }
             } else {
-                QuoteLinks(text: message.content) { window.setTargetMessage(socket.quotedMessage($0)) }
+                QuoteLinks(text: message.content, socket: socket) { window.setTargetMessage($0) }
                 SentMessage(
                     message: message,
                     note: message.role == .steer ? Copy.Screen.labelSentWhileWorking2 : nil,

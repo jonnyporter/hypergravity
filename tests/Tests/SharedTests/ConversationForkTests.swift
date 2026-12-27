@@ -26,6 +26,15 @@ import Testing
     #expect(socket.forks?.first?.messageID == nil)
     #expect(ForkLinks.positions(socket.forks, in: [])[""]?.first?.targetID == "first")
     #expect(socket.quotedMessage("original") == "copy")
+    var history = PromptHistory()
+    let source = ChatMessage(id: "p", sessionID: "s", role: .user, content: "> [message original]\n> Blue")
+    let recalled = history.move(older: true, atStart: true, draft: "", messages: [source])
+    let draft = try #require(recalled)
+    var target: String?
+    let links = QuoteLinks(text: draft, socket: socket) { target = $0 }
+    let quote = try #require(AnswerQuote.references(in: links.text).first)
+    links.jump(quote.id)
+    #expect(target == "copy")
     #expect(!socket.acceptHistory(old, previousCount: 3))
     #expect(socket.messages.map(\.id) == ["live"])
     #expect(socket.acceptHistory(fresh, previousCount: 1))

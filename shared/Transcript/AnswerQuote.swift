@@ -33,6 +33,11 @@ struct QuoteLinks: View {
     let text: String
     let jump: (String) -> Void
 
+    init(text: String, socket: SessionSocket, jump: @escaping (String) -> Void) {
+        self.text = text
+        self.jump = { jump(socket.quotedMessage($0)) }
+    }
+
     var body: some View {
         let links = AnswerQuote.references(in: text)
         if !links.isEmpty {

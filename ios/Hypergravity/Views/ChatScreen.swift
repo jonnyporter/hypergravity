@@ -202,7 +202,7 @@ struct ChatScreen: View {
                         .buttonStyle(.quiet(HG.accentText))
                 }.padding(.horizontal, Space.side)
             }
-            QuoteLinks(text: chat.draft) { chat.jump(to: $0) }
+            QuoteLinks(text: chat.draft, socket: chat.socket) { chat.jump(to: $0) }
             ComposerBar(chat: chat, showsReach: $showsReach, isTyping: $isTyping, isTight: isTight)
                 .disabled(!isWritableHere)
                 .opacity(isWritableHere ? 1 : 0.6)
@@ -1433,7 +1433,7 @@ private struct Conversation: View {
                 )
                 .contextMenu { branchMenu(message) }
             } else {
-                QuoteLinks(text: message.content) { chat.jump(to: chat.socket.quotedMessage($0)) }
+                QuoteLinks(text: message.content, socket: chat.socket) { chat.jump(to: $0) }
                 SentMessage(
                     message: message,
                     note: message.role == .steer ? Copy.Screen.labelSentWhileWorking("\(TimestampFormatter.short(message.createdAt))") : nil
