@@ -283,6 +283,37 @@ async def test_agent_only_skips_questions_for_project_reads(desk: Desk, command:
     assert desk.notes("answer")[-1] == {"decision": "decline" if asks else "accept"}
 
 
+@pytest.mark.parametrize(
+    ("mode", "command", "place", "asks"),
+    [
+        ("auto", "python3 fruit.py", "", False),
+        ("auto", "npm test", "", False),
+        ("auto", "git push", "", True),
+        ("auto", "rm -rf ../other", "", True),
+        ("auto", "python3 fruit.py", "/", True),
+        ("agent", "cat fruit.py", "", False),
+        ("agent", "python3 fruit.py", "", True),
+    ],
+)
+async def test_antigravity_asks_only_where_something_is_at_stake(
+    desk: Desk, mode: str, command: str, place: str, asks: bool
+) -> None:
+    (desk.folder / "fruit.py").write_text("print(1)\n")
+    said = desk.notes_file.parent
+    (said / "command").write_text(command)
+    if place:
+        (said / "folder").write_text(place)
+    session = await desk.session("antigravity", agent_mode=mode, sandbox_policy="workspace")
+    await desk.runner.handle_user_message(session.id, "leave")
+    if asks:
+        asked = (await desk.until(lambda: desk.event("approval_required"), "a question"))["approval"]
+        assert asked["command"] == command
+        await desk.runner.resolve_approval(asked["id"], "reject")
+    assert await desk.done(session) == "completed"
+    assert (desk.event("approval_required") is not None) is asks
+    assert desk.notes("command_allowed") == [not asks]
+
+
 @pytest.mark.parametrize("agent", ["pi", "muse"])
 async def test_text_agent_keeps_its_limits_in_auto(desk: Desk, agent: str) -> None:
     put_stand_in(desk.notes_file.parent / agent)

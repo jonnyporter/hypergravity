@@ -930,6 +930,20 @@ def _run_acp(
             if allowed:
                 write_file()
             update("tool_call_update", toolCallId="w1", status="completed" if allowed else "failed")
+        if word == "leave":
+            # As the real one asks: the command under a name of its own, and no folder.
+            text = told("command", "git status --short")
+            given = {"CommandLine": text, "WaitMsBeforeAsync": 5000, "toolSummary": "Run it"}
+            if place := told("folder", ""):
+                given["Cwd"] = place
+            call = {"toolCallId": "c1", "title": text, "kind": "execute", "rawInput": given}
+            update("tool_call", **call, status="pending")
+            choices = [{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+                       {"optionId": "no", "name": "Deny", "kind": "reject_once"}]
+            said = line.ask("session/request_permission", sessionId=session, toolCall=call, options=choices)
+            allowed = said["outcome"].get("optionId") == "yes"
+            note(command_allowed=allowed)
+            update("tool_call_update", toolCallId="c1", status="completed" if allowed else "failed")
         if word == "apps" and ours:
             call = {"toolCallId": "look", "title": "mcp_hypergravity_app_look", "kind": "other",
                     "_meta": {"mcp": {"server": "hypergravity", "tool": "app_look"}}, "rawInput": {"app": "Hands Test"}}

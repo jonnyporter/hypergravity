@@ -457,6 +457,18 @@ class AcpAgent:
             await self._turn.status("thinking", "Thinking")
         return name
 
+    def _place_of(self, raw: dict[str, Any], command: str | None) -> str:
+        """The folder a command runs in, "" when that is not known or the command is only the title of the step."""
+        said = next((str(raw[k]) for k in ("command", "CommandLine", "cmd") if raw.get(k)), None)
+        if not command or said != command:
+            return ""
+        if place := raw.get("cwd"):
+            return str(Path(self._turn.folder) / str(place))
+        # Antigravity starts every command in the folder of the session. A newer one that can name another is not trusted blindly.
+        if "CommandLine" in raw and not any(re.search("cwd|dir|folder|path", k, re.I) for k in raw):
+            return self._turn.folder
+        return ""
+
     def _in_our_words(self, step: dict[str, Any]) -> tuple[str, dict[str, Any], str | None]:
         given = step.get("rawInput") if isinstance(step.get("rawInput"), dict) else {}
         places = [str(p.get("path") or "") for p in step.get("locations") or []]
@@ -721,9 +733,9 @@ class AcpAgent:
                       and (k.casefold().endswith("path") or k.casefold() in ("source", "destination", "from", "to"))]
             given = self._in_our_words(step_data)[1]
             command = str(given.get("command") or "") if name == "run_command" else None
-            cwd = str(raw.get("cwd") or self._turn.folder)
+            place = self._place_of(raw, command)
             if (any(update_paths.protected(path, self._turn.folder, parents=is_change) for path in paths)
-                    or (command and update_paths.mentions(command, cwd))):
+                    or (command and update_paths.mentions(command, place or self._turn.folder))):
                 await self._turn.refuse_step(id, UPDATE_PRIVATE)
                 return choose(False)
             if hit := await self._check_pre_write(step_data):
@@ -735,10 +747,7 @@ class AcpAgent:
                 resolve_guard_path(self._turn.folder, p) is None for p in paths
             )
             try:
-                folder = ""
-                if session.agent_mode == "agent" and raw.get("command") == command:
-                    folder = str(raw.get("cwd") or "")
-                allowed = await self._turn.may(id, command=command, why="", folder=folder, always_ask=outside)
+                allowed = await self._turn.may(id, command=command, why="", folder=place, always_ask=outside)
             except asyncio.CancelledError:
                 if (task := asyncio.current_task()) is not None and task.cancelling():
                     raise
