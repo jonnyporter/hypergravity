@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 import re
 from collections.abc import Callable
 from typing import Any
 
-from .. import __version__
+from .. import __version__, words
 from ..computer.tools import COMPUTER_TOOLS
 from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
@@ -45,7 +44,6 @@ from .turn import (
 )
 
 NEEDS_SIGN_IN = -32000
-logger = logging.getLogger(__name__)
 # How soon a change of the mode counts while it works, in seconds.
 FOLLOW_EVERY = 1.0
 _UNKNOWN_SESSION = -32002
@@ -133,7 +131,6 @@ class AcpAgent:
         self._set: dict[str, str] = {}
         self._steps: dict[str, dict[str, Any]] = {}
         self._speaks = False
-        self._warned_taint_mode = False
         # Outer wrapper IDs for gated proxy tools; PermissionBridge owns their step and taint.
         self._proxy_steps: set[str] = set()
 
@@ -157,7 +154,6 @@ class AcpAgent:
             self._options = {}
             self._has_options = False
             self._default_model = None
-            self._warned_taint_mode = False
             self._proxy_steps.clear()
             await peer.close()
 
@@ -221,9 +217,8 @@ class AcpAgent:
             return "default"
         if session.agent_mode != "auto":
             return "default"
-        # Its own Auto keeps commands in its sandbox, and asks only before what can't be taken back. Without it
-        # the person would be asked before every command, even one that only lists files. Older versions don't have it.
-        return "auto" if "auto" in self._modes else "accept-edits"
+        # Native Auto may judge commands outside the sandbox on its own.
+        return "accept-edits" if "accept-edits" in self._modes else "default"
 
     async def _settle_mode(self, session: SessionSummary) -> None:
         await self._turn._runner._wait_pending_taint(session.id)
@@ -236,25 +231,16 @@ class AcpAgent:
                 self._set["mode"] = "ask"
             return
         mode = self._mode(session)
+        if mode not in self._modes:
+            if "ask" in self._modes:
+                mode = "ask"
+            elif "default" in self._modes:
+                mode = "default"
+            elif self._set.get("mode") in {"auto", "full-access", "yolo", "always-proceed", "assisted", "accept-edits"}:
+                raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         if mode in self._modes and self._set.get("mode") != mode:
             await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": mode})
             self._set["mode"] = mode
-            if mode not in ("auto", "accept-edits"):
-                self._warned_taint_mode = False
-        elif (
-            self._turn._runner.tainted_by(session.id)
-            and mode not in self._modes
-            and self._set.get("mode") in ("auto", "accept-edits")
-            and not self._warned_taint_mode
-        ):
-            self._warned_taint_mode = True
-            logger.warning(
-                "%s offers no non-auto mode after outside text was read.", self._name
-            )
-            await self._turn.status(
-                "thinking",
-                f"{self._name} has no safer mode after reading outside text",  # words: draft
-            )
 
     async def _follow_mode(self) -> None:
         """The person can change the mode while it works. That has to count at once: in Auto it no longer asks."""
@@ -273,6 +259,10 @@ class AcpAgent:
                 self._session_id = str(opened["sessionId"])
             modes = (opened or {}).get("modes") or {}
             self._modes = {str(m.get("id")) for m in modes.get("availableModes") or []}
+            if not self._supervised and modes.get("currentModeId") in {
+                "auto", "full-access", "yolo", "always-proceed", "assisted", "accept-edits",
+            }:
+                self._set["mode"] = str(modes["currentModeId"])
             if self._supervised and modes.get("currentModeId") == "ask" and "ask" in self._modes:
                 # Even the reported default needs a write to take effect in fx.
                 await self._ask("session/set_config_option", {

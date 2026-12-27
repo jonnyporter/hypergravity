@@ -280,10 +280,18 @@ async def test_claude_ignores_saved_permission_and_fast_defaults(desk: Desk) -> 
     assert json.loads(args[args.index("--settings") + 1])["fastMode"] is False
 
 
-async def test_antigravity_works_in_its_own_auto(desk: Desk) -> None:
+async def test_auto_keeps_command_review_out_of_antigravity(desk: Desk) -> None:
     session = await desk.session("antigravity", agent_mode="auto")
     assert await desk.says(session, "again") == "completed"
-    assert desk.notes("mode") == ["auto"]
+    assert desk.notes("mode") == ["accept-edits"]
+    assert "auto" not in desk.notes("mode")
+
+
+async def test_refuse_an_acp_session_stuck_in_saved_auto(desk: Desk) -> None:
+    (desk.notes_file.parent / "gone").write_text("safe-modes")
+    session = await desk.session("antigravity")
+    assert await desk.says(session, "again") != "completed"
+    assert "session/prompt" not in desk.notes("method")
 
 
 async def test_an_antigravity_without_auto_still_changes_files_alone(desk: Desk) -> None:
@@ -301,7 +309,7 @@ async def test_a_change_of_the_mode_counts_while_antigravity_works(
     await desk.runner.handle_user_message(session.id, "long")
     await desk.until(desk.words("Working on it"), "the first words")
     await desk.runner.db.update_session(session.id, agent_mode="agent")
-    await desk.until(lambda: desk.notes("mode") == ["auto", "default"], "the other mode")
+    await desk.until(lambda: desk.notes("mode") == ["accept-edits", "default"], "the other mode")
     await desk.runner.stop(session.id)
     assert await desk.done(session) == "stopped"
 

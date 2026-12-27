@@ -812,6 +812,8 @@ def _run_acp(
             known = ("default", "accept-edits", *(() if "auto" in gone else ("auto",)), "plan")
             if session.startswith("fx-"):
                 known = ("ask", "auto", "full-access")
+            if "safe-modes" in gone:
+                return {"sessionId": session, "modes": {"currentModeId": "auto", "availableModes": [{"id": "auto"}]}}
             modes = [{"id": id} for id in known]
             choices = {} if "models" in gone else {"configOptions": options(current_model, current_thought)}
             return {"sessionId": session, "modes": {"availableModes": modes}, **choices}

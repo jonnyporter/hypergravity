@@ -2414,6 +2414,7 @@ def server_did_not_start(name: str) -> Sentence:
 
 # Boundary note shown on external agents describing what taint protection covers.
 # words: draft
+ACP_SETTINGS: Sentence = _i.Word("ACP_SETTINGS", "This program’s own permission rules can allow actions before Hypergravity sees them.")  # words: draft
 EXTERNAL_TAINT_BOUNDARY: Sentence = (
     _i.Word("EXTERNAL_TAINT_BOUNDARY", "Hypergravity checks every tool call it handles. Built-in actions or commands already started by this agent can’t be stopped mid-turn.")
 )

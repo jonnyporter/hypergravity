@@ -378,6 +378,8 @@ async def check(
     except (AttributeError, LookupError, TypeError, ValueError):
         info.state = "problem"
         info.detail = words.answers_differently(info.name, info.version or "on your Mac")
+    if info.state == "ready" and spec and spec.driver_kind == "acp" and spec.id != "fx":
+        info.notes.append(words.ACP_SETTINGS)
     if info.state == "ready" and words.EXTERNAL_TAINT_BOUNDARY not in info.notes:
         info.notes.append(words.EXTERNAL_TAINT_BOUNDARY)
     return info

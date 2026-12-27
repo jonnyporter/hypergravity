@@ -174,6 +174,7 @@
   "ENGINE_SAYS.5": "Git couldn’t compare these.",
   "ENGINE_UNAVAILABLE": "Can’t check running programs right now. Try again shortly.",
   "EXTERNAL_PREVIEW_READ_ONLY": "External sites can’t be opened in Ask or Plan mode.",
+  "ACP_SETTINGS": "This program’s own permission rules can allow actions before Hypergravity sees them.",
   "EXTERNAL_TAINT_BOUNDARY": "Hypergravity checks every tool call it handles. Built-in actions or commands already started by this agent can’t be stopped mid-turn.",
   "FAILED": "Stopped with an error",
   "FETCH_FAILED": "couldn’t fetch the target branch",
