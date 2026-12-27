@@ -236,13 +236,28 @@ import XCTest
 
     /// In the shared columns the first line and the rows below it start on the same guide.
     /// Sample the rendered pixels so a second inset inside a heading also trips the test.
-    private func checkEdges(_ image: NSBitmapImageRep, page: String) {
-        let x = max(Int(Sized.side), (image.pixelsWide - 700) / 2)
-        let right = image.pixelsWide - x
+    private func checkEdges(_ image: NSBitmapImageRep, page: String, fold: WindowFit?) {
+        let hasIndex = ["answer", "changes", "file"].contains(page)
+        let start: Int
+        let top: Int
+        let inset: Int
+        if let fold {
+            // A list beside the detail, or a keyboard below it, has its own guides.
+            let index = hasIndex ? fold.sidebar.map { $0 + fold.gap } : nil
+            start = Int(index ?? fold.pageWidth.map { fold.size.width - $0 } ?? 0)
+            top = fold.across && !hasIndex && page != "terminal" ? Int(fold.size.height - (fold.pageHeight ?? 0)) : 0
+            inset = Int(Sized.side) + max(0, (image.pixelsWide - start - Int(ScreenWidth.column)) / 2)
+        } else {
+            start = 0
+            top = 0
+            inset = max(Int(Sized.side), (image.pixelsWide - 700) / 2)
+        }
+        let x = start + inset
+        let right = image.pixelsWide - inset
         func hasInk(_ columns: Range<Int>, _ rows: Range<Int>) -> Bool {
             for y in rows {
                 for i in columns {
-                    if let c = image.colorAt(x: i, y: y), c.redComponent > 0.35 { return true }
+                    if let c = image.colorAt(x: i, y: top + y), c.redComponent > 0.35 { return true }
                 }
             }
             return false
@@ -260,7 +275,7 @@ import XCTest
                 var end = left
                 while left > 0 && row[(left - 1) * 4] == mid { left -= 1 }
                 while end < image.pixelsWide && row[end * 4] == mid { end += 1 }
-                if abs(image.pixelsWide - left - end) <= 2, left >= x, left <= x + Int(Sized.side) {
+                if abs(start + image.pixelsWide - left - end) <= 2, left >= x, left <= x + Int(Sized.side) {
                     starts.insert(left)
                 }
             }
@@ -270,11 +285,12 @@ import XCTest
             XCTAssertTrue(hasInk((x + 85)..<(x + 205), 76..<115), "Snippet title has no visible ink")
         }
         guard ["answer", "changes", "models", "checks"].contains(page) else { return }
-        for y in [25..<75, 88..<min(460, image.pixelsHigh)] {
+        XCTAssertFalse(hasInk(x..<(x + 14), 0..<12), "Clipped heading in \(page)")
+        for y in [25..<75, 88..<min(460, image.pixelsHigh - top)] {
             XCTAssertTrue(hasInk(x..<(x + 10), y), "Extra inset in \(page) at \(y)")
         }
-        if page == "models" {
-            XCTAssertTrue(hasInk((right - 10)..<right, 300..<min(620, image.pixelsHigh)), "Size column inset")
+        if page == "models", image.pixelsHigh - top > 400 {
+            XCTAssertTrue(hasInk((right - 10)..<right, 300..<min(620, image.pixelsHigh - top)), "Size column inset")
         }
     }
 
@@ -713,7 +729,11 @@ import XCTest
                     isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
                 for (i, pair) in pages.enumerated() {
                     let (name, page) = pair
-                    let content = scene(name, page).environment(app).environment(window).environment(keymap)
+                    // These samples normally live inside a scroll view. When the content
+                    // grows taller than the window, start at its title, never halfway down it.
+                    let scrolls = !duo && ["answer", "changes", "models"].contains(name)
+                    let sample = scrolls ? AnyView(ScrollView { page }) : scene(name, page)
+                    let content = sample.environment(app).environment(window).environment(keymap)
                         .defaultAppStorage(defaults).environment(\.colorScheme, light ? .light : .dark)
                         .dynamicTypeSize(variant == "large" ? .accessibility1 : .large)
                         .frame(width: CGFloat(width), height: CGFloat(height)).background(HG.background)
@@ -727,7 +747,7 @@ import XCTest
                         isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
                     rep.size = host.bounds.size
                     host.cacheDisplay(in: host.bounds, to: rep)
-                    checkEdges(rep, page: name)
+                    checkEdges(rep, page: name, fold: duo ? fit : nil)
                     let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
                     try data.write(to: output.appendingPathComponent("\(name)-\(label).png"))
                     NSGraphicsContext.saveGraphicsState()
