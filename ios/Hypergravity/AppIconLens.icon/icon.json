@@ -30,21 +30,7 @@
               0
             ]
           }
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.5
-      },
-      "specular": true,
-      "lighting": "individual",
-      "translucency": {
-        "enabled": false,
-        "value": 0.5
-      }
-    },
-    {
-      "layers": [
+        },
         {
           "image-name": "hole.svg",
           "name": "hole",
@@ -162,21 +148,7 @@
               }
             }
           ]
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0
-      },
-      "specular": false,
-      "lighting": "individual",
-      "translucency": {
-        "enabled": false,
-        "value": 0.5
-      }
-    },
-    {
-      "layers": [
+        },
         {
           "image-name": "l0.svg",
           "name": "l0",
@@ -479,21 +451,7 @@
               0
             ]
           }
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0
-      },
-      "specular": false,
-      "lighting": "individual",
-      "translucency": {
-        "enabled": false,
-        "value": 0.5
-      }
-    },
-    {
-      "layers": [
+        },
         {
           "image-name": "front.svg",
           "name": "front",
