@@ -44951,7 +44951,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reached limit of {1} turns"
+            "value": "The agent stopped at its own limit of {1} steps"
           }
         }
       },
@@ -44963,7 +44963,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "reached turn limit"
+            "value": "at the agent’s limit"
           }
         }
       },
@@ -54947,6 +54947,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Use a plan you have or a free model on this Mac. Hypergravity never keeps your password."
+          }
+        }
+      }
+    },
+    "Transcript.labelReachedOwnStepLimit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent stopped at its own step limit"
           }
         }
       }

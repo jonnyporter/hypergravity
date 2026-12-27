@@ -1304,7 +1304,7 @@ async def test_local_ask_user_and_ask_for_key_skip_no_progress(tmp_path: Path) -
         await _shutdown(runner2, keeper2)
 
 
-async def test_trip_guard_emits_secret_and_steer_cancelled_and_clears_pins(tmp_path: Path) -> None:
+async def test_a_stop_keeps_what_the_person_queued(tmp_path: Path) -> None:
     runner, keeper, session, listener, _ = await _make_local_env(tmp_path, [_text_turn("ok")])
     try:
         runner.asked = _FakeAsked(["sec-1"])  # type: ignore[assignment]
@@ -1325,14 +1325,14 @@ async def test_trip_guard_emits_secret_and_steer_cancelled_and_clears_pins(tmp_p
             kind="stall", count=180, seconds=180, at="2026-12-26T00:00:00Z", saved=False
         )
         assert await runner.trip_guard(session.id, "run-g", guard, cancel_run=False)
-        assert rt.steer_queue == []
-        assert rt.steer_pins == {}
+        assert [steer.id for steer in rt.steer_queue] == ["st-1"]
+        assert [pin.id for pin in rt.steer_pins["st-1"]] == ["p1"]
 
         await runner._finalize_guard_stop(session.id, "run-g", session)
         assert {"type": "secret_cancelled", "id": "sec-1"} in listener.events
-        assert {"type": "steer_cancelled", "steer_id": "st-1"} in listener.events
+        assert not [event for event in listener.events if event.get("type") == "steer_cancelled"]
+        assert [steer.id for steer in rt.steer_queue] == ["st-1"]
         assert rt.guard_cancelled_secrets == []
-        assert rt.guard_cancelled_steers == []
     finally:
         await _shutdown(runner, keeper)
 

@@ -64,7 +64,8 @@ struct RunEnding: Equatable, Sendable {
             short = ended(Copy.Transcript.labelStoppedByYou2)
         case .turnLimit:
             kind = .unfinished
-            title = ended(Copy.Transcript.labelReachedLimitOfTurns("\(run?.detail ?? "25")"))
+            let steps = run?.detail ?? ""
+            title = ended(steps.isEmpty ? Copy.Transcript.labelReachedOwnStepLimit : Copy.Transcript.labelReachedLimitOfTurns(steps))
             short = ended(Copy.Transcript.labelReachedTurnLimit)
         case .interrupted:
             kind = .unfinished

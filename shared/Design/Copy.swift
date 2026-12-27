@@ -11336,8 +11336,9 @@ extension Copy {
         static var labelAnswerCutOff: String { tr("Transcript.labelAnswerCutOff", "answer cut off") }
         static var labelStoppedByYou: String { tr("Transcript.labelStoppedByYou", "Stopped by you") }
         static var labelStoppedByYou2: String { tr("Transcript.labelStoppedByYou2", "stopped by you") }
-        static func labelReachedLimitOfTurns(_ value1: String) -> String { tr("Transcript.labelReachedLimitOfTurns", "Reached limit of {1} turns", value1) }
-        static var labelReachedTurnLimit: String { tr("Transcript.labelReachedTurnLimit", "reached turn limit") }
+        static func labelReachedLimitOfTurns(_ value1: String) -> String { tr("Transcript.labelReachedLimitOfTurns", "The agent stopped at its own limit of {1} steps", value1) } // words: draft
+        static var labelReachedOwnStepLimit: String { tr("Transcript.labelReachedOwnStepLimit", "The agent stopped at its own step limit") } // words: draft
+        static var labelReachedTurnLimit: String { tr("Transcript.labelReachedTurnLimit", "at the agent’s limit") } // words: draft
         static var labelCutOffWhenHypergravityClosedOnYour: String { tr("Transcript.labelCutOffWhenHypergravityClosedOnYour", "Cut off when Hypergravity closed on your Mac") }
         static var labelCutOff: String { tr("Transcript.labelCutOff", "cut off") }
         static var labelFailed: String { tr("Transcript.labelFailed", "failed") }

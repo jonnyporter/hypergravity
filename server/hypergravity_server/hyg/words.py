@@ -322,13 +322,11 @@ def ending_of(session: dict[str, Any]) -> tuple[str, bool]:
     if outcome == "cut_off":
         return _i.t("hyg.ending_of.4", "Answer cut off, too long"), False
     if outcome == "turn_limit":
-        raw = run.get("detail")
-        turns = (
-            count(int(raw), "turn")
-            if raw is not None and str(raw).isdecimal()
-            else _i.t("hyg.ending_of.5", "{raw} turns", raw=raw) if raw else count(25, "turn")
-        )
-        return _i.t("hyg.ending_of.6", "Reached limit of {turns}{left}", turns=turns, left=left), False
+        raw = str(run.get("detail") or "")
+        steps = count(int(raw), "step") if raw.isdecimal() else ""
+        if steps:
+            return _i.t("hyg.ending_of.6", "The agent stopped at its own limit of {turns}{left}", turns=steps, left=left), False  # words: draft
+        return _i.t("hyg.ending_of.5", "The agent stopped at its own step limit{left}", left=left), False  # words: draft
     if outcome == "interrupted":
         return _i.t("hyg.ending_of.7", "Cut off when Hypergravity closed on your Mac{left}", left=left), False
     if outcome == "stopped":

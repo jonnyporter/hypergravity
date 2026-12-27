@@ -352,9 +352,9 @@ def failed(reason: str) -> Line:
 FAILED: Line = _i.Word("FAILED", "Stopped with an error")
 
 
-# It worked for as many turns as one message allows, and is not done. `turns` is a number, or empty.
+# Another agent, such as Claude Code, stopped at a limit of its own and is not done. `turns` is a number, or empty.
 def too_many_turns(turns: str) -> Line:
-    return _i.t("too_many_turns", "Reached {turns}-turn limit", turns=turns) if turns else _i.t("too_many_turns.2", "Reached turn limit")
+    return _i.t("too_many_turns", "The agent stopped at its own limit of {turns} steps", turns=turns) if turns else _i.t("too_many_turns.2", "The agent stopped at its own step limit")  # words: draft
 
 
 # Its last answer was longer than the model can write at once.
@@ -2759,7 +2759,7 @@ def night_task_stopped(
             return _i.t("night_task_stopped", "Interrupted with uncommitted changes saved in its copy.")
     cleaned = clean_error(detail or "", 100).rstrip(".")
     if outcome == "turn_limit":
-        return _i.t("night_task_stopped.2", "Reached {cleaned}-turn limit.", cleaned=cleaned) if cleaned else _i.t("night_task_stopped.3", "Reached turn limit.")
+        return _i.t("night_task_stopped.2", "The agent stopped at its own limit of {cleaned} steps.", cleaned=cleaned) if cleaned else _i.t("night_task_stopped.3", "The agent stopped at its own step limit.")  # words: draft
     if outcome == "cut_off":
         return _i.t("night_task_stopped.4", "Answer cut off because it was too long.")
     if outcome == "stopped":

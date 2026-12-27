@@ -119,14 +119,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-MAX_TOOL_TURNS = 25
-# In the windows of other apps every step is a turn.
-MAX_TURNS_IN_APPS = 200
 # Longer than this, nobody should wait for a folder that is very large.
 MAX_SNAPSHOT_SECONDS = 8.0
 # A file of this size is about 100,000 tokens, more than most conversations can hold.
 MAX_HINT_BYTES = 400_000
-MAX_STEER_EXTENSION_TURNS = 2
 # How often in a row it is asked to go on after a reply with nothing in it.
 MAX_EMPTY_REPLIES = 2
 EMPTY_REPLY_NUDGE = (
@@ -1145,7 +1141,6 @@ class _SessionRuntime:
     guard_tripped: Guard | None = None
     guard_trip_run_id: str | None = None
     guard_cancelled_secrets: list[str] = field(default_factory=list)
-    guard_cancelled_steers: list[QueuedSteer] = field(default_factory=list)
     guard_watch_task: asyncio.Task[None] | None = None
 
 
@@ -1564,11 +1559,6 @@ class AgentRunner:
             rt.guard_tripped = stored
             rt.guard_trip_run_id = run_id
             rt.stopping_run_id = run_id
-            cancelled_steers = [*rt.steer_queue, *rt.take_following()]
-            rt.steer_queue.clear()
-            rt.steer_pins.clear()
-            rt.pending_steer_audio.clear()
-            rt.guard_cancelled_steers.extend(cancelled_steers)
             self.approvals.cancel_for_session(session_id)
             self.questions.cancel_for_session(session_id)
             if self.asked is not None:
@@ -1597,11 +1587,6 @@ class AgentRunner:
             rt.guard_tripped = None
             rt.guard_trip_run_id = None
             rt.stopping_run_id = run_id
-            cancelled_steers = [*rt.guard_cancelled_steers, *rt.steer_queue, *rt.take_following()]
-            rt.guard_cancelled_steers.clear()
-            rt.steer_queue.clear()
-            rt.steer_pins.clear()
-            rt.pending_steer_audio.clear()
             fut_app_ids = self.approvals.cancel_for_session(session_id)
             fut_q_ids = self.questions.cancel_for_session(session_id)
             fut_secret_ids = list(rt.guard_cancelled_secrets)
@@ -1625,15 +1610,6 @@ class AgentRunner:
             )
         if self.asked is not None:
             await self.asked.stop(session_id)
-        seen_steer_ids: set[str] = set()
-        for steer in cancelled_steers:
-            if steer.id in seen_steer_ids:
-                continue
-            seen_steer_ids.add(steer.id)
-            await self.broadcaster.broadcast(
-                session_id, {"type": "steer_cancelled", "steer_id": steer.id}
-            )
-
         stored = guard.model_copy(update={"saved": bool(guard.saved and self.is_guard_saved(session_id))})
         if self.keeper is not None:
             if (persisted := await self.keeper.record_guard(session_id, stored)) is not None:
@@ -4054,7 +4030,6 @@ class AgentRunner:
             rt.guard_tripped = None
             rt.guard_trip_run_id = None
             rt.guard_cancelled_secrets.clear()
-            rt.guard_cancelled_steers.clear()
 
         saving = False
         try:
@@ -5001,9 +4976,6 @@ class AgentRunner:
         rt = self._rt(session_id)
         session: SessionSummary | None = None
         current_assistant: ChatMessage | None = None
-        in_apps = self.computer is not None and self.computer.is_on(session_id)
-        max_turns = most_turns = MAX_TURNS_IN_APPS if in_apps else MAX_TOOL_TURNS
-        turn = 0
         empty_replies = 0
         owns_guard = rt.guard is None or rt.guard_run_id != run_id
         try:
@@ -5016,7 +4988,8 @@ class AgentRunner:
                     await self._finalize_guard_stop(session_id, run_id, session)
                     return
 
-            while turn < max_turns:
+            # No limit on steps: the work goes on until it is done, stopped, or cannot go on.
+            while True:
                 if self.has_guard_trip(session_id, run_id):
                     await self._finalize_guard_stop(session_id, run_id, session)
                     return
@@ -5084,10 +5057,6 @@ class AgentRunner:
                     if rt.following and not rt.steer_queue:
                         await self.finish_run(session_id, run_id, "stopped", None)
                         return
-                    # Reserve an extra turn if interrupted near the ceiling (M01).
-                    if turn + 1 >= max_turns and max_turns < most_turns + MAX_STEER_EXTENSION_TURNS:
-                        max_turns += 1
-                    turn += 1
                     continue
 
                 accumulated_calls: list[AccumulatedToolCall] = list(step.tool_calls) if step else []
@@ -5119,11 +5088,7 @@ class AgentRunner:
                     current_assistant = None
 
                     # Some models end a turn without a word although the work is not done.
-                    if (
-                        outcome == "empty"
-                        and empty_replies < MAX_EMPTY_REPLIES
-                        and turn + 1 < max_turns
-                    ):
+                    if outcome == "empty" and empty_replies < MAX_EMPTY_REPLIES:
                         if (
                             turn_guard := await self.record_guard_turn(
                                 session_id, run_id, session=session
@@ -5133,7 +5098,6 @@ class AgentRunner:
                             await self._finalize_guard_stop(session_id, run_id, session)
                             return
                         empty_replies += 1
-                        turn += 1
                         continue
 
                     if self.has_guard_trip(session_id, run_id):
@@ -5148,11 +5112,6 @@ class AgentRunner:
                     async with rt.lock:
                         if rt.steer_queue:
                             should_continue = True
-                            if (
-                                turn + 1 >= max_turns
-                                and max_turns < most_turns + MAX_STEER_EXTENSION_TURNS
-                            ):
-                                max_turns += 1
                         else:
                             run, active_run_id, usage = await self._close_run(
                                 session_id, outcome, run_id=run_id
@@ -5165,7 +5124,6 @@ class AgentRunner:
                                 rt.active_started_at = None
                     if should_continue:
                         empty_replies = 0
-                        turn += 1
                         continue
 
                     end_task = self._spawn_end_run(session_id, run, active_run_id, usage)
@@ -5306,67 +5264,6 @@ class AgentRunner:
                         await self._finalize_guard_stop(session_id, run_id, session)
                         return
 
-                # If at turn limit with queued steers, extend up to cap or reject steers cleanly (M01).
-                if turn + 1 >= max_turns:
-                    run = None
-                    active_run_id = None
-                    usage = _RunUsage()
-                    async with rt.lock:
-                        has_steers = bool(rt.steer_queue)
-                        if has_steers and max_turns < most_turns + MAX_STEER_EXTENSION_TURNS:
-                            max_turns += 1
-                            has_steers = False
-                        else:
-                            leftover_steers = list(rt.steer_queue)
-                            rt.steer_queue.clear()
-                            rt.steer_pins.clear()
-                            run, active_run_id, usage = await self._close_run(
-                                session_id, "turn_limit", str(turn + 1), run_id=run_id
-                            )
-                            if rt.active_run_id == run_id:
-                                self._clear_run_audio(session_id, steers=True, run_id=run_id)
-                                rt.active_run_id = None
-                                rt.active_task = None
-                                rt.active_state = "idle"
-                                rt.active_started_at = None
-                    if turn + 1 < max_turns:
-                        turn += 1
-                        continue
-                    end_task = self._spawn_end_run(session_id, run, active_run_id, usage)
-                    last_run = run.model_dump() if run is not None else None
-                    for st in leftover_steers:
-                        await self.broadcaster.broadcast(
-                            session_id,
-                            {"type": "steer_cancelled", "steer_id": st.id},
-                        )
-                    if leftover_steers:
-                        await self.broadcaster.broadcast(
-                            session_id,
-                            {
-                                "type": "error",
-                                "message": "Reached the turn limit. "
-                                + (
-                                    "Your queued message wasn’t sent."
-                                    if len(leftover_steers) == 1
-                                    else f"Your {len(leftover_steers)} queued messages weren’t sent."
-                                ),
-                            },
-                        )
-                    await self.broadcaster.broadcast(
-                        session_id,
-                        {
-                            "type": "status",
-                            "state": "idle",
-                            "detail": "Reached the turn limit",
-                            "started_at": None,
-                            "last_run": last_run,
-                        },
-                    )
-                    if end_task is not None:
-                        await asyncio.shield(end_task)
-                    return
-
-                turn += 1
 
         except asyncio.CancelledError:
             tripped = self.guard_trip_of(session_id, run_id)
