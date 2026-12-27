@@ -11,6 +11,10 @@ struct RulesView: View {
     @State private var problem: String?
     @State private var cancelling = false
 
+    /// What is open belongs to the rules. It waits there with all that was typed while somebody looks at the night or the week.
+    private var openEditor: RuleEditorModel? { window.rulesTab == .active ? editor : nil }
+    private var openDetail: RuleDetailModel? { window.rulesTab == .active ? detail : nil }
+
     private func tab(_ title: String, _ tab: WindowModel.RulesTab) -> some View {
         let isHere = window.rulesTab == tab
         return Button(title) { window.rulesTab = tab }
@@ -18,38 +22,14 @@ struct RulesView: View {
             .accessibilityAddTraits(isHere ? .isSelected : [])
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            if let problem {
-                Text(problem).type(.macNote).foregroundStyle(HG.bad).padding()
-            }
-            if editor == nil && detail == nil {
-                TopBar(hasRule: true) {
-                    tab(Copy.Rules.title, .active)
-                    if app.night != nil || window.rulesTab == .night { tab(Copy.Night.title, .night) }
-                    if app.supportsWeek { tab(Copy.Week.title, .week) }
-                    Spacer()
-                }
-            }
-            if let editor {
-                if !editor.isEditing {
-                    TopBar(hasRule: true) {
-                        Text(editor.projectPath.isEmpty ? Copy.Rules.selectProject : PathWords.short(editor.projectPath))
-                            .lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Button(Copy.Rules.selectProject) {
-                            FolderPanel.choose(from: editor.projectPath) { folder in
-                                self.editor = RuleEditorModel(
-                                    client: client, projectPath: folder, prefilledSentence: editor.sentence, device: .mac
-                                )
-                            }
-                        }.buttonStyle(.macQuiet())
-                    }
-                }
+    /// Below the bar everything stands in one column.
+    @ViewBuilder private var page: some View {
+        Group {
+            if let editor = openEditor {
                 RuleEditorView(model: editor, onBack: back, onSaved: saved, workers: app.chooserSource)
                     .id(ObjectIdentifier(editor))
                     .disabled(editor.projectPath.isEmpty)
-            } else if let detail {
+            } else if let detail = openDetail {
                 RuleDetailView(
                     model: detail, onBack: back,
                     onEdit: { editor = RuleEditorModel(client: client, projectPath: $0.projectPath, editing: $0, device: .mac) },
@@ -61,12 +41,11 @@ struct RulesView: View {
                     },
                     onDeleted: back, workers: app.chooserSource
                 ).id(ObjectIdentifier(detail))
+            } else if window.rulesTab == .night {
+                NightShiftView(client: client, list: list)
+            } else if window.rulesTab == .week {
+                WeekView(client: client)
             } else {
-                if window.rulesTab == .night {
-                    NightShiftView(client: client, list: list)
-                } else if window.rulesTab == .week {
-                    WeekView(client: client)
-                } else {
                 RulesListView(
                     model: list, onNewRule: newRule, onSelectRule: show,
                     onReviewWaiting: { show($0.ruleID) }, onCancelWaiting: cancel,
@@ -76,11 +55,64 @@ struct RulesView: View {
                         openFile(path, project: projects.count == 1 ? projects.first : nil)
                     }
                 ).disabled(cancelling)
-                }
             }
         }
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
+    }
+
+    /// Where the new rule will work.
+    private func projectMenu(_ editor: RuleEditorModel) -> some View {
+        Menu {
+            ForEach(app.folders.prefix(FirstStartState.maxFolders).filter { !WithoutProject.covers($0) }, id: \.self) { path in
+                Button(PathWords.name(path), sign: .folder) { work(in: path, editor) }
+            }
+            Divider()
+            Button(Copy.Rules.selectProject, sign: .search) {
+                FolderPanel.choose(from: editor.projectPath) { work(in: $0, editor) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(editor.projectPath.isEmpty ? Copy.Rules.selectProject : PathWords.name(editor.projectPath))
+                    .type(.macRow)
+                    .lineLimit(1)
+                Chevron(direction: .down, width: 7, lineWidth: 1.4)
+            }
+            .foregroundStyle(HG.muted)
+            .frame(minHeight: Sized.iconSide)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(editor.projectPath)
+    }
+
+    private func work(in folder: String, _ before: RuleEditorModel) {
+        editor = RuleEditorModel(client: client, projectPath: folder, prefilledSentence: before.sentence, device: .mac)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar {
+                if let editor = openEditor {
+                    RuleEditorHead(model: editor, onBack: back)
+                    if !editor.isEditing { projectMenu(editor) }
+                } else if let detail = openDetail {
+                    RuleDetailHead(model: detail, onBack: back)
+                } else {
+                    tab(Copy.Rules.title, .active)
+                    if app.night != nil || window.rulesTab == .night { tab(Copy.Night.title, .night) }
+                    if app.supportsWeek { tab(Copy.Week.title, .week) }
+                    Spacer()
+                }
+            }
+            if let problem {
+                Text(problem).type(.macNote).foregroundStyle(HG.bad).padding()
+            }
+            page
+        }
         .onChange(of: window.selectedRule, initial: true) { _, id in
             if let id, id != detail?.ruleID { show(id) }
             if id == nil { detail = nil }
@@ -127,6 +159,7 @@ struct RulesView: View {
     }
 
     private func back() {
+        guard window.rulesTab == .active else { return }
         problem = nil
         if let editor {
             if !editor.isSaving { self.editor = nil }

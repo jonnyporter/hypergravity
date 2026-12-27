@@ -18,8 +18,16 @@ struct RulesListView: View {
     var body: some View {
         let view = model.overview(isAccessibilitySize: typeSize.isAccessibilitySize)
         VStack(spacing: 0) {
+            #if os(iOS)
             header(view)
             Rule()
+            #else
+            // The tabs above say what this is. With no rule there is nothing to stop either.
+            if model.isSupported, view.contentState != .empty || view.pausedAll {
+                header(view)
+                Rule()
+            }
+            #endif
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let onOpenWeek {
@@ -68,15 +76,13 @@ struct RulesListView: View {
                 if let onBack {
                     RulesBack(action: onBack)
                 }
+                #if os(iOS)
                 Text(Copy.Rules.title)
-                    #if os(iOS)
                     .type(.bar)
-                    #else
-                    .type(.title)
-                    #endif
                     .foregroundStyle(HG.ink)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                #endif
             }
             if !view.stacksControls { Spacer(minLength: 8) }
             // With no rule there is nothing to stop.

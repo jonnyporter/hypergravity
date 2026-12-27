@@ -140,7 +140,10 @@ struct StartView: View {
             }
         } actions: {
             // One shape in one place. What the arrow does when nobody can work yet stands below the box.
-            SendButton(label: startTitle(download), keys: AppCommand.send.keys, isFilled: somebody != .nobody && notice == nil) {
+            SendButton(
+                label: startTitle(download), keys: AppCommand.send.keys, isFilled: somebody != .nobody && notice == nil,
+                isForTonight: WindowModel.isTonight(window.new.text)
+            ) {
                 window.send(now: false, app)
             }
             .contextMenu {

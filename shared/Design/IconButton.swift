@@ -363,10 +363,12 @@ struct SendButton: View {
     var keys: String?
     /// The filled button of the page. Otherwise the body is dark glass.
     var isFilled = true
+    /// The message goes into tonight's plan and not out now.
+    var isForTonight = false
     let action: () -> Void
 
     var body: some View {
-        RoundButton(does == .stop ? .stop : .send, label ?? does.title, keys: keys, isFilled: isFilled && does != .stop, action: action)
+        RoundButton(does == .stop ? .stop : isForTonight ? .moon : .send, isForTonight ? Copy.Night.queueForTonight : label ?? does.title, keys: keys, isFilled: isFilled && does != .stop, action: action)
     }
 }
 

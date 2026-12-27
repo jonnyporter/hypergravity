@@ -234,8 +234,10 @@ extension Desk {
         switch command {
         case .rules: openMain().showRules()
         case .newSession:
-            if let current, current.place == .rules {
+            if let current, current.place == .rules, current.rulesTab == .active {
                 current.newRuleRequest += 1
+            } else if let current, current.place == .rules, current.rulesTab == .night, app.night != nil {
+                current.writeForTonight()
             } else { startNew() }
         case .openFolder:
             FolderPanel.choose(from: app.suggestedFolder) { [weak self] in self?.startNew(folder: $0) }
