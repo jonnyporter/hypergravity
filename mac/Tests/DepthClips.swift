@@ -7,8 +7,13 @@ import XCTest
     private func clip(named name: String) throws -> Clip {
         switch name {
         case "depth-1":
-            return Clip(width: 280, height: 280, duration: 2) { seconds in
+            return Clip(width: 280, height: 280, duration: 2) { _ in
                 BlackHoleView(state: .running, size: 280)
+            }
+        case "marks-1":
+            try MarkSample.checkShapes()
+            return Clip(width: 320, height: 410, duration: 3, stills: [0, 0.75, 1.5]) { _ in
+                MarkSample()
             }
         default:
             throw CaptureError("Unknown clip \(name). Add it to DepthClips.swift.")
