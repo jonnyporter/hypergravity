@@ -608,7 +608,7 @@ def _require_effort(model_name: str, available: list[str], effort: str, shown: s
     raise HygProblem(i18n.t("hyg.commands._require_effort", "{model_name} doesn’t support “{shown}” effort. Available: {value3}.", model_name=model_name, shown=shown, value3=', '.join(available)))
 
 
-def new_mode() -> str:
+def new_mode() -> tuple[str, str]:
     """Read the last choice from the Mac app. A missing preference means Auto."""
     import plistlib
 
@@ -617,12 +617,23 @@ def new_mode() -> str:
         with path.open("rb") as stream:
             prefs = plistlib.load(stream)
     except (OSError, ValueError, plistlib.InvalidFileException):
-        return "auto"
-    mode = prefs.get("LastMode") if isinstance(prefs, dict) else None
-    return mode if isinstance(mode, str) and mode in MODES else "auto"
+        return "auto", ""
+    if not isinstance(prefs, dict):
+        return "auto", ""
+    mode, approved = prefs.get("LastMode"), prefs.get("BypassDefault")
+    return (
+        mode if isinstance(mode, str) and mode in MODES else "auto",
+        approved if isinstance(approved, str) else "",
+    )
 
 
-async def mode_fields(desk: Desk, mode: str, session: dict[str, Any] | None = None) -> dict[str, Any]:
+async def mode_fields(
+    desk: Desk, mode: str, session: dict[str, Any] | None = None, *, approved: str = "",
+) -> dict[str, Any]:
+    if approved and session is None:
+        status = await desk.mac.get("/api/status")
+        if status.get("bypass_modes") is True and status.get("server_id") == approved:
+            mode = "bypass"
     if mode != "bypass":
         fields: dict[str, Any] = {"agent_mode": mode}
         if session and session.get("bypass"):
@@ -632,7 +643,7 @@ async def mode_fields(desk: Desk, mode: str, session: dict[str, Any] | None = No
         raise HygProblem(hyg_words.BYPASS_TERMINAL)
     if session and session.get("bypass"):
         return {}
-    if (await desk.mac.get("/api/status")).get("bypass_modes") is not True:
+    if not approved and (await desk.mac.get("/api/status")).get("bypass_modes") is not True:
         raise HygProblem(hyg_words.BYPASS_OLD)
     return {"agent_mode": "auto", "bypass": True}
 
@@ -648,7 +659,8 @@ async def change_mode(desk: Desk) -> int:
 async def begin(desk: Desk) -> dict[str, Any]:
     """A new session in this folder, with what was chosen on the command line."""
     args, mac = desk.args, desk.mac
-    fields = await mode_fields(desk, args.mode or new_mode())
+    mode, approved = (args.mode, "") if args.mode else new_mode()
+    fields = await mode_fields(desk, mode, approved=approved)
     sessions = await desk.sessions()
     agent, model = await choose_worker(mac, resolve_agent_id(args.agent), args.model, sessions)
     if args.effort is not None:
@@ -666,7 +678,8 @@ async def begin(desk: Desk) -> dict[str, Any]:
         body["reasoning_effort"] = args.effort
     if getattr(args, "speed", None):
         body["fast"] = args.speed == "fast"
-    session = await mac.post("/api/sessions", body, limit=120)
+    options = {"extensions": {"bypass_default": True}} if approved and fields.get("bypass") else {}
+    session = await mac.post("/api/sessions", body, limit=120, **options)
     if not args.json:
         await introduce(desk, session)
     return session

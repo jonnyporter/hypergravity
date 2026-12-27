@@ -51,6 +51,7 @@ class Review:
 
     async def ask(
         self, view: Any, *, changed: bool, local: bool = False, prompt: Prompt | None = None, bypass: bool = False,
+        approved_default: bool = False,
     ) -> str | None:
         if not isinstance(view, dict) or type(view.get("required")) is not bool:
             raise NotConfirmed(texts.SURE_UNAVAILABLE)
@@ -68,6 +69,8 @@ class Review:
             raise NotConfirmed(texts.SURE_UNAVAILABLE)
         if not self.yes and self.keyboard is None:
             raise NotConfirmed(words.SURE_TERMINAL)
+        if bypass and approved_default and not changed:
+            return code
         screen = self.screen
         screen.status(None)
         warning = _text(view.get("warning")) or (texts.SURE_CHANGED if changed else "")
@@ -145,7 +148,9 @@ async def send(
         try:
             if bypass and (not isinstance(view, dict) or view.get("required") is not True):
                 raise NotConfirmed(texts.SURE_UNAVAILABLE)
-            return await review.ask(view, changed=changed, prompt=prompt, bypass=bypass)
+            default = (request.method == "POST" and request.url.path == "/api/sessions"
+                       and request.extensions.get("bypass_default") is True)
+            return await review.ask(view, changed=changed, prompt=prompt, bypass=bypass, approved_default=default)
         finally:
             if review.keyboard and isinstance(view, dict) and view.get("changed_tests"):
                 for item in view.get("tasks") or []:

@@ -24,7 +24,7 @@ Hypergravity speaks like a calm, exact colleague who reports what is true and ge
 | pairing | Connect iPhone to Mac (*relay* when remote) | linking, syncing, wormhole |
 | plan, limit | Subscription tier and usage allowance | quota, rate limit, cap, credits |
 | Needs you, Ready, Working, Done | Waiting on you; awaiting action; active; complete | Blocked, Pending, Active, Idle |
-| Ask, Plan, Agent, Auto | Read; plan; ask first; no asking | Chat, Safe, Autonomous |
+| Ask, Plan, Agent, Auto, Bypass | Answer, plan, ask before changes, review automatically, work without approval | Chat, Safe, Autonomous |
 | approval | Pause asking to edit or run | permission prompt, wish |
 | memory, disk space | Working RAM versus storage, separate | RAM, VRAM, swap (*moved to disk*) |
 | conversation length | Conversation a model holds | context, context window, token budget |

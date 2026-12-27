@@ -217,7 +217,7 @@ Before every step the helper calls `judge(step, outside)` of `stakes`, and does 
 
 The judge is the package `server/hypergravity_server/stakes`. A button that goes on in a window that could not be read completely can count as unclear. A write without a number uses the field the hands say would get it. The helper asks once for each new site before acting in a page, see "The web".
 
-Outside reads count for the whole session. A command after a page, mail or an outside tool needs a fresh yes even in Auto. Until then a plain Auto command runs as before. Known key values are taken out of window text before recording or showing it. A window that contains one gets no picture.
+Outside reads count for the session. App tools keep their own questions in Auto. Commands follow [Modes](modes.md), including the check for sending files, variables or keys after reading outside text. Known key values are taken out of window text before recording or showing it. A window that contains one gets no picture.
 
 A script that only reads is not brought to the judge. `computer/scripts.py` tells which ones do, and every other script needs a yes.
 

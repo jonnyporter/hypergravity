@@ -204,14 +204,14 @@ def test_mac_session_preference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     from hypergravity_server.hyg.commands import new_mode
 
     monkeypatch.setenv("HOME", str(tmp_path))
-    assert new_mode() == "auto"
+    assert new_mode() == ("auto", "")
     path = tmp_path / "Library/Preferences/net.oovra.hypergravity.mac.plist"
     path.parent.mkdir(parents=True)
     for mode in ("ask", "plan", "agent", "auto", "bypass", "unknown"):
         path.write_bytes(plistlib.dumps({"LastMode": mode}))
-        assert new_mode() == (mode if mode in words.MODES else "auto")
+        assert new_mode() == (mode if mode in words.MODES else "auto", "")
     path.write_bytes(b"invalid")
-    assert new_mode() == "auto"
+    assert new_mode() == ("auto", "")
 
 
 async def test_bypass_requires_helper_support_and_a_receipt() -> None:

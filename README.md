@@ -36,13 +36,17 @@ External agents include Claude Code, Codex, Antigravity, OpenCode, Kiro, GitHub 
 Some appear only after you install them. Sign in through the agent’s own program.
 
 **Ask** answers without editing files. **Plan** proposes steps. **Agent** asks before edits and commands by default.
-**Auto** can do routine work on its own and still asks before serious steps such as merging, pushing, deleting or granting access.
 
-In **Settings > General**, look for **Install hyg** or **Copy command**. From a project folder, try these commands.
+**Auto** starts new sessions unless you choose another mode. Claude Code, Codex and supported ACP agents use their own automatic review. If they refer a decision to you, you see their question. With a local model, an endpoint or a program without automatic review, Hypergravity [checks the step](docs/plan/modes.md#4a-our-own-review). Tests, installs, web reads, project edits, deletions and pushes to a feature branch can run without a question. Scripts can do more than their command line shows.
+
+**Bypass** lets the agent work without approval and can give it the same file access you have. A program can still enforce its own limits. Check the session, agent, folder and Mac before turning it on. Switching back to Auto takes effect without confirmation. Choosing Bypass for one session leaves the default for new sessions unchanged.
+
+In **Settings > General**, look for **Install hyg** or **Copy command**. Use `hyg --mode bypass "task"` for a new session or `hyg mode bypass` for the current one. Both require typing `yes` in a foreground terminal. Without `--mode`, a new session follows the Mac’s **New sessions start in** setting. If you approved Bypass there, new terminal sessions on this Mac skip the question. Scripts still need to choose a different mode. From a project folder, try these commands.
 
 ```sh
 hyg ask "Where is the cutoff?"
 hyg go "Explain what happens near midnight."
+hyg mode auto
 hyg ls --here
 hyg help
 ```

@@ -347,6 +347,33 @@ def test_auto_explains_automatic_review(home: Home) -> None:
     assert "Auto: uses automatic review" in done.stderr
 
 
+def test_saved_bypass_is_only_for_new_sessions_on_this_mac(home: Home) -> None:
+    import plistlib
+
+    folder = home.folder("saved-bypass")
+    path = home.root / "Library/Preferences/net.oovra.hypergravity.mac.plist"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    server = home.api("GET", "/api/status")["server_id"]
+    try:
+        path.write_bytes(plistlib.dumps({"BypassDefault": "another", "LastMode": "plan"}))
+        assert home.hyg(folder, "hello").returncode == 0
+        assert home.last()["agent_mode"] == "plan"
+        path.write_bytes(plistlib.dumps({"BypassDefault": server}))
+        assert home.hyg(folder, "hello", given="yes\n").returncode != 0
+        start = home.terminal(folder, "hello")
+        start.sees("Bypass: works without asking")
+        assert start.ends() == 0 and "Type yes" not in start.text
+        assert home.last()["bypass"]
+        assert home.hyg(folder, "--mode", "auto", "hello").returncode == 0
+        assert not home.last()["bypass"]
+        explicit = home.terminal(folder, "mode", "bypass")
+        explicit.sees("Type yes")
+        explicit.press("no\r")
+        assert explicit.ends() != 0 and not home.last()["bypass"]
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def test_bypass_requires_a_terminal_and_a_written_yes(home: Home) -> None:
     folder = home.folder("Bypass")
     before = home.api("GET", "/api/sessions")["sessions"]
