@@ -13,6 +13,7 @@ struct Question: Decodable, Sendable {
     var from: String?
     var tip: String?
     var files: [String]?
+    var ignored: [String]?
     /// A folder or a branch to compare with.
     var other: String?
     var piece: String?

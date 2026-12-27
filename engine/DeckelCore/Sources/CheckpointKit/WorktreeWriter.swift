@@ -75,6 +75,11 @@ struct WorktreeWriter: Sendable {
 
     /// Copies back an ignored file or folder. Returns false when its copy no longer exists.
     mutating func putBack(_ entry: IgnoredCloneEntry) throws -> Bool {
+        if entry.wasAbsent == true {
+            overwrittenIgnoredPaths.append(entry.relativePath)
+            try remove(entry.relativePath)
+            return true
+        }
         guard WorktreeSnapshotter.exists(entry.vaultPath) else { return false }
         let path = entry.relativePath
         if entry.wasDisplaced == true && WorktreeSnapshotter.isDirectory(entry.vaultPath) {

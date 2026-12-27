@@ -11869,6 +11869,50 @@
         }
       }
     },
+    "Project.ignoredFiles": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignored files to keep"
+          }
+        }
+      }
+    },
+    "Project.ignoredHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One project path per line. This choice is saved for future checkpoints. Leave out private files."
+          }
+        }
+      }
+    },
+    "Project.checkpointLimit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Private files and ignored files outside the checkpoint cannot be restored."
+          }
+        }
+      }
+    },
+    "Project.ignoredMissing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot restore these ignored files"
+          }
+        }
+      }
+    },
     "Project.changes": {
       "extractionState": "manual",
       "localizations": {

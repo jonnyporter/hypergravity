@@ -401,6 +401,22 @@ public actor CheckpointService {
         }
     }
 
+    // Git does not include ignored files in its tree. Bind their versions to the preview too.
+    private func reviewTree(_ tree: String, _ worktree: Worktree, _ state: Checkpoint) -> String {
+        let paths = state.ignoredClones.filter { $0.wasDisplaced != true }.map(\.relativePath)
+        guard !paths.isEmpty else { return tree }
+        var hash = SHA256()
+        hash.update(data: Data(tree.utf8))
+        for path in paths.sorted() {
+            let file = worktree.rootURL.appendingPathComponent(path)
+            var info = stat()
+            let present = lstat(file.path, &info) == 0
+            let mark = "\(path):\(present):\(info.st_ino):\(info.st_size):\(info.st_mtimespec):\(info.st_ctimespec)"
+            hash.update(data: Data(mark.utf8))
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     // MARK: - Restore Preview
 
     public func previewRestore(
@@ -425,8 +441,21 @@ public actor CheckpointService {
             try await requireKnownPaths(selection, checkpoint: target, live: live, snapshotter: snapshotter)
         }
 
-        let changes = plan.installs.map { RestoreFileChange(path: $0.path, kind: $0.kind) }
+        var changes = plan.installs.map { RestoreFileChange(path: $0.path, kind: $0.kind) }
             + plan.removals.map { RestoreFileChange(path: $0, kind: .quarantine) }
+        var shown = Set(changes.map(\.path))
+        for item in target.ignoredClones {
+            let path = item.relativePath
+            guard item.wasDisplaced != true, selection?.contains(path) ?? true,
+                  !WorktreeSnapshotter.looksSecret(path), shown.insert(path).inserted else { continue }
+            let local = worktree.rootURL.appendingPathComponent(path).path
+            if item.wasAbsent == true {
+                if WorktreeSnapshotter.exists(local) { changes.append(RestoreFileChange(path: path, kind: .quarantine)) }
+            } else if WorktreeSnapshotter.isRegularFile(item.vaultPath),
+                      !FileManager.default.contentsEqual(atPath: local, andPath: item.vaultPath) {
+                changes.append(RestoreFileChange(path: path, kind: WorktreeSnapshotter.exists(local) ? .modify : .create))
+            }
+        }
         let headRes = try await runner.runGit(["rev-parse", "--verify", "HEAD"], in: worktree.rootURL)
         let liveHead = headRes.succeeded ? headRes.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) : nil
 
@@ -436,7 +465,7 @@ public actor CheckpointService {
         }
         return RestorePreview(
             targetCheckpoint: target,
-            liveTree: live.treeOID,
+            liveTree: reviewTree(live.treeOID, worktree, target),
             selectedPaths: paths,
             changes: changes.sorted { $0.path < $1.path },
             headChangedSinceCheckpoint: liveHead != target.headOID,
@@ -569,7 +598,7 @@ public actor CheckpointService {
                     throw DeckelError.safetyCheckpointFailed("Simulated safety capture failure")
                 }
                 let overwrittenClones = target.ignoredClones
-                    .filter { $0.wasDisplaced == true || restoreIgnoredClones }
+                    .filter { (selection?.contains($0.relativePath) ?? true) && ($0.wasDisplaced == true || restoreIgnoredClones) }
                     .map(\.relativePath)
                 let safetyPatterns = Array(
                     Set(backupIgnoredPatterns + overwrittenClones)
@@ -587,7 +616,7 @@ public actor CheckpointService {
                 throw DeckelError.safetyCheckpointFailed(error.localizedDescription)
             }
             do {
-                if let expectedTree, sealed.snapshot.treeOID != expectedTree { throw RestoreTreeChanged() }
+                if let expectedTree, reviewTree(sealed.snapshot.treeOID, worktree, target) != expectedTree { throw RestoreTreeChanged() }
                 plan = try await makePlan(from: sealed.snapshot, to: loaded, selection: selection, snapshotter: snapshotter)
                 if let selection, !isUndo {
                     try await requireKnownPaths(selection, checkpoint: target, live: sealed.snapshot, snapshotter: snapshotter)
@@ -595,6 +624,7 @@ public actor CheckpointService {
                 try? FileManager.default.removeItem(at: stagingRoot)
                 try await extract(plan.installs, from: loaded, into: stagingRoot, snapshotter: snapshotter)
                 let now = try await withScratchDirectory { try await snapshotter.snapshot(in: $0) }
+                if let expectedTree, reviewTree(now.treeOID, worktree, target) != expectedTree { throw RestoreTreeChanged() }
                 if now == sealed.snapshot { break }
             } catch {
                 // Nothing in the worktree was changed yet, so this backup has no purpose.
@@ -609,6 +639,22 @@ public actor CheckpointService {
 
         var safety = sealed.checkpoint
         let quarantineRoot = await store.quarantineDirectoryURL.appendingPathComponent(txnID.uuidString, isDirectory: true)
+        if restoreIgnoredClones {
+            let backedUp = Set(safety.ignoredClones.map(\.relativePath))
+            for entry in target.ignoredClones where entry.wasDisplaced != true {
+                let path = entry.relativePath
+                guard selection?.contains(path) ?? true, !backedUp.contains(path),
+                      !WorktreeSnapshotter.looksSecret(path) else { continue }
+                let file = worktree.rootURL.appendingPathComponent(path)
+                guard !WorktreeSnapshotter.exists(file.path), file.resolvingSymlinksInPath().path == file.path else {
+                    throw DeckelError.safetyCheckpointFailed(path)
+                }
+                safety.ignoredClones.append(IgnoredCloneEntry(
+                    relativePath: path, vaultPath: "", byteSize: 0, usedAPFSClone: false, wasAbsent: true
+                ))
+            }
+            if safety.ignoredClones.count != backedUp.count { try await store.saveCheckpoint(safety) }
+        }
         let safetyID = safety.id
         func journal(_ state: String, _ detail: String) async throws {
             try await store.recordRestoreJournal(
@@ -924,6 +970,8 @@ public actor CheckpointService {
                   !WorktreeSnapshotter.looksSecret(trimmed) else { continue }
 
             let srcURL = worktreeRoot.appendingPathComponent(trimmed)
+            guard srcURL.resolvingSymlinksInPath().path == srcURL.path,
+                  WorktreeSnapshotter.isRegularFile(srcURL.path) else { continue }
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: srcURL.path, isDirectory: &isDir), !isDir.boolValue, !WorktreeSnapshotter.isSymlink(srcURL.path) else {
                 continue

@@ -355,19 +355,23 @@ public struct IgnoredCloneEntry: Codable, Sendable, Hashable, Identifiable {
     /// True for a file or folder that a restore had to move out of the way because Git was ignoring it.
     /// Restoring the safety checkpoint always puts it back.
     public let wasDisplaced: Bool?
+    /// Undo must put back the absence of a file created by a restore.
+    public let wasAbsent: Bool?
 
     public init(
         relativePath: String,
         vaultPath: String,
         byteSize: Int64,
         usedAPFSClone: Bool,
-        wasDisplaced: Bool? = nil
+        wasDisplaced: Bool? = nil,
+        wasAbsent: Bool? = nil
     ) {
         self.relativePath = relativePath
         self.vaultPath = vaultPath
         self.byteSize = byteSize
         self.usedAPFSClone = usedAPFSClone
         self.wasDisplaced = wasDisplaced
+        self.wasAbsent = wasAbsent
     }
 }
 

@@ -2422,6 +2422,10 @@ enum Copy {
     // MARK: - The project page
 
     enum Project {
+        static var ignoredMissing: String { tr("Project.ignoredMissing", "Cannot restore these ignored files") }  // words: draft
+        static var checkpointLimit: String { tr("Project.checkpointLimit", "Private files and ignored files outside the checkpoint cannot be restored.") }  // words: draft
+        static var ignoredHint: String { tr("Project.ignoredHint", "One project path per line. This choice is saved for future checkpoints. Leave out private files.") }  // words: draft
+        static var ignoredFiles: String { tr("Project.ignoredFiles", "Ignored files to keep") }  // words: draft
         static var fetchUndo: String { tr("Project.fetchUndo", "You can remove the new folder in Finder.") }  // words: draft
         static var fetchQuestion: String { tr("Project.fetchQuestion", "Fetch this project?") }  // words: draft
         static var fetchProject: String { tr("Project.fetchProject", "Fetch project") }  // words: draft

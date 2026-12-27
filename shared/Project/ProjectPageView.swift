@@ -23,6 +23,7 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
     @State private var tickedChecks: Set<String> = []
     @State private var customCheckCommand = ""
     @State private var isSavingCheckpointFormOpen = false
+    @State private var ignoredNames = ""
     @State private var checkpointLabel = ""
 
     private struct PollKey: Hashable {
@@ -764,6 +765,7 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
     private var checkpointsSection: some View {
         let saveButton = Button(Copy.Project.saveCheckpoint) {
             isSavingCheckpointFormOpen.toggle()
+            ignoredNames = work.picture?.checkpointIgnored?.joined(separator: "\n") ?? ""
             if !isSavingCheckpointFormOpen { checkpointLabel = "" }
         }
         .plainButton()
@@ -795,6 +797,15 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, Sized.fieldPadding)
                         .codeSurface()
+                    if work.picture?.checkpointIgnored != nil {
+                        Text(Copy.Project.ignoredHint).type(Sized.note).foregroundStyle(HG.muted)
+                        TextField(Copy.Project.ignoredFiles, text: $ignoredNames, axis: .vertical)
+                            .textFieldStyle(.plain)
+                            .lineLimit(1...5)
+                            .autocorrectionDisabled()
+                            .padding(12)
+                            .codeSurface()
+                    }
                     WorkButtons {
                         Button(Copy.Git.notNow) {
                             isSavingCheckpointFormOpen = false
@@ -804,8 +815,9 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
                     } main: {
                         Button(work.isSavingCheckpoint ? Copy.Project.saving : Copy.Project.save) {
                             let label = checkpointLabel
+                            let ignored = work.picture?.checkpointIgnored.map { _ in CheckpointSelection(ignoredNames).names }
                             Task {
-                                if await work.saveCheckpoint(label: label) != nil {
+                                if await work.saveCheckpoint(label: label, ignored: ignored) != nil {
                                     checkpointLabel = ""
                                     isSavingCheckpointFormOpen = false
                                 }

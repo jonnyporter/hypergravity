@@ -455,6 +455,40 @@ struct SavedStatesTests {
         }
     }
 
+    @Test("Ignored files require a fresh review and undo restores absence")
+    func chosenIgnored() async throws {
+        let h = try Harness()
+        do {
+            try h.write(".gitignore", "cache/\n.env\n")
+            try Harness.git(["add", ".gitignore"], in: h.repo)
+            try Harness.git(["commit", "-qm", "base"], in: h.repo)
+            try h.write("cache/file", "one")
+            try h.write(".env", "do not copy")
+            let saved = try await h.ask(["do": "save", "path": h.repo.path, "ignored": ["cache/file", ".env"]])
+            #expect(saved["ignored"] as? [String] == ["cache/file"])
+            let id = try #require(saved["id"] as? String)
+            try h.write("cache/file", "two")
+            let preview = try await h.ask(["do": "look_back", "path": h.repo.path, "state": id])
+            let tree = try #require(preview["tree"] as? String)
+            try h.write("cache/file", "new")
+            await #expect(throws: NSError.self) {
+                _ = try await h.ask(["do": "go_back", "path": h.repo.path, "state": id, "tree": tree])
+            }
+            #expect(try h.read("cache/file") == "new")
+            try FileManager.default.removeItem(at: h.repo.appendingPathComponent("cache/file"))
+            let result = try await h.ask(["do": "go_back", "path": h.repo.path, "state": id])
+            #expect(try h.read("cache/file") == "one")
+            let before = try #require(result["before"] as? [String: Any])
+            let undo = try #require(before["id"] as? String)
+            _ = try await h.ask(["do": "go_back", "path": h.repo.path, "state": undo, "is_undo": true])
+            #expect(!h.exists("cache/file"))
+            await h.finish()
+        } catch {
+            await h.finish()
+            throw error
+        }
+    }
+
     @Test("is_undo scopes restore to passed paths and skips missing paths")
     func isUndoScopesAndSkipsMissing() async throws {
         let harness = try Harness()

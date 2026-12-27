@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import git_merge, words
 from .engine import Engine, EngineProblem
+from .files.hiding import looks_secret
 from .git_run import ask
 from .git_work import project_of, unmerged
 
@@ -37,6 +38,7 @@ class Checkpoint(BaseModel):
     at: str
     branch: str
     tree: str
+    ignored: list[str] = Field(default_factory=list)
     files: int
 
 
@@ -52,6 +54,7 @@ class CheckpointChange(BaseModel):
 class CheckpointPreview(BaseModel):
     tree: str | None = None
     changes: list[CheckpointChange]
+    cannot_restore: list[str] = Field(default_factory=list)
     branch_moved: bool
 
 
@@ -63,6 +66,7 @@ class CheckpointRestore(BaseModel):
 
 
 class SaveCheckpointRequest(BaseModel):
+    ignored: list[str] | None = Field(default=None, max_length=100)
     label: str | None = Field(default=None, max_length=120)
 
 
@@ -99,6 +103,24 @@ def _is_inside(path: str, root: str) -> bool:
     return Path(os.path.realpath(path)).is_relative_to(Path(root))
 
 
+async def _ignored(root: str, names: list[str]) -> list[str]:
+    if not names:
+        return []
+    for name in names:
+        file = Path(root) / name
+        if (
+            not name or len(name) > 1024 or name != name.strip() or ".." in name or looks_secret(name)
+            or any(ord(c) < 32 for c in name) or ".git" in name.lower().split("/")
+            or Path(name).is_absolute() or str(Path(name)) != name
+            or os.path.realpath(file) != str(file) or (file.exists() and not file.is_file())
+        ):
+            raise CheckpointConflict(words.CHECKPOINT_IGNORED)
+    answer = await ask(root, "check-ignore", "--stdin", "-z", given="\0".join(names) + "\0")
+    if not answer or set(answer.rstrip("\0").split("\0")) != set(names):
+        raise CheckpointConflict(words.CHECKPOINT_IGNORED)
+    return list(dict.fromkeys(names))
+
+
 async def _is_git_busy(root: str) -> bool:
     if await git_merge.is_merging(root):
         return True
@@ -132,15 +154,24 @@ class WorkCheckpoints:
         answer = await self._ask("saved", path=root, limit=60)
         return CheckpointList(checkpoints=[Checkpoint(**state) for state in answer["states"]])
 
-    async def save(self, path: str, label: str | None = None) -> Checkpoint:
+    async def save(self, path: str, label: str | None = None, ignored: list[str] | None = None) -> Checkpoint:
         root = await project_of(path)
         cleaned = (label or "").strip() or None
-        return Checkpoint(**await self._ask("save", path=root, label=cleaned, limit=120))
+        projects = self._keeper._chosen
+        names = await _ignored(root, projects.of(root).checkpoint_ignored if ignored is None else ignored)
+        saved = Checkpoint(**await self._ask("save", path=root, label=cleaned, ignored=names, limit=120))
+        if any(name not in saved.ignored and (Path(root) / name).exists() for name in names):
+            raise CheckpointConflict(words.CHECKPOINT_MISSING)
+        if ignored is not None:
+            await projects.change(root, checkpoint_ignored=names)
+        return saved
 
     async def preview(self, path: str, checkpoint_id: str, files: list[str] | None = None) -> CheckpointPreview:
         root = await project_of(path)
         answer = await self._ask("look_back", path=root, state=checkpoint_id, files=files, limit=120)
-        return CheckpointPreview(**answer)
+        chosen = self._keeper._chosen.of(root).checkpoint_ignored
+        missing = sorted(set(chosen).difference(answer.get("ignored", [])) | set(answer.get("missing", [])))
+        return CheckpointPreview(**answer, cannot_restore=missing)
 
     async def restore(
         self, path: str, checkpoint_id: str, files: list[str] | None = None, *, is_undo: bool = False,

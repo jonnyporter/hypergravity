@@ -16,9 +16,11 @@ struct SavedStateAnswer: Encodable, Sendable {
     /// The mark for its content, the same as in `facts`.
     var tree: String
     var files: Int
+    var ignored: [String]
 
     init(_ state: Checkpoint) {
         (id, title, at, branch, tree, files) = (state.id.uuidString, state.label, state.createdAt, state.branchName, state.treeOID, state.changedFileCount)
+        ignored = state.ignoredClones.filter { $0.wasDisplaced != true }.map(\.relativePath)
         kind = switch state.trigger {
         case .manual: .byHand
         case .preRestore, .preRevert, .preGate: .before
@@ -40,6 +42,8 @@ struct LookBackAnswer: Encodable, Sendable {
         var kind: Kind
     }
 
+    var ignored: [String]
+    var missing: [String]
     var changes: [Change]
     /// There are other commits now. They stay, only the files change.
     var branchMoved: Bool
@@ -63,13 +67,17 @@ extension Engine {
 
     func save(_ question: Question) async throws -> Answer {
         let folder = try await core.git.folder(at: question.place()).worktree
-        return SavedStateAnswer(try await core.checkpoints.capture(worktree: folder, label: question.label, ignoredPatterns: []))
+        return SavedStateAnswer(try await core.checkpoints.capture(worktree: folder, label: question.label, ignoredPatterns: question.ignored ?? []))
     }
 
     func lookBack(_ question: Question) async throws -> Answer {
         let (folder, state) = try await savedState(question)
         let preview = try await core.checkpoints.previewRestore(worktree: folder, target: state, paths: question.files)
+        let chosen = state.ignoredClones.filter { $0.wasDisplaced != true }
+        let available = chosen.filter { $0.wasAbsent == true || FileManager.default.fileExists(atPath: $0.vaultPath) }
         return LookBackAnswer(
+            ignored: available.map(\.relativePath),
+            missing: chosen.filter { !available.contains($0) }.map(\.relativePath),
             changes: preview.changes.map { change in
                 let kind: LookBackAnswer.Kind = switch change.kind {
                 case .modify: .changed
@@ -90,7 +98,7 @@ extension Engine {
                 worktree: folder,
                 target: state,
                 paths: question.files,
-                backupIgnoredPatterns: [],
+                restoreIgnoredClones: true,
                 isUndo: question.isUndo == true,
                 expectedTree: question.tree
             )

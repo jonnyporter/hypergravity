@@ -551,14 +551,15 @@ final class ProjectWork: ObservableObject {
     }
 
     @discardableResult
-    func saveCheckpoint(label: String?) async -> ProjectCheckpoint? {
+    func saveCheckpoint(label: String?, ignored: [String]? = nil) async -> ProjectCheckpoint? {
         guard capabilities.checkpoints, !isSavingCheckpoint else { return nil }
         isSavingCheckpoint = true
         defer { isSavingCheckpoint = false }
         let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalized = (trimmed?.isEmpty == false) ? trimmed : nil
         do {
-            let saved = try await client.saveCheckpoint(label: normalized, path: path)
+            let saved = try await client.saveCheckpoint(label: normalized, path: path, ignored: ignored)
+            if let ignored { picture?.checkpointIgnored = ignored }
             prependCheckpoint(saved)
             checkpointProblem = nil
             return saved

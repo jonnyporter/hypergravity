@@ -330,6 +330,7 @@ class ProjectPicture(HostBinding):
     merge_queue: MergeQueue = Field(default_factory=MergeQueue)
     auto_trash_hours: int | None = 24
     strip_agent_names: bool = False
+    checkpoint_ignored: list[str] = Field(default_factory=list)
     fetch_before_merge: bool = True
     host: ProjectHost = Field(default_factory=ProjectHost)
 
@@ -408,6 +409,7 @@ class WorkProjects:
             takes_requests=takes_requests, always_allowed=chosen.always_allowed, default_env_mode=default_env_mode,
             allowed_since={cmd: chosen.allowed_since[cmd] for cmd in chosen.always_allowed if cmd in chosen.allowed_since},
             auto_trash_hours=chosen.auto_trash_hours, strip_agent_names=chosen.strip_agent_names,
+            checkpoint_ignored=chosen.checkpoint_ignored,
             fetch_before_merge=chosen.fetch_before_merge, host=host,
         )  # fmt: skip
         picture.repos = chosen.repos

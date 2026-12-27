@@ -803,3 +803,16 @@ private actor FakeCheckpointHelper: ProjectHelper {
     func carryOut(_ step: Work.Action, sessionID: String, shown work: Work?, message: String?) async throws -> Work? { nil }
     func cleanUpSession(id: String) async throws -> Work? { nil }
 }
+
+struct CheckpointSelectionTests {
+    @Test func ignoredFilesAndOlderHelpers() throws {
+        #expect(CheckpointSelection("abc\n\n a file \nabc").names == ["abc", "a file"])
+        let decoder = JSONDecoder()
+        let older = try decoder.decode(ProjectPicture.self, from: Data(#"{"path":"p"}"#.utf8))
+        #expect(older.checkpointIgnored == nil)
+        let new = try decoder.decode(ProjectPicture.self, from: Data(#"{"path":"p","checkpoint_ignored":["abc"]}"#.utf8))
+        #expect(new.checkpointIgnored == ["abc"])
+        let preview = try decoder.decode(ProjectCheckpointPreview.self, from: Data(#"{"cannot_restore":["abc"]}"#.utf8))
+        #expect(preview.cannotRestore == ["abc"])
+    }
+}

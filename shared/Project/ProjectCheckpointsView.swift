@@ -391,6 +391,19 @@ struct ProjectCheckpointsView: View {
                                 .padding(.top, 16)
                                 .accessibilityHidden(true)
                         }
+                        if let preview {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(Copy.Project.checkpointLimit)
+                                if !preview.cannotRestore.isEmpty {
+                                    Text(Copy.Project.ignoredMissing)
+                                    Text(verbatim: preview.cannotRestore.joined(separator: "\n"))
+                                }
+                            }
+                            .type(Sized.note)
+                            .foregroundStyle(HG.muted)
+                            .padding(.horizontal, Sized.side)
+                            .padding(.top, 10)
+                        }
                         if let branchMovedNote = words.branchMovedNote {
                             Text(branchMovedNote)
                                 .type(Sized.note)

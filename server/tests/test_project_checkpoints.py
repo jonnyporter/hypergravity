@@ -762,3 +762,41 @@ def test_restore_receipt_binds_live_bytes_even_after_final_guard(tmp_path, monke
         assert fresh["code"] != review["code"]
         monkeypatch.setattr(manager, "_ensure_idle", original)
         assert client.post(path, json=body, headers=yes(fresh)).status_code == 200
+
+
+@needs_engine
+def test_chosen_ignored(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "repo")
+    (repo / ".gitignore").write_text("cache/\n.env\n*.key\n")
+    (repo / "cache").mkdir()
+    file = repo / "cache" / "a file"
+    file.write_text("one")
+    (repo / "cache" / "link").symlink_to(file)
+    (repo / ".env").write_text("PRIVATE=example")
+    path = "/api/project/checkpoints"
+    params = {"path": str(repo)}
+    with _mac_client(tmp_path) as client:
+        for name in [".env", "secret.key", "/a", "../a", "cache/link", "cache", "a.txt", "cache/../a"]:
+            response = client.post(path, params=params, json={"ignored": [name]})
+            assert response.status_code == 409, (name, response.text)
+        chosen = ["cache/a file", "cache/missing"]
+        response = client.post(path, params=params, json={"ignored": chosen})
+        assert response.status_code == 200, response.text
+        saved = response.json()
+        assert saved["ignored"] == ["cache/a file"]
+        assert client.get("/api/project", params=params).json()["checkpoint_ignored"] == chosen
+        assert client.post(path, params=params, json={}).json()["ignored"] == ["cache/a file"]
+        file.write_text("two")
+        base = f"{path}/{saved['id']}"
+        preview = client.post(f"{base}/preview", params=params, json={}).json()
+        assert preview["changes"] == [{"path": "cache/a file", "kind": "changed"}]
+        assert preview["cannot_restore"] == ["cache/missing"]
+        restore = client.post(f"{base}/restore", params=params, json={"files": ["cache/a file"]})
+        assert restore.status_code == 200, restore.text
+        assert file.read_text() == "one"
+        before = restore.json()["before"]["id"]
+        undo = client.post(f"{path}/{before}/restore", params=params, json={"is_undo": True})
+        assert undo.status_code == 200, undo.text
+        assert file.read_text() == "two"
+        assert client.post(path, params=params, json={"ignored": []}).json()["ignored"] == []
+        assert client.post(path, params=params, json={}).json()["ignored"] == []

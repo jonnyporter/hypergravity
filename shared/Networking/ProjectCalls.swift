@@ -35,6 +35,7 @@ protocol ProjectHelper: AnyObject, Sendable {
     func stopProgram(pid: Int, startedAt: String, force: Bool) async throws -> StoppedProgram
     func fetchCheckpoints(path: String) async throws -> [ProjectCheckpoint]
     func saveCheckpoint(label: String?, path: String) async throws -> ProjectCheckpoint
+    func saveCheckpoint(label: String?, path: String, ignored: [String]?) async throws -> ProjectCheckpoint
     func previewCheckpoint(id: String, files: [String]?, path: String) async throws -> ProjectCheckpointPreview
     func restoreCheckpoint(id: String, files: [String]?, isUndo: Bool, path: String) async throws -> ProjectCheckpointRestore
     func carryOut(_ step: Work.Action, sessionID: String, shown work: Work?, message: String?) async throws -> Work?
@@ -42,6 +43,10 @@ protocol ProjectHelper: AnyObject, Sendable {
 }
 
 extension ProjectHelper {
+    func saveCheckpoint(label: String?, path: String, ignored: [String]?) async throws -> ProjectCheckpoint {
+        try await saveCheckpoint(label: label, path: path)
+    }
+
     /// Treats any 404 from `/api/projects` as an older helper because that route takes no path.
     func fetchProjectList() async throws -> ProjectListResult {
         do {
@@ -90,11 +95,14 @@ private struct EmptyObjectBody: Encodable {}
 private struct CheckpointLabelBody: Encodable {
     let label: String?
 
-    enum CodingKeys: CodingKey { case label }
+    let ignored: [String]?
+
+    enum CodingKeys: CodingKey { case label, ignored }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(label, forKey: .label)
+        try c.encodeIfPresent(ignored, forKey: .ignored)
     }
 }
 
@@ -223,11 +231,15 @@ extension APIClient: ProjectHelper {
     }
 
     func saveCheckpoint(label: String?, path: String) async throws -> ProjectCheckpoint {
+        try await saveCheckpoint(label: label, path: path, ignored: nil)
+    }
+
+    func saveCheckpoint(label: String?, path: String, ignored: [String]?) async throws -> ProjectCheckpoint {
         try await send(
             method: "POST",
             path: "/api/project/checkpoints",
             queryItems: [URLQueryItem(name: "path", value: path)],
-            body: CheckpointLabelBody(label: label),
+            body: CheckpointLabelBody(label: label, ignored: ignored),
             timeout: 60
         )
     }

@@ -625,7 +625,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
 
     @app.post("/api/project/checkpoints", dependencies=all_guards)
     async def save_checkpoint(path: ProjectFolder, body: SaveCheckpointRequest, request: Request) -> Checkpoint:
-        return await tried(request.app.state.work.checkpoints.save(path, body.label))
+        return await tried(request.app.state.work.checkpoints.save(path, body.label, body.ignored))
 
     @app.post("/api/project/checkpoints/{id}/preview", dependencies=look_guards)
     async def preview_checkpoint(

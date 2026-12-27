@@ -1734,3 +1734,15 @@ def test_diff_ranges(home: Home) -> None:
     tip = git(folder, "rev-parse", "HEAD").strip()
     commit = home.hyg(folder, "diff", "--commit", tip, "--names")
     assert "days.py" in commit.stdout and "new.txt" not in commit.stdout, commit.stderr
+
+
+@pytest.mark.skipif(ENGINE is None, reason="The engine is not built: swift build --package-path engine")
+def test_project_keep_ignored(home: Home) -> None:
+    repo = home.folder("chosen")
+    (repo / ".gitignore").write_text("data\n")
+    (repo / "data").write_text("sample")
+    saved = home.hyg(repo, "project", "save", "--keep-ignored", "data", "--json")
+    assert saved.returncode == 0, saved.stderr
+    assert json.loads(saved.stdout)["ignored"] == ["data"]
+    cleared = home.hyg(repo, "project", "save", "--no-ignored", "--json")
+    assert json.loads(cleared.stdout)["ignored"] == []

@@ -551,6 +551,8 @@ def check_project_args(args: argparse.Namespace) -> None:
         raise HygProblem(words.NOT_OFFERED)
     where: list[str] = list(args.where)
     sub = None if args.open else (where[0] if where and where[0] in _PROJECT_SUBCOMMANDS else None)
+    if sub != "save" and (getattr(args, "keep_ignored", None) or getattr(args, "no_ignored", False)):
+        raise HygProblem(words.NOT_OFFERED)
     if args.file is not None:
         if sub != "restore":
             raise HygProblem(hyg_words.PROJECT_FILE_ONLY_RESTORE)
@@ -757,8 +759,11 @@ async def _save_checkpoint(desk: Desk) -> int:
     args, screen = desk.args, desk.screen
     folder = _resolve_folder(getattr(args, "folder", None))
     label = " ".join(args.where[1:]).strip() or None
+    body: dict[str, Any] = {"label": label}
+    if getattr(args, "keep_ignored", None) or getattr(args, "no_ignored", False):
+        body["ignored"] = args.keep_ignored or []
     saved = await desk.mac.post(
-        "/api/project/checkpoints", {"label": label}, params={"path": str(folder)}, limit=120
+        "/api/project/checkpoints", body, params={"path": str(folder)}, limit=120
     )
     if args.json:
         _json(desk, saved)
@@ -807,6 +812,10 @@ async def _restore_checkpoint(desk: Desk, checkpoint_id: str) -> int:
         if rest:
             text = words.and_more(len(rest), "").replace(str(len(rest)), f"{len(rest):,}", 1)
             lines.append(f"  {screen.dim(text)}")
+        lines.append(screen.dim(words.CHECKPOINT_LIMIT))
+        if missing := current.get("cannot_restore"):
+            lines.append(words.CHECKPOINT_SKIPPED)
+            lines.extend(plain(name, strict=True) for name in missing)
         if current.get("branch_moved"):
             lines.append(screen.dim(hyg_words.PROJECT_BRANCH_MOVED))
         screen.say("\n".join(lines), "asked")

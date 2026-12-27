@@ -138,6 +138,7 @@ class Project(HostBinding):
     # `None` disables auto-Trash; otherwise hours after landing (>= 1).
     auto_trash_hours: int | None = 24
     strip_agent_names: bool = False
+    checkpoint_ignored: list[str] = Field(default_factory=list)
     fetch_before_merge: bool = True
     # Hook name -> approved SHA-256 hex digest.
     approved_hooks: dict[str, str] = Field(default_factory=dict)

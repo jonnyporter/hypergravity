@@ -284,6 +284,17 @@ struct StoppedProgram: Decodable, Equatable, Sendable {
 }
 
 /// Full state of one project folder from `GET /api/project`.
+struct CheckpointSelection: Equatable, Sendable {
+    let names: [String]
+
+    init(_ text: String) {
+        var seen = Set<String>()
+        names = text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+}
+
 struct ProjectPicture: Decodable, Equatable, Sendable {
     enum LandsBy: String, Codable, Equatable, Sendable {
         case merge
@@ -312,6 +323,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
     var alwaysAllowed: [String] = []
     var allowedSince: [String: Double] = [:]
     /// Shallow root HTML files in the folder, `index.html` first. Empty on older helpers.
+    var checkpointIgnored: [String]?
     var webPages: [String] = []
 
     enum CodingKeys: String, CodingKey {
@@ -329,6 +341,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
         case takesRequests = "takes_requests"
         case alwaysAllowed = "always_allowed"
         case allowedSince = "allowed_since"
+        case checkpointIgnored = "checkpoint_ignored"
         case webPages = "web_pages"
     }
 
@@ -398,6 +411,7 @@ struct ProjectPicture: Decodable, Equatable, Sendable {
         takesRequests = c.kindly(.takesRequests) ?? false
         alwaysAllowed = c.kindly(all: .alwaysAllowed)
         allowedSince = c.kindly(.allowedSince) ?? [:]
+        checkpointIgnored = c.kindly(.checkpointIgnored)
         webPages = c.kindly(all: .webPages)
     }
 }
@@ -506,10 +520,12 @@ struct ProjectCheckpointPreview: Decodable, Equatable, Sendable {
     }
 
     var changes: [Change] = []
+    var cannotRestore: [String] = []
     var branchMoved = false
 
     enum CodingKeys: String, CodingKey {
         case changes
+        case cannotRestore = "cannot_restore"
         case branchMoved = "branch_moved"
     }
 
@@ -521,6 +537,7 @@ struct ProjectCheckpointPreview: Decodable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         changes = c.kindly(all: .changes)
+        cannotRestore = c.kindly(all: .cannotRestore)
         branchMoved = c.kindly(.branchMoved) ?? false
     }
 }
