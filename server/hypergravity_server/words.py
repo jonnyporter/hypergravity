@@ -4646,3 +4646,5 @@ def rewind_path(path: str, kept: bool, removed: bool = False) -> str:
 
 
 __getattr__ = _i.constants(globals())
+
+SNIPPET_REFUSED = _i.Word("snippet.refused", "Use a new name and plain text without keys or commands.")  # words: draft

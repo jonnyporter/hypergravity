@@ -27,6 +27,12 @@ from .work_texts import Draft, DraftRequest, WorkTexts
 from .work_why import NOTE_MISSING, WhyLine
 
 
+class Snippet(BaseModel, extra="forbid"):
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[\w.-]+$")
+    text: str = Field(min_length=1, max_length=20000)
+    remove: bool = False
+
+
 class SideQuestion(BaseModel, extra="forbid"):
     question: str = Field(min_length=1, max_length=20000)
     retitle: bool = False
@@ -98,6 +104,18 @@ def register_project_routes(app: FastAPI, require_auth: Callable[..., Any]) -> N
     look = [Depends(require_auth), allow("look")]
     change = [Depends(require_auth), allow("all")]
     here = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
+
+    @app.get("/api/snippets", dependencies=change)
+    async def snippets() -> dict[str, str]:
+        return await app.state.db.snippets()
+
+    @app.post("/api/snippets", dependencies=change)
+    async def save_snippet(body: Snippet) -> dict[str, str]:
+        if not body.text.strip() or body.text.lstrip().startswith("/") or not await app.state.db.change_snippet(
+            body.name, body.text, body.remove
+        ):
+            raise HTTPException(409, words.SNIPPET_REFUSED)
+        return await snippets()
 
     clones = Clones()
 

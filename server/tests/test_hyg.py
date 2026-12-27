@@ -1897,3 +1897,13 @@ def test_empty_folder_title_and_quiet(home: Home) -> None:
     finally:
         assert home.hyg(folder, "quiet", "off").returncode == 0
     assert not (home.root / "hyg-quiet").exists()
+
+def test_shared_snippets(home: Home) -> None:
+    folder = home.folder("snippets")
+    assert home.hyg(folder, "snip", "review", "--save", "Check both apps").returncode == 0
+    assert home.api("GET", "/api/snippets") == {"review": "Check both apps"}
+    assert "Check both apps" in home.hyg(folder, "snip", "review").stdout
+    for name, text in [("review", "overwrite"), ("bad", "/stop"), ("space here", "test")]:
+        home.api("POST", "/api/snippets", json={"name": name, "text": text})
+    assert home.api("GET", "/api/snippets") == {"review": "Check both apps"}
+    assert home.api("POST", "/api/snippets", json={"name": "review", "text": "Check both apps", "remove": True}) == {}

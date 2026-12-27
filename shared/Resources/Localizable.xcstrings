@@ -1,6 +1,50 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Screen.snippet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snippet"
+          }
+        }
+      }
+    },
+    "Screen.saveSnippet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save as snippet"
+          }
+        }
+      }
+    },
+    "Screen.snippetName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name without spaces"
+          }
+        }
+      }
+    },
+    "Screen.removeSnippet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove snippet?"
+          }
+        }
+      }
+    },
     "FirstStart.noRecentFolders": {
       "extractionState": "manual",
       "localizations": {

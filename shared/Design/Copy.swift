@@ -10048,6 +10048,10 @@ extension Copy {
     }
 
     enum Screen {
+        static var snippet: String { tr("Screen.snippet", "Snippet") } // words: draft
+        static var saveSnippet: String { tr("Screen.saveSnippet", "Save as snippet") } // words: draft
+        static var snippetName: String { tr("Screen.snippetName", "Name without spaces") } // words: draft
+        static var removeSnippet: String { tr("Screen.removeSnippet", "Remove snippet?") } // words: draft
         static var widgetHold: String { tr("Screen.widgetHold", "1. Touch and hold an empty spot on your Home Screen.") } // words: draft
         static var widgetChoose: String { tr("Screen.widgetChoose", "2. Tap Edit, then Add Widget. Search for Hypergravity.") } // words: draft
         static var widgetAdd: String { tr("Screen.widgetAdd", "3. Choose a widget and size, then tap Add Widget.") } // words: draft

@@ -22,6 +22,7 @@ struct ReferenceQuery: Hashable {
 
     func inserting(_ item: ComposerReference, into message: String) -> String {
         guard ReferenceQuery(message) == self else { return message }
+        if item.isSnippet { return item.text }
         var pasted = PastedDraft(message)
         pasted.prompt = prefix + item.text + " "
         return pasted.message
@@ -32,7 +33,8 @@ struct ComposerReference: Identifiable, Hashable {
     let kind: String
     let title: String
     let text: String
-    var id: String { kind + "\n" + text }
+    var isSnippet = false
+    var id: String { kind + "\n" + (isSnippet ? title : text) }
 
     static func session(_ session: SessionSummary) -> Self {
         let name = String(session.title.prefix(100))
@@ -48,6 +50,8 @@ struct ComposerReferences: View {
     @Binding var draft: String
     var commands: [String] = []
     @State private var rows: [ComposerReference] = []
+    @State private var removing: ComposerReference?
+    @State private var issue: String?
     @State private var loaded: ReferenceQuery?
 
     var body: some View {
@@ -65,17 +69,35 @@ struct ComposerReferences: View {
                                     Text(verbatim: row.title).lineLimit(1)
                                     Spacer()
                                 }
-                                .padding(.vertical, 6)
+                                .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                if row.isSnippet {
+                                    Button(Copy.Screen.labelDelete3, role: .destructive) { removing = row }
+                                }
+                            }
                         }
                     }
                 }
-                .frame(maxHeight: min(CGFloat(rows.count) * 42, 190))
+                .frame(maxHeight: min(CGFloat(rows.count) * 52, 190))
                 .padding(.horizontal)
             }
         }
+        .confirmationDialog(Copy.Screen.removeSnippet, isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }
+        ), titleVisibility: .visible, presenting: removing) { item in
+            Button(item.title, role: .destructive) {
+                Task {
+                    do {
+                        try await client.changeSnippet(item.title, text: item.text, remove: true)
+                        rows.removeAll { $0 == item }
+                    } catch { issue = error.localizedDescription }
+                }
+            }
+        }
+        .alert(issue ?? "", isPresented: Binding(get: { issue != nil }, set: { _ in issue = nil })) {}
         .task(id: query) {
             loaded = nil
             rows = []
@@ -95,7 +117,11 @@ struct ComposerReferences: View {
         let path = session.copyOf ?? session.workspacePath
         switch query.marker {
         case "/":
-            return query.matching(commands.map { Item(kind: Copy.Screen.referenceCommand, title: $0, text: $0) })
+            let snippets: [String: String] = (try? await client.send(method: "GET", path: "/api/snippets", timeout: 5)) ?? [:]
+            let saved = snippets.keys.sorted().map {
+                Item(kind: Copy.Screen.snippet, title: $0, text: snippets[$0] ?? "", isSnippet: true)
+            }
+            return query.matching(commands.map { Item(kind: Copy.Screen.referenceCommand, title: $0, text: $0) } + saved)
         case "$":
             let skills = try? await client.fetchTools(project: path).skills
             return query.matching((skills ?? []).filter(\.isActive).map {
@@ -131,5 +157,44 @@ struct ComposerReferences: View {
             }
             return files + query.matching(other + folders + workers)
         }
+    }
+}
+
+extension APIClient {
+    func changeSnippet(_ name: String, text: String, remove: Bool = false) async throws {
+        struct Body: Encodable { let name, text: String; let remove: Bool }
+        let _: [String: String] = try await send(method: "POST", path: "/api/snippets",
+                                               body: Body(name: name, text: text, remove: remove))
+    }
+}
+
+struct SnippetMenu: ViewModifier {
+    let client: APIClient?
+    let text: String
+    @State private var naming = false
+    @State private var name = ""
+    @State private var issue: String?
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            if client != nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button(Copy.Screen.saveSnippet) { name = ""; naming = true }
+            }
+        }
+        .alert(Copy.Screen.saveSnippet, isPresented: $naming) {
+            TextField(Copy.Screen.snippetName, text: $name)
+            Button(Copy.Checks.cancel, role: .cancel) {}
+            Button(Copy.Screen.labelSave) {
+                if let key = SideQuestion.keyName(in: text + "\n" + name) {
+                    issue = Copy.Env.keyInMessage(key, isStopped: true)
+                    return
+                }
+                Task {
+                    do { try await client?.changeSnippet(name, text: text) }
+                    catch { issue = error.localizedDescription }
+                }
+            }.disabled(name.isEmpty)
+        }
+        .alert(issue ?? "", isPresented: Binding(get: { issue != nil }, set: { _ in issue = nil })) {}
     }
 }

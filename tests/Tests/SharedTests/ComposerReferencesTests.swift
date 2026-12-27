@@ -35,3 +35,11 @@ import Testing
     #expect(SideQuestion.command("/sideways") == nil)
     #expect(SideQuestion.command("ask /side") == nil)
 }
+
+@Test func snippetPreservesExactText() throws {
+    let item = ComposerReference(kind: "Snippet", title: "Review", text: "a\nb", isSnippet: true)
+    let query = try #require(ReferenceQuery("/rev"))
+    #expect(query.matching([item]) == [item])
+    #expect(query.inserting(item, into: "/rev") == "a\nb")
+    #expect(query.inserting(item, into: "other") == "other")
+}

@@ -57,6 +57,7 @@ hyg, Hypergravity in Terminal
   hyg ask --no-project "why?"     ask in an empty folder
   hyg quiet on|off               remember whether to hide routine steps
   hyg retitle [SESSION]           name the session from recent messages
+  hyg snip [NAME] [--save TEXT]  list, read or save text. /snip NAME adds it to the next message
   hyg side "why this change?"     ask without adding to the session
   hyg ask "why is it slow?"       ask a question without changing files
   hyg plan "split the importer"   make a plan without changing files
@@ -295,6 +296,9 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     watch.add_argument("--json", action="store_true")
     add("quiet", c.quiet).add_argument("setting", choices=["on", "off"])
     add("retitle", c.retitle, on_session=True)
+    snip = add("snip", c.snip)
+    snip.add_argument("name", nargs="?")
+    snip.add_argument("--save")
     side = add("side", c.side)
     side.add_argument("question", nargs="+")
     side.add_argument("-s", "--session", nargs=1, default=[])
@@ -729,6 +733,15 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
             return c.DONE
         if name == "help":
             screen.say(_help())
+        elif name == "snip" and rest and not rest[0].startswith("-") and len(rest[0].split()) == 1:
+            async def insert(desk: c.Desk) -> int:
+                items = await desk.mac.get("/api/snippets")
+                if rest[0] not in items:
+                    raise HygProblem(texts.NOT_OFFERED)
+                selected.append(items[rest[0]])
+                screen.say(c.plain(items[rest[0]], strict=True))
+                return c.DONE
+            _start(first, insert, screen)
         elif name == "ref":
             if rest and rest[0].isascii() and rest[0].isdigit() and len(rest[0]) < 6 and 0 < int(rest[0]) <= len(refs):
                 value = refs[int(rest[0]) - 1][1]

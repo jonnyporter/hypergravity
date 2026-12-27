@@ -800,6 +800,20 @@ async def retitle(desk: Desk) -> int:
     return DONE
 
 
+async def snip(desk: Desk) -> int:
+    name = desk.args.name
+    if desk.args.save is not None:
+        if not name:
+            raise HygProblem(texts.NOT_OFFERED)
+        await desk.mac.post("/api/snippets", {"name": name, "text": desk.args.save})
+        return DONE
+    items = await desk.mac.get("/api/snippets")
+    if name and name not in items:
+        raise HygProblem(texts.NOT_OFFERED)
+    desk.screen.tell(plain(items[name] if name else "\n".join(items), strict=True))
+    return DONE
+
+
 async def side(desk: Desk) -> int:
     session = await desk.session()
     response = await desk.mac.post(f"/api/sessions/{session['id']}/side",

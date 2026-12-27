@@ -324,6 +324,8 @@ CREATE TABLE IF NOT EXISTS search_index_map (
 CREATE INDEX IF NOT EXISTS idx_search_index_map_session
     ON search_index_map(session_id);
 
+CREATE TABLE IF NOT EXISTS snippets (name TEXT PRIMARY KEY COLLATE NOCASE, body TEXT NOT NULL);
+
 CREATE TABLE IF NOT EXISTS search_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -2414,6 +2416,22 @@ class Database:
                 await conn.commit()
 
         await self._run_write(_op)
+
+    async def snippets(self) -> dict[str, str]:
+        return await self._load_pairs("SELECT name, body FROM snippets ORDER BY name COLLATE NOCASE")
+
+    async def change_snippet(self, name: str, text: str, remove: bool) -> bool:
+        if remove:
+            await self._save_pair("DELETE FROM snippets WHERE name=? AND body=?", (name, text))
+            return True
+        if without_secrets(name) != name or without_secrets(text) != text:
+            return False
+        folders = [path for _, paths in await self.all_session_folders() for path in paths]
+        values = await self._load_values_for_folders(folders)
+        if values.out_of(text) != text or values.out_of(name) != name:
+            return False
+        await self._save_pair("INSERT OR IGNORE INTO snippets VALUES (?, ?)", (name, text))
+        return (await self.snippets()).get(name) == text
 
     async def _load_pairs(self, question: str) -> dict[str, str]:
         async with self._connect() as conn:

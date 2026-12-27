@@ -197,7 +197,8 @@ struct ComposerBar: View {
                         commands
                         ScrollView { commands }.frame(minHeight: 46, maxHeight: 260)
                     }
-                } else {
+                }
+                Group {
                     ComposerReferences(client: chat.client, session: chat.session, draft: $chat.draft)
                         .id(chat.session.id)
                 }
@@ -227,6 +228,7 @@ struct ComposerBar: View {
                 Text(Copy.Screen.labelSteerNowInterruptsTheAgent).type(.label).foregroundStyle(HG.dim).padding(.top, 8)
             }
         }
+        .modifier(SnippetMenu(client: chat.client, text: chat.draft))
         .looksForKeys(in: chat.draft, keys)
         .onChange(of: picksPictures || pendingTrustAction != nil) { _, covered in
             if covered { chat.voice.cancelAll() }

@@ -754,6 +754,7 @@ struct ConversationView: View {
             }
             QuoteLinks(text: conversation.draft, socket: socket) { window.setTargetMessage($0) }
             box(now)
+                .modifier(SnippetMenu(client: app.client, text: conversation.draft))
                 .looksForKeys(in: conversation.draft, window.keys)
                 .task(id: isWorking) { app.files?.runChanged(in: .session(session.id), isWorking: isWorking) }
             if isSteering {
