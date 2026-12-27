@@ -95,7 +95,8 @@ class Mac:
         raise AssertionError(f"It stayed {agent}")
 
     def becomes(self, id: str, state: str, **how: bool) -> Agent:
-        return self.until(id, lambda agent: agent["state"] == state, **how)
+        # What is left of its plan is read right after that.
+        return self.until(id, lambda agent: agent["state"] == state and not agent["reads_usage"], **how)
 
     def look_again(self) -> None:
         for _ in range(3):
@@ -788,6 +789,61 @@ async def test_knows_every_word_claude_code_is_started_with(desk: Desk) -> None:
             used |= {word for word in arguments if word.startswith("--")}
             assert arguments[arguments.index("--permission-mode") + 1] in checks.CLAUDE_MODES
     assert used - {"--permission-prompt-tool"} == set(checks.CLAUDE_OPTIONS) - {"--resume"}
+
+
+def test_claude_tells_its_limits_without_a_turn(mac: Mac, monkeypatch: pytest.MonkeyPatch) -> None:
+    limits = {
+        "five_hour": {"utilization": 17, "resets_at": "2030-01-01T00:00:00+00:00"},
+        "seven_day": {"utilization": 93.4, "resets_at": "2030-01-02T00:00:00+00:00"},
+        "seven_day_opus": None,
+        "model_scoped": [
+            {"display_name": "Fable", "utilization": 100, "resets_at": None},
+            {"display_name": None, "utilization": 3},
+        ],
+    }
+    mac.install("claude")
+    mac.put("claude", "claude-usage", json.dumps(limits))
+    claude = mac.becomes("claude", "ready")
+    assert [(u["name"], u["used"], u["resets_at"]) for u in claude["usage"]] == [
+        ("5 hours", 0.17, 1893456000),
+        ("Week", 0.934, 1893542400),
+        ("seven day fable", 1, None),
+    ]
+    assert time.time() - claude["usage_at"] < 10
+    # It says that it needs nothing about the conversations, because going through them takes long.
+    asked = [json.loads(line) for line in mac.notes("claude").splitlines() if '"usage"' in line]
+    assert [a["request"] for a in asked] == [{"subtype": "get_usage", "skip_behaviors": True}]
+    # When one model has nothing left, the others can still work.
+    workers = mac.helper.get("/api/workers", headers={"Authorization": "Bearer key"}).json()["agents"]
+    assert next(w for w in workers if w["id"] == "claude")["outlook"]["used_up_until"] is None
+
+    # The plan is used elsewhere, too. That is noticed when somebody looks, and not more often than makes sense.
+    limits["five_hour"] = {"utilization": 21, "resets_at": "2030-01-01T00:00:00+00:00"}
+    mac.put("claude", "claude-usage", json.dumps(limits))
+    for _ in range(5):
+        assert mac.agent("claude", in_view=True)["usage"][0]["used"] == 0.17
+    monkeypatch.setattr(catalog, "_LIMITS_FRESH_SECONDS", 0)
+    assert not mac.agent("claude")["reads_usage"]
+    assert mac.agent("claude", in_view=True)["reads_usage"]
+    mac.until("claude", lambda a: a["usage"][0]["used"] == 0.21, in_view=True)
+
+    # One that doesn't say it keeps what is known, with the time from which it is.
+    mac.put("claude", "claude-usage", "null")
+    before = mac.until("claude", lambda a: not a["reads_usage"])
+    mac.agent("claude", in_view=True)
+    after = mac.until("claude", lambda a: not a["reads_usage"])
+    assert (after["usage"], after["usage_at"]) == (before["usage"], before["usage_at"])
+
+
+def test_codex_is_asked_for_its_limits_alone(mac: Mac, monkeypatch: pytest.MonkeyPatch) -> None:
+    mac.install("codex")
+    assert mac.becomes("codex", "ready")["usage"][0]["used"] == 0.84
+    monkeypatch.setattr(catalog, "_LIMITS_FRESH_SECONDS", 0)
+    mac.put("codex", "codex-used", "85")
+    # Everything else about it is looked at again much later.
+    mac.put("codex", "version-codex", "9.9.10")
+    codex = mac.until("codex", lambda a: a["usage"][0]["used"] == 0.85, in_view=True)
+    assert codex["version"] == "9.9.9"
 
 
 def test_antigravity_tells_its_limits(mac: Mac) -> None:

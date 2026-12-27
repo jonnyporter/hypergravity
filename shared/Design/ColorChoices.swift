@@ -290,8 +290,8 @@ private struct WarmthSlider: View {
     let spoken: String
 
     private let knob: CGFloat = 24
-    @State private var isDragging = false
-    @State private var isIgnored = false
+    /// What it was before the finger came, for when the page takes the finger away.
+    @State private var before: Double?
 
     var body: some View {
         GeometryReader { proxy in
@@ -310,35 +310,22 @@ private struct WarmthSlider: View {
                     .offset(x: range * value)
             }
             .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 4)
-                    .onChanged { drag in
-                        // Up or down first means the page is meant, not the slider.
-                        if !isDragging, !isIgnored {
-                            isIgnored = abs(drag.translation.height) > abs(drag.translation.width)
-                            isDragging = !isIgnored
-                        }
-                        if isDragging { set(drag.location.x, range) }
-                    }
-                    .onEnded { _ in
-                        isDragging = false
-                        isIgnored = false
-                    }
-            )
-            .simultaneousGesture(SpatialTapGesture().onEnded { set($0.location.x, range) })
+            .overlay {
+                SlideArea(inset: knob / 2, grip: .knob(value)) { place in
+                    if before == nil { before = value }
+                    // The warm end is easy to come back to.
+                    value = place < 0.02 ? 0 : (place * 100).rounded() / 100
+                } onEnd: { isTaken in
+                    if !isTaken, let before { value = before }
+                    before = nil
+                }
+            }
         }
         .frame(height: 44)
         .accessibilityRepresentation {
             Slider(value: $value, in: 0...1, step: 0.1) { Text(Copy.Screen.labelBlackHoleColor) }
                 .accessibilityValue(spoken)
         }
-    }
-
-    private func set(_ x: CGFloat, _ range: CGFloat) {
-        let position = min(max((x - knob / 2) / range, 0), 1)
-        // The warm end is easy to come back to.
-        value = position < 0.02 ? 0 : (position * 100).rounded() / 100
     }
 }
 

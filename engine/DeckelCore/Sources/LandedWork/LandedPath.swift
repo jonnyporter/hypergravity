@@ -480,7 +480,14 @@ extension LandedRun {
     private func isThere(_ item: Item, in side: String, seenFrom own: String) async throws -> Bool {
         let changes = try await rawChanges(own, side), change = changes.first { $0.path == item.path }
         if item.kind == .absence { return change == nil }
-        guard change?.isDeleted != true, change != nil || !changes.contains(where: { $0.oldPath == item.path }) else { return false }
+        guard change?.isDeleted != true else { return false }
+        if change == nil, let other = changes.first(where: { $0.oldPath == item.path }) {
+            // The file has another name there. Its lines can still be in their place.
+            guard item.kind == .line else { return false }
+            guard other.oldOID != other.newOID else { return true }
+            let hunks = try await hunks(of: other.oldOID, other.newOID), map = LineMap(hunks)
+            return !hunks.isEmpty && item.numbers.allSatisfy { map.place($0) != nil }
+        }
         switch item.kind {
         case .oldLine, .absence: return false
         case .presence: return true
@@ -488,7 +495,10 @@ extension LandedRun {
         case .content: return change.map { $0.newOID == item.value } ?? true
         case .line:
             guard let change, change.oldOID != change.newOID else { return true }
-            let map = LineMap(try await hunks(from: own, to: side, path: item.path))
+            // Two different files without a line that differs: one of them is no text, and has no lines either.
+            let hunks = try await hunks(from: own, to: side, path: item.path)
+            guard !hunks.isEmpty else { return false }
+            let map = LineMap(hunks)
             return item.numbers.allSatisfy { map.place($0) != nil }
         }
     }
@@ -514,6 +524,7 @@ extension LandedRun {
         case .line:
             guard change.oldOID != change.newOID else { return result }
             let hunks = try await self.hunks(of: change.oldOID, change.newOID)
+            guard !hunks.isEmpty else { return nil }
             let numbers = item.numbers.compactMap(LineMap(hunks).reversed.place)
             if numbers.count == item.numbers.count {
                 result.numbers = numbers
@@ -657,6 +668,13 @@ extension LandedRun {
             }
             return result
         case .line:
+            if edit.file.isBinary {
+                // There are no lines to compare in what stands there now. It is the file of another side, or nobody can tell.
+                for side in edit.step.others where try await !rawChanges(side, edit.step.oid).contains(where: { $0.path == edit.file.path }) {
+                    return [(ids, missing("\(targetName) has another version.", "replaced it with a version that was made without it."))]
+                }
+                return [(ids, Verdict(status: .unclear, reason: "Merge \(merge.title) made this file too large to compare, or no text.", commit: merge))]
+            }
             var hunks = edit.file.hunks, path = edit.file.path
             if edit.file.isDeletedFile, let raw = try await renamed(path, by: edit.step) { (hunks, path) = (try await self.hunks(of: raw.oldOID, raw.newOID), raw.path) }
             if lost.group.isLayout {
@@ -702,11 +720,13 @@ extension LandedRun {
     }
 
     private func standing(of item: Item, in segment: Segment) async throws -> Standing {
+        var kept: Item?
         if let last = segment.last {
             switch try await follow(item, from: segment.tip, to: last) {
             case .there(var item):
                 (item.written, item.altered) = (item.letters, nil)
                 if segment.start == last { return .at(item, last) }
+                kept = item
             case .gone(let gone):
                 // The folder can also have taken in that somebody else had dropped it.
                 if try await isOwnDoing(gone, of: segment) { return .changedAgain }
@@ -714,7 +734,17 @@ extension LandedRun {
             }
         }
         guard let held = segment.heldBy else { return .at(item, segment.tip) }
-        return try await trace(item, from: segment.tip, backTo: held).map { .at($0, held) } ?? .notHeld
+        guard let before = try await trace(item, from: segment.tip, backTo: held) else { return .notHeld }
+        if let kept, let last = segment.last, try await areTwo(before, kept, held: held, last: last) { return .notHeld }
+        return .at(before, held)
+    }
+
+    /// Whether the target wrote the same words in another place, and the folder kept both: then its own line got there with the folder.
+    private func areTwo(_ theirs: Item, _ own: Item, held: String, last: String) async throws -> Bool {
+        guard own.kind == .line, theirs.path == own.path else { return false }
+        let map = LineMap(try await hunks(from: held, to: last, path: own.path))
+        let places = theirs.numbers.compactMap(map.place)
+        return places.count == theirs.numbers.count && Set(places).isDisjoint(with: own.numbers)
     }
 
     /// Whether the work itself took something out later. A merge only carries on what one of its sides had done before.
@@ -857,9 +887,10 @@ extension LandedRun {
         }
 
         // Most lines are where they were. Only the others have to be followed.
-        let now = try await alignments(from: start, paths: Set(blocks.flatMap { $0.groups.flatMap { $0.items.map(\.item.path) } + [$0.change.path] }))
+        let paths = Set(blocks.flatMap { $0.groups.flatMap { $0.items.map(\.item.path) } + [$0.change.path] })
+        let now = try await alignments(from: start, paths: paths), renamed = try await renamedAlignments(from: start, paths: paths.filter { now[$0] == nil })
         func isOpen(_ item: Item) -> Bool {
-            guard let place = now[item.path] else { return true }
+            guard let place = now[item.path] ?? renamed[item.path] else { return true }
             return item.kind == .line ? item.numbers.contains(where: place.lost.contains) || place.isWhole : place.isWhole || place.adds(item.line.key)
         }
         for index in blocks.indices {
@@ -979,6 +1010,18 @@ extension LandedRun {
         // A file that became a link is there twice, once as deleted.
         for file in try await wide.diff(start, target.oid, options: ["-U0", "--no-renames"], paths: there) {
             result[file.path] = file.isBinary || file.isDeletedFile || file.isNewFile ? .noFile : Alignment(file.hunks)
+        }
+        return result
+    }
+
+    /// The same for files that have another name in the target.
+    private func renamedAlignments(from start: String, paths: Set<String>) async throws -> [String: Alignment] {
+        guard !paths.isEmpty else { return [:] }
+        var result: [String: Alignment] = [:]
+        for change in try await rawChanges(start, target.oid) {
+            guard let old = change.oldPath, paths.contains(old) else { continue }
+            let hunks = change.oldOID == change.newOID ? [] : try await hunks(of: change.oldOID, change.newOID)
+            result[old] = hunks.isEmpty && change.oldOID != change.newOID ? .noFile : Alignment(hunks)
         }
         return result
     }

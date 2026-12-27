@@ -927,7 +927,10 @@ struct ConversationView: View {
                     .disabled(!canSendNow)
             }
             let button = MessageButton(row: now.row, hasDraft: conversation.hasDraft, canSteer: isSteering)
-            SendButton(does: button, keys: (button == .stop ? AppCommand.stop : .send).keys, isFilled: isFilled) {
+            SendButton(
+                does: button, keys: (button == .stop ? AppCommand.stop : .send).keys, isFilled: isFilled,
+                isForTonight: WindowModel.isTonight(conversation.draft)
+            ) {
                 if button == .stop {
                     window.take(Work.Step(.stop, Copy.Row.stop), now, in: conversation, app)
                 } else {

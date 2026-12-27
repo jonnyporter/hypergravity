@@ -33,6 +33,8 @@ from .checks import (
     EndpointProtocol,
     _numbers,
     antigravity_limits,
+    claude_limits,
+    codex_limits,
     check,
     missing,
 )
@@ -62,6 +64,8 @@ _PROGRAMS = {spec.id: spec.program for spec in ADAPTERS.values()}
 
 _FRESH_SECONDS = 600.0
 _LIMITS_FRESH_SECONDS = 60.0
+# These can say what is left of the plan without being given any work.
+_TELL_LIMITS = frozenset({"claude", "codex", "antigravity"})
 # The same while somebody looks at the list of agents. Who is not signed in may be doing that right
 # now, in Terminal or in an app of the maker.
 _FRESH_IN_VIEW = {"signed_out": 3.0, "problem": 20.0}
@@ -91,6 +95,7 @@ class _Known:
     waiting_for_app: bool = False
     checked_at: float | None = None
     limits_at: float | None = None
+    limits: asyncio.Task[None] | None = None
     took: float = 0.0
     check: asyncio.Task[None] | None = None
     saved_plan: str | None = None
@@ -150,6 +155,7 @@ class AgentCatalog:
                 id=spec.id,
                 name=spec.name,
                 usage=[AgentUsage(**row) for row in self.pacer.readings(spec.id, now)],
+                usage_at=self.pacer.seen_at(spec.id),
                 update_command=spec.update_command,
                 supports_helpers=spec.supports_helpers,
             ),
@@ -460,6 +466,10 @@ class AgentCatalog:
             elif in_view and (fresh := _FRESH_IN_VIEW.get("signed_out" if known.waiting_for_app else known.info.state)):
                 if known.is_older_than(max(fresh, known.took * _PAUSE_TIMES)):
                     self._begin(id)
+        if in_view:
+            # Plans are used elsewhere, too: in the apps of the makers, in Terminal, on another Mac.
+            for id in list(self._known):
+                self.refresh_limits(id)
         return [info for id in list(self._known) if (info := self._info(id)) is not None]
 
     async def settled(self) -> list[AgentInfo]:
@@ -484,6 +494,7 @@ class AgentCatalog:
                 id=id,
                 name=known.info.name,
                 usage=known.info.usage,
+                usage_at=known.info.usage_at,
                 kind=known.info.kind,
                 parent_id=known.info.parent_id,
                 label=known.info.label,
@@ -505,7 +516,8 @@ class AgentCatalog:
         known = self._known.get(id)
         if known is None:
             return None
-        return known.info.model_copy(update={"sign_in": self._sign_ins.of(id)})
+        reads = known.limits is not None and not known.limits.done()
+        return known.info.model_copy(update={"sign_in": self._sign_ins.of(id), "reads_usage": reads})
 
     async def _has_changed(self, id: str, path: str | None = None) -> bool:
         known = self._known.get(id)
@@ -633,7 +645,8 @@ class AgentCatalog:
             else:
                 now_ts = time.time()
                 kept_usage = [u for u in known.info.usage if not u.resets_at or u.resets_at > now_ts]
-                info.usage = info.usage or kept_usage
+                if not fresh_usage:
+                    info.usage, info.usage_at = kept_usage, known.info.usage_at
                 if info.plan is not None or info._account_fingerprint is not None:
                     next_plan = info.plan if info.plan is not None else known.saved_plan
                     next_fp = (
@@ -651,52 +664,39 @@ class AgentCatalog:
             known.took = known.checked_at - began
             if info.state == "ready":
                 if fresh_usage:
-                    self.pacer.saw(id, [u.model_dump() for u in fresh_usage], time.time())
+                    known.limits_at, info.usage_at = time.monotonic(), time.time()
+                    self.pacer.saw(id, [u.model_dump() for u in fresh_usage], info.usage_at)
                 self._sign_ins.drop(id)
-                if spec_id == "antigravity" and place is not None:
-                    known.limits_at = time.monotonic()
-                    self._start(self._ask_for_limits(info, place, env, known, known.generation))
+                # Codex has just said it, or could not.
+                if spec_id != "codex":
+                    self.refresh_limits(id, force=True)
 
     def refresh_limits(self, id: str, *, force: bool = False) -> None:
-        """Refreshes limits in the background for agents with a usage command, throttled to 60 s."""
+        """Asks again what is left of a plan, in the background and at most once a minute."""
         known = self._known.get(id)
-        if known is None or (known.info.parent_id or id) != "antigravity":
+        if known is None or (known.info.parent_id or id) not in _TELL_LIMITS:
             return
         if known.info.state != "ready" or known.place is None:
+            return
+        if known.limits is not None and not known.limits.done():
             return
         now = time.monotonic()
         if not force and known.limits_at is not None and now - known.limits_at < _LIMITS_FRESH_SECONDS:
             return
         known.limits_at = now
-        self._start(self._refresh_antigravity_limits(known, known.info, known.place, known.generation))
+        known.limits = self._start(self._read_limits(id, known, known.place, known.generation))
 
-    async def _refresh_antigravity_limits(
-        self, known: _Known, info: AgentInfo, place: Place, generation: int
-    ) -> None:
+    async def _read_limits(self, id: str, known: _Known, place: Place, generation: int) -> None:
+        ask = {"claude": claude_limits, "codex": codex_limits, "antigravity": antigravity_limits}
         env = self._env_for(known, await search_path())
-        await self._ask_for_limits(info, place, env, known, generation)
-
-    async def _ask_for_limits(
-        self,
-        info: AgentInfo,
-        place: Place,
-        env: dict[str, str],
-        known: _Known | None = None,
-        generation: int | None = None,
-    ) -> None:
-        if known is not None:
-            known.limits_at = time.monotonic()
-        found = await antigravity_limits(info, place, env)
-        if not found:
+        found = await ask[known.info.parent_id or id](known.info, place, env)
+        # Somebody else may have signed in since.
+        if not found or self._known.get(id) is not known or known.generation != generation:
             return
-        if known is not None and (
-            self._known.get(info.id) is not known
-            or known.info is not info
-            or (generation is not None and known.generation != generation)
-        ):
-            return
-        info.usage = found
-        self.pacer.saw(info.id, [u.model_dump() for u in found], time.time())
+        known.info.usage, known.info.usage_at = found, time.time()
+        # When the limit of one model is reached, the plan still has something for all others.
+        whole = [u.model_dump() for u in found if not u.is_for_one_model]
+        self.pacer.saw(id, whole, known.info.usage_at)
 
     async def _checked(self, id: str, *, even_ready: bool = False) -> _Known:
         """What is true at this moment, for something that is to be done with it."""
@@ -844,8 +844,12 @@ class AgentCatalog:
         def note(usage: list[dict[str, Any]]) -> None:
             if not usage or self._known.get(id) is not current or current.generation != generation or current.info.state != "ready":
                 return
-            current.info.usage = [AgentUsage(**u) for u in usage]
-            self.pacer.saw(id, usage, time.time())
+            named = {u["name"] for u in usage}
+            # A turn says nothing about the limits of other models.
+            others = [u for u in current.info.usage if u.is_for_one_model and u.name not in named]
+            current.info.usage = [*(AgentUsage(**u) for u in usage), *others]
+            current.info.usage_at = time.time()
+            self.pacer.saw(id, usage, current.info.usage_at)
 
         def note_limit(until: float | None) -> None:
             if self._known.get(id) is not current or current.generation != generation:
@@ -855,11 +859,22 @@ class AgentCatalog:
         def efforts_of(model_id: str) -> list[str] | None:
             return self.efforts_of(id, model_id)
 
+        def then_refresh(driver: Driver) -> Driver:
+            """What the turn has used is known as soon as it is over."""
+            close = driver.close
+
+            async def close_and_refresh() -> None:
+                await close()
+                self.refresh_limits(id)
+
+            driver.close = close_and_refresh  # type: ignore[method-assign]
+            return driver
+
         spec = ADAPTERS.get(current.info.parent_id or id)
         if spec is not None and spec.driver_kind == "claude":
-            return ClaudeCode(program, env, turn, ref, note, efforts_of, note_limit=note_limit)
+            return then_refresh(ClaudeCode(program, env, turn, ref, note, efforts_of, note_limit=note_limit))
         if spec is not None and spec.driver_kind == "codex":
-            return Codex(program, env, turn, ref, note, efforts_of, note_limit=note_limit)
+            return then_refresh(Codex(program, env, turn, ref, note, efforts_of, note_limit=note_limit))
         if spec and spec.driver_kind in ("pi", "muse"):
             from .native import Native
 
@@ -876,11 +891,5 @@ class AgentCatalog:
         )
         if (current.info.parent_id or id) == "antigravity":
             self.refresh_limits(id)
-            orig_close = acp.close
-
-            async def close_and_refresh() -> None:
-                await orig_close()
-                self.refresh_limits(id)
-
-            acp.close = close_and_refresh  # type: ignore[method-assign]
+            return then_refresh(acp)
         return acp

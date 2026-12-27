@@ -321,7 +321,7 @@ struct ReachPicker: View {
                     .frame(width: 22, height: 22)
                     .scaleEffect(held == nil ? 1 : 1.25)
                     .position(x: knob, y: 22)
-                SlideArea(inset: Self.inset) { held = $0 } onEnd: { isTaken in
+                SlideArea(inset: Self.inset, grip: .knob(place)) { held = $0 } onEnd: { isTaken in
                     let stop = nearest
                     held = nil
                     if isTaken { onChoose(stop) }

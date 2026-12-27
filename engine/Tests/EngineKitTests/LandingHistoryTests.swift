@@ -258,3 +258,61 @@ extension LandingHistoryTests {
         #expect(detail.lost.items.flatMap { $0.lines.items.map(\.words) } == ["original line 20 and what the copy wrote"])
     }
 }
+
+extension LandingHistoryTests {
+    @Test("Lines that a merge gave up for a file without text are not said to be there", arguments: [true, false])
+    func givenUpForAFileWithoutText(isTheirs: Bool) async throws {
+        let talk = try Talk("""
+        print base > old; commit Base
+        copy first; copy second
+        (cd ../first; print 'what the first copy wrote' > same; commit Mine)
+        (cd ../second; head -c 400 /dev/zero > same; commit Theirs)
+        git merge -q --no-ff --no-edit first
+        git merge -q --no-ff --no-commit second || true
+        head -c \(isTheirs ? 400 : 500) /dev/zero > same; commit Merge
+        """)
+        let start = try talk.run("git rev-parse first^")
+        let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("first"))", "target": "main", "from": start]).ok
+        #expect(detail.state.words == (isTheirs ? "lost" : "unclear"))
+        #expect(detail.lost.items.map(\.path.words) == (isTheirs ? ["same"] : []))
+    }
+}
+
+extension LandingHistoryTests {
+    @Test("Lines that were taken back are there again when a merge brought them under another name of the file")
+    func backUnderAnotherName() async throws {
+        let talk = try Talk("""
+        seq 1 30 > code; commit Base
+        copy first
+        (cd ../first; sed -i '' '4s/.*/mine/' code; commit Mine)
+        git merge -q --no-ff --no-edit first
+        copy second
+        (cd ../second; git mv code other; sed -i '' '20s/.*/theirs/' other; commit Theirs)
+        git revert --no-edit -m 1 HEAD
+        git merge -q --no-ff --no-commit second
+        git checkout -q second -- other; git commit -q -m 'Merge second'
+        """)
+        let start = try talk.run("git rev-parse first^")
+        let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("first"))", "target": "main", "from": start]).ok
+        #expect(detail.state.words == "arrived")
+        #expect(detail.lost.items.map(\.path.words) == [])
+    }
+
+    @Test("A line is not lost when the target takes back the same words that somebody else wrote elsewhere")
+    func sameWordsTwice() async throws {
+        let talk = try Talk("""
+        seq 1 30 > code; commit Base
+        copy first; copy second
+        (cd ../first; sed -i '' '4s/.*/import os/' code; commit Mine)
+        (cd ../second; sed -i '' '20s/.*/import os/' code; commit Theirs)
+        git merge -q --no-ff --no-edit second
+        (cd ../first; git merge -q --no-edit main)
+        git merge -q --no-ff --no-edit first
+        git revert --no-edit -m 1 HEAD~1
+        """)
+        let start = try talk.run("git rev-parse first^1^")
+        let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("first"))", "target": "main", "from": start]).ok
+        #expect(detail.state.words == "arrived")
+        #expect(detail.lost.items.map(\.path.words) == [])
+    }
+}

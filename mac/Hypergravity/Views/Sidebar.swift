@@ -711,7 +711,12 @@ struct Sidebar: View {
                 .atEdge(.leading)
             Spacer(minLength: 8)
             if let summary = app.rulesSummary, !rulesOnTop(summary) {
-                Button(Copy.Rules.title) { window.showRules() }
+                Button { window.showRules() } label: {
+                    HStack(spacing: 6) {
+                        IconView(.clock, size: Sized.iconSmall, color: HG.dim)
+                        Text(Copy.Rules.title)
+                    }
+                }
                 Spacer(minLength: 8)
             }
             IconButton(.phone, Copy.Screen.labelPairAPhone) { Desk.shared.openPairing() }

@@ -85,7 +85,7 @@ struct SupportReportButton: View {
             if isQuiet {
                 openButton.buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
             } else {
-                openButton
+                openButton.mainButton(isFilled: false, size: .small)
             }
         }
         .disabled(loading)

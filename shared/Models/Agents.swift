@@ -193,6 +193,10 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     var canCheckUpdate: Bool? = nil
     var updateCommand: String?
     var supportsHelpers = false
+    /// When the numbers in `usage` were read. `nil` from an older helper.
+    var usageAt: Double? = nil
+    /// They are being read right now, so newer ones come in a moment.
+    var readsUsage = false
     /// Set when this agent belongs to a remote place rather than this Mac.
     var placeID: String? = nil
     var placeName: String? = nil
@@ -213,6 +217,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         case canCheckUpdate = "can_check_update"
         case updateCommand = "update_command"
         case supportsHelpers = "supports_helpers"
+        case usageAt = "usage_at"
+        case readsUsage = "reads_usage"
         case placeID = "place_id"
         case placeName = "place_name"
     }
@@ -300,6 +306,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         canCheckUpdate = c.kindly(.canCheckUpdate)
         updateCommand = Self.nonEmpty(c.kindly(.updateCommand))
         supportsHelpers = c.kindly(.supportsHelpers) ?? false
+        usageAt = c.kindly(.usageAt)
+        readsUsage = c.kindly(.readsUsage) ?? false
         placeID = Self.nonEmpty(c.kindly(.placeID))
         placeName = Self.nonEmpty(c.kindly(.placeName))
     }
@@ -450,6 +458,18 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
 
     /// The helper notices by itself when someone has signed in or installed it.
     var looksByItself: Bool { signInOn != nil }
+
+    /// What is known about it can be old in a moment, so whoever shows it asks again soon.
+    var isAboutToChange: Bool { looksByItself || state == .checking || signIn != nil || readsUsage }
+
+    /// Waits until it is time to ask for them again: 2 seconds while something is about to change, and otherwise half
+    /// a minute, because plans are used elsewhere, too. `known` is asked in between, so that what somebody does counts.
+    @MainActor static func pause(_ known: () -> [AgentInfo]) async {
+        for _ in 0..<15 {
+            try? await Task.sleep(for: .seconds(2))
+            if Task.isCancelled || known().contains(where: \.isAboutToChange) { return }
+        }
+    }
 
     /// "Ready, Max, from the ChatGPT app" or "Custom, key saved". `nil` where the problem says it.
     var standing: String? {

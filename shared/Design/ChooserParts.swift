@@ -80,7 +80,7 @@ struct EffortSlider: View {
                     .frame(width: knob, height: knob)
                     .scaleEffect(held == nil ? 1 : 1.18)
                     .position(x: inset + length * place, y: middle)
-                SlideArea(inset: inset) { held = $0 } onEnd: { isTaken in
+                SlideArea(inset: inset, grip: .line) { held = $0 } onEnd: { isTaken in
                     let level = held.flatMap { line.level(at: $0) }
                     held = nil
                     if isTaken, let level, level != line.chosen { onChoose(level) }

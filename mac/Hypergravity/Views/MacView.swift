@@ -76,11 +76,13 @@ struct WatchAgents: ViewModifier {
     var enabled = true
     /// Also while the browser is in front, where somebody signs in.
     var evenBehind = false
+    /// Where it also says what is left of their plans.
+    var andLimits = false
 
     func body(content: Content) -> some View {
         let watching = enabled && (evenBehind || phase == .active && inFront) && app.isConnected
         content.task(id: watching) {
-            if watching { await app.watchAgents() }
+            if watching { await app.watchAgents(andLimits: andLimits) }
         }
     }
 }
@@ -239,7 +241,7 @@ private struct MacOverview: View {
         .onChange(of: app.agents.isEmpty) { _, isEmpty in
             if !isEmpty { agentsRouteReturned404 = false }
         }
-        .modifier(WatchAgents())
+        .modifier(WatchAgents(andLimits: true))
         .task(id: agentsProbeKey) {
             guard app.isConnected,
                   app.hasOverview,

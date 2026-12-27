@@ -918,7 +918,8 @@ def _usage(info: dict[str, Any]) -> list[dict[str, Any]]:
         {"name": names.get(key, key.replace("_", " ")), "used": window.get("utilization"),
          "resets_at": window.get("resetsAt")}
         for key, window in (info.get("unifiedWindows") or {}).items()
-        if isinstance(window, dict) and window.get("utilization") is not None
+        # The one with "overage" is the limit of one model, without saying which.
+        if isinstance(window, dict) and window.get("utilization") is not None and "overage" not in key
     ]  # fmt: skip
 
 

@@ -1,6 +1,57 @@
 import SwiftUI
 
 /// Shared detail and history view for a single rule. Uses only `shared/Design/` primitives.
+/// The way back, the rule's name and its switch. On the Mac it stands in the window's bar.
+struct RuleDetailHead: View {
+    let model: RuleDetailModel
+    let onBack: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var title: String? {
+        guard let rule = model.rule else { return nil }
+        return [rule.spec?.sentence, rule.spec?.name].compactMap { $0 }.first { !$0.isEmpty } ?? rule.id
+    }
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return layout {
+            RulesBack(action: onBack)
+            if let title = title {
+                Text(title)
+                    .type(.bar)
+                    .foregroundStyle(HG.ink)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
+            if let detail = model.rule, model.isSupported {
+                let summary = RuleSummary(
+                    id: detail.id,
+                    enabled: detail.enabled,
+                    enabledHash: detail.enabledHash,
+                    currentHash: detail.currentHash,
+                    pausedReason: detail.pausedReason
+                )
+                let canEnable = RulesCapabilities.forDevice(model.device, isReachable: model.isReachable).canEnable(summary)
+                Toggle(isOn: Binding(
+                    get: { detail.enabled && detail.pausedReasonKind == nil },
+                    set: { isOn in Task { await model.setEnabled(isOn) } }
+                )) {
+                    EmptyView()
+                }
+                .labelsHidden()
+                .toggleStyle(SwitchStyle())
+                .frame(width: 72)
+                .accessibilityLabel(detail.spec?.name ?? detail.id)
+                .disabled(model.isBusy || (!detail.enabled && !canEnable))
+            }
+        }
+    }
+}
+
 struct RuleDetailView: View {
     @Bindable var model: RuleDetailModel
     var onBack: () -> Void
@@ -20,8 +71,14 @@ struct RuleDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            #if os(iOS)
+            RuleDetailHead(model: model, onBack: onBack)
+                .padding(.leading, 12)
+                .padding(.trailing, Space.side)
+                .frame(minHeight: 44)
+                .padding(.top, 3)
             Rule()
+            #endif
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if !model.isSupported {
@@ -59,53 +116,6 @@ struct RuleDetailView: View {
         .onDisappear {
             model.clearOneTimeSecret()
         }
-    }
-
-    private var header: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
-        return layout {
-            RulesBack(action: onBack)
-            if let title = title {
-                Text(title)
-                    .type(.bar)
-                    .foregroundStyle(HG.ink)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
-            if let detail = model.rule, model.isSupported {
-                let summary = RuleSummary(
-                    id: detail.id,
-                    enabled: detail.enabled,
-                    enabledHash: detail.enabledHash,
-                    currentHash: detail.currentHash,
-                    pausedReason: detail.pausedReason
-                )
-                let canEnable = RulesCapabilities.forDevice(model.device, isReachable: model.isReachable).canEnable(summary)
-                Toggle(isOn: Binding(
-                    get: { detail.enabled && detail.pausedReasonKind == nil },
-                    set: { isOn in Task { await model.setEnabled(isOn) } }
-                )) {
-                    EmptyView()
-                }
-                .labelsHidden()
-                .toggleStyle(SwitchStyle())
-                .frame(width: 72)
-                .accessibilityLabel(detail.spec?.name ?? detail.id)
-                .disabled(model.isBusy || (!detail.enabled && !canEnable))
-            }
-        }
-        #if os(iOS)
-        .padding(.leading, 12)
-        .padding(.trailing, Space.side)
-        .frame(minHeight: 44)
-        .padding(.top, 3)
-        #else
-        .padding(.horizontal, Space.side)
-        .padding(.vertical, 10)
-        #endif
     }
 
     @ViewBuilder
@@ -509,11 +519,6 @@ struct RuleDetailView: View {
     }
 
     /// The sentence the rule was written as, which says more than its name or its number.
-    private var title: String? {
-        guard let rule = model.rule else { return nil }
-        return [rule.spec?.sentence, rule.spec?.name].compactMap { $0 }.first { !$0.isEmpty } ?? rule.id
-    }
-
     private func whenSummary(_ when: RuleWhen) -> String {
         switch when.kind {
         case .schedule:

@@ -728,10 +728,9 @@ struct MacScreen: View {
                        ) {
                         Task { await refreshWorkersOnce() }
                     }
-                    if found.contains(where: { $0.looksByItself || $0.state == .checking || $0.signIn != nil }) {
-                        try? await Task.sleep(for: .seconds(2))
-                        continue
-                    }
+                    // This page also says what is left of their plans, which goes on changing.
+                    await AgentInfo.pause { appState.agents }
+                    continue
                 }
                 return
             } catch {
@@ -765,7 +764,7 @@ struct MacScreen: View {
             if case let .loaded(found) = result,
                !isWatchingAgents,
                watchesLive,
-               found.contains(where: { $0.looksByItself || $0.state == .checking || $0.signIn != nil }) {
+               found.contains(where: \.isAboutToChange) {
                 agentsWatchToken &+= 1
             }
         } catch {

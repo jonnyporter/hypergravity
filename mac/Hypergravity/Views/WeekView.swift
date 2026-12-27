@@ -40,7 +40,7 @@ struct WeekView: View {
                 } else if state.contentState == .empty {
                     Text(Copy.Week.empty)
                 } else if state.contentState == .content {
-                    heading(Copy.Week.inMainHeading)
+                    heading(Copy.Week.inMainHeading, isFirst: true)
                     Button(state.inMain.line) { load("in_main") }
                     heading(Copy.Week.waitingHeading)
                     if let line = state.waiting.topBlockerLine { Button { load("waiting_you") } label: { Text.marked(line, code: Sized.mono) } }
@@ -70,7 +70,7 @@ struct WeekView: View {
                 }
             }
             .buttonStyle(.macQuiet()).type(.macRow).disabled(busy)
-            .padding(20).frame(maxWidth: 680)
+            .padding(20).frame(maxWidth: 720, alignment: .leading)
         }
         .onAppear { load(nil) }
     }
@@ -79,8 +79,8 @@ struct WeekView: View {
         if let title { Button(title) { expanded.toggle() } }
     }
 
-    @ViewBuilder private func heading(_ text: String) -> some View {
-        Rule()
+    @ViewBuilder private func heading(_ text: String, isFirst: Bool = false) -> some View {
+        if !isFirst { Rule() }
         Text(text).type(.macRowStrong)
     }
 

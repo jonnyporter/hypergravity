@@ -93,17 +93,18 @@ _CLAUDE_MODELS = {
 _CLAUDE_MODELS_TIMEOUT = 10.0
 _ANTIGRAVITY_LEVELS_TIMEOUT = 5.0
 _VERSION_OPTIONAL_TIMEOUT = 3.0
-_CLAUDE_INIT_REQUEST = (
-    json.dumps(
-        {
-            "type": "control_request",
-            "request_id": "models",
-            "request": {"subtype": "initialize"},
-        },
-        separators=(",", ":"),
-    ).encode("utf-8")
-    + b"\n"
-)
+
+
+def _question(id: str, **request: Any) -> bytes:
+    """What Claude Code can be asked without giving it any work."""
+    asked = {"type": "control_request", "request_id": id, "request": request}
+    return json.dumps(asked, separators=(",", ":")).encode("utf-8") + b"\n"
+
+
+_CLAUDE_INIT_REQUEST = _question("models", subtype="initialize")
+# Without the last part it goes through all conversations of the last weeks first, to say what used
+# the most. On a Mac with many of them that takes 10 seconds and more, instead of a third of one.
+_CLAUDE_USAGE_REQUEST = _question("usage", subtype="get_usage", skip_behaviors=True)
 # The plans by the names that people know. Nothing else is shown, because it could say more.
 _CLAUDE_PLANS = {
     "free": "Free",
@@ -158,6 +159,11 @@ class AgentUsage(BaseModel):
     used: float
     resets_at: float | None = None
 
+    @property
+    def is_for_one_model(self) -> bool:
+        """A week that counts for one model beside the week of the whole plan."""
+        return self.name.startswith("seven day ")
+
 
 class AgentInfo(BaseModel):
     id: str
@@ -183,6 +189,9 @@ class AgentInfo(BaseModel):
     models: list[AgentModel] = Field(default_factory=list)
     default_model: str = "default"
     usage: list[AgentUsage] = Field(default_factory=list)
+    # When these numbers were read, and whether newer ones come in a moment.
+    usage_at: float | None = None
+    reads_usage: bool = False
     # What does not fit although it works, a sentence each.
     notes: list[str] = Field(default_factory=list)
     kind: AgentKind = "builtin"
@@ -618,8 +627,10 @@ def _parse_claude_models(raw_models: list[Any]) -> list[AgentModel]:
     return sorted(models, key=sort_key)
 
 
-async def _claude_models(program: str, env: dict[str, str]) -> list[AgentModel]:
-    """Asks Claude Code for its models via its control channel. Never keeps or logs anything else."""
+async def _ask_claude(program: str, env: dict[str, str], question: bytes) -> dict[str, Any]:
+    """One question to Claude Code over its control channel, without a message and so without a turn.
+    What it answers also names the person's account. So whoever asks takes the part it needs, and
+    nothing of it is logged. Empty when it does not answer."""
     argv = [
         program,
         "-p",
@@ -628,10 +639,11 @@ async def _claude_models(program: str, env: dict[str, str]) -> list[AgentModel]:
         "--verbose",
         "--setting-sources", "",
     ]
+    id = json.loads(question)["request_id"]
+    said: dict[str, Any] = {}
     with tempfile.TemporaryDirectory(prefix="hypergravity-claude-") as folder:
         process: asyncio.subprocess.Process | None = None
         register: asyncio.Task[None] | None = None
-        raw_models: list[Any] | None = None
         got_reply = False
         try:
             async with asyncio.timeout(_CLAUDE_MODELS_TIMEOUT):
@@ -652,10 +664,10 @@ async def _claude_models(program: str, env: dict[str, str]) -> list[AgentModel]:
                 await asyncio.shield(register)
                 assert process.stdin is not None and process.stdout is not None
                 try:
-                    process.stdin.write(_CLAUDE_INIT_REQUEST)
+                    process.stdin.write(question)
                     await process.stdin.drain()
                 except (BrokenPipeError, ConnectionResetError):
-                    return []
+                    return {}
                 while line := await process.stdout.readline():
                     try:
                         message = json.loads(line)
@@ -664,16 +676,16 @@ async def _claude_models(program: str, env: dict[str, str]) -> list[AgentModel]:
                     if not isinstance(message, dict) or message.get("type") != "control_response":
                         continue
                     response = message.get("response")
-                    if not isinstance(response, dict) or response.get("request_id") != "models":
+                    if not isinstance(response, dict) or response.get("request_id") != id:
                         continue
                     got_reply = True
                     if response.get("subtype") == "success":
                         inner = response.get("response")
-                        if isinstance(inner, dict) and isinstance(inner.get("models"), list):
-                            raw_models = inner["models"]
+                        if isinstance(inner, dict):
+                            said = inner
                     break
         except (TimeoutError, OSError, ValueError):
-            return []
+            return {}
         finally:
             if process is not None:
                 try:
@@ -686,7 +698,39 @@ async def _claude_models(program: str, env: dict[str, str]) -> list[AgentModel]:
                             register.add_done_callback(
                                 lambda done, pid=process.pid: _finish_registered(done, pid)
                             )
-        return _parse_claude_models(raw_models or [])
+    return said
+
+
+async def _claude_models(program: str, env: dict[str, str]) -> list[AgentModel]:
+    models = (await _ask_claude(program, env, _CLAUDE_INIT_REQUEST)).get("models")
+    return _parse_claude_models(models if isinstance(models, list) else [])
+
+
+def _claude_window(name: str, window: Any) -> list[AgentUsage]:
+    used = window.get("utilization") if isinstance(window, dict) else None
+    if isinstance(used, bool) or not isinstance(used, (int, float)):
+        return []
+    try:
+        resets_at = datetime.fromisoformat(window["resets_at"]).timestamp()
+    except (LookupError, TypeError, ValueError):
+        resets_at = None
+    return [AgentUsage(name=name, used=used / 100, resets_at=resets_at)]
+
+
+async def claude_limits(info: AgentInfo, place: Place, env: dict[str, str]) -> list[AgentUsage]:
+    """Claude Code asks Anthropic for them. Empty when it does not tell, as older versions do."""
+    limits = (await _ask_claude(place.program, env, _CLAUDE_USAGE_REQUEST)).get("rate_limits")
+    if not isinstance(limits, dict):
+        return []
+    found = _claude_window("5 hours", limits.get("five_hour"))
+    found += _claude_window("Week", limits.get("seven_day"))
+    # What counts for one model only. Its name comes along.
+    models = limits.get("model_scoped")
+    for window in models if isinstance(models, list) else []:
+        name = window.get("display_name") if isinstance(window, dict) else None
+        if isinstance(name, str) and name.strip():
+            found += _claude_window(f"seven day {name.strip().lower()}", window)
+    return found
 
 
 def _claude_help_efforts(page: str) -> list[str]:
@@ -820,8 +864,7 @@ async def _check_codex(
             info.models = []
         _always_a_model(info)
         try:
-            limits = (await ask("account/rateLimits/read", "rateLimits"))["rateLimits"]
-            info.usage = [AgentUsage(**usage) for usage in usage_of(limits or {})]
+            info.usage = _codex_usage(await ask("account/rateLimits/read", "rateLimits"))
         except (RpcError, AgentProblem):
             pass  # The server of the maker did not answer. That says nothing about the program.
         except (_Lacks, AttributeError, LookupError, TypeError, ValueError):
@@ -970,6 +1013,23 @@ _CHECKS: dict[str, _CheckFn] = {
 }
 
 
+def _codex_usage(answer: dict[str, Any]) -> list[AgentUsage]:
+    return [AgentUsage(**usage) for usage in usage_of(answer["rateLimits"] or {})]
+
+
+async def codex_limits(info: AgentInfo, place: Place, env: dict[str, str]) -> list[AgentUsage]:
+    """Codex asks OpenAI for them. Empty when it does not tell."""
+    try:
+        async with asyncio.timeout(20):
+            peer = await start_codex(place.program, env, str(Path.home()), nothing, nothing)
+            try:
+                return _codex_usage(await peer.ask("account/rateLimits/read", {}, limit=15))
+            finally:
+                await peer.close()
+    except (AgentProblem, AttributeError, LookupError, OSError, RpcError, TypeError, ValueError):
+        return []  # Also when it took too long.
+
+
 async def antigravity_limits(
     info: AgentInfo, place: Place, env: dict[str, str]
 ) -> list[AgentUsage]:
@@ -987,8 +1047,9 @@ async def antigravity_limits(
             for bucket in group["buckets"]:
                 if (name := names.get(bucket["window"])) is None:
                     continue
-                # Before its first use there is no end yet, and it says the year 1970.
-                resets_at = datetime.fromisoformat(bucket["reset_time"]).timestamp()
+                # Before its first use there is no end yet, and it says the year 1970 or nothing.
+                ends = bucket.get("reset_time")
+                resets_at = datetime.fromisoformat(ends).timestamp() if ends else 0
                 found.append(
                     AgentUsage(
                         name=name,

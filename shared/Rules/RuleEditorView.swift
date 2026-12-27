@@ -1,6 +1,24 @@
 import SwiftUI
 
 /// Shared editor view for creating or editing a rule using only `shared/Design/` primitives.
+/// The way back and what this is. On the Mac it stands in the window's bar.
+struct RuleEditorHead: View {
+    let model: RuleEditorModel
+    let onBack: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            RulesBack(action: onBack)
+            Text(model.isEditing ? Copy.Rules.editRule : Copy.Rules.newRule)
+                .type(.bar)
+                .foregroundStyle(HG.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+        }
+    }
+}
+
 struct RuleEditorView: View {
     @Bindable var model: RuleEditorModel
     var onBack: () -> Void
@@ -30,8 +48,14 @@ struct RuleEditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            #if os(iOS)
+            RuleEditorHead(model: model, onBack: onBack)
+                .padding(.leading, 12)
+                .padding(.trailing, Space.side)
+                .frame(minHeight: 44)
+                .padding(.top, 3)
             Rule()
+            #endif
             if let belowHead { belowHead }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -94,27 +118,6 @@ struct RuleEditorView: View {
         .onChange(of: labelsText) { _, newValue in
             if didSeedLists { model.draft.when.labels = splitCSV(newValue) }
         }
-    }
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            RulesBack(action: onBack)
-            Text(model.isEditing ? Copy.Rules.editRule : Copy.Rules.newRule)
-                .type(.bar)
-                .foregroundStyle(HG.ink)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer()
-        }
-        #if os(iOS)
-        .padding(.leading, 12)
-        .padding(.trailing, Space.side)
-        .frame(minHeight: 44)
-        .padding(.top, 3)
-        #else
-        .padding(.horizontal, Space.side)
-        .padding(.vertical, 10)
-        #endif
     }
 
     private var sentenceBlock: some View {

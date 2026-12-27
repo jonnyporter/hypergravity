@@ -35,7 +35,7 @@ struct WorkerChoice: View {
                 // Whoever is done here goes on to write.
                 window.focus()
             }
-            .modifier(WatchAgents())
+            .modifier(WatchAgents(andLimits: true))
         }
     }
 
@@ -91,7 +91,7 @@ extension AppModel {
     var chooserSource: ChooserSource {
         ChooserSource(
             known: chooserKnown, localEfforts: modelEfforts, desk: chooserDesk,
-            watch: { [weak self] in await self?.watchAgents() }
+            watch: { [weak self] in await self?.watchAgents(andLimits: true) }
         )
     }
 

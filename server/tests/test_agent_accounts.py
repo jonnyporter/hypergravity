@@ -1524,6 +1524,7 @@ async def test_driver_refreshes_limits_for_antigravity_parent_id(
     try:
         catalog.add_account(acct)
         await catalog.settled()
+        refreshed.clear()  # What the checks asked for.
         fake_turn = SimpleNamespace(ask_for_key=lambda *_: None)
         driver = await catalog.driver("antigravity:work", fake_turn, None)  # type: ignore[arg-type]
         assert isinstance(driver, AcpAgent)

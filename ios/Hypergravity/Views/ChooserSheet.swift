@@ -125,7 +125,7 @@ extension AppState {
                 await self?.refreshWorkers()
                 _ = await models
             },
-            watch: { [weak self] in await self?.watchAgents() }
+            watch: { [weak self] in await self?.watchAgents(andLimits: true) }
         )
     }
 

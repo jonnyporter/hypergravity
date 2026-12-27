@@ -56,6 +56,7 @@ struct MainWindow: View {
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            .environment(\.listPlace, ListPlace(isShown: space.sidebar > 0, isGivenUp: space.givesUpList))
         }
         .safeAreaInset(edge: .top, spacing: 0) { DiskSpaceBanner(client: app.client) }
         .ignoresSafeArea()
@@ -79,16 +80,7 @@ struct MainWindow: View {
         .onDrop(of: [.fileURL], isTargeted: nil) { drop($0) }
         .onExitCommand {
             guard !window.isSearching, !window.isImporting, window.finding == nil, window.ask == nil else { return }
-            if window.sessionID != nil, window.hasSide {
-                window.closeSide()
-                return
-            }
-            guard let path = window.projectPath,
-                  let side = window.projectSide,
-                  let work = app.projectWork(for: path) else {
-                return
-            }
-            ProjectSidePanel.close(work: work, side: side, window: window)
+            closePanel(of: window, app)
         }
         .overlay(alignment: .bottom) {
             if let notice = window.nightNotice {
@@ -240,9 +232,28 @@ struct WindowDragArea: NSViewRepresentable {
     }
 }
 
+/// Whether the list of sessions stands at the left. A panel can leave no room for it.
+struct ListPlace: Equatable {
+    var isShown = true
+    var isGivenUp = false
+}
+
+extension EnvironmentValues {
+    @Entry var listPlace = ListPlace()
+}
+
+/// Closes the panel at the right, whether it belongs to a session or to a project.
+@MainActor private func closePanel(of window: WindowModel, _ app: AppModel) {
+    if window.sessionID != nil, window.hasSide { return window.closeSide() }
+    guard let path = window.projectPath, let side = window.projectSide, let work = app.projectWork(for: path) else { return }
+    ProjectSidePanel.close(work: work, side: side, window: window)
+}
+
 /// The line at the top of the middle and of the side panel.
 struct TopBar<Content: View>: View {
+    @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
+    @Environment(\.listPlace) private var list
 
     /// Off in the side panel while the conversation stands left of it.
     var isLeading = true
@@ -252,10 +263,13 @@ struct TopBar<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        let isBare = isLeading && (window.isSingle || !window.showsSidebar)
+        let isBare = isLeading && (window.isSingle || !list.isShown)
         HStack(spacing: 14) {
             if isBare, !window.isSingle {
-                SidebarButton(isOpen: false) { window.showsSidebar = true }
+                SidebarButton(isOpen: false) {
+                    window.showsSidebar = true
+                    if list.isGivenUp { closePanel(of: window, app) }
+                }
             }
             content
         }

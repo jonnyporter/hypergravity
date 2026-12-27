@@ -21,6 +21,12 @@ extension WindowModel {
         }
     }
 
+    /// Where a task is written, with the word in front that puts it into tonight's plan.
+    func writeForTonight() {
+        if !Self.isTonight(new.text) { new.text = Copy.Night.slashCommand + " " + new.text }
+        startNew()
+    }
+
     func queueTonight(_ app: AppModel) {
         guard !queuingNight else { return }
         guard let client = app.client, app.night != nil else { nightNotice = Copy.Night.olderHelper; return }
@@ -121,7 +127,7 @@ struct NightShiftView: View {
                     planRow(item)
                     Rule()
                 }
-                Text(now.notTouchedLine).type(.macNote)
+                Text(now.notTouchedLine).type(.macNote).foregroundStyle(HG.dim)
                 if let report { morning(report, now) }
                 if let toggle = [now.queueSlice.toggleTitle, now.readySlice.toggleTitle,
                                  now.needsYouSlice.toggleTitle, now.notDoneSlice.toggleTitle].compactMap({ $0 }).first {
@@ -141,7 +147,7 @@ struct NightShiftView: View {
     }
 
     @ViewBuilder private func buttons(_ now: NightQueueState) -> some View {
-        HStack {
+        HStack(spacing: 16) {
             if now.contentState == .running {
                 Button(Copy.Night.pause, .pause) {
                     run { _ = try await client.pauseNight(); app.releaseNight() }
@@ -158,6 +164,8 @@ struct NightShiftView: View {
             } else if now.contentState == .stopping {
                 Text(Copy.Night.stopping)
             } else {
+                Button(Copy.Night.queueForTonight, .moon) { window.writeForTonight() }
+                    .buttonStyle(.macPill(isFilled: now.contentState == .empty))
                 Menu(Copy.Night.addFromIssues) {
                     ForEach(app.projects) { project in
                         Button(project.name) {
