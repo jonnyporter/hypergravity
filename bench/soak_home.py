@@ -97,6 +97,7 @@ def serve() -> None:
 class Home:
     def __init__(self, root: Path, model: FakeLMStudio) -> None:
         assert model.port > 10240
+        self.model = model
         self.root = root
         self.db = root / "helper.db"
         self.log = root / "helper.log"

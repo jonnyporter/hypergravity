@@ -224,7 +224,8 @@ def trial(case: str, short: bool, at: int, ref: str = "") -> None:
     with tempfile.TemporaryDirectory(prefix="year-") as folder:
         root = Path(folder).resolve()
         with FakeLMStudio(root / "model.json") as model:
-            model.record_request = lambda body: None
+            if case not in ("disk", "apfs"):
+                model.record_request = lambda body: None
             h = Home(root, model)
             if case == "network":
                 h.env["SOAK_CASE"] = case

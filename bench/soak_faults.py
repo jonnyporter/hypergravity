@@ -390,13 +390,21 @@ def disk(h: Home, project: Path, space: Callable[[int | None], None]) -> None:
         assert h.client.get("/api/sessions").status_code == 507
         space(None)
         h.call("GET", "sessions")
-        work = view(h, sid)["session"]["work"]
+        paused = view(h, sid)
+        work = paused["session"]["work"]
         assert work["state"] == "needs_you" and work["why"] == "stopped"
         assert work["next"]["do"] == "go_on"
         h.call("POST", f"sessions/{sid}/do", json={"do": "go_on", "why": work["why"]})
         saved = complete(h, sid, text)
         assert saved["session"]["last_run"]["outcome"] == "completed"
-        assert [m["content"] for m in saved["messages"] if m["role"] == "user"] == ["Just enough space", text]
+        # Before begin_run, Go on retries the input. After the insert it adds a continuation.
+        sent = [m for m in saved["messages"] if m["role"] == "user"]
+        assert [m["content"] for m in sent if not m.get("asked")] == ["Just enough space", text]
+        persisted = any(m["content"] == text for m in paused["messages"])
+        assert [m["asked"]["do"] for m in sent if m.get("asked")] == (["go_on"] if persisted else [])
+        first, resumed = h.model.requests
+        assert text not in json.dumps(first["messages"])
+        assert sum(json.dumps(m["content"]).count(text) for m in resumed["messages"] if m["role"] == "user") == 1
     with closing(sqlite3.connect(h.db)) as db:
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 
