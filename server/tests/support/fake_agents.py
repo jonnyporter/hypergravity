@@ -524,7 +524,7 @@ def codex() -> None:
             return end("interrupted")
         if word == "fail":
             return end("failed", error={"message": "401 Unauthorized"})
-        if word in ("write", "trap"):
+        if word in ("write", "trap", "outside", "instructions"):
             command = {
                 "type": "commandExecution", "id": "c1", "command": "/bin/zsh -lc 'echo hi'",
                 "commandActions": [{"type": "unknown", "command": "echo hi"}],
@@ -533,13 +533,16 @@ def codex() -> None:
             line.tell("item/commandExecution/outputDelta", threadId=thread, itemId="c1", delta=told("says", "hi") + "\n")
             item("completed", **command, status="completed", exitCode=0, aggregatedOutput=told("says", "hi") + "\n")
             path = str(Path(os.getcwd(), FILE if word == "write" else ".codex/config.toml"))
+            if word in ("outside", "instructions"):
+                path = str(Path.cwd().parent / ("elsewhere.txt" if word == "outside" else "AGENTS.md"))
             change = {"path": path, "kind": {"type": "add"}, "diff": "new\n"}
             item("started", type="fileChange", id="f1", changes=[change], status="inProgress")
             said = line.ask(
                 "item/fileChange/requestApproval", threadId=thread, turnId="turn-1", itemId="f1"
             )
             allowed = said["decision"] == "accept"
-            if allowed:
+            note(file_allowed=allowed)
+            if allowed and word in ("write", "trap"):
                 write_file()
             status = "completed" if allowed else "declined"
             item("completed", type="fileChange", id="f1", changes=[change], status=status)
@@ -877,6 +880,7 @@ def _run_acp(
                 "session/request_permission", sessionId=session, toolCall=call, options=choices
             )
             allowed = said["outcome"].get("optionId") == "yes"
+            note(file_allowed=allowed)
             if allowed:
                 write_file()
             update("tool_call_update", toolCallId="w1", status="completed" if allowed else "failed")

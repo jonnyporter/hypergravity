@@ -24,14 +24,17 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
 packages:
-  UpdateKit:
+  updater:
     path: ../updater
 targets:
   Hypergravity:
     type: application
     platform: macOS
     dependencies:
-      - package: UpdateKit
+      - package: updater
+        product: UpdateKit
+      - package: updater
+        product: UpdateDelivery
     sources:
       - path: Hypergravity
       - path: ../shared
@@ -86,9 +89,12 @@ targets:
               - public.folder
   HypergravityTests:
     type: bundle.unit-test
-    dependencies:
-      - package: UpdateKit
     platform: macOS
+    dependencies:
+      - package: updater
+        product: UpdateKit
+      - package: updater
+        product: UpdateDelivery
     # No host app: the tests must not open a window. `run-tests.sh` runs the same ones without Xcode's builder.
     sources:
       - path: Tests

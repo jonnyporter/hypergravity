@@ -163,6 +163,26 @@ async def test_says_when_a_program_is_missing(desk: Desk, tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize("agent", EVERYONE)
+async def test_updates_do_not_wrap_external_agents(desk: Desk, agent: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server import update_paths
+
+    (Path.home() / ".hypergravity/updates").mkdir(parents=True, exist_ok=True)
+    assert update_paths.required()
+    launch = asyncio.create_subprocess_exec
+    programs = []
+
+    async def start(program: str, *args: str, **kwargs: Any) -> asyncio.subprocess.Process:
+        programs.append(Path(program).name)
+        return await launch(program, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+    session = await desk.session(agent, agent_mode="auto", sandbox_policy="unrestricted")
+    assert await desk.says(session, "hello") == "completed"
+    assert ("agy" if agent == "antigravity" else agent) in programs
+    assert "sandbox-exec" not in programs
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
 async def test_answers_and_goes_on(desk: Desk, agent: str) -> None:
     session = await desk.session(agent)
     assert await desk.says(session, "hello") == "completed"
@@ -347,6 +367,42 @@ async def test_asks_about_traps_even_in_auto(desk: Desk, agent: str) -> None:
         assert given["path"] in (".git/hooks/post-commit", ".codex/config.toml")
     await desk.runner.resolve_approval(asked["id"], "reject")
     assert await desk.done(session) == "completed"
+
+
+async def test_codex_auto_full_access_allows_a_command(desk: Desk) -> None:
+    session = await desk.session("codex", agent_mode="auto", sandbox_policy="unrestricted")
+    (desk.notes_file.parent / "command").write_text("echo ok")
+    assert await desk.says(session, "leave") == "completed"
+    assert desk.event("approval_required") is None
+    assert desk.notes("answer")[-1] == {"decision": "accept"}
+    sent = [p for p in desk.notes("params") if p]
+    assert any(p.get("sandbox") == "danger-full-access" for p in sent)
+    assert any(p.get("sandboxPolicy") == {"type": "dangerFullAccess"} for p in sent)
+
+
+async def test_codex_workspace_keeps_temporary_folders(desk: Desk) -> None:
+    session = await desk.session("codex", agent_mode="auto", sandbox_policy="workspace")
+    assert await desk.says(session, "hello") == "completed"
+    policy = next(p["sandboxPolicy"] for p in desk.notes("params") if p and "sandboxPolicy" in p)
+    assert policy == {"type": "workspaceWrite", "writableRoots": [session.workspace_path]}
+
+
+@pytest.mark.parametrize(("agent", "prompt"), [("codex", "outside"), ("antigravity", "trap")])
+async def test_auto_full_access_allows_an_outside_file(desk: Desk, agent: str, prompt: str) -> None:
+    session = await desk.session(agent, agent_mode="auto", sandbox_policy="unrestricted")
+    assert await desk.says(session, prompt) == "completed"
+    assert desk.event("approval_required") is None
+    assert desk.notes("file_allowed") == [True]
+
+
+@pytest.mark.parametrize(("policy", "prompt"), [("workspace", "outside"), ("unrestricted", "instructions")])
+async def test_codex_still_asks_before_protected_changes(desk: Desk, policy: str, prompt: str) -> None:
+    session = await desk.session("codex", agent_mode="auto", sandbox_policy=policy)
+    await desk.runner.handle_user_message(session.id, prompt)
+    asked = (await desk.until(lambda: desk.event("approval_required")))["approval"]
+    await desk.runner.resolve_approval(asked["id"], "reject")
+    assert await desk.done(session) == "completed"
+    assert desk.notes("file_allowed") == [False]
 
 
 async def test_codex_can_be_over_before_it_says_so(desk: Desk) -> None:

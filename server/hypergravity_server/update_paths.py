@@ -1,0 +1,116 @@
+"""The installed app, its exchange slots and private update files."""
+
+from __future__ import annotations
+
+import os
+import pwd
+import re
+import shlex
+import sys
+from functools import cache
+from pathlib import Path
+from unicodedata import normalize
+
+
+def bundle() -> Path | None:
+    path = Path(sys.executable).resolve()
+    if path.parts[-5:] == ("Contents", "Resources", "helper", "bin", "hypergravity-helper"):
+        return path.parents[4]
+    return None
+
+
+@cache
+def roots() -> frozenset[Path]:
+    app = bundle()
+    homes = {Path.home()}
+    if app:
+        homes.add(Path(pwd.getpwuid(os.getuid()).pw_dir))
+    places = {Path("/Applications/Hypergravity.app")}
+    if app:
+        places.add(app)
+    for home in homes:
+        places.add(home / ".hypergravity/updates")
+        places.add(home / "Applications/Hypergravity.app")
+    return frozenset(places | {path.resolve() for path in places})
+
+
+def shelves() -> set[str]:
+    return {str(p.parent / f".hypergravity-update-{os.getuid()}-") for p in roots() if p.name != "updates"}
+
+
+def _name(path: Path | str) -> str:
+    return normalize("NFD", str(path)).casefold()
+
+
+@cache
+def _prefixes() -> tuple[str, ...]:
+    return (*(_name(p) + "/" for p in roots()), *map(_name, shelves()))
+
+
+def private(path: Path) -> bool:
+    return (_name(os.path.normpath(path)) + "/").startswith(_prefixes())
+
+
+def contains(folder: Path) -> bool:
+    parent = _name(folder).rstrip("/") + "/"
+    return any(prefix.startswith(parent) for prefix in _prefixes())
+
+
+def protected(name: str, folder: str, *, parents: bool = False) -> bool:
+    if not name:
+        return False
+    try:
+        path = Path(folder) / os.path.expanduser(name)
+        return any(private(p) or (parents and contains(p)) for p in (path, path.resolve()))
+    except (OSError, ValueError, RuntimeError):
+        return True
+
+
+@cache
+def _embedded() -> re.Pattern[str]:
+    """A literal in a script or in a provider's list of requested permissions."""
+    paths = "|".join(re.escape(_name(path)) for path in roots())
+    slots = "|".join(re.escape(_name(path)) for path in shelves())
+    return re.compile(rf"""(?:^|[\s"'(=<>;:|])(?:(?:{paths})(?=$|[/\s"');|])|{slots})""")
+
+
+def mentions(command: str, folder: str) -> bool:
+    """Check a bridge request, including paths relative to its working directory."""
+    home = str(Path.home())
+    text = command.replace("${HOME}", home).replace("$HOME", home).replace("~/", home + "/")
+    literal = _name(text.replace("\\", ""))
+    if _embedded().search(literal):
+        return True
+    shell = shlex.shlex(text, posix=True, punctuation_chars=True)
+    shell.whitespace_split = True
+    shell.commenters = ""
+    try:
+        tokens = list(shell)
+    except ValueError:
+        tokens = text.split()
+    for index, token in enumerate(tokens):
+        name = token.partition("=")[-1] if "=" in token else token
+        if not name or name[0] in "-;&|<>()" or "\n" in name:
+            continue
+        if protected(name, folder):
+            return True
+        if index and tokens[index - 1] in ("cd", "pushd"):
+            folder = str(Path(folder) / name)
+    return False
+
+
+def required() -> bool:
+    return sys.platform == "darwin" and (bundle() is not None or (Path.home() / ".hypergravity/updates").exists())
+
+
+def rules() -> str:
+    def quoted(path: Path) -> str:
+        return '"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    lines = sorted(f"    (subpath {quoted(path)})" for path in roots())
+    for shelf in sorted(shelves()):
+        pattern = re.escape(shelf).replace(r"\ ", " ").replace(r"\-", "-").replace('"', r'\"')
+        lines.append(f'    (regex #"^{pattern}[^/]+(/|$)")')
+    parents = sorted(f"    (literal {quoted(p.parent)})" for p in roots() if p.name == "updates")
+    return ("(deny file-read* file-write*\n" + "\n".join(lines) + ")\n"
+            "(deny file-write-unlink\n" + "\n".join(parents) + ")\n")

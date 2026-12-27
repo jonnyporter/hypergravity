@@ -56,6 +56,7 @@ _ROUTES = {
     "GET /api/sessions/{session_id}/computer/pictures/{name}": 404,
     "GET /api/settings": _HERE,
     "PATCH /api/settings": _HERE,
+    "GET /api/updates/activity": _HERE,
     "GET /api/pairing": _HERE,
     "POST /api/pairing": _HERE,
     "DELETE /api/pairing": _HERE,

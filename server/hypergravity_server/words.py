@@ -3952,6 +3952,12 @@ def rule_protected_change(path: str) -> Line:
     return _i.t("rule_protected_change", "Change protected file {name}", name=name)
 
 
+# words: draft
+UPDATE_STARTING: Sentence = _i.Word("UPDATE_STARTING", "Hypergravity is checking the update. Try again in a moment.")
+
+# words: draft
+UPDATE_PRIVATE: Sentence = _i.Word("UPDATE_PRIVATE", "This folder holds the app or its updates.")
+
 # Shown when a child agent tries to create, change, enable, delete, or start a rule.
 # words: draft
 RULE_AGENT_REFUSED: Sentence = _i.Word("RULE_AGENT_REFUSED", "Agents can suggest rules, not create, change, or start them.")

@@ -33,6 +33,14 @@ final class HandoffTests: XCTestCase {
         XCTAssertEqual(try t.store.state().highest, 4)
     }
 
+    func testAnAppAloneCannotReportAHealthyHelper() throws {
+        let t = try UpdateTrial()
+        let change = try t.stage().change
+        let stamp = try XCTUnwrap(ProcessStamp.read(getpid()))
+        let report = UpdateHealth(transaction: change.id, app: stamp, helper: stamp, build: change.next.build)
+        XCTAssertFalse(report.matches(change, child: stamp))
+    }
+
     func testActiveTimeAndTimeoutNotice() throws {
         let t = try UpdateTrial()
         let me = try XCTUnwrap(ProcessStamp.read(getpid()))
@@ -80,6 +88,42 @@ final class HandoffTests: XCTestCase {
         try Data([1]).write(to: Exchange(t.store, t.source("2")).shelf.url
             .appending(path: step.slot.rawValue + "/Contents/Resources/Notes.txt"))
         XCTAssertThrowsError(try t.store.prepare(nil, from: t.source("2")))
+    }
+
+    func testAHandLaunchCannotStartAHelperDuringTheSwap() throws {
+        let t = try UpdateTrial()
+        let exchange = try t.store.folder.lock("exchange")
+        defer { try? exchange.close() }
+        XCTAssertThrowsError(try UpdateSession(t.source(), storage: t.store)) {
+            XCTAssertEqual($0 as? UpdateFault, .exchanging)
+        }
+        let instance = try t.store.folder.lock("instance")
+        defer { try? instance.close() }
+        XCTAssertThrowsError(try UpdateSession(t.source(), storage: t.store)) {
+            XCTAssertEqual($0 as? UpdateFault, .exchanging)
+        }
+    }
+
+    func testForeignProcessCannotBlockRecovery() throws {
+        let t = try UpdateTrial()
+        let step = try t.stage().change
+        let swap = try Exchange(t.store, t.source())
+        let other = Process()
+        defer { if other.isRunning { other.terminate(); other.waitUntilExit() } }
+        XCTAssertThrowsError(try swap.run(step) {
+            let executable = t.installed.appending(path: "Contents/Helpers/wait")
+            try t.files.copyItem(at: URL(filePath: "/bin/sleep"), to: executable)
+            other.executableURL = executable
+            other.arguments = ["30"]
+            try other.run()
+            XCTAssertThrowsError(try ProcessStamp.ensureFree(t.installed, except: []))
+            XCTAssertNil(try UpdateProgram.waitForExit([], app: t.installed, storage: t.store, recovery: true))
+            return false
+        }) { XCTAssertEqual($0 as? UpdateFault, .startup) }
+        XCTAssertTrue(other.isRunning)
+        XCTAssertNil(try t.store.state().pending)
+        _ = try t.policy.check(t.installed, expected: step.previous)
+        _ = try UpdateSession(t.source(), storage: t.store)
     }
 
     func testRecoveryIsDistinctFromAnotherCopy() throws {

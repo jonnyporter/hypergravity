@@ -64,6 +64,8 @@ What is under way stands in a small file, so that after a power cut at any point
 
 A person in the Mac app, or in a real terminal with `hyg update`. No agent, no tool, no rule, no night shift, no request over MCP, no phone and no guest. The folders for the download, the version before, the file with the state, and the app itself are closed for everything that agents run, in every mode.
 
+For external programs we refuse requests that name these places, but cannot stop access that their sandbox allows without asking us.
+
 ## Moving into Applications
 
 macOS starts an app that lies in Downloads or on a disk image from a hidden read-only place, and there it can't be updated. So on its first start the app asks once whether it should move into the folder Applications (`~/Applications` where the other one can't be written), does it with the same check of the signature, and opens from there. With a no, Settings says that updates need this step.

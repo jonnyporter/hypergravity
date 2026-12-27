@@ -52001,193 +52001,6 @@
         }
       }
     },
-    "Install.present": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hypergravity is already installed in Applications."
-          }
-        }
-      }
-    },
-    "Install.open": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open installed copy"
-          }
-        }
-      }
-    },
-    "Install.unchanged": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Both copies will stay where they are."
-          }
-        }
-      }
-    },
-    "Install.opening": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opening Hypergravity"
-          }
-        }
-      }
-    },
-    "Install.installing": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Installing in Applications"
-          }
-        }
-      }
-    },
-    "Install.older": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "An older version is in Applications."
-          }
-        }
-      }
-    },
-    "Install.drag": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To replace it, drag the new version into Applications in the Finder."
-          }
-        }
-      }
-    },
-    "Install.question": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install Hypergravity in Applications?"
-          }
-        }
-      }
-    },
-    "Install.install": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install"
-          }
-        }
-      }
-    },
-    "Install.then": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hypergravity will close and open from there so it can update itself."
-          }
-        }
-      }
-    },
-    "Install.original": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The original stays where it is. You can remove the copy later."
-          }
-        }
-      }
-    },
-    "Install.failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hypergravity couldn’t open a new copy in Applications."
-          }
-        }
-      }
-    },
-    "Install.manual": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep using this copy or move the app to Applications yourself. No existing app was replaced."
-          }
-        }
-      }
-    },
-    "Install.updates": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "App updates"
-          }
-        }
-      }
-    },
-    "Install.need": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install in Applications to receive updates."
-          }
-        }
-      }
-    },
-    "Install.next": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hypergravity will ask the next time you open it."
-          }
-        }
-      }
-    },
-    "Install.again": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask next time"
-          }
-        }
-      }
-    },
     "Sure.pairTitle": {
       "extractionState": "manual",
       "localizations": {
@@ -52844,6 +52657,732 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mac connected"
+          }
+        }
+      }
+    },
+    "Updates.opening": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening Hypergravity"
+          }
+        }
+      }
+    },
+    "Updates.installing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installing in Applications"
+          }
+        }
+      }
+    },
+    "Updates.updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates"
+          }
+        }
+      }
+    },
+    "Updates.menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates…"
+          }
+        }
+      }
+    },
+    "Updates.automatic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for updates"
+          }
+        }
+      }
+    },
+    "Updates.privacy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once a day the app asks for one public file. It sends no details about you or this Mac."
+          }
+        }
+      }
+    },
+    "Updates.check": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check now"
+          }
+        }
+      }
+    },
+    "Updates.look": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review update"
+          }
+        }
+      }
+    },
+    "Updates.stop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        }
+      }
+    },
+    "Updates.later": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        }
+      }
+    },
+    "Updates.skip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip this version"
+          }
+        }
+      }
+    },
+    "Updates.now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop work and update now"
+          }
+        }
+      }
+    },
+    "Updates.manual": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This copy is updated by hand."
+          }
+        }
+      }
+    },
+    "Updates.move": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install in Applications"
+          }
+        }
+      }
+    },
+    "Updates.moveFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install this copy in Applications to get updates."
+          }
+        }
+      }
+    },
+    "Updates.website": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app can’t be replaced here. Download the new version from the website."
+          }
+        }
+      }
+    },
+    "Updates.disabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates are off because the app can’t read or save its update files."
+          }
+        }
+      }
+    },
+    "Updates.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The helper isn’t ready. Open this copy on its own and try again."
+          }
+        }
+      }
+    },
+    "Updates.timeout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last version is still in use. Nothing was installed."
+          }
+        }
+      }
+    },
+    "Updates.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close other copies of the app and hyg in Terminal, then try again."
+          }
+        }
+      }
+    },
+    "Updates.restoreFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The previous version is back. The backup couldn’t be restored, so the current database and settings are still in use."
+          }
+        }
+      }
+    },
+    "Updates.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The update didn’t start. The previous version is back."
+          }
+        }
+      }
+    },
+    "Updates.cost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for a connection that allows downloads."
+          }
+        }
+      }
+    },
+    "Updates.checkFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The update couldn’t be verified. This copy is unchanged."
+          }
+        }
+      }
+    },
+    "Updates.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See what’s new"
+          }
+        }
+      }
+    },
+    "Updates.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready, waiting for work to finish"
+          }
+        }
+      }
+    },
+    "Updates.space": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There wasn’t enough space or permission to save the update."
+          }
+        }
+      }
+    },
+    "Updates.resume": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The download stopped. Try again to continue."
+          }
+        }
+      }
+    },
+    "Updates.interrupted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t reach the update server. Try again later."
+          }
+        }
+      }
+    },
+    "Updates.back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go back"
+          }
+        }
+      }
+    },
+    "Updates.previous": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous version"
+          }
+        }
+      }
+    },
+    "Updates.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking for updates…"
+          }
+        }
+      }
+    },
+    "Updates.verifying": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the downloaded app…"
+          }
+        }
+      }
+    },
+    "Updates.restarting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving your work and reopening…"
+          }
+        }
+      }
+    },
+    "Updates.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No check yet"
+          }
+        }
+      }
+    },
+    "Updates.done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "Updates.undo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can go back in Settings for 14 days."
+          }
+        }
+      }
+    },
+    "Updates.wait": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait for work to finish"
+          }
+        }
+      }
+    },
+    "Updates.apply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update and reopen"
+          }
+        }
+      }
+    },
+    "Updates.stopWork": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating now stops running work."
+          }
+        }
+      }
+    },
+    "Updates.reopen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app closes and reopens. Your sessions stay here."
+          }
+        }
+      }
+    },
+    "Updates.installTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Hypergravity in Applications?"
+          }
+        }
+      }
+    },
+    "Updates.installOpen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app will open from there and can then update itself."
+          }
+        }
+      }
+    },
+    "Updates.original": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original stays where it is."
+          }
+        }
+      }
+    },
+    "Updates.costTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use this connection for the update?"
+          }
+        }
+      }
+    },
+    "Updates.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use this connection"
+          }
+        }
+      }
+    },
+    "Updates.money": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It may cost money or use data you chose to save."
+          }
+        }
+      }
+    },
+    "Updates.once": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This applies to this transfer only."
+          }
+        }
+      }
+    },
+    "Updates.backTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go back from {1} to {2}?"
+          }
+        }
+      }
+    },
+    "Updates.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update from {1} to {2}?"
+          }
+        }
+      }
+    },
+    "Updates.sizeLine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download {1}"
+          }
+        }
+      }
+    },
+    "Updates.returnTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can return to {1} in Settings for 14 days."
+          }
+        }
+      }
+    },
+    "Updates.downloading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading {1}%"
+          }
+        }
+      }
+    },
+    "Updates.kept": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} · {2} · Kept until {3}"
+          }
+        }
+      }
+    },
+    "Updates.installed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Now running {1}"
+          }
+        }
+      }
+    },
+    "Updates.ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version {1} is ready"
+          }
+        }
+      }
+    },
+    "Updates.latest": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to date · Checked {1}"
+          }
+        }
+      }
+    },
+    "Updates.last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last checked {1}"
+          }
+        }
+      }
+    },
+    "Updates.news": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity {1}"
+          }
+        }
+      }
+    },
+    "Updates.openCopy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open installed copy"
+          }
+        }
+      }
+    },
+    "Updates.openTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Hypergravity {1} in Applications?"
+          }
+        }
+      }
+    },
+    "Updates.existing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The same version or a newer one is already there."
+          }
+        }
+      }
+    },
+    "Updates.unchanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neither copy will change."
+          }
+        }
+      }
+    },
+    "Updates.older": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An older copy is there. In Finder, drag this app to Applications and choose Replace."
+          }
+        }
+      }
+    },
+    "Updates.foreign": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another app has this name in Applications. Check it in Finder before trying again."
+          }
+        }
+      }
+    },
+    "Install.install": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install"
           }
         }
       }

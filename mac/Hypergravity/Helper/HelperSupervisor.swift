@@ -47,6 +47,8 @@ final class HelperSupervisor {
     /// How often a helper went away that was not asked to. What it did then was cut off.
     private(set) var losses = 0
 
+    var ownedPID: pid_t? { running?.owner == .app ? own?.pid : nil }
+
     var previewSecret: String? {
         guard running?.owner == .app else { return nil }
         return (own as? HelperProcess)?.appSecret
@@ -64,6 +66,7 @@ final class HelperSupervisor {
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var own: (any RunningHelper)?
     @ObservationIgnored private var isStopping = false
+    @ObservationIgnored private var trial = false
 
     init(
         files: HelperFiles = .current(),
@@ -78,11 +81,20 @@ final class HelperSupervisor {
     }
 
     /// Starts, or tries again. A port given here is kept in the settings file.
-    func start(newPort: Int? = nil) {
+    func start(newPort: Int? = nil, trial: Bool = false) {
         guard !isStopping, own == nil else { return }
+        if trial { self.trial = true }
         loop?.cancel()
         state = .starting
         loop = Task { [weak self] in await self?.run(newPort: newPort) }
+    }
+
+    /// Only the updater's durable commit lets this helper accept changes.
+    func commitUpdate() async {
+        guard trial else { return }
+        trial = false
+        do { try own?.commitUpdate() }
+        catch { await own?.stop() }
     }
 
     /// Stops the helper the app started. One started by someone else goes on.
@@ -132,8 +144,9 @@ final class HelperSupervisor {
             guard !Task.isCancelled, !isStopping else { return }
 
             let helper: any RunningHelper
+            let startedDuringTrial = trial
             do {
-                helper = try await launcher.launch(port: port, savePort: newPort != nil)
+                helper = try await launcher.launch(port: port, savePort: newPort != nil, trial: startedDuringTrial)
             } catch {
                 state = .failed(error.localizedDescription)
                 return
@@ -144,6 +157,10 @@ final class HelperSupervisor {
                 return
             }
             own = helper
+            if startedDuringTrial && !trial {
+                do { try helper.commitUpdate() }
+                catch { await helper.stop() }
+            }
 
             let startedAt = ContinuousClock.now
             if let running = await waitUntilReady(helper, port: port) {

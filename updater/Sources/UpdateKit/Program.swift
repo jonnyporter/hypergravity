@@ -15,7 +15,7 @@ struct UpdateHealth: Codable {
     let build: String
 
     func matches(_ change: PendingUpdate, child: ProcessStamp) -> Bool {
-        transaction == change.id && app == child && build == change.next.build &&
+        transaction == change.id && app == child && app != helper && build == change.next.build &&
         ProcessStamp.read(app.pid) == app && ProcessStamp.read(helper.pid) == helper
     }
 }
@@ -36,10 +36,23 @@ public final class UpdateSession: Sendable {
     init(_ source: UpdateSource, storage: UpdateStorage, recover: (PendingUpdate) throws -> Void) throws {
         self.source = source
         self.storage = storage
-        instance = try storage.folder.lock("instance")
         let folder = storage.folder
-        let state = try storage.state()
-        if let guardFile = try? folder.lock("exchange") {
+        do { instance = try folder.lock("instance") }
+        catch UpdateFault.busy {
+            do { try folder.lock("exchange").close() }
+            catch UpdateFault.busy { throw UpdateFault.exchanging }
+            throw UpdateFault.busy
+        }
+        let guardFile: FileHandle?
+        do { guardFile = try folder.lock("exchange") }
+        catch UpdateFault.busy { guardFile = nil }
+        let state: UpdateState
+        do { state = try storage.state() }
+        catch {
+            if guardFile == nil { throw UpdateFault.exchanging }
+            throw error
+        }
+        if let guardFile {
             defer { withExtendedLifetime(guardFile) {} }
             trial = nil
             if let pending = state.pending {
@@ -58,16 +71,38 @@ public final class UpdateSession: Sendable {
             }
             for name in ["unpack", "healthy", "admission", "started"] { try? folder.discard(name) }
         } else {
-            guard let pending = state.pending, pending.next == source.running, state.path == source.location.path,
-                  let ticket = try folder.read(Admission.self, "admission"),
-                  let app = ProcessStamp.read(getpid()) else { throw UpdateFault.busy }
-            try ticket.consume(folder, id: pending.id, token: ProcessInfo.processInfo.environment[Admission.variable])
-            try folder.store(app, "started")
-            trial = pending
+            do {
+                guard let pending = state.pending, pending.next == source.running, state.path == source.location.path,
+                      let ticket = try folder.read(Admission.self, "admission"),
+                      let app = ProcessStamp.read(getpid()) else { throw UpdateFault.exchanging }
+                try ticket.consume(folder, id: pending.id, token: ProcessInfo.processInfo.environment[Admission.variable])
+                try folder.store(app, "started")
+                trial = pending
+            } catch { throw UpdateFault.exchanging }
         }
     }
 
     public var startingUpdate: Bool { trial != nil }
+
+    public func committed() throws -> Bool {
+        guard let trial else { return true }
+        let state = try storage.state()
+        if state.pending == nil {
+            try checkUpdate(state.lastBuild == trial.next.build, .startup)
+            return true
+        }
+        try checkUpdate(state.pending?.id == trial.id && (try? storage.folder.lock("exchange")) == nil, .startup)
+        return false
+    }
+
+    func relaunch(_ path: URL, open: (URL) throws -> Void = { _ = try UpdateLaunch.open($0) }) throws {
+        try checkUpdate(flock(instance.fileDescriptor, LOCK_UN) == 0)
+        do { try open(path) }
+        catch {
+            try checkUpdate(flock(instance.fileDescriptor, LOCK_EX | LOCK_NB) == 0, .exchanging)
+            throw error
+        }
+    }
 
     public func healthy(helper: pid_t, build: String) throws {
         guard let trial else { return }
@@ -130,15 +165,29 @@ public enum UpdateProgram {
     }
 
     static func waitForExit(_ processes: [ProcessStamp], app: URL, storage: UpdateStorage,
-                            seconds: Int = 60) throws -> String? {
+                            seconds: Int = 60, recovery: Bool = false) throws -> String? {
         do {
             try ProcessStamp.wait(processes, seconds: seconds)
-            try ProcessStamp.ensureFree(app, except: [getpid()])
+            if !recovery { try ProcessStamp.ensureFree(app, except: [getpid()]) }
             return nil
         } catch {
             let notice = (error as? UpdateFault) == .bundleBusy ? "bundleBusy" : "timeout"
             try storage.change { $0.notice = notice }
             return notice
+        }
+    }
+
+    /// Failure to clear the journal can wait until the next launch. The
+    /// caller still verifies the old app and its seal before reopening it.
+    static func recoverForLaunch(_ step: PendingUpdate, in exchange: Exchange) throws {
+        do {
+            try exchange.recover(step)
+        } catch {
+            try exchange.parent.check()
+            guard exchange.parent.id == step.parent, try exchange.parent.identity(exchange.name) == step.old else {
+                throw error
+            }
+            Logger().error("The original app is back. Its update journal still needs to be closed.")
         }
     }
 
@@ -166,7 +215,7 @@ public enum UpdateProgram {
                 try exchange.validate(step)
             }
             try UpdateSession.write(Data([1]), to: FileHandle.standardOutput)
-            if let notice = try waitForExit(request.processes, app: app, storage: storage) {
+            if let notice = try waitForExit(request.processes, app: app, storage: storage, recovery: request.recovery) {
                 if ProcessStamp.read(parent.pid) != parent && !request.recovery {
                     try checkUpdate(try source.policy.restoration.check(app, expected: step.previous) == step.oldSeal, .changed)
                     try lock.close()
@@ -178,7 +227,7 @@ public enum UpdateProgram {
             let instance = try storage.folder.lock("instance")
             try instance.close()
             if request.recovery {
-                try exchange.recover(step)
+                try recoverForLaunch(step, in: exchange)
             } else {
                 let trial = TrialLaunch()
                 do {
@@ -190,9 +239,11 @@ public enum UpdateProgram {
                     let state = try storage.state()
                     if state.pending?.id == step.id {
                         try trial.stop()
-                        try exchange.recover(step)
+                        try recoverForLaunch(step, in: exchange)
                     } else if state.previous?.version == step.previous && state.notice == "installed" {
                         return 0
+                    } else if state.notice != "failed" && state.notice != "restoreFailed" {
+                        _ = try? storage.change { $0.notice = "notInstalled" }
                     }
                     Logger().error("Update did not finish. Opening the original version.")
                 }

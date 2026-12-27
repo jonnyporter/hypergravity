@@ -16,7 +16,7 @@ final class TerminationTests: XCTestCase {
         let policy = try AppPolicy(requirement: UpdateRequirement.text(
             team: "", bundleID: UpdateSource.identifier, mode: .adHoc))
         let source = UpdateSource(url: URL(string: "https://example.invalid/list")!, keys: ["active": job.key],
-                                  running: job.step.previous, policy: policy,
+                                  running: job.step.previous, number: 1, codeHash: nil, policy: policy,
                                   location: url.appending(path: "My renamed copy.app"))
         let exchange = try Exchange(UpdateStorage(folder: folder.child("private")), source)
         try exchange.run(job.step, start: { job.point != "reverted" }) {

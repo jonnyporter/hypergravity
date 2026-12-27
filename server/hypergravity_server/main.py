@@ -9,6 +9,7 @@ import os
 import shutil
 import socket
 import sqlite3
+import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -36,7 +37,7 @@ from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
-from . import __version__, branch_store, branches, disk_space, words
+from . import __version__, branch_store, branches, disk_space, update_activity, words
 from . import i18n
 from .actions_api import register_actions_routes
 from .agent import (
@@ -1051,6 +1052,7 @@ def create_app(
     network: socket.socket | None = None,
     callers: Callers | None = None,
     mac_app_secret: str | None = None,
+    update_committed: threading.Event | None = None,
     simulators: SimulatorService | None = None,
 ) -> FastAPI:
     """The helper. What serves it over HTTP must listen on 127.0.0.1 alone. Phones come in through
@@ -1465,6 +1467,8 @@ def create_app(
             await mdns.close()
 
     app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan, openapi_url=None)
+    if update_committed is not None:
+        app.add_middleware(update_activity.Trial, committed=update_committed)
     app.add_middleware(ReaderLanguage)
 
     @app.exception_handler(HTTPException)
@@ -1591,6 +1595,10 @@ def create_app(
         return pairing_places(
             cfg, lan_url=lan_url, tailscale_url=tailscale_url, relay_url=request.app.state.relay.url
         )
+
+    @app.get("/api/updates/activity", dependencies=mac_guards)
+    async def update_status(request: Request) -> dict[str, object]:
+        return await update_activity.activity(request.app.state)
 
     @app.get("/api/pairing", dependencies=mac_guards)
     async def get_pairing(request: Request) -> dict[str, str | None]:

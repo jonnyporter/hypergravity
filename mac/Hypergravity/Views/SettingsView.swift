@@ -117,7 +117,6 @@ private struct GeneralPage: View {
     var body: some View {
         @Bindable var preferences = app.preferences
         PageScroll {
-            InstallSettings()
             OpenAtStartRow(hasRule: false)
             SwitchRow(title: Copy.Screen.nextPrompt, isOn: $suggests)
             SwitchRow(title: MacWords.staysInMenuBar, note: MacWords.staysInMenuBarNote, isOn: $preferences.showsMenuBarItem)
@@ -130,6 +129,7 @@ private struct GeneralPage: View {
 
             NotificationsSection()
             GlanceSettings()
+            UpdateSettings(updates: MacUpdates.shared)
 
             MacLabel(Copy.Screen.labelQuickQuestion).padding(.top, 24).padding(.bottom, 6)
             SwitchRow(

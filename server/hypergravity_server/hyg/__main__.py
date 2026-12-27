@@ -14,7 +14,6 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import cast
 
-from .. import __version__
 from .. import i18n, words as texts
 from . import commands as c
 from . import computer, tools
@@ -149,6 +148,7 @@ This Mac
   hyg doctor           check this Mac, --fix to repair what can be repaired
   hyg report           preview diagnostics, --save FILE to save after review
   hyg status           model, memory, relay, and running sessions
+{updates}
   hyg agents           list available agents, sign-in NAME to sign in
                        install NAME, check NAME or update NAME
   hyg limits           used this week and reset time of every plan
@@ -175,6 +175,7 @@ like a command, run: hyg run "stop the timer when the page closes".
             "  hyg fork [SESSION]   list messages and forks, --at ID to fork after one\n"  # words: draft
             "  hyg rewind [SESSION] --before ID to go back, --files to restore edits too"  # words: draft
         ),
+        updates=hyg_words.HELP_UPDATES,
         computer_help=i18n.t("hyg.help.computer", computer.HELP),
         finished=_finished_help(), load_context=i18n.t("hyg.help.context", _LOAD_CONTEXT_HELP), files=hyg_words.HELP_WITH_FILES,
         tools=i18n.t("hyg.help.tools", tools.HELP_WITH_TOOLS), widgets=hyg_words.HELP_WITH_WIDGETS, preview=hyg_words.HELP_PREVIEW,
@@ -842,8 +843,15 @@ def _main(argv: list[str]) -> int:
             print(_help(), end="")
         return c.DONE
     if argv and argv[0] in ("version", "--version", "-V"):
-        print(f"hyg {__version__}")
+        from . import updates
+        print(updates.version())
         return c.DONE
+    if argv and argv[0] == "update":
+        if len(argv) != 1:
+            screen.say("Run hyg update without options in Terminal.")  # words: draft
+            return 2
+        from . import updates
+        return asyncio.run(updates.ask(screen))
     try:
         name, args, command = read(argv)
         if name in (*_STARTS, "go") and not (name == "go" and getattr(args, "clean", False)):

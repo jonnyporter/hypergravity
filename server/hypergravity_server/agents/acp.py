@@ -8,14 +8,14 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from .. import __version__, words
+from .. import __version__, update_paths, words
 from ..computer.tools import COMPUTER_TOOLS
 from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
-from ..words import clean_error, program_failed
+from ..words import UPDATE_PRIVATE, clean_error, program_failed
 from ..work_details import Guard, limit_of
 from .bridge import (
     APP_INPUTS,
@@ -661,6 +661,14 @@ class AcpAgent:
     async def _answer(self, method: str, params: dict[str, Any]) -> Any:
         if method != "session/request_permission":
             raise RpcError(-32601, "Not supported")
+        def choose(allowed: bool) -> dict[str, Any]:
+            # Only ever for this one step. What holds for longer is kept by Hypergravity.
+            kinds = ("allow_once",) if allowed else ("reject_once", "reject_always")
+            for option in params.get("options") or []:
+                if option.get("kind") in kinds:
+                    return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
+            return {"outcome": {"outcome": "cancelled"}}
+
         step = params.get("toolCall") or {}
         id = str(step.get("toolCallId") or "")
         name = await self._take_step(step)
@@ -701,36 +709,39 @@ class AcpAgent:
                     else "Blocked: this session may not change files."
                 )
                 await self._turn.refuse_step(id, reason)
-                for option in params.get("options") or []:
-                    if option.get("kind") in ("reject_once", "reject_always"):
-                        return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
-                return {"outcome": {"outcome": "cancelled"}}
+                return choose(False)
+            raw = step_data.get("rawInput")
+            if not isinstance(raw, dict):
+                raw = {}
+            paths = [str(item["path"]) for group in ("locations", "content") for item in step_data.get(group) or []
+                     if isinstance(item, dict) and item.get("path")]
+            paths += [v for k, v in raw.items() if isinstance(v, str)
+                      and (k.casefold().endswith("path") or k.casefold() in ("source", "destination", "from", "to"))]
+            given = self._in_our_words(step_data)[1]
+            command = str(given.get("command") or "") if name == "run_command" else None
+            cwd = str(raw.get("cwd") or self._turn.folder)
+            if (any(update_paths.protected(path, self._turn.folder, parents=is_change) for path in paths)
+                    or (command and update_paths.mentions(command, cwd))):
+                await self._turn.refuse_step(id, UPDATE_PRIVATE)
+                return choose(False)
             if hit := await self._check_pre_write(step_data):
                 guard, message = hit
                 await self._turn.refuse_step(id, message)
                 await self._turn.trip_guard(guard)
-                for option in params.get("options") or []:
-                    if option.get("kind") in ("reject_once", "reject_always"):
-                        return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
-                return {"outcome": {"outcome": "cancelled"}}
-            given = self._in_our_words(self._steps[id])[1]
-            command = str(given.get("command") or "") if name == "run_command" else None
+                return choose(False)
+            outside = is_change and session.sandbox_policy != "unrestricted" and any(
+                resolve_guard_path(self._turn.folder, p) is None for p in paths
+            )
             try:
-                raw = step_data.get("rawInput")
                 folder = ""
-                if session.agent_mode == "agent" and isinstance(raw, dict) and raw.get("command") == command:
+                if session.agent_mode == "agent" and raw.get("command") == command:
                     folder = str(raw.get("cwd") or "")
-                allowed = await self._turn.may(id, command=command, why="", folder=folder)
+                allowed = await self._turn.may(id, command=command, why="", folder=folder, always_ask=outside)
             except asyncio.CancelledError:
                 if (task := asyncio.current_task()) is not None and task.cancelling():
                     raise
                 return {"outcome": {"outcome": "cancelled"}}
-        # Only ever for this one step. What holds for longer is kept by Hypergravity.
-        kinds = ("allow_once",) if allowed else ("reject_once", "reject_always")
-        for option in params.get("options") or []:
-            if option.get("kind") in kinds:
-                return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
-        return {"outcome": {"outcome": "cancelled"}}
+        return choose(allowed)
 
 
 def _with_others(path: str, others: list[str]) -> dict[str, Any]:

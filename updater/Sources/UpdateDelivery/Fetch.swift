@@ -18,10 +18,18 @@ public struct UpdateDelivery: Sendable {
     public func check(_ storage: UpdateStorage, manual: Bool, allowCost: Bool = false) async throws -> UpdateRelease? {
         guard let source else { throw UpdateFault.manual }
         let stream = Transfer(limit: UpdateList.limit)
-        let data = try await stream.fetch(source.url, configuration: configure(allowCost))
-        try Task.checkCancellation()
-        _ = try storage.receive(data, keys: source.keys)
-        return try storage.offered(source, manual: manual)
+        do {
+            let data = try await stream.fetch(source.url, configuration: configure(allowCost))
+            try Task.checkCancellation()
+            _ = try storage.receive(data, source: source)
+            return try storage.offered(source, manual: manual)
+        } catch {
+            if error is ListError || error is DecodingError
+                || [UpdateFault.manual, .invalidArchive, .network].contains(error as? UpdateFault) {
+                try storage.forgetOffer()
+            }
+            throw error
+        }
     }
 
     public func download(_ release: UpdateRelease, storage: UpdateStorage, allowCost: Bool,
@@ -160,6 +168,9 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     func begin(_ http: HTTPURLResponse, now: SuspendingClock.Instant = .now) throws {
+        if (400...599).contains(http.statusCode), ![404, 410, 416].contains(http.statusCode) {
+            throw UpdateFault.interrupted
+        }
         guard !received, let url = http.url, UpdateRelease.secureURL(url.absoluteString) != nil,
               ["identity", nil].contains(http.value(forHTTPHeaderField: "Content-Encoding")?.lowercased())
         else { throw UpdateFault.network }

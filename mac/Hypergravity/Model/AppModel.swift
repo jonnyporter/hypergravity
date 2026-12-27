@@ -2235,6 +2235,15 @@ final class AppModel {
     }
 
     /// Which sessions work on something, for the question before quitting.
+    var usingVoice: Bool {
+        conversations.values.contains {
+            switch $0.voice.state.phase {
+            case .idle, .failed: false
+            default: true
+            }
+        }
+    }
+
     var busySessions: [SessionSummary] { sessions.filter { $0.isActive || $0.isWaiting } }
 
     var newestProjectPath: String? {

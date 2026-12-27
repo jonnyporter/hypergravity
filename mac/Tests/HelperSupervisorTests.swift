@@ -44,6 +44,41 @@ final class HelperSupervisorTests: XCTestCase {
         XCTFail("Did not happen: \(what)")
     }
 
+    func testCommitFollowsTheSecretOnTheSamePipe() async throws {
+        let child = Process()
+        child.executableURL = URL(filePath: "/bin/dd")
+        child.arguments = ["bs=1", "count=46"]
+        let result = Pipe()
+        child.standardOutput = result
+        child.standardError = FileHandle.nullDevice
+        let secret = Data(repeating: 7, count: 32).base64EncodedString()
+        let helper = try HelperProcess(child, appSecret: secret)
+        try helper.commitUpdate()
+        let status = await helper.waitForExit()
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(try result.fileHandleForReading.readToEnd(), Data((secret + "\n").utf8) + Data([1]))
+    }
+
+    func testOnlyTheTrialHelperWaitsForCommit() async throws {
+        try save(port: 9105)
+        let supervisor = make()
+        supervisor.start(trial: true)
+        try await wait(for: "trial") { supervisor.running != nil }
+        let first = try XCTUnwrap(launcher.last)
+        XCTAssertEqual(first.commits, 0)
+        first.end(1)
+        try await wait(for: "replacement") { self.launcher.launches.count == 2 && supervisor.running != nil }
+        let second = try XCTUnwrap(launcher.last)
+        await supervisor.commitUpdate()
+        await supervisor.commitUpdate()
+        XCTAssertEqual(first.commits, 0)
+        XCTAssertEqual(second.commits, 1)
+        second.end(1)
+        try await wait(for: "after commit") { self.launcher.launches.count == 3 && supervisor.running != nil }
+        XCTAssertEqual(launcher.trials, [true, true, false])
+        await supervisor.stop()
+    }
+
     func testStartsItsOwnHelperOnTheSavedPort() async throws {
         try save(port: 9105)
         let supervisor = make()
@@ -246,13 +281,15 @@ private final class FakeLauncher: HelperLaunching, @unchecked Sendable {
 
     var ports: FakePorts!
     var launches: [Launch] = []
+    var trials = [Bool]()
     var last: FakeHelper?
     var stopped = 0
     var answers = true
     var endsAtOnce: Int32?
 
     @MainActor
-    func launch(port: Int, savePort: Bool) async throws -> any RunningHelper {
+    func launch(port: Int, savePort: Bool, trial: Bool) async throws -> any RunningHelper {
+        trials.append(trial)
         launches.append(Launch(port: port, savePort: savePort))
         let helper = FakeHelper()
         helper.onEnd = { [ports] in ports?.set(port, .nobody) }
@@ -269,6 +306,8 @@ private final class FakeLauncher: HelperLaunching, @unchecked Sendable {
 
 private final class FakeHelper: RunningHelper, @unchecked Sendable {
     let pid: pid_t = 0
+    var commits = 0
+    func commitUpdate() { commits += 1 }
     var onEnd: () -> Void = {}
     var onStop: () -> Void = {}
     private let exit = ExitCode()

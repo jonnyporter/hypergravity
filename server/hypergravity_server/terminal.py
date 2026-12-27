@@ -951,6 +951,9 @@ class TerminalManager:
         _write_ring_log_atomic(path, data)
         return self._history_info(session_id, tid, path)
 
+    def has_command(self) -> bool:
+        return any(item.status == "running" and len(item._target_pgids()) > 1 for item in self._sessions.values())
+
     def _active_count(self, session_id: str) -> int:
         return sum(1 for item in self._sessions.values() if item.session_id == session_id and item.status == "running")
 

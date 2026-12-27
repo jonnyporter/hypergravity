@@ -153,11 +153,13 @@ def allow_many_connections(count: int = 4096) -> None:
             resource.setrlimit(resource.RLIMIT_NOFILE, (count if hard < 0 else min(count, hard), hard))
 
 
-def watch_owner(on_gone: Callable[[], None]) -> threading.Thread:
+def watch_owner(on_gone: Callable[[], None], committed: threading.Event | None = None) -> threading.Thread:
     """Call `on_gone` once the process that started the helper has closed its end of stdin."""
 
     def _wait() -> None:
         try:
+            if committed is not None and os.read(sys.stdin.fileno(), 1) == b"\x01":
+                committed.set()
             while os.read(sys.stdin.fileno(), 1024):
                 pass
         except (OSError, ValueError):

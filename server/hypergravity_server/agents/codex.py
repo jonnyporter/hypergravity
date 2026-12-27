@@ -10,14 +10,14 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from .. import __version__
+from .. import __version__, update_paths
 from ..computer.tools import COMPUTER_TOOLS
 from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary, ToolCallItem
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
-from ..words import clean_error, program_failed, sign_in_first
+from ..words import UPDATE_PRIVATE, clean_error, program_failed, sign_in_first
 from ..work_details import Guard, limit_of, moment
 from .bridge import (
     CALL_TOOL_NAME,
@@ -717,6 +717,11 @@ class Codex:
                     parent_call_id=parent_call_id,
                     helper_name=helper,
                 )
+            cwd = str(params.get("cwd") or self._turn.folder)
+            if (update_paths.protected(cwd, self._turn.folder) or update_paths.mentions(command, cwd)
+                    or update_paths.mentions(str(params.get("additionalPermissions") or ""), cwd)):
+                await self._turn.refuse_step(id, UPDATE_PRIVATE)
+                return {"decision": "decline"}
             allowed = await self._allowed(
                 id, command=command, why=str(params.get("reason") or ""), folder=str(params.get("cwd") or "")
             )
@@ -738,6 +743,21 @@ class Codex:
                 for step in steps:
                     await self._turn.refuse_step(step, reason)
                 return {"decision": "decline"}
+            grant = str(params.get("grantRoot") or "")
+            paths = []
+            for change in self._raw_changes.get(id, []):
+                paths.append(str(change.get("path") or ""))
+                kind = change.get("kind") or {}
+                paths.append(str(kind.get("movePath") or kind.get("move_path") or ""))
+            if update_paths.protected(grant, self._turn.folder) or any(
+                update_paths.protected(path, self._turn.folder, parents=True) for path in paths
+            ):
+                for step in steps:
+                    await self._turn.refuse_step(step, UPDATE_PRIVATE)
+                return {"decision": "decline"}
+            outside = session.sandbox_policy != "unrestricted" and any(
+                path and resolve_guard_path(self._turn.folder, path) is None for path in [grant, *paths]
+            )
             if hit := await self._check_pre_write(id):
                 guard, message = hit
                 for step in steps:
@@ -746,7 +766,7 @@ class Codex:
                 return {"decision": "decline"}
             allowed = True
             for step in steps:
-                allowed = allowed and await self._allowed(step, why=str(params.get("reason") or ""))
+                allowed = allowed and await self._allowed(step, why=str(params.get("reason") or ""), always_ask=outside)
             return {"decision": "accept" if allowed else "decline"}
         if method == "item/tool/requestUserInput":
             answers = {}

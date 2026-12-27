@@ -8,6 +8,8 @@ public struct UpdateSource: Sendable {
     public let url: URL
     public let keys: [String: Data]
     public let running: UpdateVersion
+    let number: Int
+    let codeHash: Data?
     let policy: AppPolicy
     let location: URL
 
@@ -40,11 +42,14 @@ public struct UpdateSource: Sendable {
               let live, SecCodeCheckValidity(live, .noNetworkAccess, rule) == errSecSuccess else { throw UpdateFault.signature }
         var file: SecStaticCode?, facts: CFDictionary?
         guard SecCodeCopyStaticCode(live, [], &file) == errSecSuccess, let file,
-              SecCodeCopySigningInformation(file, [], &facts) == errSecSuccess,
-              let info = (facts as? [String: Any])?[kSecCodeInfoPList as String] as? [String: Any]
+              SecCodeCopySigningInformation(file, SecCSFlags(rawValue: kSecCSSigningInformation), &facts) == errSecSuccess,
+              let signed = facts as? [String: Any],
+              let hash = signed[kSecCodeInfoUnique as String] as? Data, !hash.isEmpty,
+              let info = signed[kSecCodeInfoPList as String] as? [String: Any]
         else { throw UpdateFault.signature }
         let version = try policy.version(info)
         guard let address = info["HGUpdateURL"] as? String, let url = UpdateRelease.secureURL(address),
+              let number = info["HGUpdateNumber"] as? Int, number > 0,
               let entries = info["HGUpdateKeys"] as? [String: String],
               Set(entries.keys) == ["active", "spare"] else { throw UpdateFault.manual }
         let keys = try entries.mapValues { text -> Data in
@@ -53,7 +58,7 @@ public struct UpdateSource: Sendable {
             return key
         }
         try checkUpdate(keys["active"] != keys["spare"], .manual)
-        return Self(url: url, keys: keys, running: version, policy: policy, location: app)
+        return Self(url: url, keys: keys, running: version, number: number, codeHash: hash, policy: policy, location: app)
     }
 }
 
@@ -81,15 +86,17 @@ struct AppPolicy: Sendable {
         return team
     }
 
-    func info(_ app: URL) throws -> [String: Any] {
+    func info(_ app: URL, hash: Data? = nil) throws -> [String: Any] {
         var code: SecStaticCode?, rule: SecRequirement?, facts: CFDictionary?
         let options = kSecCSStrictValidate | kSecCSCheckNestedCode | kSecCSCheckAllArchitectures
             | SecCSFlags.noNetworkAccess.rawValue | kSecCSRestrictSymlinks | kSecCSRestrictSidebandData
         guard SecRequirementCreateWithString(requirement as CFString, [], &rule) == errSecSuccess, let rule,
               SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
               SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: options), rule) == errSecSuccess,
-              SecCodeCopySigningInformation(code, [], &facts) == errSecSuccess,
-              let info = (facts as? [String: Any])?[kSecCodeInfoPList as String] as? [String: Any]
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &facts) == errSecSuccess,
+              let signed = facts as? [String: Any],
+              hash == nil || signed[kSecCodeInfoUnique as String] as? Data == hash,
+              let info = signed[kSecCodeInfoPList as String] as? [String: Any]
         else { throw UpdateFault.signature }
         return info
     }
@@ -104,10 +111,10 @@ struct AppPolicy: Sendable {
         return UpdateVersion(version, build)
     }
 
-    func check(_ app: URL, expected: UpdateVersion) throws -> BundleSeal {
+    func check(_ app: URL, expected: UpdateVersion, hash: Data? = nil) throws -> BundleSeal {
         let folder = try UpdateFolder(app, privateFolder: false)
         let tree = try BundleSeal(folder)
-        try checkUpdate(try version(info(app)) == expected, .signature)
+        try checkUpdate(try version(info(app, hash: hash)) == expected, .signature)
         try folder.check()
         return tree
     }

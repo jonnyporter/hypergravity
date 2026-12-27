@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import tools_web, words
+from .. import tools_web, update_paths, words
 from ..computer.local import do_in_apps
 from ..computer.tools import COMPUTER_TOOLS
 from ..db import utc_now
@@ -148,7 +148,7 @@ def resolve_guard_path(folder: str, raw_path: str) -> tuple[Path, str] | None:
         if joined.is_symlink():
             return None
         resolved = Path(os.path.realpath(joined))
-        if not resolved.is_relative_to(root):
+        if not resolved.is_relative_to(root) or update_paths.private(resolved):
             return None
         rel = resolved.relative_to(root).as_posix()
         return resolved, rel
@@ -1327,7 +1327,14 @@ class AgentTurn:
         if session.agent_mode in ("ask", "plan"):
             await self.refuse_step(id, "Blocked: this session may only look.")
             return False
-        other = json.loads(tool.arguments_json).get("tool") if tool.name == "other_tool" else None
+        given = json.loads(tool.arguments_json)
+        paths = [given.get("path"), *(given.get("others") or [])]
+        if ((command and update_paths.mentions(command, self.folder))
+                or any(path and update_paths.protected(str(path), self.folder, parents=tool.name in _CHANGES)
+                       for path in paths)):
+            await self.refuse_step(id, words.UPDATE_PRIVATE)
+            return False
+        other = given.get("tool") if tool.name == "other_tool" else None
         if str(other).strip().casefold() in _MAC_TOOLS or (command and _MAC_COMMAND.search(command)):
             await self.refuse_step(id, "Use this session's app tools instead.")  # words: draft
             return False
@@ -1344,13 +1351,14 @@ class AgentTurn:
             asks, _ = computer.judge(session.id, tool.name, arguments, session.workspace_path, sources=tainted)
             taint_gated |= asks
         is_rule = await self._runner.is_rule_session(session.id)
-        touches_protected = is_change and self._is_rule_protected(tool)
+        full_access = session.agent_mode == "auto" and session.sandbox_policy == "unrestricted"
+        touches_protected = is_change and self._is_rule_protected(tool, full_access=full_access)
         # Check taint, always-ask, rule-session, and protected-path gates before bypasses.
         serious = tool.name == "run_command" and await self._runner.serious_command(session, command)
         if not serious and not taint_gated and not always_ask and not is_rule and not touches_protected:
             # Alone it may do everything only where nothing holds it back. Otherwise the agent
             # has settled by itself what is safe, and what it still asks about goes to the person.
-            if session.agent_mode == "auto" and session.sandbox_policy == "unrestricted":
+            if full_access:
                 return True
             if is_change and self._is_harmless_place(tool) and (
                 session.auto_approve or session.agent_mode == "auto"
@@ -2316,7 +2324,7 @@ class AgentTurn:
             for path in paths
         )
 
-    def _is_rule_protected(self, tool: ToolCallItem) -> bool:
+    def _is_rule_protected(self, tool: ToolCallItem, *, full_access: bool) -> bool:
         try:
             given = json.loads(tool.arguments_json or "{}")
         except ValueError:
@@ -2326,7 +2334,18 @@ class AgentTurn:
         paths = [path for path in (given.get("path"), *(given.get("others") or [])) if path is not None]
         if not paths:
             return True
-        return any(is_rule_protected_path(str(path), self.folder) for path in paths)
+        for raw in paths:
+            path = str(raw)
+            if not path.strip():
+                return True
+            if full_access and resolve_guard_path(self.folder, path) is None:
+                # Outside the project, still protect hooks, rules and instructions.
+                absolute = str(Path(self.folder) / os.path.expanduser(path))
+                if starts_programs(absolute, "/") or is_rule_protected_path(absolute, "/"):
+                    return True
+            elif is_rule_protected_path(path, self.folder):
+                return True
+        return False
 
     def _protected_summary(self, tool: ToolCallItem) -> str:
         try:

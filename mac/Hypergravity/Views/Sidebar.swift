@@ -116,6 +116,7 @@ struct Sidebar: View {
                 }
             }
 
+            UpdateLine(updates: MacUpdates.shared)
             foot
         }
         .accessibilityElement(children: .contain)

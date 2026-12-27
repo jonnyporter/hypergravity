@@ -11710,25 +11710,11 @@ extension Copy {
 
 extension Copy {
     enum Install {
-        static var present: String { tr("Install.present", "Hypergravity is already installed in Applications.") }  // words: draft
-        static var open: String { tr("Install.open", "Open installed copy") }  // words: draft
-        static var unchanged: String { tr("Install.unchanged", "Both copies will stay where they are.") }  // words: draft
-        static var opening: String { tr("Install.opening", "Opening Hypergravity") }  // words: draft
-        static var installing: String { tr("Install.installing", "Installing in Applications") }  // words: draft
-        static var older: String { tr("Install.older", "An older version is in Applications.") }  // words: draft
-        static var drag: String { tr("Install.drag", "To replace it, drag the new version into Applications in the Finder.") }  // words: draft
-        static var question: String { tr("Install.question", "Install Hypergravity in Applications?") }  // words: draft
         static var install: String { tr("Install.install", "Install") }  // words: draft
-        static var then: String { tr("Install.then", "Hypergravity will close and open from there so it can update itself.") }  // words: draft
-        static var original: String { tr("Install.original", "The original stays where it is. You can remove the copy later.") }  // words: draft
-        static var failed: String { tr("Install.failed", "Hypergravity couldn’t open a new copy in Applications.") }  // words: draft
-        static var manual: String { tr("Install.manual", "Keep using this copy or move the app to Applications yourself. No existing app was replaced.") }  // words: draft
-        static var updates: String { tr("Install.updates", "App updates") }  // words: draft
-        static var need: String { tr("Install.need", "Install in Applications to receive updates.") }  // words: draft
-        static var next: String { tr("Install.next", "Hypergravity will ask the next time you open it.") }  // words: draft
-        static var again: String { tr("Install.again", "Ask next time") }  // words: draft
     }
+}
 
+extension Copy {
     enum Sure {
         static var pairTitle: String { tr("Sure.pairTitle", "Pair this iPhone?") }  // words: draft
         static var pairUndo: String { tr("Sure.pairUndo", "You can unpair it in Settings.") }  // words: draft
@@ -11836,5 +11822,75 @@ extension Copy {
         static var unavailable: String { tr("Sure.unavailable", "Couldn’t check the details. Nothing was changed.") }  // words: draft
         static var project: String { tr("Sure.project", "Remove project") }  // words: draft
         static var projectUndo: String { tr("Sure.projectUndo", "You can add the folder again. Its files won’t be deleted.") }  // words: draft
+    }
+}
+
+extension Copy {
+    enum Updates {
+        static var openCopy: String { tr("Updates.openCopy", "Open installed copy") }  // words: draft
+        static func openTitle(_ version: String) -> String { tr("Updates.openTitle", "Open Hypergravity {1} in Applications?", version) }  // words: draft
+        static var existing: String { tr("Updates.existing", "The same version or a newer one is already there.") }  // words: draft
+        static var unchanged: String { tr("Updates.unchanged", "Neither copy will change.") }  // words: draft
+        static var older: String { tr("Updates.older", "An older copy is there. In Finder, drag this app to Applications and choose Replace.") }  // words: draft
+        static var foreign: String { tr("Updates.foreign", "Another app has this name in Applications. Check it in Finder before trying again.") }  // words: draft
+        static var updates: String { tr("Updates.updates", "Updates") }  // words: draft
+        static var menu: String { tr("Updates.menu", "Check for Updates…") }  // words: draft
+        static var automatic: String { tr("Updates.automatic", "Check for updates") }  // words: draft
+        static var privacy: String { tr("Updates.privacy", "Once a day the app asks for one public file. It sends no details about you or this Mac.") }  // words: draft
+        static var check: String { tr("Updates.check", "Check now") }  // words: draft
+        static var look: String { tr("Updates.look", "Review update") }  // words: draft
+        static var stop: String { tr("Updates.stop", "Stop") }  // words: draft
+        static var later: String { tr("Updates.later", "Later") }  // words: draft
+        static var skip: String { tr("Updates.skip", "Skip this version") }  // words: draft
+        static var now: String { tr("Updates.now", "Stop work and update now") }  // words: draft
+        static var manual: String { tr("Updates.manual", "This copy is updated by hand.") }  // words: draft
+        static var move: String { tr("Updates.move", "Install in Applications") }  // words: draft
+        static var moveFirst: String { tr("Updates.moveFirst", "Install this copy in Applications to get updates.") }  // words: draft
+        static var website: String { tr("Updates.website", "The app can’t be replaced here. Download the new version from the website.") }  // words: draft
+        static var disabled: String { tr("Updates.disabled", "Updates are off because the app can’t read or save its update files.") }  // words: draft
+        static var help: String { tr("Updates.help", "The helper isn’t ready. Open this copy on its own and try again.") }  // words: draft
+        static var timeout: String { tr("Updates.timeout", "The last version is still in use. Nothing was installed.") }  // words: draft
+        static var busy: String { tr("Updates.busy", "Close other copies of the app and hyg in Terminal, then try again.") }  // words: draft
+        static var restoreFailed: String { tr("Updates.restoreFailed", "The previous version is back. The backup couldn’t be restored, so the current database and settings are still in use.") }  // words: draft
+        static var failed: String { tr("Updates.failed", "The update didn’t start. The previous version is back.") }  // words: draft
+        static var cost: String { tr("Updates.cost", "Waiting for a connection that allows downloads.") }  // words: draft
+        static var checkFailed: String { tr("Updates.checkFailed", "The update couldn’t be verified. This copy is unchanged.") }  // words: draft
+        static var open: String { tr("Updates.open", "See what’s new") }  // words: draft
+        static var waiting: String { tr("Updates.waiting", "Ready, waiting for work to finish") }  // words: draft
+        static var space: String { tr("Updates.space", "There wasn’t enough space or permission to save the update.") }  // words: draft
+        static var resume: String { tr("Updates.resume", "The download stopped. Try again to continue.") }  // words: draft
+        static var interrupted: String { tr("Updates.interrupted", "Couldn’t reach the update server. Try again later.") }  // words: draft
+        static var back: String { tr("Updates.back", "Go back") }  // words: draft
+        static var previous: String { tr("Updates.previous", "Previous version") }  // words: draft
+        static var checking: String { tr("Updates.checking", "Checking for updates…") }  // words: draft
+        static var verifying: String { tr("Updates.verifying", "Checking the downloaded app…") }  // words: draft
+        static var restarting: String { tr("Updates.restarting", "Saving your work and reopening…") }  // words: draft
+        static var none: String { tr("Updates.none", "No check yet") }  // words: draft
+        static var done: String { tr("Updates.done", "Done") }  // words: draft
+        static var undo: String { tr("Updates.undo", "You can go back in Settings for 14 days.") }  // words: draft
+        static var wait: String { tr("Updates.wait", "Wait for work to finish") }  // words: draft
+        static var apply: String { tr("Updates.apply", "Update and reopen") }  // words: draft
+        static var stopWork: String { tr("Updates.stopWork", "Updating now stops running work.") }  // words: draft
+        static var reopen: String { tr("Updates.reopen", "The app closes and reopens. Your sessions stay here.") }  // words: draft
+        static var installTitle: String { tr("Updates.installTitle", "Install Hypergravity in Applications?") }  // words: draft
+        static var installOpen: String { tr("Updates.installOpen", "The app will open from there and can then update itself.") }  // words: draft
+        static var opening: String { tr("Updates.opening", "Opening Hypergravity") }  // words: draft
+        static var installing: String { tr("Updates.installing", "Installing in Applications") }  // words: draft
+        static var original: String { tr("Updates.original", "The original stays where it is.") }  // words: draft
+        static var costTitle: String { tr("Updates.costTitle", "Use this connection for the update?") }  // words: draft
+        static var allow: String { tr("Updates.allow", "Use this connection") }  // words: draft
+        static var money: String { tr("Updates.money", "It may cost money or use data you chose to save.") }  // words: draft
+        static var once: String { tr("Updates.once", "This applies to this transfer only.") }  // words: draft
+        static func backTitle(_ from: String, _ to: String) -> String { tr("Updates.backTitle", "Go back from {1} to {2}?", from, to) }  // words: draft
+        static func title(_ from: String, _ to: String) -> String { tr("Updates.title", "Update from {1} to {2}?", from, to) }  // words: draft
+        static func sizeLine(_ size: String) -> String { tr("Updates.sizeLine", "Download {1}", size) }  // words: draft
+        static func returnTo(_ version: String) -> String { tr("Updates.returnTo", "You can return to {1} in Settings for 14 days.", version) }  // words: draft
+        static func downloading(_ percent: String) -> String { tr("Updates.downloading", "Downloading {1}%", percent) }  // words: draft
+        static func kept(_ version: String, _ size: String, _ date: String) -> String { tr("Updates.kept", "{1} · {2} · Kept until {3}", version, size, date) }  // words: draft
+        static func installed(_ version: String) -> String { tr("Updates.installed", "Now running {1}", version) }  // words: draft
+        static func ready(_ version: String) -> String { tr("Updates.ready", "Version {1} is ready", version) }  // words: draft
+        static func latest(_ date: String) -> String { tr("Updates.latest", "Up to date · Checked {1}", date) }  // words: draft
+        static func last(_ date: String) -> String { tr("Updates.last", "Last checked {1}", date) }  // words: draft
+        static func news(_ version: String) -> String { tr("Updates.news", "Hypergravity {1}", version) }  // words: draft
     }
 }

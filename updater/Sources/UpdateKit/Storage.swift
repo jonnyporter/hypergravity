@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 
 public enum UpdateFault: Error, Equatable, Sendable {
-    case recovering, bundleBusy
+    case recovering, exchanging, bundleBusy
     case manual, access, changed, invalidArchive, signature, interrupted, network, cost, busy, startup, expired
 }
 
@@ -71,11 +71,11 @@ package final class UpdateFolder: Sendable {
         return FileID(s)
     }
 
-    package func file(_ entry: String, _ flags: Int32 = O_RDONLY) throws -> FileHandle {
+    package func file(_ entry: String, _ flags: Int32 = O_RDONLY, strict: Bool = true) throws -> FileHandle {
         let file = openat(fd, try name(entry), flags | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK, 0o600)
         var s = stat()
         guard file >= 0, fstat(file, &s) == 0, s.st_mode & S_IFMT == S_IFREG,
-              s.st_uid == getuid(), s.st_nlink == 1, s.st_mode & 0o077 == 0 else {
+              s.st_uid == getuid(), s.st_nlink == 1, !strict || s.st_mode & 0o077 == 0 else {
             if file >= 0 { close(file) }
             throw UpdateFault.access
         }
@@ -131,7 +131,7 @@ public struct UpdateVersion: Codable, Equatable, Sendable {
     }
 }
 
-public struct PreviousApp: Codable, Sendable {
+public struct PreviousApp: Codable, Equatable, Sendable {
     public let version: UpdateVersion
     public let until: Date
     public let bytes: Int64
@@ -141,9 +141,10 @@ public struct PreviousApp: Codable, Sendable {
 
 enum UpdateSlot: String, Codable { case first = "First", second = "Second" }
 
-public struct UpdateState: Codable, Sendable {
+public struct UpdateState: Codable, Equatable, Sendable {
     public var automatic = true
     public var lastCheck: Date?
+    public var lastAttempt: Date?
     public var skipped: String?
     public var declinedMove = false
     public internal(set) var failed: String?
@@ -151,6 +152,7 @@ public struct UpdateState: Codable, Sendable {
     public internal(set) var previous: PreviousApp?
     public internal(set) var installed: UpdateRelease?
     public var notice: String?
+    var lastBuild: String?
     var envelope: Data?
     var path: String?
     var pending: PendingUpdate?
@@ -185,8 +187,8 @@ public final class UpdateStorage: Sendable {
         return current
     }
 
-    public func receive(_ envelope: Data, keys: [String: Data], now: Date = Date()) throws -> UpdateList {
-        let list = try UpdateList.verify(envelope, keys: keys, now: now)
+    public func receive(_ envelope: Data, source: UpdateSource, now: Date = Date()) throws -> UpdateList {
+        let list = try UpdateList.verify(envelope, keys: source.keys, highest: source.number, now: now)
         try change {
             try checkUpdate($0.pending == nil, .busy)
             guard list.number >= $0.highest else { throw ListError.replay }
@@ -197,10 +199,20 @@ public final class UpdateStorage: Sendable {
         return list
     }
 
+    package func forgetOffer() throws {
+        try change {
+            try checkUpdate($0.pending == nil, .busy)
+            $0.envelope = nil
+        }
+        let lock = try folder.lock("receiving")
+        defer { try? lock.close() }
+        for name in ["partial", "resume"] { try folder.discard(name) }
+    }
+
     public func offered(_ release: UpdateSource, manual: Bool = false) throws -> UpdateRelease? {
         let saved = try state()
         guard let data = saved.envelope else { return nil }
-        let list = try UpdateList.verify(data, keys: release.keys, highest: saved.highest)
+        let list = try UpdateList.verify(data, keys: release.keys, highest: max(saved.highest, release.number))
         let build = list.release.build
         guard manual || (saved.skipped != build && saved.failed != build) else { return nil }
         switch try list.offer(running: release.running.build, macOS: release.system, arch: release.arch) {

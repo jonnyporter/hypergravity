@@ -20,20 +20,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        if !isLoginLaunch, !UserDefaults.standard.bool(forKey: FirstInstall.asked),
-           let plan = FirstInstall.plan {
-            desk.openMain()
-            Task {
-                let installed = await FirstInstall.offer(plan)
-                guard !isQuitting else { return }
-                if installed { NSApp.terminate(nil) } else { start() }
-            }
+        if Bundle.main.object(forInfoDictionaryKey: "HGUpdateKeys") == nil {
+            start(login: isLoginLaunch)
             return
         }
-        start()
+        let login = isLoginLaunch
+        Task {
+            guard await MacUpdates.shared.begin(desk.app, offerMove: !login) else { exit(0) }
+            start(login: login)
+        }
     }
 
-    private func start() {
+    private func start(login: Bool) {
         NotificationCenter.default.addObserver(
             self, selector: #selector(languageChanged(_:)), name: AppLanguage.changed, object: nil
         )
@@ -48,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #else
         // Opened at login it stays in the menu bar, if it has a place there.
         switch LaunchPolicy.launchAction(
-            isLoginLaunch: isLoginLaunch,
+            isLoginLaunch: login,
             showsMenuBarItem: desk.app.preferences.showsMenuBarItem,
             hasWindows: !desk.windows.isEmpty
         ) {
@@ -142,7 +140,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ application: NSApplication) -> NSApplication.TerminateReply {
         guard !isQuitting else { return .terminateLater }
-        guard mayQuit() else { return .terminateCancel }
+        guard MacUpdates.shared.acceptedQuit || mayQuit() else { return .terminateCancel }
+        MacUpdates.shared.stop()
         isQuitting = true
         Clipboard.takeBack()
         statusItem.close()
@@ -151,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notifier.stop()
             await presence.stop()
             await desk.app.stop()
+            await MacUpdates.shared.openInstalledCopy()
             application.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

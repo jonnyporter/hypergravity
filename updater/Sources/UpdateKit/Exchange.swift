@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-struct PendingUpdate: Codable, Sendable {
+struct PendingUpdate: Codable, Equatable, Sendable {
     let id: UUID
     let slot: UpdateSlot
     let previous: UpdateVersion
@@ -51,6 +51,7 @@ struct Exchange {
     func prepare(_ release: UpdateRelease?, now: Date = Date()) throws -> PreparedUpdate {
         let state = try storage.state()
         try checkUpdate(state.pending == nil, .busy)
+        try storage.folder.releaseReserve()
         let before = try source.policy.check(source.location, expected: source.running)
         let slot: UpdateSlot
         let expected: UpdateVersion
@@ -92,6 +93,7 @@ struct Exchange {
             throw UpdateFault.changed
         }
         try Self.checkVolume(parent: parent.id, old: old, new: new)
+        try UpdateCopies(storage).checkSpace()
         let pending = PendingUpdate(id: UUID(), slot: slot, previous: source.running, next: expected,
                                     old: old, new: new, oldSeal: before, newSeal: seal, release: release,
                                     parent: parent.id, shelf: shelf.id)
@@ -131,7 +133,7 @@ struct Exchange {
         }
         let policy = back || step.release == nil ? source.policy.restoration : source.policy
         try checkUpdate(try policy.check(incoming, expected: expected) == seal, .changed)
-        try ProcessStamp.ensureFree(source.location, except: [getpid()])
+        if !back { try ProcessStamp.ensureFree(source.location, except: [getpid()]) }
         try checkUpdate(try exchanged(step) == back, .changed)
         try checkUpdate(renameatx_np(parent.fd, name, shelf.fd, step.slot.rawValue, UInt32(RENAME_SWAP)) == 0)
         try parent.sync()
@@ -143,11 +145,25 @@ struct Exchange {
     func run(_ step: PendingUpdate, start: () throws -> Bool, observe: (Point) throws -> Void = { _ in }) throws {
         try validate(step)
         try checkUpdate(try !exchanged(step), .changed)
+        try checkUpdate(try storage.state().pending == nil, .busy)
+        let copies = try UpdateCopies(storage)
+        let bytes = try copies.save(step.id)
+        try copies.reserve(bytes, in: storage.folder)
+        var recorded = false
+        defer { if !recorded { try? storage.folder.releaseReserve() } }
         try storage.change { state in
             try checkUpdate(state.pending == nil, .busy)
             state.path = source.location.path
+            // Prepare both outcomes now. Recovery can finish on a full disk.
+            var back = state
+            back.failed = step.next.build
+            back.notice = "failed"
+            try storage.folder.store(back, "rollback")
+            back.notice = "restoreFailed"
+            try storage.folder.store(back, "keep-data")
             state.pending = step
         }
+        recorded = true
         try observe(.recorded)
         try swap(step, back: false)
         try observe(.swapped)
@@ -163,35 +179,74 @@ struct Exchange {
             state.pending = nil
             state.previous = PreviousApp(version: step.previous, until: Date().addingTimeInterval(14 * 86400),
                                          bytes: step.oldSeal.bytes, slot: step.slot, seal: step.oldSeal)
+            state.lastBuild = step.next.build
             state.installed = step.release
             state.notice = "installed"
             if try Build(step.next.build) < Build(step.previous.build) { state.skipped = step.previous.build }
         }
+        try? storage.folder.releaseReserve()
+        try? storage.folder.discard("rollback")
+        try? storage.folder.discard("keep-data")
         try observe(.committed)
     }
 
-    func recover(_ step: PendingUpdate, observe: (Point) throws -> Void = { _ in }) throws {
-        let state = try storage.state()
-        try checkUpdate(state.pending?.id == step.id && state.path == source.location.path, .changed)
-        if try parent.identity(name) != step.old { try swap(step, back: true) }
-        try observe(.reverted)
-        try Self.clear(step, storage: storage, source: source)
+    // Only the failure to restore a snapshot removes the first file
+    // while the journal still names a pending exchange.
+    private static func keepingData(_ folder: UpdateFolder) -> Bool {
+        (try? folder.identity("rollback")) == nil && (try? folder.identity("keep-data")) != nil
     }
 
-    static func clear(_ step: PendingUpdate, storage: UpdateStorage, source: UpdateSource) throws {
+    func recover(_ step: PendingUpdate, observe: (Point) throws -> Void = { _ in },
+                 restore: (UpdateStorage, UUID) throws -> Void = { try UpdateCopies($0).restore($1) }) throws {
+        let state = try storage.state()
+        try checkUpdate(state.pending?.id == step.id && state.path == source.location.path, .changed)
+        try storage.folder.releaseReserve()
+        var kept = Self.keepingData(storage.folder)
+        if try parent.identity(name) != step.old {
+            try checkUpdate(try exchanged(step), .changed)
+            do {
+                if !kept { try restore(storage, step.id) }
+            } catch {
+                // Remember the outcome across a crash on either side of the swap.
+                kept = true
+                _ = unlinkat(storage.folder.fd, "rollback", 0)
+                try? storage.folder.sync()
+            }
+            try swap(step, back: true)
+        }
+        try observe(.reverted)
+        try Self.clear(step, storage: storage, source: source, kept: kept)
+    }
+
+    static func clear(_ step: PendingUpdate, storage: UpdateStorage, source: UpdateSource, kept: Bool = false) throws {
         let parent = try UpdateFolder(source.location.deletingLastPathComponent(), privateFolder: false)
         try checkUpdate(parent.id == step.parent && (try parent.identity(source.location.lastPathComponent)) == step.old, .changed)
-        try storage.change {
-            try checkUpdate($0.pending?.id == step.id, .changed)
-            $0.pending = nil
-            $0.failed = step.next.build
-            $0.notice = "failed"
+        let folder = storage.folder
+        let lock = try folder.lock("writing", wait: .seconds(5))
+        defer { try? lock.close() }
+        var state = try storage.state()
+        try checkUpdate(state.pending?.id == step.id, .changed)
+        try folder.releaseReserve()
+        state.pending = nil
+        state.failed = step.next.build
+        let keepData = kept || keepingData(folder)
+        let outcome = keepData ? "keep-data" : "rollback"
+        state.notice = keepData ? "restoreFailed" : "failed"
+        if (try? folder.read(UpdateState.self, outcome)) == state,
+           renameat(folder.fd, outcome, folder.fd, "state") == 0 {
+            try folder.sync()
+        } else {
+            try folder.store(state, "state")
         }
+        try? folder.discard("rollback")
+        try? folder.discard("keep-data")
     }
 
     func clean(now: Date = Date()) throws {
         let state = try storage.state()
-        guard state.pending == nil, state.path == source.location.path else { return }
+        guard state.pending == nil else { return }
+        try storage.folder.releaseReserve()
+        guard state.path == source.location.path else { return }
         if let previous = state.previous, previous.until <= now {
             try storage.change { $0.previous = nil }
         }

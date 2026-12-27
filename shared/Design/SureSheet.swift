@@ -11,6 +11,25 @@ final class SurePrompt {
     private(set) var revision = 0
     private(set) var error: String?
     private(set) var finished = false
+    #if os(macOS)
+    var beforeFirstWindow = false
+    var isNotice = false
+
+    func closeNotice() {
+        guard isNotice else { return }
+        finish(.success(nil))
+    }
+
+    var dismissTitle: String?
+    var alternatives: [String] = []
+    private(set) var choice: String?
+
+    func choose(_ title: String) {
+        guard armed, ready, !finished, alternatives.contains(title) else { return }
+        choice = title
+        accept()
+    }
+    #endif
     let client: APIClient?
     private let preview: Preview?
     private var resolve: ((Result<Sure?, Error>) -> Void)?
@@ -103,18 +122,27 @@ final class SurePrompt {
     private func present(_ done: @escaping (Result<Sure?, Error>) -> Void) {
         resolve = done
         #if os(macOS)
-        guard let parent = NSApp.keyWindow ?? NSApp.mainWindow, parent.isVisible else {
-            cancel()
-            return
-        }
-        var host = parent
-        while let next = host.attachedSheet { host = next }
         let controller = NSHostingController(rootView: SureSheet(prompt: self))
         let sheet = NSWindow(contentViewController: controller)
         sheet.styleMask = [.titled, .fullSizeContentView]
         sheet.titlebarAppearsTransparent = true
         sheet.titleVisibility = .hidden
         sheet.isReleasedWhenClosed = false
+        if beforeFirstWindow {
+            resolve = { result in
+                sheet.close()
+                done(result)
+            }
+            sheet.center()
+            NSApp.activate()
+            sheet.makeKeyAndOrderFront(nil)
+            return
+        }
+        guard var host = NSApp.keyWindow ?? NSApp.mainWindow, host.isVisible else {
+            cancel()
+            return
+        }
+        while let next = host.attachedSheet { host = next }
         resolve = { result in
             host.endSheet(sheet)
             done(result)
@@ -170,7 +198,31 @@ struct SureSheet: View {
                 details.fixedSize(horizontal: false, vertical: true)
                 ScrollView { details }
             }
+            #if os(macOS)
+            if !prompt.alternatives.isEmpty {
+                HStack(spacing: 18) {
+                    ForEach(prompt.alternatives, id: \.self) { title in
+                        Button(title) { prompt.choose(title) }
+                            .buttonStyle(.plain)
+                            .disabled(!prompt.armed || working)
+                    }
+                }.foregroundStyle(HG.muted)
+            }
+            if prompt.isNotice {
+                HStack {
+                    Spacer(minLength: 0)
+                    Button(facts.button) { prompt.closeNotice() }
+                        .buttonStyle(.macPill())
+                        .keyboardShortcut(.defaultAction)
+                        .focused($cancelFocused)
+                }
+                .onExitCommand { prompt.closeNotice() }
+            } else {
+                buttons
+            }
+            #else
             buttons
+            #endif
         }
         #if os(macOS)
         .padding(26)
@@ -332,12 +384,20 @@ struct SureSheet: View {
         return formatter.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
     }
 
+    private var cancelTitle: String {
+        #if os(macOS)
+        prompt.dismissTitle ?? Copy.Sure.cancel
+        #else
+        Copy.Sure.cancel
+        #endif
+    }
+
     private var buttons: some View {
         ButtonPair {
             #if os(macOS)
             Spacer(minLength: 0)
             #endif
-            Button(Copy.Sure.cancel) {
+            Button(cancelTitle) {
                 if let cancel { cancel() } else { prompt.cancel() }
             }
                 .disabled(working)

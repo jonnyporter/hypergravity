@@ -1733,3 +1733,33 @@ __getattr__ = _i.constants(globals())
 
 def more_usage(group: str) -> str:
     return _i.t("hyg.more_usage", "Check the arguments with hyg help {group}.", group=group)  # words: draft
+
+HELP_UPDATES = _i.Word("hyg.HELP_UPDATES", "  hyg version          the app and the update that is ready\n  hyg update           review an update in the Mac app")  # words: draft
+UPDATE_OPEN = _i.Word("hyg.UPDATE_OPEN", "Open Hypergravity on this Mac and check for updates in Settings.")  # words: draft
+UPDATE_REVIEW = _i.Word("hyg.UPDATE_REVIEW", "Review in the Mac app")  # words: draft
+UPDATE_UNDO = _i.Word("hyg.UPDATE_UNDO", "You choose in the app. You can go back in Settings for 14 days.")  # words: draft
+UPDATE_CONTINUE = _i.Word("hyg.UPDATE_CONTINUE", "Continue in Hypergravity on this Mac.")  # words: draft
+
+
+def hyg_version(version: str) -> str:
+    return _i.t("hyg.hyg_version", "hyg {version}", version=version)  # words: draft
+
+
+def app_version(version: str) -> str:
+    return _i.t("hyg.app_version", "Hypergravity {version}", version=version)  # words: draft
+
+
+def update_ready(version: str) -> str:
+    return _i.t("hyg.update_ready", "{version} is ready.", version=version)  # words: draft
+
+
+def update_title(current: str, target: str) -> str:
+    return _i.t("hyg.update_title", "Update from {current} to {target}?", current=current, target=target)  # words: draft
+
+
+def update_size(size: str) -> str:
+    return _i.t("hyg.update_size", "Download {size} MB. The app closes and reopens. Sessions stay here.", size=size)  # words: draft
+
+
+def update_check(current: str) -> str:
+    return _i.t("hyg.update_check", "Check for updates to Hypergravity {current}?", current=current)  # words: draft

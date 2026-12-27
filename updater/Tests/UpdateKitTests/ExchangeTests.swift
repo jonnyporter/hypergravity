@@ -20,8 +20,8 @@ final class UpdateTrial {
             .appending(path: "Test \(UUID()) Ä")
     }
 
-    init() throws {
-        root = try Self.temporary()
+    init(on volume: URL? = nil) throws {
+        root = try volume?.appending(path: UUID().uuidString) ?? Self.temporary()
         installed = root.appending(path: "My renamed copy.app")
         other = root.appending(path: "Hypergravity.app")
         try files.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -62,9 +62,9 @@ final class UpdateTrial {
         try command("codesign", sign + [app.path])
     }
 
-    func source(_ build: String = "1") -> UpdateSource {
+    func source(_ build: String = "1", number: Int = 1) -> UpdateSource {
         UpdateSource(url: URL(string: "https://example.invalid/list")!, keys: ["active": key.publicKey.rawRepresentation],
-                     running: UpdateVersion("1.0", build), policy: policy, location: installed)
+                     running: UpdateVersion("1.0", build), number: number, codeHash: nil, policy: policy, location: installed)
     }
 
     func list(data: Data, number: Int = 1, build: String = "2") throws -> Data {
@@ -85,7 +85,7 @@ final class UpdateTrial {
         let file = try store.folder.file("partial", O_CREAT | O_EXCL | O_WRONLY)
         try file.write(contentsOf: data)
         try file.close()
-        let offer = try store.receive(list(data: data), keys: source().keys)
+        let offer = try store.receive(list(data: data), source: source())
         return try store.prepare(offer.release, from: source())
     }
 }
@@ -108,6 +108,93 @@ final class ExchangeTests: XCTestCase {
         XCTAssertNil(try t.store.state().previous)
     }
 
+    func testSignedNumberRejectsOlderListsOnFirstUseAndFromCache() throws {
+        let t = try UpdateTrial()
+        let old = try t.list(data: Data([1]), number: 7)
+        let source = t.source(number: 8)
+        XCTAssertThrowsError(try t.store.receive(old, source: source)) {
+            XCTAssertEqual($0 as? ListError, .replay)
+        }
+        _ = try t.store.receive(old, source: t.source())
+        XCTAssertThrowsError(try t.store.offered(source)) { XCTAssertEqual($0 as? ListError, .replay) }
+        _ = try t.store.receive(t.list(data: Data([1]), number: 8), source: source)
+        XCTAssertEqual(try t.store.offered(source)?.build, "2")
+    }
+
+    func testRunningInstalledCopyStopsTheOfferAndLaunch() throws {
+        let t = try UpdateTrial()
+        let plan = Applications(t.source(), parent: t.root)
+        let exe = t.other.appending(path: "Contents/MacOS/Hypergravity")
+        try t.files.removeItem(at: exe)
+        try t.files.copyItem(at: URL(filePath: "/bin/sleep"), to: exe)
+        try t.command("codesign", ["--force", "--sign", "-", "--timestamp=none", t.other.path])
+        let copy = try plan.prepare(.open(t.source("2").running))
+        let process = Process()
+        process.executableURL = exe
+        process.arguments = ["30"]
+        try process.run()
+        defer { process.terminate(); process.waitUntilExit() }
+        XCTAssertThrowsError(try plan.offer()) { XCTAssertEqual($0 as? UpdateFault, .bundleBusy) }
+        let session = try UpdateSession(t.source(), storage: t.store)
+        XCTAssertThrowsError(try session.checkForLaunch(copy)) { XCTAssertEqual($0 as? UpdateFault, .bundleBusy) }
+    }
+
+    func testInstallInApplicationsUsesAnEmptyPlaceOnly() throws {
+        let t = try UpdateTrial()
+        let folder = try UpdateFolder(t.root).child("Applications")
+        let apps = Applications(t.source(), parent: folder.url)
+        let app = folder.url.appending(path: "Hypergravity.app")
+        let attr = "com.apple.quarantine"
+        let tag = "0081;12345678;Test;"
+        XCTAssertEqual(setxattr(t.installed.path, attr, tag, tag.utf8.count, 0, XATTR_NOFOLLOW), 0)
+        XCTAssertEqual(try apps.offer(), .install)
+        _ = try apps.prepare(.install)
+        XCTAssertEqual(getxattr(t.installed.path, attr, nil, 0, 0, XATTR_NOFOLLOW), tag.utf8.count)
+        XCTAssertEqual(getxattr(app.path, attr, nil, 0, 0, XATTR_NOFOLLOW), -1)
+        XCTAssertEqual(errno, ENOATTR)
+        _ = try t.policy.check(app, expected: t.source().running)
+        XCTAssertThrowsError(try apps.prepare(.install))
+        XCTAssertEqual(try apps.offer(), .open(t.source().running))
+        _ = try apps.prepare(.open(t.source().running))
+        _ = try t.policy.check(app, expected: t.source().running)
+        _ = try t.policy.check(t.installed, expected: t.source().running)
+    }
+
+    func testFailedMoveKeepsTheInstanceLock() throws {
+        let t = try UpdateTrial()
+        let session = try UpdateSession(t.source(), storage: t.store)
+        XCTAssertThrowsError(try session.relaunch(t.other) { _ in
+            try t.store.folder.lock("instance").close()
+            throw UpdateFault.startup
+        }) { XCTAssertEqual($0 as? UpdateFault, .startup) }
+        try withExtendedLifetime(session) {
+            XCTAssertThrowsError(try t.store.folder.lock("instance"))
+        }
+    }
+
+    func testExistingCopiesAreNeverReplaced() throws {
+        let t = try UpdateTrial()
+        let apps = Applications(t.source(), parent: t.root)
+        let next = t.source("2").running
+        XCTAssertEqual(try apps.offer(), .open(next))
+        _ = try apps.prepare(.open(next))
+        let new = Applications(t.source("3"), parent: t.root)
+        XCTAssertEqual(try new.offer(), .older)
+        XCTAssertThrowsError(try new.prepare(.install))
+        XCTAssertThrowsError(try new.prepare(.older))
+        _ = try t.policy.check(t.other, expected: next)
+        try Data("foreign".utf8).write(to: t.other.appending(path: "Contents/Resources/Notes.txt"))
+        XCTAssertEqual(try apps.offer(), .foreign)
+        XCTAssertThrowsError(try apps.prepare(.open(next)))
+        XCTAssertThrowsError(try apps.prepare(.foreign))
+        XCTAssertThrowsError(try apps.prepare(.install))
+        try t.files.removeItem(at: t.other)
+        try t.files.createSymbolicLink(at: t.other, withDestinationURL: t.installed)
+        XCTAssertEqual(try apps.offer(), .foreign)
+        XCTAssertThrowsError(try apps.prepare(.install))
+        _ = try t.policy.check(t.installed, expected: t.source().running)
+    }
+
     func testCodeAndListDisagree() throws {
         let t = try UpdateTrial()
         let current = UpdateVersion("1.0", "2")
@@ -127,7 +214,7 @@ final class ExchangeTests: XCTestCase {
         let t = try UpdateTrial()
         let archive = try t.archive()
         for incorrect in [Data(repeating: 0, count: archive.count), archive + Data([1])] {
-            let list = try t.store.receive(t.list(data: incorrect), keys: t.source().keys)
+            let list = try t.store.receive(t.list(data: incorrect), source: t.source())
             let file = try t.store.folder.file("partial", O_CREAT | O_EXCL | O_WRONLY)
             try file.write(contentsOf: archive)
             try file.close()
@@ -258,12 +345,25 @@ final class ExchangeTests: XCTestCase {
         }
     }
 
+    func testRejectedOfferDropsPartialDataButKeepsTheHighestNumber() throws {
+        let t = try UpdateTrial()
+        let list = try t.list(data: Data([1]), number: 9)
+        _ = try t.store.receive(list, source: t.source())
+        try t.store.folder.store(1, "partial")
+        try t.store.folder.store(2, "resume")
+        try t.store.forgetOffer()
+        XCTAssertNil(try t.store.offered(t.source()))
+        XCTAssertEqual(try t.store.state().highest, 9)
+        XCTAssertNil(try t.store.folder.identity("partial"))
+        XCTAssertNil(try t.store.folder.identity("resume"))
+    }
+
     func testWithdrawalIsPersistedEvenWhenNotOffered() throws {
         let t = try UpdateTrial()
         let old = try t.list(data: Data([1]))
         let newer = try t.list(data: Data([2]), number: 2, build: "1")
-        _ = try t.store.receive(newer, keys: t.source().keys)
+        _ = try t.store.receive(newer, source: t.source())
         XCTAssertNil(try t.store.offered(t.source()))
-        XCTAssertThrowsError(try t.store.receive(old, keys: t.source().keys))
+        XCTAssertThrowsError(try t.store.receive(old, source: t.source()))
     }
 }

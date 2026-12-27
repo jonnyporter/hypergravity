@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
+from .. import update_paths
 from ..computer.tools import COMPUTER_TOOLS
 from ..config import get_config_path, get_db_path
 from ..efforts import nearest
@@ -20,7 +21,7 @@ from ..files.rules import FOR_AGENTS, claude_config_folder, for_claude_code
 from ..models import PlanStep, RunOutcome, SessionSummary
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
-from ..words import clean_error, clean_said, program_failed, sign_in_first
+from ..words import UPDATE_PRIVATE, clean_error, clean_said, program_failed, sign_in_first
 from ..work_details import Guard, limit_of, moment
 from .bridge import (
     CALL_TOOL_NAME,
@@ -151,6 +152,8 @@ class ClaudeCode:
         mcp_json = str((config_dir / "mcp.json").resolve())
         private = str((get_db_path().parent / "computer").resolve())
         deny_paths = list(dict.fromkeys((key, mcp_token, mcp_json, private)))
+        updates = sorted(map(str, update_paths.roots())) + [p + "*" for p in sorted(update_paths.shelves())]
+        deny_paths += updates
         allow_mcp = [
             f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}",
             *(f"mcp__{SERVER_NAME}__{name}" for name in READ_ONLY_PROXIES),
@@ -169,21 +172,19 @@ class ClaudeCode:
                 "allow": allow_mcp,
                 "deny": [
                     rule
-                    for path in deny_paths
+                    for path in [*deny_paths, *(p + "/**" for p in updates)]
                     for rule in (f"Read(/{path})", f"Edit(/{path})")
                 ],
             },
         }
         if mode == "auto" and policy == "workspace":
-            # Commands run without a question where its sandbox keeps them in the folder,
-            # unless outside text has been read.
-            sandbox: dict[str, Any] = {
+            settings["sandbox"] = {
                 "enabled": True,
-                "filesystem": {"denyRead": deny_paths},
+                "filesystem": {"denyRead": deny_paths, "denyWrite": updates},
+                "autoAllowBashIfSandboxed": (
+                    not self._bridge.apps_on() and not self._turn._runner.tainted_by(session.id)
+                ),
             }
-            if not self._bridge.apps_on() and not self._turn._runner.tainted_by(session.id):
-                sandbox["autoAllowBashIfSandboxed"] = True
-            settings["sandbox"] = sandbox
         # Changes of files come here in every mode, and `may` settles them.
         permission = "plan" if mode == "plan" else "default"
         words = [
@@ -646,6 +647,8 @@ class ClaudeCode:
         if name not in ("Edit", "Write"):
             return None
         path = Path(self._turn.folder) / str(given.get("file_path") or "")
+        if update_paths.protected(str(path), self._turn.folder):
+            return None
         now = await read_text(path)
         label = short_path(str(path), self._turn.folder)
         if name == "Write":
@@ -759,6 +762,11 @@ class ClaudeCode:
             and id not in self._provisional
         ):
             return no("The person said no to this step. Ask what they want instead, or go on without it.")
+        if any(update_paths.protected(str(given.get(key) or ""), self._turn.folder)
+               for key in ("path", "file_path", "notebook_path")):
+            await self._note_step(id, name, given, parent_call_id=parent_id)
+            await self._turn.refuse_step(id, UPDATE_PRIVATE)
+            return no(UPDATE_PRIVATE)
         if name in ("Write", "Edit", "MultiEdit"):
             session = await self._turn.session_now()
             if session.agent_mode in ("ask", "plan") or session.sandbox_policy == "read_only":

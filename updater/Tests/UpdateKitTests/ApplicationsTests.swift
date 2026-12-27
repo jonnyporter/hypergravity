@@ -1,30 +1,27 @@
 import Foundation
 import XCTest
-import Security
 @testable import UpdateKit
 
 final class ApplicationsTests: XCTestCase {
     private let files = FileManager.default
-    private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    private var root: URL!
     private var system: URL { root.appending(path: "Applications") }
     private var personal: URL { root.appending(path: "Home/Applications") }
     private var source: URL { root.appending(path: "Disk/Hypergravity.app") }
 
     override func setUpWithError() throws {
+        root = try UpdateTrial.temporary()
         try files.createDirectory(at: personal.deletingLastPathComponent(), withIntermediateDirectories: true)
         let contents = source.appending(path: "Contents")
         try files.createDirectory(at: contents.appending(path: "MacOS"), withIntermediateDirectories: true)
-        let info: [String: Any] = ["LSBackgroundOnly": true, "CFBundleIdentifier": "net.example.move",
-                                   "CFBundleExecutable": "sample", "CFBundleShortVersionString": "2.1.0",
+        let info: [String: Any] = ["LSBackgroundOnly": true, "CFBundleIdentifier": UpdateSource.identifier,
+                                   "CFBundleExecutable": "Hypergravity", "CFBundleShortVersionString": "2.1.0",
                                    "CFBundleVersion": "42", "CFBundlePackageType": "APPL"]
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
             .write(to: contents.appending(path: "Info.plist"))
-        try files.copyItem(atPath: "/usr/bin/true", toPath: contents.appending(path: "MacOS/sample").path)
+        try files.copyItem(atPath: "/usr/bin/true", toPath: contents.appending(path: "MacOS/Hypergravity").path)
         try run("/usr/bin/codesign", ["--force", "--options", "runtime", "--sign", "-", source.path])
-        var fixed: SecStaticCode?
-        XCTAssertEqual(SecStaticCodeCreateWithPath(source as CFURL, [], &fixed), errSecSuccess)
-        let requirement = try UpdateRequirement.text(team: "", bundleID: "net.example.move", mode: .adHoc)
-        identity = try InstallIdentity(code: XCTUnwrap(fixed), requirement: requirement)
+        policy = try AppPolicy(requirement: UpdateRequirement.text(team: "", bundleID: UpdateSource.identifier, mode: .adHoc))
         try verify(source)
     }
 
@@ -38,23 +35,36 @@ final class ApplicationsTests: XCTestCase {
         job.arguments = arguments
         try job.run()
         job.waitUntilExit()
-        guard job.terminationStatus == 0 else { throw Applications.Problem.changed }
+        guard job.terminationStatus == 0 else { throw UpdateFault.changed }
     }
 
-    private var identity: InstallIdentity!
+    private var policy: AppPolicy!
+
+    private func release(_ build: String = "42", at app: URL? = nil, hash: Data? = nil) -> UpdateSource {
+        UpdateSource(url: URL(string: "https://example.invalid/list")!, keys: [:],
+                     running: UpdateVersion("2.1.0", build), number: 1, codeHash: hash, policy: policy, location: app ?? source)
+    }
 
     private func verify(_ app: URL) throws {
-        try identity.verify(app)
+        _ = try policy.check(app, expected: release().running)
+    }
+
+    func testSourceMustStillMatchTheRunningCode() throws {
+        let different = release(hash: Data(repeating: 0, count: 20))
+        let plan = try XCTUnwrap(Applications(source: different, system: system, personal: personal))
+        XCTAssertThrowsError(try plan.prepare(.install)) { XCTAssertEqual($0 as? UpdateFault, .signature) }
+        XCTAssertFalse(files.fileExists(atPath: plan.destination.path))
+        try verify(source)
     }
 
     func testQuarantineStaysOnSourceOnly() throws {
         let attribute = "com.apple.quarantine"
-        let plan = try XCTUnwrap(Applications(source: source, system: system, personal: personal))
-        let paths = ["", "Contents/MacOS/sample"]
+        let plan = try XCTUnwrap(Applications(source: release(), system: system, personal: personal))
+        let paths = ["", "Contents/MacOS/Hypergravity"]
         for part in paths {
             try run("/usr/bin/xattr", ["-w", attribute, "0081;00000000;Test;", source.appending(path: part).path])
         }
-        let installed = try plan.install(verify: verify)
+        let installed = try plan.install().path
         for part in paths {
             XCTAssertGreaterThan(getxattr(source.appending(path: part).path, attribute, nil, 0, 0, 0), 0)
             let size = getxattr(installed.appending(path: part).path, attribute, nil, 0, 0, 0)
@@ -65,49 +75,47 @@ final class ApplicationsTests: XCTestCase {
     }
 
     func testCheckBeforeOffering() throws {
-        let plan = try XCTUnwrap(Applications(source: source, system: system, personal: personal))
-        func status(_ build: String) -> Applications.Status {
-            plan.status(running: build, verifiedBuild: identity.verifiedBuild)
-        }
-        XCTAssertEqual(status("42"), .available)
-        let installed = try plan.install(verify: verify)
-        XCTAssertEqual(status("42"), .installed)
-        XCTAssertEqual(status("9"), .installed)
-        XCTAssertEqual(status("100"), .older)
-        try Data().write(to: installed.appending(path: "Contents/MacOS/sample"))
-        XCTAssertEqual(status("42"), .occupied)
-        XCTAssertEqual(try Data(contentsOf: installed.appending(path: "Contents/MacOS/sample")), Data())
+        let plan = try XCTUnwrap(Applications(source: release(), system: system, personal: personal))
+        XCTAssertEqual(try plan.offer(), .install)
+        let installed = try plan.install().path
+        XCTAssertEqual(try plan.offer(), .open(release().running))
+        XCTAssertEqual(try Applications(release("9"), parent: personal).offer(), .open(release().running))
+        XCTAssertEqual(try Applications(release("100"), parent: personal).offer(), .older)
+        try files.createDirectory(at: system, withIntermediateDirectories: false)
+        XCTAssertEqual(Applications(source: release(), system: system, personal: personal)?.folder, personal)
+        try Data().write(to: installed.appending(path: "Contents/MacOS/Hypergravity"))
+        XCTAssertEqual(try plan.offer(), .foreign)
+        XCTAssertEqual(try Data(contentsOf: installed.appending(path: "Contents/MacOS/Hypergravity")), Data())
     }
 
     func testSystemCopyAndLaunch() throws {
         try files.createDirectory(at: system, withIntermediateDirectories: false)
-        let plan = try XCTUnwrap(Applications(source: source, system: system, personal: personal))
+        let plan = try XCTUnwrap(Applications(source: release(), system: system, personal: personal))
         var checked: [URL] = []
-        let installed = try plan.install { checked.append($0); try verify($0) }
+        let installed = try plan.install { checked.append($0) }.path
         XCTAssertEqual(checked.count, 3)
         XCTAssertEqual(checked.first, source)
         XCTAssertEqual(checked.last, installed)
         XCTAssertEqual(installed.path, system.appending(path: "Hypergravity.app").path)
-        XCTAssertNil(Applications(source: installed, system: system, personal: personal))
-        try run(installed.appending(path: "Contents/MacOS/sample").path, [])
+        XCTAssertNil(Applications(source: release(at: installed), system: system, personal: personal))
+        try run(installed.appending(path: "Contents/MacOS/Hypergravity").path, [])
         try verify(source)
     }
 
     func testFallbackAndCollision() throws {
-        let plan = try XCTUnwrap(Applications(source: source, system: system, personal: personal))
+        let plan = try XCTUnwrap(Applications(source: release(), system: system, personal: personal))
         XCTAssertEqual(plan.folder, personal)
         XCTAssertThrowsError(try plan.install { url in
-            try verify(url)
             if url != source { try Data("mine".utf8).write(to: URL(filePath: plan.destination.path)) }
         })
         XCTAssertEqual(try Data(contentsOf: URL(filePath: plan.destination.path)), Data("mine".utf8))
         XCTAssertEqual(try files.contentsOfDirectory(atPath: personal.path), ["Hypergravity.app"])
-        XCTAssertThrowsError(try plan.install(verify: verify))
+        XCTAssertThrowsError(try plan.install())
         try verify(source)
     }
 
     func testDifferentSignedCopyCannotTakeItsPlace() throws {
-        let plan = try XCTUnwrap(Applications(source: source, system: system, personal: personal))
+        let plan = try XCTUnwrap(Applications(source: release(), system: system, personal: personal))
         XCTAssertThrowsError(try plan.install { url in
             if url != source {
                 let resources = url.appending(path: "Contents/Resources")
@@ -115,17 +123,15 @@ final class ApplicationsTests: XCTestCase {
                 try Data("different".utf8).write(to: resources.appending(path: "news"))
                 try run("/usr/bin/codesign", ["--force", "--sign", "-", url.path])
             }
-            try verify(url)
         })
         XCTAssertFalse(files.fileExists(atPath: plan.destination.path))
         try verify(source)
     }
 
     func testBadCopy() throws {
-        let plan = try XCTUnwrap(Applications(source: source, system: system, personal: personal))
+        let plan = try XCTUnwrap(Applications(source: release(), system: system, personal: personal))
         XCTAssertThrowsError(try plan.install { url in
-            if url != source { try Data().write(to: url.appending(path: "Contents/MacOS/sample")) }
-            try verify(url)
+            if url != source { try Data().write(to: url.appending(path: "Contents/MacOS/Hypergravity")) }
         })
         XCTAssertEqual(try files.contentsOfDirectory(atPath: personal.path), [])
         try verify(source)
@@ -135,8 +141,8 @@ final class ApplicationsTests: XCTestCase {
         let unrelated = root.appending(path: "Elsewhere")
         try files.createDirectory(at: unrelated, withIntermediateDirectories: false)
         try files.createSymbolicLink(at: personal, withDestinationURL: unrelated)
-        let plan = try XCTUnwrap(Applications(source: source, system: system, personal: personal))
-        XCTAssertThrowsError(try plan.install(verify: verify))
+        let plan = try XCTUnwrap(Applications(source: release(), system: system, personal: personal))
+        XCTAssertThrowsError(try plan.install())
         XCTAssertFalse(files.fileExists(atPath: plan.destination.path))
     }
 }
