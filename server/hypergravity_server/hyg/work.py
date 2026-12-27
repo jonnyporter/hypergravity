@@ -295,6 +295,26 @@ async def why(desk: Desk) -> int:
     return DONE if result.get("origins") else FAILED
 
 
+async def report(desk: Desk) -> int:
+    from ..diagnostics import SupportReport
+
+    payload = await desk.mac.get("/api/diagnostics", limit=60)
+    text = SupportReport.model_validate(payload).model_dump_json(indent=2)
+    desk.screen.tell(text)
+    if desk.args.save:
+        path = Path(desk.args.save).expanduser()
+        question = i18n.t("hyg.report.save", "Save this report to {file}?", file=plain(str(path), strict=True))  # words: draft
+        if not await desk.confirm(question):
+            return FAILED
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                out.write(text + "\n")
+        except OSError as exc:
+            raise HygProblem(words.NOT_OFFERED) from exc
+    return DONE
+
+
 async def issue(desk: Desk) -> int:
     result = await desk.mac.get("/api/project/issues", params={
         "path": str(desk.folder), "state": desk.args.state, "q": " ".join(desk.args.query),

@@ -181,6 +181,10 @@ enum Copy {
         static var stopping: String { tr("List.stopping", "Stopping") }
         // words: draft
         /// Where: session row menu and swipe actions. Longest: 12 each.
+        static var reportTitle: String { tr("List.reportTitle", "Preview diagnostic report") } // words: draft
+        static var reportNote: String { tr("List.reportNote", "Only the data below will be saved. Nothing is sent.") } // words: draft
+        static var reportProblem: String { tr("List.reportProblem", "Could not prepare or save the report.") } // words: draft
+        static var reportFilename: String { tr("List.reportFilename", "Diagnostics") } // words: draft
         static var pin: String { tr("List.pin", "Pin") }
         // words: draft
         static var unpin: String { tr("List.unpin", "Unpin") }

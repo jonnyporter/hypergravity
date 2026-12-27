@@ -48,6 +48,7 @@ Finished work
     )
 
 
+# words: draft
 def _help() -> str:
     template = """\
 hyg, Hypergravity in Terminal
@@ -102,7 +103,8 @@ Changes
   hyg land --all       merge ready sessions in order
                        --no-resolve to leave clashes
   hyg back             restore files before a message, --before ID or --undo
-  /ref @name           in chat find @items, #issues, /commands or $skills, then /ref NUMBER or /unref
+  /ref @name           in chat find @items, #issues, /commands or $skills,
+                       then /ref NUMBER or /unref
 
 {finished}
 
@@ -131,6 +133,7 @@ Places
 {night}
 
 This Mac
+  hyg report           preview diagnostics, --save FILE to save after review
   hyg status           model, memory, relay, and running sessions
   hyg agents           list available agents, sign-in NAME to sign in
   hyg mcp              connect external agents over MCP, --skill for guide
@@ -424,6 +427,8 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     actions.add_parser(add)
     setup.add_parser(add)
     space.add_parser(add)
+    report = add("report", work.report)
+    report.add_argument("--save")
     workers.add_parsers(add)
     night.add_parser(made, _Parser)
     week.add_parser(made, _Parser)

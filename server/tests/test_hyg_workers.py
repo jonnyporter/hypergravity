@@ -425,6 +425,22 @@ def test_argument_validation_rejects_bad_invocations() -> None:
 # ------------------------------------------------------------------ hyg workers
 
 
+def test_report_previews_before_saving(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/diagnostics"
+        return httpx.Response(200, json=dict(helper=[2], python=[3], macos=[26], programs=[],
+                                             errors=[], memory=[], utc=100, extra="secret"))
+
+    path = tmp_path / "support.json"
+    args = ["report", "--save", str(path)]
+    code, out, _ = _run_cli(handler, args, keyboard=_FakeKeyboard(["n"]))
+    assert code != 0 and not path.exists() and "secret" not in out
+    assert json.loads(out)["utc"] == 100
+    code, out, _ = _run_cli(handler, args, keyboard=_FakeKeyboard(["y"]))
+    assert code == 0 and path.read_text().strip() == out.strip()
+    assert path.stat().st_mode & 0o077 == 0
+
+
 def test_workers_output_json_and_handover_switch() -> None:
     calls: list[tuple[str, str, dict[str, str], Any]] = []
     sample = _sample_workers()

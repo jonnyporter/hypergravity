@@ -137,6 +137,7 @@ from .places.api import register_places_routes
 from .places.move import MoveManager
 from .places.registry import PlaceRegistry
 from .places.tunnels import TunnelManager
+from .diagnostics import Diagnostics, Failure, SupportReport
 from .projects import Projects
 from .races import Races
 from .relay import Relay
@@ -1351,9 +1352,16 @@ def create_app(
         if devices.summary() or before.kept or devices.has_invitations:
             await mdns.ensure_started()
 
+        diagnostics = Diagnostics(database.db_path)
+        app.state.diagnostics = diagnostics
+        logging.getLogger(__package__).addHandler(diagnostics)
+        sampling = asyncio.create_task(diagnostics.collect())
         try:
             yield
         finally:
+            logging.getLogger(__package__).removeHandler(diagnostics)
+            sampling.cancel()
+            await asyncio.gather(sampling, return_exceptions=True)
             door.close()
             pending = list(app.state.pending_purges.values())
             app.state.pending_purges.clear()
@@ -1424,6 +1432,13 @@ def create_app(
     @app.exception_handler(sqlite3.Error)
     @app.exception_handler(OSError)
     async def disk_error(request: Request, exc: Exception) -> Response:
+        if history := getattr(request.app.state, "diagnostics", None):
+            if isinstance(exc, HTTPException):
+                history.errors.append(Failure(utc=int(time.time()), kind="http", status=exc.status_code))
+            else:
+                history.errors.append(Failure(
+                    utc=int(time.time()), kind="storage" if isinstance(exc, (OSError, sqlite3.Error)) else "runtime",
+                ))
         database: Database | None = getattr(request.app.state, "db", db)
         path = database.db_path if database else None
         if not disk_space.is_disk_full_error(exc, path):
@@ -1561,6 +1576,11 @@ def create_app(
         """When the window with the code is closed. Nobody can use a picture of it any more."""
         devices.forget_invitations()
         return {"status": "forgotten"}
+
+    @app.get("/api/diagnostics", dependencies=all_guards)
+    async def support_report(request: Request, response: Response) -> SupportReport:
+        response.headers["Cache-Control"] = "no-store"
+        return await request.app.state.diagnostics.report(request.app.state.work.projects)
 
     @app.get("/api/status", dependencies=look_guards)
     async def get_status(request: Request) -> dict[str, Any]:

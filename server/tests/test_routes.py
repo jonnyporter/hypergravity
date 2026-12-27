@@ -30,6 +30,7 @@ _HERE = 403
 _SESSION = "/api/sessions/{session_id}"
 _ROUTES = {
     "GET /health": 200,
+    "GET /api/diagnostics": 200,
     "GET /api/status": 200,
     "POST /api/sure": 422,
     "GET /api/computer/active": _HERE,

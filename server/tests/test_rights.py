@@ -87,6 +87,7 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/pairing": "mac_only",
     "POST /api/pairing": "mac_only",
     "DELETE /api/pairing": "mac_only",
+    "GET /api/diagnostics": "all",
     "GET /api/status": "look",
     "GET /api/workspaces": "all",
     "GET /api/sessions": "look",

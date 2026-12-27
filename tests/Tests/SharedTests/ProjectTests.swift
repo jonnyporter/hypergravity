@@ -161,6 +161,17 @@ struct ProjectModelTests {
         #expect(stopped.line == "vite didn’t stop.")
     }
 
+    @Test func reportOmitsUnrecognizedText() throws {
+        let report = try Made.decode(SupportReport.self, [
+            "helper": [2], "python": [3], "macos": [26], "utc": 10,
+            "memory": [], "errors": [["kind": "http", "utc": 8, "detail": "private"]],
+            "programs": [], "project": "private",
+        ])
+        let text = try String(decoding: report.preview(), as: UTF8.self)
+        #expect(!text.contains("private"))
+        #expect(text.contains("http"))
+    }
+
     @Test func projectChangeEncodesOnlyTheChangedField() throws {
         let data = try JSONEncoder().encode(ProjectChange(landsBy: .pullRequest))
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]

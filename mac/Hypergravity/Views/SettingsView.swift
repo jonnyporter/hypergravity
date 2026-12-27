@@ -1383,6 +1383,9 @@ private struct ConnectionPage: View {
                     .foregroundStyle(HG.muted)
                     .padding(.vertical, 16)
             }
+            if let client = app.client {
+                SupportReportButton(client: client).padding(.vertical, 12)
+            }
             PhonesRow()
             if let problem = app.phoneTerminalProblem {
                 ProblemLine(text: problem) { app.dismissPhoneTerminalProblem() }.padding(.top, 12)

@@ -51450,6 +51450,50 @@
           }
         }
       }
+    },
+    "List.reportTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview diagnostic report"
+          }
+        }
+      }
+    },
+    "List.reportNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the data below will be saved. Nothing is sent."
+          }
+        }
+      }
+    },
+    "List.reportProblem": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not prepare or save the report."
+          }
+        }
+      }
+    },
+    "List.reportFilename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostics"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -132,6 +132,7 @@
 		5CE2AC2D3CD0C7D421D8BE08 /* NightShift.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07EDB39CB7E3586C4D238DCF /* NightShift.swift */; };
 		5D39E00CEC34CCB779FEBC79 /* GeistMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5533F73223A149051FDC4D8E /* GeistMono-Regular.ttf */; };
 		5E8C54A813AAB663324E915D /* Turning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E56EE58C977FD92D04CFDDC /* Turning.swift */; };
+		5F97A23A9525ABC55A288E6B /* SupportReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F4AD060BFFFD9BA251B9237 /* SupportReport.swift */; };
 		5F9D6E45752149D3BF719744 /* DecisionScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03562E161BFD8002CCFBC4BE /* DecisionScreens.swift */; };
 		60C6C2A7C3C945BF9F0BBE8F /* BlackHoleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D108F0A3762339611FC467A0 /* BlackHoleView.swift */; };
 		61DA5DFA8E4A9BC4D7324148 /* ContextChooser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46F0E5EB682C7C72F8A2D251 /* ContextChooser.swift */; };
@@ -524,6 +525,7 @@
 		5DD630C6F3133423C6D14CE3 /* VoiceControlState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceControlState.swift; sourceTree = "<group>"; };
 		5E9145C17B6186FF0446B136 /* PageEnd.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageEnd.swift; sourceTree = "<group>"; };
 		5F17F5F3E866ADF8D52BA0DE /* RWLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RWLock.swift; sourceTree = "<group>"; };
+		5F4AD060BFFFD9BA251B9237 /* SupportReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportReport.swift; sourceTree = "<group>"; };
 		5F6CE9A9F61B6AE56AC3A162 /* EnvPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvPage.swift; sourceTree = "<group>"; };
 		5FF17DF566BABC83553F87D4 /* Bubbles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bubbles.swift; sourceTree = "<group>"; };
 		61E2D8E01D56B5ADE1C3B4BA /* MTFontV2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTFontV2.swift; sourceTree = "<group>"; };
@@ -1026,6 +1028,7 @@
 				9FCC4EA22354EC686FFAA83A /* Rows.swift */,
 				3DCC6476352809E597FDD8F8 /* Sizes.swift */,
 				CC833558E9FA718B5045E534 /* SlideArea.swift */,
+				5F4AD060BFFFD9BA251B9237 /* SupportReport.swift */,
 				4DD0152F7F980C80E9722CCD /* SureSheet.swift */,
 				2E56EE58C977FD92D04CFDDC /* Turning.swift */,
 				110A5A52B76935BC99F438DC /* Typography.swift */,
@@ -1788,6 +1791,7 @@
 				10A3E720A60D9C24A97F9C23 /* SpeechScript.swift in Sources */,
 				B70364359AD69CD3616C3265 /* SpotlightIndex.swift in Sources */,
 				4C77E9FAFDEA8ED9724F7ED2 /* Steps.swift in Sources */,
+				5F97A23A9525ABC55A288E6B /* SupportReport.swift in Sources */,
 				18AF0360852A8B2D2D2EAE0F /* Sure.swift in Sources */,
 				367A429D1B888335CB40D14B /* SureSheet.swift in Sources */,
 				427C008AFCC3FC66F406D144 /* SwiftMathView.swift in Sources */,

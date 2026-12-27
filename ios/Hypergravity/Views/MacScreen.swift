@@ -271,6 +271,9 @@ struct MacScreen: View {
                 ComputersSection(onSelectPlace: openPlace)
                     .padding(.horizontal, Space.side)
                     .padding(.top, 24)
+                if let client = appState.apiClient {
+                    SupportReportButton(client: client).padding(.top, 20)
+                }
                 ThisDeviceSection()
                     .padding(.horizontal, Space.side)
                     .padding(.top, 26)
