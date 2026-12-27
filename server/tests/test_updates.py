@@ -225,6 +225,19 @@ async def test_paths_closed_in_every_mode(tmp_path: Path, monkeypatch: pytest.Mo
         tools.command_profile("unrestricted")
 
 
+@pytest.fixture(scope="module")
+def native_sandbox() -> None:
+    # Probe independently of the profiles under test. Only a host denial can skip them.
+    probe = subprocess.run(
+        ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
+        capture_output=True, timeout=5,
+    )
+    if probe.returncode == 71 and b"sandbox_apply" in probe.stderr:
+        pytest.skip("macOS denied sandbox_apply inside the test sandbox")
+    probe.check_returncode()
+
+
+@pytest.mark.usefixtures("native_sandbox")
 def test_native_command_is_denied_even_in_unrestricted_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     private = tmp_path / ".hypergravity/updates"
@@ -245,6 +258,7 @@ def test_native_command_is_denied_even_in_unrestricted_mode(tmp_path: Path, monk
             assert change.returncode != 0 and not (name / "new").exists()
 
 
+@pytest.mark.usefixtures("native_sandbox")
 async def test_provider_can_apply_its_own_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".hypergravity/updates").mkdir(parents=True)

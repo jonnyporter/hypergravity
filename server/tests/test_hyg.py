@@ -460,10 +460,19 @@ def test_watching_only_looks_on(home: Home) -> None:
 def test_stop_from_somewhere_else(home: Home) -> None:
     folder = home.folder("elsewhere")
     assert home.hyg(folder, "stop").returncode == 1
-    home.hyg(folder, "-d", "--mode", "auto", "[run sleep 30]")
+    # A refused shell command can finish before the second terminal connects.
+    message = "[run sleep 30]"
+    if sys.platform == "darwin" and not tools._probe_sandbox_exec():
+        message = "Wait for my reply"
+        state = json.loads(home.state.read_text())
+        state["scripts"] = {message: [{"wait": 30, "content": "Finished"}]}
+        home.state.write_text(json.dumps(state))
+    started = home.hyg(folder, "-d", "--mode", "auto", message)
+    assert started.returncode == 0, started.stderr
     until(lambda: home.last()["is_active"])
     done = home.hyg(folder, "stop")
-    assert done.stdout == "Stopped [run sleep 30].\n", done.stderr
+    assert done.stdout == f"Stopped {message}.\n", done.stderr
+    assert not home.last()["is_active"]
 
 
 def test_goes_on_in_the_same_session(home: Home) -> None:

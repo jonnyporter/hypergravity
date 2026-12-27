@@ -55,7 +55,7 @@ _KNOWN_SHELLS = {"zsh", "bash", "fish", "sh"}
 _ONLY_IN = "HYPERGRAVITY_AGENTS_IN"
 
 _APP_FOLDERS = ("/Applications", "~/Applications")
-_CLAUDE_BINARY = "claude.app/Contents/MacOS/claude"
+_APP_SUFFIX = ".app"
 _IN_APPS = {
     "codex": (("ChatGPT", "Contents/Resources/codex-cli/bin/codex"),),
     "agy": (("Gemini", "Contents/Helpers/agy"),),
@@ -181,7 +181,7 @@ def _in_apps(table: dict[str, tuple[tuple[str, str], ...]], name: str) -> list[P
         Place(str(program), app)
         for app, inside in table.get(name, ())
         for folder in folders
-        if (program := Path(folder).expanduser() / f"{app}.app" / inside).is_file()
+        if (program := Path(folder).expanduser() / f"{app}{_APP_SUFFIX}" / inside).is_file()
         and os.access(program, os.X_OK)
     ]
 
@@ -192,12 +192,13 @@ def _claude_desktop() -> list[Place]:
     if only == "":
         return []
     folders = only.split(":") if only is not None else _APP_FOLDERS
-    if not any((Path(folder).expanduser() / "Claude.app").is_dir() for folder in folders):
+    if not any((Path(folder).expanduser() / f"Claude{_APP_SUFFIX}").is_dir() for folder in folders):
         return []
     root = (Path(only) if only else Path.home()) / "Library/Application Support/Claude"
+    binary = f"claude{_APP_SUFFIX}/Contents/MacOS/claude"
     fixed = root / "claude-code-fixed"
     slots: list[tuple[int, Path]] = []
-    for program in fixed.glob(f"*/{_CLAUDE_BINARY}"):
+    for program in fixed.glob(f"*/{binary}"):
         if not program.is_file() or not os.access(program, os.X_OK):
             continue
         # During a swap the previous slot can still exist. Prefer the most recently checked
@@ -221,7 +222,7 @@ def _claude_desktop() -> list[Place]:
     except (OSError, UnicodeError):
         pass
     native: list[tuple[tuple[int, ...], Path]] = []
-    for program in versions.glob(f"*/*/{_CLAUDE_BINARY}"):
+    for program in versions.glob(f"*/*/{binary}"):
         version = program.relative_to(versions).parts[0]
         if version == staged or not re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){2}", version):
             continue
@@ -261,7 +262,7 @@ def marks_of(name: str, path: str) -> tuple[tuple[str, str | None, int, int], ..
         files = [launcher]
         if place.app == "ChatGPT" and launcher.resolve().parent.name == "bin":
             # ChatGPT can replace Codex without changing the launcher script.
-            files.append(launcher.resolve().parents[1] / "CodexCLI.app/Contents/MacOS/codex")
+            files.append(launcher.resolve().parents[1] / f"CodexCLI{_APP_SUFFIX}/Contents/MacOS/codex")
         for file in files:
             try:
                 about = file.stat()
