@@ -1522,7 +1522,7 @@ class AgentRunner:
         if rt is None or rt.guard is None or rt.guard_run_id != run_id:
             return None
         session = await self.db.get_session(session_id)
-        if session is None or getattr(session, "bypass", False):
+        if session is None or session.bypass:
             return None
         return await asyncio.to_thread(
             check_post_step_baseline,
@@ -6283,7 +6283,7 @@ class AgentRunner:
         await self._wait_pending_taint(session_id)
         tainted = self.tainted_by(session_id)
         is_rule = await self.is_rule_session(session_id)
-        bypass = session.agent_mode == "auto" and getattr(session, "bypass", False) and not is_rule
+        bypass = session.agent_mode == "auto" and session.bypass and not is_rule
         exec_sandbox_policy = pinned_sandbox_policy
         if (
             tc.name in APPROVAL_REQUIRED_TOOLS - PREVIEW_TOOLS
@@ -6296,7 +6296,7 @@ class AgentRunner:
             pinned_workspace = session.workspace_path
             pinned_sandbox_policy = session.sandbox_policy
             read_only_paths, git_paths, repos = self._repo_security(session)
-            bypass = session.agent_mode == "auto" and getattr(session, "bypass", False) and not is_rule
+            bypass = session.agent_mode == "auto" and session.bypass and not is_rule
             exec_sandbox_policy = (
                 "unrestricted" if bypass else
                 "workspace" if is_rule and pinned_sandbox_policy == "unrestricted" else pinned_sandbox_policy
@@ -6432,7 +6432,7 @@ class AgentRunner:
                     },
                 )
                 return
-            if bypass != (session.agent_mode == "auto" and getattr(session, "bypass", False) and not is_rule):
+            if bypass != (session.agent_mode == "auto" and session.bypass and not is_rule):
                 return await retry()
             git_paths, repos = fresh_git_paths, fresh_repos
 
@@ -6457,14 +6457,8 @@ class AgentRunner:
             serious = not auto and tc.name == "run_command" and await self.serious_command(session, preview.command)
             if auto and not is_rule:
                 if not bypass:
-                    from .stakes.alone import asks_first
-                    from .stakes.facts import Step
-
-                    record = self.keeper.record_of(session_id) if self.keeper else None
-                    main = record.facts.target if record and record.facts else ""
-                    step = Step(name=tc.name, arguments=arguments, project=Path(pinned_workspace))
-                    reason = await asyncio.to_thread(asks_first, step, tainted, main or "")
-                requires_approval = bool(reason) and not self.is_always_allowed(session, preview.command)
+                    reason = await self.auto_question(session, tc.name, arguments, preview.command)
+                requires_approval = bool(reason)
             elif serious or taint_gated or is_rule or touches_protected:
                 requires_approval = True
             elif tc.name == "call_tool":
@@ -6751,7 +6745,7 @@ class AgentRunner:
                     )
                     return
 
-                if not is_rule and getattr(fresh_session, "bypass", False):
+                if not is_rule and fresh_session.bypass:
                     return await retry()
                 approved_by_person = True
                 if tc.name in WEB_TOOLS and (self.tools is None or not self.tools.config.web.enabled):
@@ -6873,7 +6867,7 @@ class AgentRunner:
                     status="rejected",
                 )
                 return
-            if current.agent_mode != session.agent_mode or getattr(current, "bypass", False) != bypass:
+            if current.agent_mode != session.agent_mode or current.bypass != bypass:
                 return await retry()
             # Outside text can arrive while the tool start is being broadcast.
             if not bypass and not start_tainted and not approved_by_person and tc.name == "run_command" and self.tainted_by(session_id):

@@ -26,7 +26,7 @@ from .. import i18n
 from . import words as hyg_words
 from .confirm import NotConfirmed, Review
 from .follow import DONE, FAILED, Follower, mark_of, proof_of
-from .mac import HygProblem, Mac, NeedsYes, open_app
+from .mac import APP_ID, HygProblem, Mac, NeedsYes, open_app
 from .screen import Keyboard, Screen
 from .words import (
     MODES,
@@ -608,9 +608,47 @@ def _require_effort(model_name: str, available: list[str], effort: str, shown: s
     raise HygProblem(i18n.t("hyg.commands._require_effort", "{model_name} doesn’t support “{shown}” effort. Available: {value3}.", model_name=model_name, shown=shown, value3=', '.join(available)))
 
 
+def new_mode() -> str:
+    """Read the last choice from the Mac app. A missing preference means Auto."""
+    import plistlib
+
+    path = Path.home() / "Library/Preferences" / f"{APP_ID}.plist"
+    try:
+        with path.open("rb") as stream:
+            prefs = plistlib.load(stream)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return "auto"
+    mode = prefs.get("LastMode") if isinstance(prefs, dict) else None
+    return mode if isinstance(mode, str) and mode in MODES else "auto"
+
+
+async def mode_fields(desk: Desk, mode: str, session: dict[str, Any] | None = None) -> dict[str, Any]:
+    if mode != "bypass":
+        fields: dict[str, Any] = {"agent_mode": mode}
+        if session and session.get("bypass"):
+            fields["bypass"] = False
+        return fields
+    if desk.keyboard is None:
+        raise HygProblem(hyg_words.BYPASS_TERMINAL)
+    if session and session.get("bypass"):
+        return {}
+    if (await desk.mac.get("/api/status")).get("bypass_modes") is not True:
+        raise HygProblem(hyg_words.BYPASS_OLD)
+    return {"agent_mode": "auto", "bypass": True}
+
+
+async def change_mode(desk: Desk) -> int:
+    session = await desk.session()
+    if changes := await mode_fields(desk, desk.args.mode, session):
+        session = await desk.mac.patch(f"/api/sessions/{session['id']}", changes)
+    await introduce(desk, session)
+    return DONE
+
+
 async def begin(desk: Desk) -> dict[str, Any]:
     """A new session in this folder, with what was chosen on the command line."""
     args, mac = desk.args, desk.mac
+    fields = await mode_fields(desk, args.mode or new_mode())
     sessions = await desk.sessions()
     agent, model = await choose_worker(mac, resolve_agent_id(args.agent), args.model, sessions)
     if args.effort is not None:
@@ -618,7 +656,7 @@ async def begin(desk: Desk) -> dict[str, Any]:
     body = {
         "workspace_path": "hypergravity://question" if getattr(args, "no_project", False) else str(desk.folder),
         "agent_id": agent,
-        "agent_mode": args.mode or "agent",
+        **fields,
         "own_copy": args.copy,
         "auto_approve": args.edits,
     }
@@ -636,6 +674,9 @@ async def begin(desk: Desk) -> dict[str, Any]:
 
 async def introduce(desk: Desk, session: dict[str, Any]) -> None:
     worker = await worker_name(desk.mac, session)
+    if session.get("bypass"):
+        desk.screen.say(desk.screen.bad(f"{short_id(session)}  {place_of(session)}. {worker}. {hyg_words.BYPASS_ON}"))
+        return
     mode = session["agent_mode"]
     desk.screen.say(desk.screen.dim(f"{short_id(session)}  {place_of(session)}. {worker}. {mode.capitalize()}: {hyg_words.MODES[mode]}."))
 
@@ -747,7 +788,7 @@ async def go(desk: Desk) -> int:
         if model:
             changes["model_id"] = model
     if args.mode:
-        changes["agent_mode"] = args.mode
+        changes.update(await mode_fields(desk, args.mode, session))
     if args.effort is not None:
         target_agent = changes.get("agent_id", session["agent_id"])
         switched_agent = target_agent != session["agent_id"]

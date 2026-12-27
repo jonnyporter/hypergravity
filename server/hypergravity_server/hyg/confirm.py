@@ -50,7 +50,7 @@ class Review:
     question: str = ""
 
     async def ask(
-        self, view: Any, *, changed: bool, local: bool = False, prompt: Prompt | None = None,
+        self, view: Any, *, changed: bool, local: bool = False, prompt: Prompt | None = None, bypass: bool = False,
     ) -> str | None:
         if not isinstance(view, dict) or type(view.get("required")) is not bool:
             raise NotConfirmed(texts.SURE_UNAVAILABLE)
@@ -110,7 +110,10 @@ class Review:
         if self.keyboard is None:
             raise NotConfirmed(words.SURE_TERMINAL)
         try:
-            if prompt:
+            if bypass:
+                screen.say(screen.bad(words.BYPASS_CONFIRM), "asked")
+                accepted = await self.keyboard.line(or_empty=True) == "yes"
+            elif prompt:
                 # An empty warning asks the checkpoint picker to show its own changed-files notice.
                 notice = "" if view.get("warning_code") == "changed" else warning
                 accepted = await prompt(notice if changed else None)
@@ -132,11 +135,17 @@ async def send(
     request.headers["X-Hypergravity-Test-Diff"] = "1"
     body = json.loads(request.content) if request.content else {}
     kind = _kind(request, body)
+    bypass = kind == "bypass"
     review = mac.review or Review(Screen(), None)
+
+    if bypass and (review.keyboard is None or review.yes):
+        raise NotConfirmed(words.BYPASS_TERMINAL)
 
     async def ask(view: dict[str, Any], *, changed: bool) -> str | None:
         try:
-            return await review.ask(view, changed=changed, prompt=prompt)
+            if bypass and (not isinstance(view, dict) or view.get("required") is not True):
+                raise NotConfirmed(texts.SURE_UNAVAILABLE)
+            return await review.ask(view, changed=changed, prompt=prompt, bypass=bypass)
         finally:
             if review.keyboard and isinstance(view, dict) and view.get("changed_tests"):
                 for item in view.get("tasks") or []:
@@ -155,7 +164,7 @@ async def send(
             view = await mac.post("/api/sure", proposal)
             mac.has_sure = True
         except HygProblem as error:
-            if mac.has_sure or error.status != 404 or error.code != "old_helper":
+            if bypass or mac.has_sure or error.status != 404 or error.code != "old_helper":
                 raise
             # Older helpers have no receipts. Never echo bodies or query values.
             verb = texts.SURE_ACTIONS["merge" if kind == "external" else kind]

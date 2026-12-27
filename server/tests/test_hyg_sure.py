@@ -197,3 +197,37 @@ async def test_restore_accepts_the_second_yes_on_a_stable_preview(tmp_path: Path
         assert await action(Desk(mac, Screen(io.StringIO(), io.StringIO()), keys, args)) == 0
     assert sent == ["first", "second"]
     assert not keys.answers
+
+
+def test_mac_session_preference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import plistlib
+    from hypergravity_server.hyg.commands import new_mode
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert new_mode() == "auto"
+    path = tmp_path / "Library/Preferences/net.oovra.hypergravity.mac.plist"
+    path.parent.mkdir(parents=True)
+    for mode in ("ask", "plan", "agent", "auto", "bypass", "unknown"):
+        path.write_bytes(plistlib.dumps({"LastMode": mode}))
+        assert new_mode() == (mode if mode in words.MODES else "auto")
+    path.write_bytes(b"invalid")
+    assert new_mode() == "auto"
+
+
+async def test_bypass_requires_helper_support_and_a_receipt() -> None:
+    from hypergravity_server.hyg.commands import mode_fields
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/api/status":
+            return httpx.Response(200, json={})
+        assert req.url.path == "/api/sure"
+        return httpx.Response(200, json={"required": False})
+
+    async with Mac("http://helper", "key", client=httpx.AsyncClient(
+        transport=httpx.MockTransport(reply), base_url="http://helper"
+    )) as mac:
+        desk = Desk(mac, Screen(io.StringIO(), io.StringIO()), Keys("y"), read(["mode", "bypass"])[1])
+        with pytest.raises(HygProblem, match="Update"):
+            await mode_fields(desk, "bypass")
+        with pytest.raises(NotConfirmed):
+            await mac.patch("/api/sessions/abc", {"bypass": True, "agent_mode": "auto"})

@@ -49,7 +49,7 @@ async def dispatch(agent: Any, session: Any, run: str, message: Any, tool: Any, 
         current = await agent.db.get_session(sid)
         if not current or current.workspace_path != session.workspace_path:
             raise BrowserCommandError(words.OPEN_MAC_VIEW)
-        if getattr(current, "bypass", False):
+        if current.bypass:
             return "auto"
         return "ask" if current.sandbox_policy == "read_only" else current.agent_mode
 
