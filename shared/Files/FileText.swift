@@ -12,6 +12,10 @@ struct PagePlace: Equatable, Codable, Sendable {
     var letter: Int
     /// How far the letter's line is from the upper edge.
     var offset: Double
+
+    static func scrollOffset(_ y: CGFloat, content: CGFloat, visible: CGFloat, inset: CGFloat) -> CGFloat {
+        min(max(y, 0), max(0, content - visible)) - inset
+    }
 }
 
 /// A page that shows a text. There can be two for one: one beside the conversation and one in a

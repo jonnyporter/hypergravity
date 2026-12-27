@@ -73,7 +73,7 @@ import XCTest
         XCTAssertTrue(SessionRow.hasControls(actions, problem: "Busy", isOpen: true))
     }
 
-    private func audit(_ page: AnyView, name: String, width: Int, height: Int, size: DynamicTypeSize) {
+    private func audit(_ page: AnyView, name: String, width: Int, height: Int, size: DynamicTypeSize, throughPage: Bool = false) {
         let content = page.environment(\.accessibilityEnabled, true)
             .dynamicTypeSize(size)
             .frame(width: CGFloat(width), height: CGFloat(height))
@@ -89,14 +89,14 @@ import XCTest
         var seen = Set<ObjectIdentifier>()
         var names: [String] = []
         var targets: [(String, CGRect)] = []
-        var scrolls: [CGRect] = []
+        var scrolls: [(NSScrollView, CGRect)] = []
         func visit(_ item: AnyObject, viewport: CGRect) {
             guard seen.insert(ObjectIdentifier(item)).inserted else { return }
             if let role = item.accessibilityRole?() {
                 // AppKit names native scroll bars. Their four arrow parts have no separate text.
                 if role == .scrollBar { return }
                 if role == .scrollArea, let view = item as? NSScrollView {
-                    scrolls.append(view.accessibilityFrame().intersection(surface.frame))
+                    scrolls.append((view, view.accessibilityFrame().intersection(surface.frame)))
                 }
                 if [NSAccessibility.Role.button, .checkBox, .radioButton, .popUpButton, .menuButton, .slider,
                     .textField, .link, .disclosureTriangle].contains(role) {
@@ -140,14 +140,24 @@ import XCTest
         let ordered = targets
         // Hosted scroll views can omit their SwiftUI descendants from accessibilityChildren.
         // Sample the visible content through the same hit test used by assistive technology.
-        for bounds in scrolls where !bounds.isEmpty {
-            let pitch: CGFloat = width == 390 ? 22 : 30
+        func sample(_ bounds: CGRect) {
+            let pitch: CGFloat = throughPage ? 14 : width == 390 ? 22 : 30
             for y in stride(from: bounds.maxY - pitch / 2, through: bounds.minY, by: -pitch) {
                 for x in stride(from: bounds.minX + pitch / 2, through: bounds.maxX, by: pitch) {
                     if let item = host.accessibilityHitTest(CGPoint(x: x, y: y)) {
                         visit(item as AnyObject, viewport: bounds)
                     }
                 }
+            }
+        }
+        for (scroll, bounds) in scrolls where !bounds.isEmpty {
+            sample(bounds)
+            guard throughPage, let document = scroll.documentView else { continue }
+            let step = max(1, scroll.contentSize.height * 0.8)
+            for y in stride(from: step, to: document.bounds.height, by: step) {
+                document.scroll(CGPoint(x: 0, y: y))
+                host.layoutSubtreeIfNeeded()
+                sample(bounds)
             }
         }
         if ProcessInfo.processInfo.environment["HG_ACCESS_LOG"] != nil {
@@ -176,16 +186,55 @@ import XCTest
         try await pages(output: nil)
     }
 
+    private struct DetailProbe: View {
+        @State private var token = UUID()
+        let record: (UUID, CGSize) -> Void
+
+        var body: some View {
+            GeometryReader { geometry in
+                let _ = record(token, geometry.size)
+                Color.clear
+            }
+        }
+    }
+
+    func testResizeKeepsDetail() throws {
+        var tokens = Set<UUID>()
+        var measured = CGSize.zero
+        func sample(_ fit: WindowFit) -> some View {
+            ReadingColumns {
+                Color.black
+            } detail: {
+                DetailProbe { token, size in
+                    tokens.insert(token)
+                    measured = size
+                }
+            }
+            .environment(\.windowFit, fit)
+        }
+        let host = NSHostingView(rootView: sample(WindowFit()))
+        host.sizingOptions = []
+        for fit in [
+            WindowFit(size: CGSize(width: 466, height: 678)),
+            WindowFit(size: CGSize(width: 669, height: 951)),
+            WindowFit(size: CGSize(width: 951, height: 669)),
+            WindowFit(size: CGSize(width: 951, height: 669), bent: true),
+            WindowFit(size: CGSize(width: 669, height: 951), bent: true),
+            WindowFit(size: CGSize(width: 669, height: 951), largeText: true),
+            WindowFit(size: CGSize(width: 320, height: 568))
+        ] {
+            host.rootView = sample(fit)
+            host.frame = CGRect(origin: .zero, size: fit.size)
+            host.layoutSubtreeIfNeeded()
+            let width = fit.size.width - (fit.sidebar.map { $0 + fit.gap } ?? 0)
+            XCTAssertEqual(measured.width, width, accuracy: 1)
+            XCTAssertEqual(tokens.count, 1)
+        }
+    }
+
     func testPages() async throws {
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
-        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        for name in ["Geist-Regular", "GeistMono-Regular", "Newsreader-Regular", "Newsreader-Italic"] {
-            let url = root.appendingPathComponent("shared/Fonts/\(name).ttf")
-            let font = try XCTUnwrap(CGFont(try XCTUnwrap(CGDataProvider(url: url as CFURL))))
-            let postscript = try XCTUnwrap(font.postScriptName) as String
-            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-            XCTAssertEqual(NSFont(name: postscript, size: 16)?.fontName, postscript)
-        }
+        try registerFonts()
         let library = try XCTUnwrap(ProcessInfo.processInfo.environment["HG_BOOK_LIBRARY"])
         BlackHoleView.bookLibrary = ShaderLibrary(url: URL(fileURLWithPath: library))
         BlackHoleView.bookPicture = { shader, size in
@@ -205,7 +254,25 @@ import XCTest
         try await pages(output: URL(fileURLWithPath: destination))
     }
 
-    private func pages(output: URL?) async throws {
+    private func registerFonts() throws {
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        for name in ["Geist-Regular", "GeistMono-Regular", "Newsreader-Regular", "Newsreader-Italic"] {
+            let url = root.appendingPathComponent("shared/Fonts/\(name).ttf")
+            let font = try XCTUnwrap(CGFont(try XCTUnwrap(CGDataProvider(url: url as CFURL))))
+            let postscript = try XCTUnwrap(font.postScriptName) as String
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            XCTAssertEqual(NSFont(name: postscript, size: 16)?.fontName, postscript)
+        }
+    }
+
+    func testDuoPages() async throws {
+        guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
+        try registerFonts()
+        try await pages(output: nil, duo: true)
+        try await pages(output: URL(fileURLWithPath: destination), duo: true)
+    }
+
+    private func pages(output: URL?, duo: Bool = false) async throws {
         let palette = Palette()
         for foreground in [palette.ink, palette.dim, palette.muted, palette.accentText, palette.bad] {
             for surface in [palette.background, palette.raised] {
@@ -520,22 +587,51 @@ import XCTest
             }
             return
         }
-        for width in [390, 1000, 1440] {
-            let height = width == 390 ? 844 : (width == 1000 ? 640 : 900)
+        let look = CodeLook.of("Delivery.swift", palette)
+        let file = FileText("func cutoff() -> Int {\n    return 17\n}\n", language: nil, look: look)
+        let reading: [Page] = [
+            ("file", AnyView(CodeView(file: file, look: look))),
+            ("terminal", panel {
+                WorkHead(title: "Terminal")
+                Text("$ swift test\nDeliveryTests.testFridayCutoff failed\nExpected Friday, got Saturday\n$ ").type(.mono)
+            }),
+            ("sessions", panel {
+                ForEach(sessions) { session in
+                    WorkHead(title: session.title, note: session.work?.line)
+                }
+            })
+        ]
+        let sizes = duo ? [
+            ("outer", 466, 678), ("outer-wide", 678, 466), ("inner", 669, 951),
+            ("inner-wide", 951, 669), ("bent", 951, 669), ("bent-tall", 669, 951)
+        ] : [("390", 390, 844), ("1000", 1000, 640), ("1440", 1440, 900)]
+        for (label, width, height) in sizes {
+            let fit = WindowFit(size: CGSize(width: width, height: height), bent: label.hasPrefix("bent"))
             var groups = [("shared", shared), ("questions", confirmations), ("tools", tools)]
-            if width != 390 {
+            if duo { groups.append(("reading", reading)) }
+            if !duo && width != 390 {
                 groups += [("mac", desktop), ("pairing", pairing), ("workers", workers), ("starts", starts), ("states", states)]
+            }
+            func scene(_ name: String, _ page: AnyView, large: Bool = false) -> AnyView {
+                var layout = fit
+                layout.largeText = large
+                return duo ? AnyView(PhoneSample(page: page, title: name, sessions: sessions)
+                        .modifier(FoldPage(columns: ["answer", "changes", "file"].contains(name),
+                                           splitVertically: ["answer", "terminal", "changes"].contains(name),
+                                           readsAbove: name == "file"))
+                        .environment(\.windowFit, layout)) : page
             }
             for (group, pages) in groups {
                 guard let output else {
-                    let sizes: [DynamicTypeSize] = width == 390 ? [.accessibility3, .accessibility4, .accessibility5] : [.large]
+                    let sizes: [DynamicTypeSize] = duo ? [.accessibility5] : width == 390 ? [.accessibility3, .accessibility4, .accessibility5] : [.large]
                     for (name, page) in pages {
                         for size in sizes {
-                            let content = page.environment(app).environment(window).environment(keymap)
+                            let content = scene(name, page, large: size.isAccessibilitySize).environment(app).environment(window).environment(keymap)
                                 .defaultAppStorage(defaults).environment(\.colorScheme, .dark)
                             await withCheckedContinuation { done in
                                 DispatchQueue.main.async {
-                                    self.audit(AnyView(content), name: "\(group)/\(name)/\(width)", width: width, height: height, size: size)
+                                    self.audit(AnyView(content), name: "\(group)/\(name)/\(label)",
+                                               width: width, height: height, size: size, throughPage: duo)
                                     done.resume()
                                 }
                             }
@@ -543,8 +639,8 @@ import XCTest
                     }
                     continue
                 }
-                let columns = width == 390 ? 3 : 2
-                let w = width == 390 ? 315 : 615
+                let columns = duo ? 3 : (width == 390 ? 3 : 2)
+                let w = duo ? 330 : (width == 390 ? 315 : 615)
                 let h = w * height / width
                 let lines = (pages.count + columns - 1) / columns
                 let sheet = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w * columns,
@@ -552,7 +648,7 @@ import XCTest
                     isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
                 for (i, pair) in pages.enumerated() {
                     let (name, page) = pair
-                    let content = page.environment(app).environment(window).environment(keymap)
+                    let content = scene(name, page).environment(app).environment(window).environment(keymap)
                         .defaultAppStorage(defaults).environment(\.colorScheme, .dark)
                         .frame(width: CGFloat(width), height: CGFloat(height)).background(HG.background)
                     let host = NSHostingView(rootView: content)
@@ -566,7 +662,7 @@ import XCTest
                     rep.size = host.bounds.size
                     host.cacheDisplay(in: host.bounds, to: rep)
                     let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-                    try data.write(to: output.appendingPathComponent("\(name)-\(width).png"))
+                    try data.write(to: output.appendingPathComponent("\(name)-\(label).png"))
                     NSGraphicsContext.saveGraphicsState()
                     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: sheet)
                     rep.draw(in: NSRect(x: i % columns * w, y: (lines - 1 - i / columns) * h,
@@ -574,8 +670,70 @@ import XCTest
                     NSGraphicsContext.restoreGraphicsState()
                 }
                 let png = try XCTUnwrap(sheet.representation(using: .png, properties: [:]))
-                try png.write(to: output.appendingPathComponent("sheet-\(group)-\(width).png"))
+                try png.write(to: output.appendingPathComponent("sheet-\(group)-\(label).png"))
             }
+        }
+    }
+}
+
+/// The panels are shared views. The phone host itself needs UIKit.
+private struct PhoneSample: View {
+    let page: AnyView
+    let title: String
+    let sessions: [SessionSummary]
+    @Environment(\.windowFit) private var fit
+
+    var body: some View {
+        switch title {
+        case "terminal":
+            VStack(spacing: 0) {
+                ScrollView { page }.frame(maxHeight: fit.pageHeight)
+                if fit.across { Spacer(minLength: fit.gap) }
+                TerminalKeyBar(model: .constant(TerminalKeyBarModel()), onAction: { _ in })
+            }
+        case "answer", "changes", "file":
+            ReadingColumns {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if title == "answer" {
+                            ForEach(sessions) { session in
+                                Text(session.title).foregroundStyle(HG.ink)
+                            }
+                        } else {
+                            Text("Shipping/Delivery.swift")
+                            Text("DeliveryTests.swift")
+                        }
+                    }.padding()
+                }
+            } detail: {
+                if title == "file" {
+                    page
+                } else {
+                    conversation
+                }
+            }
+        case "checks", "models", "space", "snippets", "login", "sessions":
+            ScrollView { page.frame(maxWidth: ScreenWidth.column) }
+        default:
+            page
+        }
+    }
+
+    private var conversation: some View {
+        VStack(spacing: 0) {
+            ScrollView { page.frame(maxWidth: ScreenWidth.column) }
+                .frame(maxHeight: fit.pageHeight)
+            if fit.across { Spacer(minLength: fit.gap) }
+            HStack {
+                if title == "answer" {
+                    TextField("Message", text: .constant("Check the cutoff for"))
+                    Button("Send") {}
+                } else {
+                    Button("Review") {}
+                }
+            }
+            .frame(maxWidth: ScreenWidth.column, minHeight: 44)
+            .padding()
         }
     }
 }

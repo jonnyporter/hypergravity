@@ -277,12 +277,12 @@ private struct BusyHome: View {
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
-        .contentMargins(.bottom, appState.listUndo.current != nil ? 80 : 24, for: .scrollContent)
+        .contentMargins(.bottom, 24, for: .scrollContent)
         .background {
             ListScrollWatcher(freeze: freeze)
                 .accessibilityHidden(true)
         }
-        .overlay(alignment: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if let entry = appState.listUndo.current {
                 undoStrip(entry)
             } else if let receipt = appState.listUndo.completed {

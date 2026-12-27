@@ -404,11 +404,12 @@ private struct ReparentedWebView: UIViewRepresentable {
         guard hosted.superview !== container else { return }
         hosted.removeFromSuperview()
         container.addSubview(hosted)
+        let guide = container.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            hosted.topAnchor.constraint(equalTo: container.topAnchor),
-            hosted.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            hosted.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            hosted.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            hosted.topAnchor.constraint(equalTo: guide.topAnchor),
+            hosted.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+            hosted.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            hosted.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
         ])
     }
 

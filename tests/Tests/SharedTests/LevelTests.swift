@@ -4,6 +4,13 @@ import Testing
 @testable import Shared
 
 struct LevelTests {
+    @Test func placesStayInsideTheVisiblePage() {
+        #expect(PagePlace.scrollOffset(-12, content: 900, visible: 360, inset: 27) == -27)
+        #expect(PagePlace.scrollOffset(200, content: 900, visible: 360, inset: 27) == 173)
+        #expect(PagePlace.scrollOffset(850, content: 900, visible: 360, inset: 27) == 513)
+        #expect(PagePlace.scrollOffset(120, content: 200, visible: 360, inset: 0) == 0)
+    }
+
     @Test func windowFitFollowsEachResize() {
         var fit = WindowFit()
         for size in [CGSize(width: 320, height: 568), CGSize(width: 466, height: 678), CGSize(width: 678, height: 466)] {
@@ -23,6 +30,10 @@ struct LevelTests {
         #expect(fit.readingHeight(available: 390) == nil)
         fit.size = CGSize(width: 669, height: 951)
         #expect(fit.sidebar == 314.5)
+        #expect(fit.pageHeight == nil)
+        fit.largeText = true
+        #expect(fit.pageWidth == 314.5)
+        #expect(fit.sidebar == nil)
         #expect(fit.gap == 40)
     }
 

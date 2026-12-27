@@ -12,15 +12,18 @@ struct WindowFit: Equatable {
     var largeText = false
 
     var across: Bool { bent && size.width > size.height }
+    var pageWidth: CGFloat? { bent && !across ? max(0, (size.width - gap) / 2) : nil }
+    var pageHeight: CGFloat? { across ? max(0, (size.height - gap) / 2) : nil }
+
     var sidebar: CGFloat? {
         guard !largeText, !across, size.width >= 640, size.height >= 500 else { return nil }
-        return bent ? size.width / 2 - 20 : min(320, (size.width * 0.33).rounded())
+        return pageWidth ?? min(320, (size.width * 0.33).rounded())
     }
     var gap: CGFloat { bent ? 40 : 1 }
 
     func readingHeight(available: CGFloat) -> CGFloat? {
         guard across, available > size.height / 2 + 96 else { return nil }
-        return max(0, size.height / 2 - 20)
+        return pageHeight
     }
 }
 
@@ -42,6 +45,27 @@ struct ReadingColumns<Index: View, Detail: View>: View {
             }
             detail().frame(maxWidth: .infinity)
         }
+    }
+}
+
+/// A single page uses one side of a partially open display. If a keyboard
+/// covers the lower half, keep its controls just above the hinge.
+struct FoldPage: ViewModifier {
+    var columns = false
+    var splitVertically = false
+    var readsAbove = false
+    @Environment(\.windowFit) private var fit
+
+    func body(content: Content) -> some View {
+        GeometryReader { area in
+            let width = columns && fit.sidebar != nil ? nil : fit.pageWidth
+            let split = splitVertically && fit.readingHeight(available: area.size.height) != nil
+            let lower = fit.across && !readsAbove && !splitVertically && area.size.height >= fit.size.height - fit.gap / 2
+            content
+                .frame(maxWidth: width, maxHeight: split ? nil : fit.pageHeight)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: lower ? .bottom : (width == nil ? .top : .topTrailing))
+        }
+        .background(HG.background.ignoresSafeArea())
     }
 }
 

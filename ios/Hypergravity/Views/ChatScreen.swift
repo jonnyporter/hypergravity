@@ -1279,6 +1279,7 @@ private struct Conversation: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var end = PageEnd()
+    @State private var readingID: String?
     @State private var window = TranscriptWindow()
     @State private var expandedActivityIDs: Set<String> = []
     @State private var quoting: ChatMessage?
@@ -1353,6 +1354,7 @@ private struct Conversation: View {
                         WaitingMessages(socket: chat.socket)
                         ending
                     }
+                    .scrollTargetLayout(isEnabled: !end.isAtEnd)
                     .padding(.horizontal, Space.side)
                     .padding(.top, 18)
                     .padding(.bottom, 17)
@@ -1360,6 +1362,7 @@ private struct Conversation: View {
                     .frame(maxWidth: .infinity)
                     .standsAt(end)
                 }
+                .scrollPosition(id: $readingID, anchor: .top)
                 .keeps(end)
                 .environment(\.inlineImageLoader, WorkspaceImages.loader(PhoneFiles.of(chat.client).service, sessionID: chat.session.id))
                 .environment(\.mcpAppHost, appHost)

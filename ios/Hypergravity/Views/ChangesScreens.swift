@@ -10,6 +10,9 @@ struct ChangesScreen: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
     @EnvironmentObject private var tipJar: TipJarManager
+    @Environment(\.windowFit) private var fit
+    @State private var height: CGFloat = 0
+    @State private var listTop: CGFloat = 0
     @State private var whyTarget: WhyLineTarget?
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -45,7 +48,13 @@ struct ChangesScreen: View {
     private var answer: WorkspaceChangesResponse? { chat.changesResponse }
     private var supportsStep3: Bool { chat.supportsStep3Changes }
     private var currentReview: ChangeReview? { chat.currentReview }
-    private var isBottomInPage: Bool { typeSize.isAccessibilitySize || heightClass == .compact }
+    private var reading: CGFloat? {
+        fit.readingHeight(available: height).map { max(0, $0 - listTop) }
+    }
+
+    private var isBottomInPage: Bool {
+        typeSize.isAccessibilitySize || (heightClass == .compact && reading == nil)
+    }
 
     private var trimmedFind: String {
         findQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -88,6 +97,8 @@ struct ChangesScreen: View {
                     .fixedSize()
                 }
             }
+            .frame(maxWidth: fit.pageWidth)
+            .frame(maxWidth: .infinity, alignment: .trailing)
 
             ChangeRange(session: chat.session, client: chat.client) {
                 if showsMultiRepo {
@@ -140,6 +151,9 @@ struct ChangesScreen: View {
                                 .scrollBounceBehavior(.basedOnSize)
                                 .scrollDismissesKeyboard(.interactively)
                                 .pullForNews { await load() }
+                                .frame(maxHeight: reading)
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { listTop = $0 }
+                                if reading != nil { Spacer(minLength: fit.gap) }
 
                                 if !isBottomInPage {
                                     bottomActions
@@ -160,9 +174,14 @@ struct ChangesScreen: View {
                         }
                     }
                 }
-            }.id(chat.session.id)
+            }
+            .frame(maxWidth: showsMultiRepo ? fit.pageWidth : nil)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .id(chat.session.id)
         }
+        .frame(maxHeight: showsMultiRepo ? fit.pageHeight : nil)
         .screen()
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .environment(\.isMacInReach, chat.isInReach)
         .task {
             async let agents: () = appState.lookForAgents()

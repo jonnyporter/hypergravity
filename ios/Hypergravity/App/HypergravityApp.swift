@@ -292,6 +292,7 @@ private struct RootView: View {
             Group {
                 if appState.isPaired { HomeScreen() } else { PairScreen() }
             }
+            .modifier(FoldPage())
             .background(SwipeBack().frame(width: 0, height: 0).accessibilityHidden(true))
             // A screen that takes the place of another of its kind starts anew. Without this it
             // would keep what the other had, and a session would never be opened.
@@ -326,11 +327,20 @@ struct RouteScreen: View {
 
     var body: some View {
         // Names of files lead to their pages wherever they stand in a session.
-        screen.opensFiles(route.chat == nil ? nil : door).onAppear {
+        screen.modifier(fold).opensFiles(route.chat == nil ? nil : door).onAppear {
             guard let chat = route.chat else { return }
             door.open = { [weak navigator, weak chat] spot, _ in
                 if let chat { navigator?.open(.chatFile(chat, path: spot.path, line: spot.line, word: spot.word)) }
             }
+        }
+    }
+
+    private var fold: FoldPage {
+        switch route {
+        case .chat, .chatChanges: FoldPage(columns: true, splitVertically: true)
+        case .chatFile: FoldPage(columns: true, readsAbove: true)
+        case .tableText: FoldPage(readsAbove: true)
+        default: FoldPage()
         }
     }
 

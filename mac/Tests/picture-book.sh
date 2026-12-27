@@ -5,6 +5,12 @@ cd "$(dirname "$0")/../.."
 export HG_PICTURE_BOOK="$PWD/../pictures/book"
 mkdir -p "$HG_PICTURE_BOOK"
 if [[ ${1:-} == --readme ]]; then export HG_README=1; fi
+if [[ ${1:-} == --duo ]]; then
+    bash mac/run-tests.sh PictureBookTests/testResizeKeepsDetail PictureBookTests/testDuoPages
+    test -s "$HG_PICTURE_BOOK/sheet-reading-bent.png"
+    printf '%s\n' "$HG_PICTURE_BOOK"
+    exit 0
+fi
 made="${TMPDIR:-/tmp}/hypergravity-mac-tests/book"
 mkdir -p "$made"
 export HG_BOOK_LIBRARY="$made/Book.metallib"

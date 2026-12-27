@@ -14,6 +14,9 @@ struct TerminalScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    @Environment(\.windowFit) private var fit
+    @State private var height: CGFloat = 0
+    @State private var headerHeight: CGFloat = 0
     @State private var screen = TerminalScreenState()
     @State private var buffer = TerminalOutputBuffer()
     @State private var keyBarModel = TerminalKeyBarModel()
@@ -34,10 +37,13 @@ struct TerminalScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             Rule()
             content
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .screen()
+        .modifier(FoldPage(splitVertically: true))
         .task(id: "\(appState.pairingGeneration)-\(appState.networkGeneration)") {
             await loadTerminals()
         }
@@ -229,10 +235,15 @@ struct TerminalScreen: View {
 
     private var readyState: some View {
         VStack(spacing: 0) {
-            tabBar
-            Rule()
-            statusBanners
-            canvas
+            let reading = fit.readingHeight(available: height)
+            VStack(spacing: 0) {
+                tabBar
+                Rule()
+                statusBanners
+                canvas
+            }
+            .frame(maxHeight: reading.map { max(0, $0 - headerHeight - 1) })
+            if reading != nil { Spacer(minLength: fit.gap) }
             if screen.showsKeyBar {
                 TerminalKeyBar(
                     model: $keyBarModel,

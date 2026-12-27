@@ -28,6 +28,7 @@ struct ChangeRange<Pending: View>: View {
     let session: SessionSummary
     let client: APIClient?
     @ViewBuilder let pending: () -> Pending
+    @Environment(\.windowFit) private var fit
     @State private var choices: [ChangeRanges.Choice] = []
     @State private var selected = "pending"
     @State private var reviewingPending = false
@@ -59,6 +60,8 @@ struct ChangeRange<Pending: View>: View {
                     }
                 }
                 .padding(8)
+                .frame(maxWidth: fit.pageWidth)
+                .frame(maxWidth: .infinity, alignment: fit.pageWidth == nil ? .center : .trailing)
             }
             if selected == "pending" && !reviewingPending {
                 pending()
@@ -93,6 +96,8 @@ struct ChangeRange<Pending: View>: View {
                         }
                     }.padding()
                 }
+                .frame(maxWidth: fit.pageWidth, maxHeight: fit.pageHeight)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .id(selected)
                 .task(id: selected) {
                     answer = nil
