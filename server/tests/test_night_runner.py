@@ -397,6 +397,7 @@ async def test_night_runs_in_own_copy_with_policy_and_never_lands(
         assert keeper.live(session_id).checks_follow is True
         seen_sessions[session_id] = {
             "agent_mode": session.agent_mode,
+            "bypass": session.bypass,
             "sandbox_policy": session.sandbox_policy,
             "auto_approve": session.auto_approve,
             "copy_path": session.workspace_path,
@@ -426,9 +427,10 @@ async def test_night_runs_in_own_copy_with_policy_and_never_lands(
     assert _git(repo, "rev-parse", "main") == main_before
     assert (repo / "app.py").read_text(encoding="utf-8") == "base = 1\n"
 
+    assert not any(v["bypass"] for v in seen_sessions.values())
     modes = {(v["agent_id"], v["agent_mode"], v["sandbox_policy"], v["auto_approve"]) for v in seen_sessions.values()}
     assert modes == {
-        ("local", "agent", "workspace", True),
+        ("local", "auto", "workspace", True),
         ("codex", "auto", "workspace", True),
     }
 

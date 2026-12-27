@@ -121,6 +121,10 @@ struct Sure: Decodable, Equatable, Sendable {
     }
 
     private typealias Pick = @Sendable ([String: Any], String) -> Choice?
+    private static let bypass: Pick = { body, _ in
+        body["bypass"] as? Bool == true ? Choice(action: Copy.Sure.bypass) : nil
+    }
+
     private static let routes: [String: Pick] = [
         "DELETE /api/agents/accounts/{}": { _, _ in Choice(action: Copy.Sure.account) },
         "DELETE /api/agents/acp/{}": { _, _ in Choice(action: Copy.Sure.agent) },
@@ -129,6 +133,8 @@ struct Sure: Decodable, Equatable, Sendable {
             body["clear_key"] as? Bool == true || body["api_key"] is String
                 ? Choice(action: Copy.Sure.keys, destructive: true) : nil
         },
+        "POST /api/sessions": bypass,
+        "PATCH /api/sessions/{}": bypass,
         "POST /api/sessions/{}/reset-care": { _, _ in Choice(action: Copy.Tools.resetCare) },
         "DELETE /api/devices/me": { _, _ in Choice(action: Copy.Sure.unpair) },
         "DELETE /api/devices/{}": { _, _ in Choice(action: Copy.Sure.device) },

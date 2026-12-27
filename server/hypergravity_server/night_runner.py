@@ -1090,7 +1090,9 @@ class NightRunner:
             )
             return None
 
-        agent_mode = str(task.get("agent_mode") or "agent")
+        agent_mode = str(task.get("agent_mode") or "auto")
+        if agent_mode == "agent":
+            agent_mode = "auto"
         auto_approve = bool(task.get("auto_approve", True))
         agent_id = str(task.get("assigned_agent") or task.get("preferred_agent") or "local")
         session_id = str(uuid.uuid4())

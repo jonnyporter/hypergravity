@@ -467,6 +467,7 @@ class WorkSteps:
                 session.id,
                 agent_id=target_agent,
                 model_id=target_model,
+                bypass=False,
             )
             if updated is None:
                 raise StepRefused(words.hand_over_failed(target_name))

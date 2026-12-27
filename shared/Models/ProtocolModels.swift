@@ -2477,6 +2477,7 @@ enum ClientEvent: Encodable, Sendable {
     case previewAttached
     case previewDetached
     case stopGeneration
+    case setMode(AgentMode, bypass: Bool, code: String?)
     case ping
 
     /// Keeps existing two- and three-argument call sites working without Swift enum defaults.
@@ -2505,6 +2506,8 @@ enum ClientEvent: Encodable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case agentMode = "agent_mode"
+        case bypass, code
         case previewRPC = "preview_rpc"
         case locale
         case type
@@ -2574,6 +2577,11 @@ enum ClientEvent: Encodable, Sendable {
             try c.encode("preview_detached", forKey: .type)
         case .stopGeneration:
             try c.encode("stop_generation", forKey: .type)
+        case let .setMode(mode, bypass, code):
+            try c.encode("set_mode", forKey: .type)
+            try c.encode(mode, forKey: .agentMode)
+            try c.encode(bypass, forKey: .bypass)
+            try c.encodeIfPresent(code, forKey: .code)
         case .ping:
             try c.encode("ping", forKey: .type)
             try c.encode(AppLanguage.current, forKey: .locale)

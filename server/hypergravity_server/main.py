@@ -162,7 +162,7 @@ from .rules_store import RulesStore
 from .rules_triggers import RulesTriggers
 from .search import SearchIndex, register_search_routes
 from .speaking_api import register_speaking_routes
-from .sure.api import register_sure_routes
+from .sure.api import Confirm, register_sure_routes
 from .terminal import TerminalManager
 from .terminal_api import TerminalSocketHub, register_terminal_routes
 from .tools import (
@@ -615,6 +615,7 @@ async def dispatch_ws_client_event(
     rights: str | None,
     websocket: Any | None = None,
     is_phone: bool = False,
+    change_mode: Callable[[UpdateSessionRequest, str | None], Awaitable[None]] | None = None,
 ) -> None:
     """Does what came over the WebSocket of a session."""
     if not isinstance(payload, dict):
@@ -845,6 +846,20 @@ async def dispatch_ws_client_event(
                     or f"Question rejected: {question_id}",
                 }
             )
+    elif msg_type == "set_mode":
+        if not has_rights(rights, "all") or change_mode is None:
+            await deny()
+            return
+        try:
+            mode = payload.get("agent_mode")
+            bypass = payload.get("bypass")
+            code = payload.get("code")
+            if not mode or (code is not None and (not isinstance(code, str) or not code.isascii())):
+                raise ValueError()
+            await change_mode(UpdateSessionRequest(agent_mode=mode, bypass=bypass), code)
+        except (ValueError, Confirm, HTTPException) as exc:
+            message = exc.detail if isinstance(exc, HTTPException) else words.SURE_NEEDS_YES if isinstance(exc, Confirm) else words.NOT_OFFERED
+            await send_json({"type": "error", "message": message})
     elif msg_type == "load_model":
         if not has_rights(rights, "all"):
             await deny()
@@ -1532,7 +1547,8 @@ def create_app(
                 return
         if not token_matches(token, connection.app.state.config.token):
             raise HTTPException(status_code=401, detail="Unauthorized")
-        if callers and (problem := await callers.problem(*(connection.client or ("", 0)))):
+        peer = connection.app.state.callers
+        if peer and (problem := await peer.problem(*(connection.client or ("", 0)))):
             raise HTTPException(status_code=403, detail=problem)
         connection.scope[MAC_VERIFIED_SCOPE_KEY] = True
 
@@ -1688,6 +1704,7 @@ def create_app(
         night_runner: NightRunner | None = getattr(request.app.state, "night_runner", None)
         return {
             "hostname": get_hostname(),
+            "bypass_modes": True,
             "server_id": cfg.server_id,
             "lan_url": lan_url,
             "tailscale_url": tailscale_url,
@@ -1818,6 +1835,8 @@ def create_app(
         database: Database = request.app.state.db
 
         session_id = str(uuid.uuid4())
+        if body.bypass:
+            await request.app.state.sure.guard(request, again=True)
         if body.fast:
             catalog = request.app.state.agent.agents
             await catalog.settled()
@@ -1889,6 +1908,7 @@ def create_app(
                 reasoning_effort=body.reasoning_effort,
                 fast=body.fast,
                 agent_mode=body.agent_mode,
+                bypass=body.bypass,
                 sandbox_policy=body.sandbox_policy,
                 context_length=body.context_length,
                 auto_approve=body.auto_approve,
@@ -1979,6 +1999,8 @@ def create_app(
             if lock_reason := work.move_lock_reason(session_id):
                 raise HTTPException(status_code=409, detail=lock_reason)
 
+            if body.bypass:
+                await request.app.state.sure.guard(request, again=True)
             updates = body.model_dump(exclude_none=True)
             later_changed = "later" in updates
             if later_changed:
@@ -2016,6 +2038,7 @@ def create_app(
                 updates["workspace_path"] = resolved_ws
                 if resolved_ws != existing.workspace_path:
                     workspace_changed = True
+                    updates.setdefault("bypass", False)
                     # Never carry implicit session auto-approve across workspace changes (H04).
                     if "auto_approve" not in updates:
                         updates["auto_approve"] = False
@@ -2086,6 +2109,10 @@ def create_app(
                     model_or_agent_changed=model_or_agent_changed,
                 )
 
+            if (existing.agent_mode, existing.bypass) != (updated.agent_mode, updated.bypass):
+                if not existing.bypass:
+                    await agent.mode_changed(updated)
+                work.tell(session_id)
             shown = _as_it_is_now(updated, request)
             if later_primed:
                 if updated.later_until is not None:
@@ -2448,6 +2475,24 @@ def create_app(
 
         live_sockets: set[WebSocket] = websocket.app.state.live_sockets
         live_sockets.add(websocket)
+
+        async def change_mode(change: UpdateSessionRequest, code: str | None) -> None:
+            # A socket spends the one-use code for the very same PATCH.
+            data = change.model_dump_json(exclude_none=True).encode()
+
+            async def receive() -> dict[str, Any]:
+                return {"type": "http.request", "body": data}
+
+            headers = [(k, v) for k, v in websocket.scope["headers"] if k != b"x-hypergravity-code"]
+            if code:
+                headers.append((b"x-hypergravity-code", code.encode("ascii")))
+            route = next(r for r in app.routes if r.endpoint is update_session)
+            request = Request({**websocket.scope, "type": "http", "method": "PATCH", "route": route,
+                               "state": {}, "headers": headers, "query_string": b""}, receive)
+            require_rights(request, "all")
+            await app.state.sure.guard(request)
+            await update_session(session_id, change, request)
+
         try:
             shown = i18n.CURRENT_LOCALE.get() if "accept-language" in websocket.headers else None
             if shown:
@@ -2491,6 +2536,7 @@ def create_app(
                     send_json=websocket.send_json,
                     rights=caller_rights(websocket),
                     websocket=websocket,
+                    change_mode=change_mode,
                     is_phone="phone" in websocket.scope or "guest" in websocket.scope,
                 )
         except (WebSocketDisconnect, WebSocketDisconnected):

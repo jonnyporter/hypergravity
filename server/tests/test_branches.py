@@ -141,7 +141,7 @@ def test_no_more_rights_and_no_new_grants(client: TestClient, tmp_path: Path) ->
         fork = client.post(path + "/fork", json={"message_id": policy}).json()["fork_id"]
         child = client.portal.call(db.get_session, fork)
         assert child.sandbox_policy == expected
-        assert child.agent_mode == "agent" and not child.auto_approve
+        assert child.agent_mode == "auto" and not child.bypass and not child.auto_approve
 
 
 @pytest.mark.parametrize("busy", ["running", "queued", "question", "landing", "disk"])

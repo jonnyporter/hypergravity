@@ -13,6 +13,8 @@ from fastapi import HTTPException, Request
 
 from .. import branches, git_run, git_work, words
 from ..computer import words as computer_words
+from ..config import get_hostname
+from ..models import NEW_SESSION_TITLE, CreateSessionRequest, UpdateSessionRequest
 from ..files.api import place_for
 from ..files.spots import Refused, find
 from ..lifecycle import CommandRegistry
@@ -273,10 +275,45 @@ async def _session(request: Request, view: View, sid: str, proposal: dict[str, A
     item["branch"] = _short(view.branch)
 
 
+async def _bypass(request: Request, sid: str | None, body: dict[str, Any]) -> View:
+    state = request.app.state
+    agent = state.agent
+    if ("intent" in request.scope or "x-hypergravity-intent" in request.headers
+            or "agent" in request.scope or "widget_session" in request.scope):
+        raise HTTPException(403, words.INSUFFICIENT_RIGHTS)
+    session = await state.db.get_session(sid) if sid else None
+    if sid and session is None:
+        raise HTTPException(404, words.SURE_UNAVAILABLE)
+    if sid and (agent.night_tracks(sid) or await agent.is_rule_session(sid)
+                or state.work.live(sid).handover or await state.db.unattended_or_handed_over(sid)):
+        raise HTTPException(403, words.INSUFFICIENT_RIGHTS)
+    try:
+        change = UpdateSessionRequest.model_validate(body) if sid else CreateSessionRequest.model_validate(body)
+    except ValueError as exc:
+        raise HTTPException(422, words.SURE_UNAVAILABLE) from exc
+    mode = change.agent_mode or (session and session.agent_mode)
+    if mode != "auto" or change.workspace_path == "hypergravity://question":
+        raise HTTPException(422, words.NOT_OFFERED)
+    title = change.title if change.title is not None else session.title if session else ""
+    folder = change.workspace_path or (session.workspace_path if session else state.config.default_workspace)
+    agent_id = change.agent_id or (session.agent_id if session else "local")
+    name = agent._agent_display_name(agent_id) or agent_id
+    title = title.strip() or NEW_SESSION_TITLE
+    shown = state.work._scrub_text(sid, title) if sid else agent.nets.out_of("", title)
+    path = str(Path(folder).expanduser().resolve())
+    view = View("bypass", subject=_short(shown), warning=words.SURE_BYPASS)
+    view.facts.extend([view.subject, _short(name), clean_said(path), _short(get_hostname())])
+    view.seen.append((title, agent_id, path, session and (session.agent_mode, session.bypass, session.agent_id,
+                                                        session.workspace_path, session.title)))
+    return view
+
+
 async def look(
     request: Request, route: str, kind: str, path: dict[str, str], query: dict[str, str], body: dict[str, Any],
 ) -> View:
     state = request.app.state
+    if kind == "bypass":
+        return await _bypass(request, path.get("session_id"), body)
     view = View(kind, undo=words.SURE_UNDO.get(kind, words.SURE_NO_UNDO),
                 reversible=kind in {"file", "model", "apps", "allow_app", "rights"})
     if kind == "stop_left":

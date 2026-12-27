@@ -133,7 +133,7 @@ enum RightsPolicy {
             return canDecide(decision, rights: rights)
         case .questionAnswer, .stopGeneration:
             return allows(rights, scope: .answer)
-        case .sendMessage, .steer, .cancelSteer, .loadModel, .previewAttached, .previewDetached:
+        case .sendMessage, .steer, .cancelSteer, .loadModel, .setMode, .previewAttached, .previewDetached:
             return allows(rights, scope: .all)
         }
     }

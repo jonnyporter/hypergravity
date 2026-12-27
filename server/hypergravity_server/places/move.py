@@ -2187,7 +2187,7 @@ class MoveManager:
                             copy_of = excluded.copy_of,
                             model_id = excluded.model_id,
                             reasoning_effort = excluded.reasoning_effort,
-                            agent_mode = excluded.agent_mode,
+                            agent_mode = excluded.agent_mode, bypass = 0,
                             sandbox_policy = excluded.sandbox_policy,
                             context_length = excluded.context_length,
                             auto_approve = excluded.auto_approve,

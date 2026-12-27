@@ -11735,6 +11735,7 @@ extension Copy {
 
 extension Copy {
     enum Sure {
+        static var bypass: String { tr("Sure.bypass", "Turn on Bypass") }  // words: draft
         static func moreInTest(_ count: Int) -> String {
             trPlural("Sure.moreInTest", count, "{1} more change in this test", "{1} more changes in this test", "\(CountWords.number(count))") // words: draft
         }

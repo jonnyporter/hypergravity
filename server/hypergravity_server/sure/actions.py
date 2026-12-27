@@ -87,7 +87,9 @@ REQUESTS = {
     "merge": "merge_pr", "squash": "squash", "close": "close_pr", "reopen": "reopen_pr",
     "ready": "ready", "auto_merge": "auto_merge", "reviewers": "reviewers", "update_base": "base",
 }
+SESSION_WRITES = {"POST /api/sessions", "PATCH /api/sessions/{session_id}"}
 CONDITIONAL = {
+    *SESSION_WRITES,
     "POST /api/doctor",
     "POST /api/storage",
     "PATCH /api/agents/endpoints/{id}",
@@ -114,6 +116,8 @@ def action(route: str, path: dict[str, str], body: dict[str, Any]) -> str | None
         return ROUTES[route]
     if route not in CONDITIONAL:
         return None
+    if route in SESSION_WRITES:
+        return "bypass" if body.get("bypass") is True else None
     if route == "POST /api/doctor":
         return "stop_left" if body.get("action") == "processes" else None
     if route == "POST /api/storage":

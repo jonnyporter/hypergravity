@@ -154,7 +154,7 @@ async def branch(
                    reasoning_effort, context_length, agent_mode, sandbox_policy, created_at, updated_at,
                    imported_summary, imported_source_path, plan_steps_json, current_focus)
                    SELECT ?, ?, 'custom', coalesce(copy_of, workspace_path), copy_of, agent_id, model_id,
-                   reasoning_effort, context_length, CASE WHEN agent_mode = 'auto' THEN 'agent' ELSE agent_mode END,
+                   reasoning_effort, context_length, agent_mode,
                    CASE WHEN sandbox_policy = 'read_only' THEN 'read_only' ELSE 'workspace' END,
                    ?, ?, imported_summary, imported_source_path,
                    CASE WHEN ? THEN plan_steps_json ELSE '[]' END, CASE WHEN ? THEN current_focus END

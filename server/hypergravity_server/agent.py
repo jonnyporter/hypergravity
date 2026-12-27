@@ -1889,6 +1889,45 @@ class AgentRunner:
                 {"type": "error", "message": app_words.AUDIO_UNSUPPORTED},
             )
 
+    async def mode_changed(self, session: SessionSummary) -> None:
+        """Only outstanding tool permissions can be answered by changing the mode."""
+        if session.agent_mode != "auto":
+            return
+        session = session.for_turn(self._rt(session.id).worker)
+        for approval in await self.db.list_pending_approvals(session.id):
+            if approval.tool_name in COMPUTER_TOOLS or approval.tool_name in PREVIEW_TOOLS or approval.tool_name == "git_hook":
+                continue
+            if not self.approvals.has_live_waiter(approval.id, session.id)[0]:
+                continue
+            if not session.bypass:
+                # A step asked in Agent has not been through the provider's Auto review.
+                if session.sandbox_policy == "read_only":
+                    continue
+                try:
+                    given = json.loads(approval.arguments_json)
+                except ValueError:
+                    continue
+                if not isinstance(given, dict) or await self.auto_question(
+                    session, approval.tool_name, given, approval.command
+                ):
+                    continue
+            await self.resolve_approval(approval.id, "approve", expected_session_id=session.id)
+
+    async def auto_question(
+        self, session: SessionSummary, name: str, given: dict[str, Any], command: str | None, folder: str = "",
+    ) -> str | None:
+        from .stakes.alone import asks_first
+        from .stakes.facts import Step
+
+        await self._wait_pending_taint(session.id)
+        if command and self.is_always_allowed(session, command):
+            return None
+        record = self.keeper.record_of(session.id) if self.keeper else None
+        target = record.facts.target if record and record.facts else None
+        step = Step(name=name, arguments=given, command=command, project=Path(session.workspace_path),
+                    folder=Path(folder or session.workspace_path), own=self._rt(session.id).own_temp.copy())
+        return await asyncio.to_thread(asks_first, step, self.tainted_by(session.id), target or "")
+
     async def notify_session_updated(
         self,
         session_id: str,

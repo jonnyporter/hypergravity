@@ -51113,6 +51113,17 @@
         }
       }
     },
+    "Sure.bypass": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Bypass"
+          }
+        }
+      }
+    },
     "Sure.commit": {
       "extractionState": "manual",
       "localizations": {

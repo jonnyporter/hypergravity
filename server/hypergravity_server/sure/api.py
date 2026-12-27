@@ -22,7 +22,7 @@ from .. import git_work, words
 from ..git_run import GitProblem
 from ..rights import allow, caller_rights, require_rights, route_scopes
 from ..terminal_api import require_terminal_access
-from .actions import CONDITIONAL, ROUTES, action
+from .actions import CONDITIONAL, ROUTES, SESSION_WRITES, action
 from .look import look
 
 CLIENT = "x-hypergravity-sure"
@@ -81,10 +81,15 @@ class Confirmations:
     async def guard(self, request: Request, *, again: bool = False) -> None:
         if again and not hasattr(request.state, "receipt"):
             return
-        if CLIENT not in request.headers and CODE not in request.headers:
-            return  # The installed clients predate confirmations.
         route = request.scope["route"]
-        if f"{request.method} {route.path}" not in ROUTES.keys() | CONDITIONAL:
+        label = f"{request.method} {route.path}"
+        unattended = label in {"POST /api/rules", "PATCH /api/rules/{rule_id}", "POST /api/night/tasks",
+                               "POST /api/groups", "POST /api/groups/propose", "PATCH /api/groups/{group_id}",
+                               "POST /api/races"}
+        legacy = CLIENT not in request.headers and CODE not in request.headers
+        if legacy and not unattended and label not in SESSION_WRITES:
+            return
+        if not unattended and label not in ROUTES.keys() | CONDITIONAL:
             if CODE in request.headers:
                 self._codes.pop(request.headers[CODE], None)
                 raise HTTPException(409, words.SURE_CHANGED)
@@ -97,6 +102,13 @@ class Confirmations:
             body = {}
         if not isinstance(body, dict):
             raise HTTPException(422, words.SURE_UNAVAILABLE)
+        if unattended:
+            spec = body.get("spec")
+            rights = spec.get("may_do") if isinstance(spec, dict) else None
+            if body.get("bypass") or isinstance(rights, dict) and (rights.get("bypass") or rights.get("mode") == "bypass"):
+                raise HTTPException(403, words.INSUFFICIENT_RIGHTS)
+            if legacy:
+                return
         await self._inspect(request, route, request.method, request.path_params, request.query_params, body, preview=False, again=again)
 
     async def _inspect(
