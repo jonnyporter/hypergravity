@@ -83,7 +83,9 @@ def test_tracked_source_is_public_safe() -> None:
     from tests.source_privacy import findings, scan
 
     for sample in (b"/Users/" + b"unlisted", b"f1" * 16, b"dev@" + b"real.org",
-                   b"192.168." + b"66.45", b"ghp_" + b"x" * 36):
+                   b"192.168." + b"66.45", b"ghp_" + b"x" * 36, b"00008123-" + b"A" * 16,
+                   b"home-" + b"MacBook-Air", b"tail." + b"ts.net", b'ssid' + b'=' + b'"HomeWiFi"',
+                   b"account_" + b"f1" * 16):
         assert findings("sample", b"first\n" + sample)[0].startswith("sample:2 ")
     problems = scan()
     assert not problems, "\n".join(problems)
