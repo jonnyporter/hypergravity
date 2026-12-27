@@ -966,6 +966,51 @@ enum Copy {
         static var closes: String { tr("Asked.closes", "Hides full message") }
     }
 
+    // MARK: - Who does the work
+
+    /// Where somebody chooses an agent and its model.
+    enum Chooser {
+        /// Where: in the empty search field on top. Longest: 24.
+        static var search: String { tr("Chooser.search", "Search models") }  // words: draft
+        /// Where: first in the list of agents. Shows what was used last. Longest: 12.
+        static var recent: String { tr("Chooser.recent", "Recent") }  // words: draft
+        /// Where: above the models of an agent. How much of its plan is left. Longest: 14.
+        static func left(_ percent: Int) -> String { tr("Chooser.left", "{1}% left", "\(CountWords.number(percent))") }  // words: draft
+        /// When: the agent has not said how much of its plan is used. Longest: 34.
+        static var limitUnknown: String { tr("Chooser.limitUnknown", "Plan usage not reported") }  // words: draft
+        /// Where: above the models on this Mac. `memory` is "26 GB". Longest without it: 24.
+        static func roomForModels(_ memory: String) -> String { tr("Chooser.roomForModels", "{1} of memory for models", "\(memory)") }  // words: draft
+        /// Where: beside a model on this Mac that is loaded. Longest: 14.
+        static var inMemory: String { tr("Chooser.inMemory", "In memory") }  // words: draft
+        /// The same, when other apps have to give memory back first and there is no room to say so. Longest: 10.
+        static var tight: String { tr("Chooser.tight", "Tight fit") }  // words: draft
+        /// Where: a line that opens to the models that can't run here. Longest: 34.
+        static func tooLarge(_ count: Int) -> String { trPlural("Chooser.tooLarge", count, "{1} too large for your Mac", "{1} too large for your Mac", "\(CountWords.number(count))") }  // words: draft
+        /// The same, when some of them have another reason. Longest: 34.
+        static func notUsable(_ count: Int) -> String { trPlural("Chooser.notUsable", count, "{1} not ready to use", "{1} not ready to use", "\(CountWords.number(count))") }  // words: draft
+        /// Where: beside "Default", the model an agent takes by itself. Longest without it: 12.
+        static func rightNow(_ model: String) -> String { tr("Chooser.rightNow", "{1} right now", "\(model)") }  // words: draft
+        /// The same place, for an agent that does not say which model it takes. Longest: 26.
+        static var itsPick: String { tr("Chooser.itsPick", "The agent picks one") }  // words: draft
+        /// Where: beside a model that is in use although its agent no longer names it. Longest: 24.
+        static var notListed: String { tr("Chooser.notListed", "No longer listed") }  // words: draft
+        /// Where: beside an agent that has a problem. A click shows what helps. Longest: 10.
+        static var check: String { tr("Chooser.check", "Fix") }  // words: draft
+        /// Where: a line below the agents that opens to those that could be installed. Longest: 16.
+        static func more(_ count: Int) -> String { trPlural("Chooser.more", count, "{1} more", "{1} more", "\(CountWords.number(count))") }  // words: draft
+        /// Where: before the level, and on the button for a model that only can think or not. Longest: 12.
+        static var thinking: String { tr("Chooser.thinking", "Thinking") }  // words: draft
+        /// Where: beside the line of levels. When: it stands at its left end and the model can work without thinking. Longest: 14.
+        static var noThinking: String { tr("Chooser.noThinking", "No thinking") }  // words: draft
+        /// Where: at the two ends of the line of levels. Longest: 9 each.
+        static var faster: String { tr("Chooser.faster", "Faster") }  // words: draft
+        static var deeper: String { tr("Chooser.deeper", "Deeper") }  // words: draft
+        /// Where: a switch for the faster service of a plan, with its price beside it. Longest: 8.
+        static var fast: String { tr("Chooser.fast", "Fast") }  // words: draft
+        /// Where: VoiceOver only, for the line of levels as a whole. Longest: 20.
+        static var level: String { tr("Chooser.level", "Thinking level") }  // words: draft
+    }
+
     // MARK: - The agents on the Mac
 
     /// Claude Code, Codex and Antigravity. They stand where one chooses who works, and in the

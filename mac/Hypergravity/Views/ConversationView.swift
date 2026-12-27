@@ -867,6 +867,7 @@ struct ConversationView: View {
                     isWorking: isWorking,
                     effort: value(\.reasoningEffort) { SessionChanges(effort: $0) },
                     context: value(\.contextLength) { SessionChanges(context: $0) },
+                    isFast: value(\.fast) { SessionChanges(fast: $0) },
                     isGitRepo: isGitRepo,
                     onCleanHandOver: app.workersSupported ? { chosen in
                         Task { await app.cleanHandOver(sessionID: session.id, to: chosen, conversation: conversation) }
@@ -875,7 +876,6 @@ struct ConversationView: View {
                         showsStartRace = true
                     } : nil
                 ) { change(SessionChanges(worker: $0)) }
-                SpeedChoice(session: session, agents: app.agents, working: isWorking) { change(SessionChanges(fast: $0)) }
                 SessionFolder(session: session) { change(SessionChanges(folder: $0)) }
                     .layoutPriority(-1)
             }

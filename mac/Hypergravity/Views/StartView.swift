@@ -665,9 +665,10 @@ struct StartView: View {
                     window.new.mode = mode
                 }
                 .disabled(WithoutProject.onlyAsks(selectedFolder, on: app.status))
-                WorkerChoice(worker: worker, effort: $window.new.effort, context: $window.new.contextLength) {
-                    window.new.worker = $0
-                }
+                WorkerChoice(
+                    worker: worker, effort: $window.new.effort, context: $window.new.contextLength, isFast: $window.new.isFast,
+                    takesDownloads: true
+                ) { window.new.worker = $0 }
                 FolderChoice(folder: selectedFolder, ownCopy: $window.new.ownCopy, repositories: $window.new.repositories) {
                     window.new.folder = $0
                     if WithoutProject.onlyAsks($0, on: app.status) { window.new.mode = .ask }

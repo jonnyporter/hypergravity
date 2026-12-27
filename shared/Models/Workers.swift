@@ -52,6 +52,16 @@ struct PlanLimits: Equatable, Sendable {
             return Copy.Limits.weekOf(words.dropFirst(2).map { $0.capitalized }.joined(separator: " "))
         }
 
+        /// "opus" for a limit that counts for one model only, `nil` for one of the whole plan.
+        var onlyModel: String? {
+            let words = name.split(separator: " ")
+            guard words.count > 2, words[0] == "seven", words[1] == "day" else { return nil }
+            return words.dropFirst(2).joined(separator: " ").lowercased()
+        }
+
+        /// A stretch of time after which the whole plan starts over, and not something that is counted beside it.
+        var isOfThePlan: Bool { onlyModel == nil && rank > 0 }
+
         /// The longer, the higher.
         fileprivate var rank: Int {
             let lower = name.lowercased()
@@ -671,6 +681,15 @@ struct WorkersResponse: Codable, Equatable, Sendable {
     var agents: [WorkerEntry]
     var advice: WorkerAdvice?
     var settings: WorkerSettings
+
+    /// What the helper advises, beside those it is about, if somebody wants such advice.
+    var hints: [ModelChoices.Who: String] {
+        guard settings.suggestLocalWhenLow, let advice, let line = advice.line, !line.isEmpty else { return [:] }
+        var hints: [ModelChoices.Who: String] = [:]
+        if advice.worker == Worker.local { hints[.thisMac] = line }
+        if let plan = advice.plan, !plan.isEmpty { hints[.agent(plan)] = line }
+        return hints
+    }
 
     init(
         agents: [WorkerEntry] = [],

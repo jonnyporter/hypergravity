@@ -68,9 +68,13 @@ struct ChoiceButton<Content: View>: View {
     let title: String
     /// Said instead where there is no room for the whole title.
     var short: String?
+    /// A name that may lose its middle, and what is said after it, which stays whole. Taken instead of the title.
+    var words: ChosenWords?
     let label: String
     var color = HG.muted
     var width: CGFloat = 320
+    /// The page brings its own size and margins.
+    var isBare = false
     @ViewBuilder let content: (_ close: @escaping () -> Void) -> Content
 
     @State private var isOpen = false
@@ -78,16 +82,24 @@ struct ChoiceButton<Content: View>: View {
     var body: some View {
         Button { isOpen.toggle() } label: {
             HStack(spacing: 6) {
-                ViewThatFits(in: .horizontal) {
-                    Text(title).lineLimit(1)
-                    Text(short ?? title).lineLimit(1).truncationMode(.tail)
+                if let words {
+                    HStack(spacing: 0) {
+                        Text(words.short).truncationMode(.middle)
+                        if let rest = words.rest { Text(verbatim: ", " + rest).fixedSize() }
+                    }
+                    .lineLimit(1)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        Text(title).lineLimit(1)
+                        Text(short ?? title).lineLimit(1).truncationMode(.tail)
+                    }
                 }
                 Chevron(direction: .down, width: 7, lineWidth: 1.4)
             }
         }
         .buttonStyle(.macQuiet(color))
         .accessibilityLabel(label)
-        .accessibilityValue(title)
+        .accessibilityValue(words?.text ?? title)
         .popover(isPresented: $isOpen, arrowEdge: .bottom) { page }
         #if HG_TESTING
         .onReceive(NotificationCenter.default.publisher(for: Driver.openChoice)) { note in
@@ -98,8 +110,8 @@ struct ChoiceButton<Content: View>: View {
 
     private var page: some View {
         content { isOpen = false }
-            .padding(20)
-            .frame(width: width)
+            .padding(isBare ? 0 : 20)
+            .frame(width: isBare ? nil : width)
             .macLook()
     }
 }

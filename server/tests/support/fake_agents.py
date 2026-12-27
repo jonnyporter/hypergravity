@@ -762,10 +762,13 @@ def codex() -> None:
             page = "https://auth.openai.com/codex/device"
             return {**begun, "userCode": "ABCD-1234", "verificationUrl": page}
         if method == "model/list":
+            if listed := told("models"):
+                return {"data": json.loads(listed)}
             models = [
                 {
                     "model": "gpt-6.3-astra",
                     "displayName": "GPT-6.3-Astra",
+                    "description": "Frontier model for complex coding,\n research, and real-world work.",
                     "serviceTiers": [{"id": "priority", "name": "Fast", "description": "2x speed, increased usage"}],
                     "isDefault": True,
                     "hidden": False,
@@ -885,7 +888,7 @@ def _run_acp(
                 "currentValue": model_id,
                 "options": [
                     {"value": "neon", "name": "Neon"},
-                    {"value": "brisk", "name": "Brisk"},
+                    {"value": "brisk", "name": "Brisk", "description": "Quick answers"},
                     {"value": "orchestrator", "name": "Orchestrator"},
                 ],
             }

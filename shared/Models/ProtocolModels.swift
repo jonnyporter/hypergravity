@@ -1779,10 +1779,13 @@ struct CreateSessionRequest: Codable, Sendable {
     var placeID: String? = nil
     /// Names the folder of work without a project.
     var firstWords: String?
+    /// The faster service of the plan. Only sent when it is wanted, since an older helper doesn't know it.
+    var fast = false
 
     enum CodingKeys: String, CodingKey {
         case title
         case firstWords = "first_words"
+        case fast
         case workspacePath = "workspace_path"
         case agentID = "agent_id"
         case ownCopy = "own_copy"
@@ -1810,9 +1813,11 @@ struct CreateSessionRequest: Codable, Sendable {
         autoApprove: Bool,
         repos: [String]? = nil,
         placeID: String? = nil,
-        firstWords: String? = nil
+        firstWords: String? = nil,
+        fast: Bool = false
     ) {
         self.title = title
+        self.fast = fast
         self.workspacePath = workspacePath
         // The helper takes no more than it needs for a name.
         self.firstWords = workspacePath == WithoutProject.folder ? firstWords.map { String($0.prefix(400)) } : nil
@@ -1847,10 +1852,12 @@ struct CreateSessionRequest: Codable, Sendable {
         let trimmedPlace = rawPlace?.trimmingCharacters(in: .whitespacesAndNewlines)
         placeID = (trimmedPlace?.isEmpty == false) ? trimmedPlace : nil
         firstWords = c.kindly(.firstWords)
+        fast = c.kindly(.fast) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        if fast { try c.encode(true, forKey: .fast) }
         try c.encodeIfPresent(title, forKey: .title)
         try c.encodeIfPresent(firstWords, forKey: .firstWords)
         try c.encode(workspacePath, forKey: .workspacePath)

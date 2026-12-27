@@ -2509,7 +2509,8 @@ final class AppModel {
                 contextLength: new.contextLength,
                 autoApprove: new.approvesAll,
                 repos: new.repositories.ids(in: folder),
-                firstWords: new.text
+                firstWords: new.text,
+                fast: new.isFast && worker.fastPrice(agents: agents) != nil
             ), bypassDefault: startMode == .bypass ? preferences.bypassDefault : nil)
             if !isQuick, !WithoutProject.covers(folder) { preferences.used(folder: folder) }
             if !isQuick { preferences.lastMode = preferences.lastMode.remembered(after: start.mode, in: start.path) }
@@ -3473,7 +3474,12 @@ struct NewSession: Equatable {
     var pictures: [String] = []
     /// `nil` for the suggested one.
     var folder: String?
-    var worker: Worker?
+    var worker: Worker? {
+        // Another one starts at the usual speed, since the faster one costs more.
+        didSet { if worker != oldValue { isFast = false } }
+    }
+    /// The faster service of the plan, which not every model has.
+    var isFast = false
     var ownCopy = false
     var repositories = SessionRepositories()
     var mode: AgentMode = .auto

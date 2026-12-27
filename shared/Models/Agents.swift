@@ -88,6 +88,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         /// Only for the entry "default": the name of the model behind it right now.
         let standsFor: String?
         var fastDescription: String? = nil
+        /// What its maker says it is good for. `nil` from an older helper, or when the maker says nothing.
+        let purpose: String?
         /// True when this model accepts recorded audio input clips.
         let acceptsAudio: Bool
 
@@ -97,6 +99,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             case isOlder = "is_older"
             case standsFor = "stands_for"
             case fastDescription = "fast_description"
+            case purpose = "description"
             case acceptsAudio = "accepts_audio"
         }
 
@@ -107,6 +110,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             defaultEffort: ReasoningEffort? = nil,
             isOlder: Bool = false,
             standsFor: String? = nil,
+            fastDescription: String? = nil,
+            purpose: String? = nil,
             acceptsAudio: Bool = false
         ) {
             self.id = id
@@ -115,6 +120,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             self.defaultEffort = defaultEffort
             self.isOlder = isOlder
             self.standsFor = standsFor
+            self.fastDescription = fastDescription
+            self.purpose = purpose
             self.acceptsAudio = acceptsAudio
         }
 
@@ -131,6 +138,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             let rawStandsFor = (c.kindly(.standsFor) as String?)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             standsFor = (rawStandsFor?.isEmpty == false) ? rawStandsFor : nil
+            purpose = AgentInfo.nonEmpty(c.kindly(.purpose))
             acceptsAudio = c.kindly(.acceptsAudio) ?? false
         }
     }
@@ -290,7 +298,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         placeName = Self.nonEmpty(c.kindly(.placeName))
     }
 
-    private static func nonEmpty(_ raw: String?) -> String? {
+    fileprivate static func nonEmpty(_ raw: String?) -> String? {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return nil
         }

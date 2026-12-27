@@ -48,6 +48,17 @@ final class ModelTests: XCTestCase {
         return try! JSONDecoder().decode(ApprovalRequest.self, from: data)
     }
 
+    func testAnotherModelStartsAtTheUsualSpeed() {
+        let astra = Worker(agentID: "codex", modelID: "gpt-6.3-astra")
+        var new = NewSession()
+        new.worker = astra
+        new.isFast = true
+        new.worker = astra
+        XCTAssertTrue(new.isFast)
+        new.worker = Worker(agentID: "claude", modelID: "default")
+        XCTAssertFalse(new.isFast)
+    }
+
     func testSessionModes() throws {
         let decoder = JSONDecoder()
         let encoder = JSONEncoder()

@@ -819,12 +819,24 @@ def options_map(config_options: list[Any]) -> dict[str, dict[str, Any]]:
 
 def option_values(option: dict[str, Any]) -> dict[str, str]:
     """The values of a choice with their names. They can come in groups."""
-    found: dict[str, str] = {}
-    for entry in option.get("options") or []:
-        for value in entry.get("options") or [entry]:
-            if "value" in value:
-                found[str(value["value"])] = str(value.get("name") or value["value"])
-    return found
+    return {
+        str(value["value"]): str(value.get("name") or value["value"])
+        for value in _option_entries(option)
+    }
+
+
+def option_descriptions(option: dict[str, Any]) -> dict[str, Any]:
+    """What is said about each value of a choice, where something is said."""
+    return {str(value["value"]): value.get("description") for value in _option_entries(option)}
+
+
+def _option_entries(option: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        value
+        for entry in option.get("options") or []
+        for value in entry.get("options") or [entry]
+        if "value" in value
+    ]
 
 
 def _text(content: Any) -> str:

@@ -20,6 +20,7 @@ from test_agents import Desk, desk, put_stand_in  # noqa: F401
 from hypergravity_server import words
 from hypergravity_server.agent import build_system_prompt
 from hypergravity_server.agents import checks
+from hypergravity_server.agents.checks import AgentInfo, AgentModel
 from hypergravity_server.agents.turn import AgentTurn
 from hypergravity_server.config import ServerConfig
 from hypergravity_server.db import Database
@@ -30,6 +31,7 @@ from hypergravity_server.hyg.mac import HygProblem
 from hypergravity_server.lifecycle import CommandRegistry
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ModelInfo, SessionSummary
+from hypergravity_server.work_texts import _pick_agent
 
 # All models from the contract table and their real levels.
 TABLE_MODELS: dict[str, list[str]] = {
@@ -416,6 +418,65 @@ def test_codex_reports_default_effort_and_varied_level_counts(mac: Mac) -> None:
     assert by_id["gpt-6-luna"]["default_effort"] == "high"
     assert by_id["gpt-plain"]["efforts"] == []
     assert by_id["gpt-plain"]["default_effort"] is None
+
+
+@pytest.mark.parametrize(
+    ("agent", "said"),
+    [
+        ("claude", {"opus": "Most capable", "default": "Opus 5.5 for complex work", "claude-opus-4-8": "Earlier Opus"}),
+        ("codex", {
+            "gpt-6.3-astra": "Frontier model for complex coding, research, and real-world work.", "gpt-6-luna": None,
+        }),
+        ("antigravity", {"neon": None, "brisk": "Quick answers"}),
+    ],
+)
+def test_what_a_maker_says_about_a_model_is_passed_on(mac: Mac, agent: str, said: dict[str, str | None]) -> None:
+    mac.install(agent)
+    models = {m["id"]: m["description"] for m in mac.becomes(agent, "ready")["models"]}
+    assert {model: models[model] for model in said} == said
+
+
+def test_a_codex_model_with_a_successor_in_the_list_is_an_older_one(mac: Mac) -> None:
+    def listed(id: str, upgrade: Any = None, **more: Any) -> dict[str, Any]:
+        return {"model": id, "displayName": id.upper(), "description": "", "upgrade": upgrade, **more}
+
+    mac.install("codex")
+    mac.put("codex", "models", json.dumps([
+        listed("gpt-6.3-astra", isDefault=True),
+        listed("gpt-6-luna", None),
+        listed("gpt-5.5", "gpt-6.3-astra"),
+        listed("gpt-5.4", "gpt-7-hidden"),
+        listed("gpt-7-hidden", hidden=True),
+        listed("gpt-odd", {"model": "gpt-6.3-astra"}),
+        listed("gpt-self", "gpt-self"),
+    ]))
+    codex = mac.becomes("codex", "ready")
+    assert {m["id"]: m["is_older"] for m in codex["models"]} == {
+        "gpt-6.3-astra": False, "gpt-6-luna": False, "gpt-5.5": True, "gpt-5.4": False, "gpt-odd": False,
+        "gpt-self": False,
+    }
+
+
+def test_a_small_model_drafts_texts_also_when_it_is_an_older_one() -> None:
+    small = AgentModel(id="gpt-5.4-mini", name="GPT-5.4-Mini", is_older=True)
+    newer = AgentModel(id="gpt-6-mini", name="GPT-6-Mini")
+    codex = AgentInfo(id="codex", name="Codex", state="ready", default_model="gpt-6.3-astra")
+    codex.models = [AgentModel(id="gpt-6.3-astra", name="GPT-6.3-Astra"), small]
+    assert _pick_agent([codex], "codex") == (codex, "gpt-5.4-mini")
+    codex.models.append(newer)
+    assert _pick_agent([codex], "codex") == (codex, "gpt-6-mini")
+
+
+def test_a_description_that_is_no_sentence_is_left_out_or_cut() -> None:
+    raw = [
+        {"value": "sonnet", "displayName": "Sonnet", "description": "  Best for\n everyday   tasks "},
+        {"value": "opus", "displayName": "Opus", "description": {"text": "no"}},
+        {"value": "haiku", "displayName": "Haiku", "description": " "},
+        {"value": "fable", "displayName": "Fable", "description": "word " * 500},
+    ]
+    said = {m.id: m.description for m in checks._parse_claude_models(raw)}
+    assert (said["sonnet"], said["opus"], said["haiku"]) == ("Best for everyday tasks", None, None)
+    assert len(said["fable"] or "") == 300
 
 
 def test_antigravity_reports_levels_for_each_model(mac: Mac) -> None:
