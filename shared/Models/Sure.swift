@@ -42,8 +42,20 @@ struct Sure: Decodable, Equatable, Sendable {
         return facts.filter { !shown.contains($0) && !title.contains("“\($0)”") }
     }
 
+    /// Flat previews put the consequence after the names. Keep every other fact,
+    /// including paths and destinations, in its original order.
+    var consequence: String? {
+        guard !(tasks ?? []).contains(where: { $0.files != nil }) else { return nil }
+        return details.last
+    }
+
+    var context: [String] {
+        consequence == nil ? details : Array(details.dropLast())
+    }
+
     var spoken: String {
-        ([title, warning] + facts + [checks?.text, undo]).compactMap { $0 }.joined(separator: ". ")
+        let ordered = consequence.map { first in [first] + facts.filter { $0 != first } } ?? facts
+        return ([title, warning] + ordered + [checks?.text, undo]).compactMap { $0 }.joined(separator: ". ")
     }
 
     static func decode(_ data: Data) throws -> Self? {

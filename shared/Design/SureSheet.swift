@@ -273,9 +273,10 @@ struct SureSheet: View {
                 if let warning = facts.warning {
                     Text(verbatim: warning).foregroundStyle(HG.bad)
                 }
-                if let tasks = facts.tasks, tasks.count == 1, let task = tasks.first,
-                   !facts.title.contains(task.title) {
-                    Text(verbatim: task.title).foregroundStyle(HG.muted)
+                if let consequence = facts.consequence {
+                    Text(verbatim: consequence)
+                        .foregroundStyle(HG.ink)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -284,19 +285,7 @@ struct SureSheet: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 10) {
                 let tasks = facts.tasks ?? []
                 let sameProject = Set(tasks.map(\.project)).count == 1
-                if sameProject, let project = tasks.first?.project, !project.isEmpty {
-                    row(Copy.Sure.projectLabel) { Text(verbatim: project) }
-                }
                 ForEach(tasks) { item in
-                    if tasks.count > 1 {
-                        row(Copy.Sure.task) { Text(verbatim: item.title) }
-                    }
-                    if !sameProject, !item.project.isEmpty {
-                        row(Copy.Sure.projectLabel) { Text(verbatim: item.project) }
-                    }
-                    if let branch = item.branch, !branch.isEmpty, !facts.title.contains(branch) {
-                        row(Copy.Sure.branch) { Text(verbatim: branch) }
-                    }
                     if let count = item.files {
                         row(Copy.Sure.changes) {
                             Button { changes = item } label: {
@@ -308,9 +297,28 @@ struct SureSheet: View {
                             .buttonStyle(.plain)
                         }
                     }
+                    if tasks.count > 1 || !facts.title.contains(item.title) {
+                        row(Copy.Sure.task) { SureName(text: item.title) }
+                    }
+                    if (!sameProject || tasks.first?.id == item.id), !item.project.isEmpty {
+                        row(Copy.Sure.projectLabel) { SureName(text: item.project) }
+                    }
+                    if let branch = item.branch, !branch.isEmpty, !facts.title.contains(branch) {
+                        row(Copy.Sure.branch) { Text(verbatim: branch).foregroundStyle(HG.muted) }
+                    }
                 }
-                if !facts.details.isEmpty {
-                    row(Copy.Sure.detail) { Text(verbatim: facts.details.joined(separator: "\n")) }
+                if !facts.context.isEmpty {
+                    row(Copy.Sure.detail) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(facts.context.enumerated()), id: \.offset) { index, fact in
+                                if facts.consequence != nil && facts.context.count == 2 && index == 1 {
+                                    SureName(text: fact)
+                                } else {
+                                    Text(verbatim: fact).foregroundStyle(HG.muted)
+                                }
+                            }
+                        }
+                    }
                 }
                 if let checks = facts.checks {
                     row(Copy.Sure.checks) { result(checks) }
@@ -582,5 +590,23 @@ struct SureForm<Body: Encodable & Equatable & Sendable, Editor: View>: View {
                 retry += 1
             }
         }
+    }
+}
+
+/// Full names remain available when two similar names differ only at the end.
+private struct SureName: View {
+    let text: String
+    @State private var expanded = false
+
+    var body: some View {
+        Text(verbatim: text)
+            .foregroundStyle(HG.muted)
+            .lineLimit(expanded ? nil : 2)
+            .truncationMode(.middle)
+            .fixedSize(horizontal: false, vertical: true)
+            .help(text)
+            .onTapGesture { expanded.toggle() }
+            // VoiceOver reads the complete name without having to expand it.
+            .accessibilityRepresentation { Text(verbatim: text) }
     }
 }

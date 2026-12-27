@@ -47,6 +47,22 @@ private final class QuestionTransport: URLProtocol {
 @Suite(.serialized)
 @MainActor
 struct SureTests {
+    @Test func consequencePrecedesNamesButNeverReplacesAWarning() {
+        var question = Sure(title: "Restore?", action: "Restore",
+                            facts: ["Harbor", "Weekend", "Replaces edits in 14 files."],
+                            undo: "Cannot undo", reversible: false, destructive: true, warning: "Conflict")
+        #expect(question.consequence == "Replaces edits in 14 files.")
+        #expect(question.context == ["Harbor", "Weekend"])
+        #expect(question.spoken.hasPrefix("Restore?. Conflict. Replaces edits in 14 files."))
+        question.tasks = [.init(id: "1", title: "Weekend", project: "Harbor", files: 14)]
+        #expect(question.consequence == nil)
+        #expect(question.context == ["Replaces edits in 14 files."])
+        question.tasks = []
+        question.facts = []
+        #expect(question.consequence == nil)
+        #expect(question.context.isEmpty)
+    }
+
     private func client(_ review: @escaping SurePrompt.Present) -> APIClient {
         QuestionTransport.clear()
         let session = URLSessionConfiguration.ephemeral
