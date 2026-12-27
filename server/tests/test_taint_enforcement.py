@@ -619,7 +619,7 @@ async def _check_turn_may_gates(rig: Rig) -> None:
     assert "changed meanwhile" in (turn_clean3._steps["c_ws"][1].output or "")
 
 
-async def test_claude_restarts_without_auto_allow_bash_on_taint(rig: Rig) -> None:
+async def test_claude_keeps_native_auto_after_taint_and_restarts_on_a_mode_change(rig: Rig) -> None:
     async with asyncio.timeout(20):
         await _check_claude_restart(rig)
 
@@ -636,9 +636,13 @@ async def _check_claude_restart(rig: Rig) -> None:
         first_process = claude._process
         first_args = rig.desk.notes("args")[0]
         first_settings = json.loads(first_args[first_args.index("--settings") + 1])
-        assert first_settings["sandbox"]["autoAllowBashIfSandboxed"] is True
+        assert "sandbox" not in first_settings
+        assert first_args[first_args.index("--permission-mode") + 1] == "auto"
+        await rig.keeper.taint(session.id, "docs.rs")
+        assert (await claude.prompt("again", [])).outcome == "completed"
+        assert claude._process is first_process and len(rig.desk.notes("args")) == 1
 
-        # Seed all per-process tracking fields so taint restart proves they are cleared.
+        # Seed the tracking fields to prove a mode change clears them.
         claude._streamed.add("stale_m")
         claude._drafts[(None, 9)] = ["Bash", "{}"]
         claude._child_parents["stale_child"] = "stale_parent"
@@ -648,7 +652,7 @@ async def _check_claude_restart(rig: Rig) -> None:
         claude._helper_names["stale_parent"] = "helper"
         claude._told["stale_c"].set()
 
-        await rig.keeper.taint(session.id, "docs.rs")
+        await rig.desk.runner.db.update_session(session.id, agent_mode="agent")
         rig.desk.seen.events.clear()
         task = asyncio.create_task(claude.prompt("run echo hi", []))
         approval = await _resolve_next_approval(rig, "reject")
@@ -670,15 +674,16 @@ async def _check_claude_restart(rig: Rig) -> None:
         tainted_args = all_args[1]
         assert "--resume" in tainted_args
         tainted_settings = json.loads(tainted_args[tainted_args.index("--settings") + 1])
-        assert tainted_settings["sandbox"]["enabled"] is True
-        assert tainted_settings["sandbox"]["autoAllowBashIfSandboxed"] is False
-        assert tainted_settings["sandbox"]["filesystem"]["denyRead"]
+        assert "sandbox" not in tainted_settings and tainted_settings["permissions"]["deny"]
+        assert tainted_args[tainted_args.index("--permission-mode") + 1] == "default"
 
         await rig.keeper.reset_care(session.id)
+        await rig.desk.runner.db.update_session(session.id, agent_mode="auto")
         assert (await claude.prompt("again", [])).outcome == "completed"
         third_args = rig.desk.notes("args")[2]
         third_settings = json.loads(third_args[third_args.index("--settings") + 1])
-        assert third_settings["sandbox"]["autoAllowBashIfSandboxed"] is True
+        assert "sandbox" not in third_settings
+        assert third_args[third_args.index("--permission-mode") + 1] == "auto"
     finally:
         if task is not None:
             await _cancel_task(task)

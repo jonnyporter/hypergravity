@@ -11,6 +11,8 @@ from functools import cache
 from pathlib import Path
 from unicodedata import normalize
 
+from .config import get_config_path, get_db_path
+
 
 def bundle() -> Path | None:
     path = Path(sys.executable).resolve()
@@ -56,12 +58,25 @@ def contains(folder: Path) -> bool:
     return any(prefix.startswith(parent) for prefix in _prefixes())
 
 
+@cache
+def _settings(config: Path, database: Path) -> tuple[str, ...]:
+    paths = (config, config.with_name("mcp-token"), config.with_name("mcp.json"), database.parent / "computer")
+    return tuple({_name(p).rstrip("/") + "/" for path in paths for p in (path, path.resolve())})
+
+
 def protected(name: str, folder: str, *, parents: bool = False) -> bool:
     if not name:
         return False
     try:
         path = Path(folder) / os.path.expanduser(name)
-        return any(private(p) or (parents and contains(p)) for p in (path, path.resolve()))
+        settings = _settings(get_config_path(), get_db_path())
+        for p in (path, path.resolve()):
+            key = _name(os.path.normpath(p)).rstrip("/") + "/"
+            if private(p) or key.startswith(settings):
+                return True
+            if parents and (contains(p) or any(place.startswith(key) for place in settings)):
+                return True
+        return False
     except (OSError, ValueError, RuntimeError):
         return True
 

@@ -249,7 +249,8 @@ def test_claude_code_denies_mcp_token_and_mcp_json(tmp_path: Path, monkeypatch: 
         assert f"Read(/{path})" in deny
         assert f"Edit(/{path})" in deny
     updates = sorted(map(str, update_paths.roots())) + [p + "*" for p in sorted(update_paths.shelves())]
-    assert settings["sandbox"]["filesystem"] == {"denyRead": expected + updates, "denyWrite": updates}
+    assert "sandbox" not in settings
+    assert args[args.index("--permission-mode") + 1] == "auto"
 
     for path in updates:
         assert f"Read(/{path}/**)" in deny

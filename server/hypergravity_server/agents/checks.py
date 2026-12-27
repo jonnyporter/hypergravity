@@ -63,8 +63,9 @@ _ANTIGRAVITY_TELLS_LIMITS: _Version = (1, 5, 22)
 
 # What `claude_code.py` starts it with. Only `--permission-prompt-tool` is not here, because its
 # help does not name that one.
-CLAUDE_MODES = ("default", "plan")
+CLAUDE_MODES = ("default", "plan", "auto", "bypassPermissions")
 CLAUDE_OPTIONS = (
+    "--allow-dangerously-skip-permissions",
     "--append-system-prompt",
     "--input-format",
     "--output-format",
@@ -689,7 +690,8 @@ async def _check_claude(
     env: dict[str, str],
     account_env: Mapping[str, str] | None = None,
 ) -> None:
-    modes = [word for mode in CLAUDE_MODES for word in ("--permission-mode", mode)]
+    # Older versions without Auto can use the helper's review.
+    modes = [word for mode in ("default", "plan") for word in ("--permission-mode", mode)]
     code, page, problem = await run([place.program, *modes, "--help"], env)
     if code and "--permission-mode" in problem:
         raise _Lacks("--permission-mode")

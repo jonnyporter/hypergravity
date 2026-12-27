@@ -1009,6 +1009,7 @@ class _ReviewTurn:
         why: str = "",
         always_ask: bool = False,
         folder: str = "",
+        review: str = "helper",
     ) -> bool:
         return False
 
@@ -1677,6 +1678,7 @@ class WorkReviewer:
                 "agent_id": target_agent_id,
                 "model_id": "default",
                 "agent_mode": "ask",
+                "bypass": False,
                 "sandbox_policy": "read_only",
                 "auto_approve": False,
             }

@@ -244,6 +244,7 @@ class _DraftTurn:
         why: str = "",
         always_ask: bool = False,
         folder: str = "",
+        review: str = "helper",
     ) -> bool:
         return False
 
@@ -592,6 +593,7 @@ class WorkTexts:
                             "agent_id": info.id,
                             "model_id": model_id,
                             "agent_mode": "ask",
+                            "bypass": False,
                             "sandbox_policy": "read_only",
                             "auto_approve": False,
                             "workspace_path": scratch,

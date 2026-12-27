@@ -163,6 +163,7 @@ def ask_permission(server: dict[str, Any], name: str, given: dict[str, Any], id:
 
 OPTIONS = (
     "--input-format --output-format --include-partial-messages --verbose --permission-mode "
+    "--allow-dangerously-skip-permissions "
     "--mcp-config --setting-sources --settings --effort --disallowedTools --model --resume --append-system-prompt"
 ).split()
 
@@ -333,6 +334,12 @@ def claude() -> None:
     if "--mcp-config" not in args:
         return _claude_init_probe(gone)
     note(args=args, env=sorted(os.environ))
+    requested = args[args.index("--permission-mode") + 1]
+    if requested == "bypassPermissions" and requested in gone:
+        sys.exit("disableBypassPermissionsMode prevents this mode")
+    if requested == "auto" and requested in gone:
+        sys.exit("invalid --permission-mode auto")
+    actual = told("claude-mode", requested)
     resumed = args[args.index("--resume") + 1] if "--resume" in args else None
     if resumed == "forgotten":
         sys.exit("No conversation found with session ID: forgotten")
@@ -380,7 +387,7 @@ def claude() -> None:
             continue
         text = message["message"]["content"][0]["text"]
         note(prompt=text, blocks=[b["type"] for b in message["message"]["content"]])
-        out({"type": "system", "subtype": "init", "session_id": session})
+        out({"type": "system", "subtype": "init", "session_id": session, "permissionMode": actual})
         count += 1
         word = text.rsplit("\n", 1)[-1]
         if word == "measure" and (HERE / "measure").exists():
@@ -426,6 +433,11 @@ def claude() -> None:
                 result("task", "done")
             else:
                 result(step, folder, answer["behavior"] != "allow")
+        if word.startswith("check "):
+            given = {"command": word.removeprefix("check "), "description": "Claude needs a decision."}
+            assistant(f"m{count}a", {"type": "tool_use", "id": f"c{count}", "name": "Bash", "input": given})
+            answer = ask_permission(server, "Bash", given, f"c{count}")
+            result(f"c{count}", answer["behavior"], answer["behavior"] != "allow")
         if word.startswith("run "):
             given = {"command": word.removeprefix("run ")}
             assistant(f"m{count}a", {"type": "tool_use", "id": f"c{count}", "name": "Bash", "input": given})
@@ -443,7 +455,8 @@ def claude() -> None:
             file = FILE if word == "write" else ".git/hooks/post-commit"
             given = {"file_path": str(Path(os.getcwd(), file)), "content": "new\n"}
             assistant(f"m{count}a", {"type": "tool_use", "id": "t1", "name": "Write", "input": given})
-            if ask_permission(server, "Write", given, "t1")["behavior"] == "allow":
+            if (word == "write" and actual in ("auto", "bypassPermissions") or
+                    ask_permission(server, "Write", given, "t1")["behavior"] == "allow"):
                 write_file()
                 result("t1", "File created")
             else:

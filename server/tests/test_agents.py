@@ -1024,7 +1024,17 @@ async def test_shell_folder_comes_from_the_step(desk: Desk, mode: str, monkeypat
         seen.append((command, folder))
         return await judge(session, command, folder)
 
-    monkeypatch.setattr(desk.runner, "calm_command", watch)
+    if mode == "agent":
+        monkeypatch.setattr(desk.runner, "calm_command", watch)
+    else:
+        (desk.notes_file.parent / "claude-mode").write_text("default")
+        fallback = desk.runner.auto_question
+
+        async def review(session, name, given, command, folder):
+            seen.append((command, folder))
+            return await fallback(session, name, given, command, folder)
+
+        monkeypatch.setattr(desk.runner, "auto_question", review)
     helper = desk.folder / "helper"
     helper.mkdir()
     for folder in (desk.folder, "after-cd", "helper"):
@@ -1032,6 +1042,10 @@ async def test_shell_folder_comes_from_the_step(desk: Desk, mode: str, monkeypat
     assert seen == [("pwd", str(desk.folder)), ("pwd", str(sub)), ("pwd", str(helper))]
     assert any("--resume" in args for args in desk.notes("args"))
     assert desk.event("approval_required") is None
+    if mode == "auto":
+        assert await desk.says(session, "shell unknown") == "completed"
+        assert not desk.event("approval_required") and seen[-1] == ("pwd", "")
+        return
     await desk.runner.handle_user_message(session.id, "shell unknown")
     asked = await desk.until(lambda: desk.event("approval_required"))
     await desk.runner.resolve_approval(asked["approval"]["id"], "reject")
