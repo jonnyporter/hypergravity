@@ -3,10 +3,22 @@
 # a half the first time, then only what changed, in about twenty seconds. No window, no app, no Xcode project. Works from
 # any folder, writes only to the temporary folder.
 cd "$(dirname "$0")/.." || exit 1
-made="${TMPDIR:-/tmp}/hypergravity-mac-tests"; bundle="$made/HypergravityTests.xctest/Contents"; mkdir -p "$bundle/MacOS"
+made="${TMPDIR:-/tmp}/hypergravity-mac-tests"
+cases=(mac/Tests)
+if [[ ${1:-} == --journeys ]]; then
+  shift
+  made="${TMPDIR:-/tmp}/journey"
+  cases=(mac/Tests/{RealHelperTests,TestDefaults}.swift tests/Journeys tests/Phone/Sources/Phone/NoKeychain.swift
+    ios/Hypergravity/App/{AppState,PairingModel,Overview,ChatModel}.swift)
+  export HYPERGRAVITY_PYTHON="${HYPERGRAVITY_PYTHON:-${PY:-$PWD/server/.venv/bin/python}}"
+  home=$(mktemp -d "${TMPDIR:-/tmp}/hg.XXXXXX") || exit 1
+  trap 'rm -rf "$home"' EXIT
+  export HOME="$home" CFFIXED_USER_HOME="$home"
+fi
+bundle="$made/HypergravityTests.xctest/Contents"; mkdir -p "$bundle/MacOS"
 exec 9> "$made/lock"; perl -MFcntl=:flock -e 'open my $lock, ">&=", 9; flock $lock, LOCK_EX'  # one at a time in this folder
 developer="$(xcrun --sdk macosx --show-sdk-platform-path)/Developer"
-sources=(); while IFS= read -r file; do sources+=("$file"); done < <(find shared vendor/SwiftMath mac/Hypergravity mac/Tests -name "*.swift" ! -path "*/App/Main.swift" | sort)
+sources=(); while IFS= read -r file; do sources+=("$file"); done < <(find shared vendor/SwiftMath mac/Hypergravity "${cases[@]}" -name "*.swift" ! -path "*/App/Main.swift" | sort)
 tests/parts.sh "$made/parts" "${sources[@]}"
 vt="${HYPERGRAVITY_VENDOR:-$PWD/vendor}/ghostty-vt.xcframework/macos-arm64_x86_64"
 flags=()

@@ -755,7 +755,9 @@ final class AppModel {
             groupCache.changed(from: sessions, to: shown)
             sessions = shown
         }
+        #if !HG_TESTING
         syncPreviewStores()
+        #endif
         keepPlaces(shown)
         let sorted = groupCache.groups(order: preferences.listOrder, kept: kept) {
             SessionGroups(shown, kept: kept, order: preferences.listOrder, projects: projects)
@@ -855,7 +857,7 @@ final class AppModel {
     /// Models, memory and phones change slowly and cost LM Studio a question each time.
     private func lookAtModels(_ client: APIClient) async {
         if loading != nil, !isOldHelper {
-            let new = try? await client.fetchLoading()
+            let new: ModelLoading? = try? await client.fetchLoading()
             if new == nil { overviewAt = nil }
             if new != nil || !isLoadingHere {
                 loading = new
@@ -953,7 +955,7 @@ final class AppModel {
         let phonesSeq = phonesFetchSeq
         async let settings = client.fetchHelperSettings()
         async let phones = client.fetchPhones()
-        async let loading = client.fetchLoading()
+        async let loading: ModelLoading? = client.fetchLoading()
         if let new = try? await settings, new != self.settings { self.settings = new }
         if let new = try? await phones { take(new, startedAt: phonesSeq, generation: phonesGeneration) }
         if let new = try? await loading, (new != nil || !isLoadingHere), new != self.loading {
