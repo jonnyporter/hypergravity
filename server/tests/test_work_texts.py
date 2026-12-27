@@ -17,7 +17,7 @@ from hypergravity_server.git_run import GitProblem
 from hypergravity_server.lmstudio import StreamEvent
 from hypergravity_server.models import ChatMessage, SessionSummary
 from hypergravity_server.projects import Projects
-from hypergravity_server.work_texts import WorkTexts, learn_style
+from hypergravity_server.work_texts import WorkTexts, _cheap_model, learn_style
 
 __all__ = ["own_surroundings"]
 
@@ -241,6 +241,21 @@ async def test_falls_back_to_cheapest_ready_agent_in_ask_mode(tmp_path: Path) ->
     assert call["may_run"] is False
     assert call["closed"] is True
     assert _snapshot(repo) == before
+
+
+@pytest.mark.parametrize(
+    ("models", "cheapest"),
+    [
+        (["gemini-4-neon-xhigh", "gemini-4-helium"], "gemini-4-helium"),
+        (["gemini-4-neon-xhigh"], None),
+        (["gpt-6.3-astra", "gpt-6-luna", "gpt-6.3-astra-mini"], "gpt-6.3-astra-mini"),
+        (["gpt-6.3-astra", "gpt-6-luna", "older gpt-5-mini"], "gpt-6-luna"),
+        (["claude-opus-5-6", "older claude-haiku-4", "claude-haiku-5-5"], "claude-haiku-5-5"),
+    ],
+)
+def test_a_large_model_never_passes_for_a_cheap_one(models: list[str], cheapest: str | None) -> None:
+    listed = [AgentModel(id=name.removeprefix("older "), name=name, is_older=name.startswith("older ")) for name in models]
+    assert _cheap_model(AgentInfo(id="a", name="A", state="ready", models=listed)) == cheapest
 
 
 async def test_git_fallback_matches_repo_style_and_fills_pr_template(tmp_path: Path) -> None:
