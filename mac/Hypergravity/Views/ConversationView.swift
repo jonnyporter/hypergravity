@@ -234,7 +234,7 @@ struct ConversationView: View {
 
     private func header(_ now: Standing) -> some View {
         let facts = now.work.map(WorkFact.all) ?? []
-        let workerName = app.name(session.worker)
+        let workerName = app.name(session.worker) + (session.fast ? " · " + Copy.Agents.speedFast : "")
         let multiCount = MultiRepoHeaderText.multiRepoCount(in: now.work)
         let suffix: String
         if let multiCount {
@@ -864,6 +864,7 @@ struct ConversationView: View {
                         showsStartRace = true
                     } : nil
                 ) { change(SessionChanges(worker: $0)) }
+                SpeedChoice(session: session, agents: app.agents, working: isWorking) { change(SessionChanges(fast: $0)) }
                 SessionFolder(session: session) { change(SessionChanges(folder: $0)) }
                     .layoutPriority(-1)
             }

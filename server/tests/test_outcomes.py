@@ -1587,6 +1587,19 @@ async def test_limit_usage_excludes_resets_and_overlapping_runs(tmp_path: Path) 
         await runner.shutdown()
 
 
+async def test_usage_separates_fast_turns(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path / "proj")
+    db, runner = await _make_runner(tmp_path)
+    await db.create_session(session_id="s", title="Work", workspace_path=str(repo), agent_id="codex", model_id="model")
+    for i in range(2):
+        await runner.outcomes.record_usage(
+            session_id="s", run_id=f"r{i}", project_path=str(repo), agent_id="codex", model_id="model",
+            tokens_in=10 + i, tokens_out=5, fast=bool(i),
+        )
+    cost = await runner.outcomes.cost_for("codex", project_path=str(repo), days=7)
+    assert {m.model_id: m.tokens_in for d in cost.by_day for m in d.by_model} == {"model": 10, "model (Fast)": 11}
+
+
 async def test_daily_model_cost(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path / "proj")
     db, runner = await _make_runner(tmp_path)

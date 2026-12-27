@@ -5,6 +5,17 @@ import Testing
 
 struct LevelTests {
 
+    @Test func onlyOfferedModelsShowFast() throws {
+        let json = """
+        {"id":"codex","state":"ready","name":"Codex","models":[
+            {"id":"new","name":"New","fast_description":"2x speed, increased usage"},
+            {"id":"other","name":"Other"}
+        ]}
+        """
+        let agent = try JSONDecoder().decode(AgentInfo.self, from: Data(json.utf8))
+        #expect(agent.models.map(\.fastDescription) == ["2x speed, increased usage", nil])
+    }
+
     // MARK: - Decoding old and new answers
 
     @Test func decodesOldAgentAnswerWithoutNewFields() throws {

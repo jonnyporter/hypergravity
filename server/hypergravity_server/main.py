@@ -1213,6 +1213,7 @@ def create_app(
         app.state.night_store = night_store
         app.state.night_probe = night_probe
         app.state.night_runner = night_runner
+        app.state.agent.night_tracks = night_runner.tracks
         app.state.night_lock = asyncio.Lock()
         app.state.night_task = None
         recovery_task = asyncio.create_task(
@@ -1770,6 +1771,11 @@ def create_app(
         database: Database = request.app.state.db
 
         session_id = str(uuid.uuid4())
+        if body.fast:
+            catalog = request.app.state.agent.agents
+            await catalog.settled()
+            if not catalog.fast_description(body.agent_id, body.model_id or "default"):
+                raise HTTPException(409, words.NOT_OFFERED)
         # A non-directory identifier keeps old helpers from silently using the default project.
         standalone = body.workspace_path == "hypergravity://question"
         workspace = body.workspace_path or cfg.default_workspace
@@ -1834,6 +1840,7 @@ def create_app(
                 agent_id=body.agent_id,
                 model_id=body.model_id or await default_model_of(body.agent_id, request.app),
                 reasoning_effort=body.reasoning_effort,
+                fast=body.fast,
                 agent_mode=body.agent_mode,
                 sandbox_policy=body.sandbox_policy,
                 context_length=body.context_length,
@@ -1941,6 +1948,13 @@ def create_app(
                     "model_id",
                     await default_model_of(updates["agent_id"], request.app),
                 )
+            if updates.get("fast"):
+                if agent.is_running(session_id) or await agent.is_rule_session(session_id) or agent.night_tracks(session_id):
+                    raise HTTPException(409, words.NOT_OFFERED)
+                if not agent.agents.fast_description(
+                    updates.get("agent_id", existing.agent_id), updates.get("model_id", existing.model_id)
+                ):
+                    raise HTTPException(409, words.NOT_OFFERED)
             workspace_changed = False
             if "workspace_path" in updates:
                 ws_path = Path(updates["workspace_path"]).expanduser()

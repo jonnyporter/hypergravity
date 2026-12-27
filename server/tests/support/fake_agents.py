@@ -629,6 +629,7 @@ def codex() -> None:
                 {
                     "model": "gpt-6.3-astra",
                     "displayName": "GPT-6.3-Astra",
+                    "serviceTiers": [{"id": "priority", "name": "Fast", "description": "2x speed, increased usage"}],
                     "isDefault": True,
                     "hidden": False,
                     "defaultReasoningEffort": "medium",

@@ -5621,6 +5621,17 @@
       },
       "comment": "When: it has to be signed in or updated in Terminal. Copies the command that stands above the button."
     },
+    "Agents.speedFast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speed · Fast"
+          }
+        }
+      }
+    },
     "Agents.copied": {
       "extractionState": "manual",
       "localizations": {

@@ -3361,7 +3361,7 @@ extension UpdateSessionRequest {
     init(_ change: SessionChanges) {
         self.init(
             title: change.title, agentID: change.worker?.agentID, modelID: change.worker?.modelID,
-            reasoningEffort: change.effort, agentMode: change.mode,
+            fast: change.fast, reasoningEffort: change.effort, agentMode: change.mode,
             sandboxPolicy: change.sandbox, contextLength: change.context, autoApprove: change.approvesEverything,
             workspacePath: change.folder,
             pinned: change.pinned,

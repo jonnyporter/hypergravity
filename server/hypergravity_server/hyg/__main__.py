@@ -57,7 +57,8 @@ hyg, Hypergravity in Terminal
   hyg ask --no-project "why?"     ask in an empty folder
   hyg quiet on|off               remember whether to hide routine steps
   hyg retitle [SESSION]           name the session from recent messages
-  hyg snip [NAME] [--save TEXT]  list, read or save text. /snip NAME adds it to the next message
+  hyg snip [NAME] [--save TEXT]  list, read or save text
+                       /snip NAME adds it to the next message
   hyg side "why this change?"     ask without adding to the session
   hyg ask "why is it slow?"       ask a question without changing files
   hyg plan "split the importer"   make a plan without changing files
@@ -73,6 +74,7 @@ Session options
       --mode MODE      ask, plan, agent (asks first), or auto (can still ask)
       --copy           work in a separate copy on a new Git branch
       --edits          edit files without asking, still ask before commands
+      --speed fast     request Fast for this session, standard to turn off
       --effort LEVEL   how long to think, such as low, medium, or high
   -C, --folder PATH    run in another folder
   -d, --detach         start in the background and return immediately
@@ -230,6 +232,7 @@ def _session_choices(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--copy", action="store_true")
     parser.add_argument("--edits", action="store_true")
     parser.add_argument("--effort")
+    parser.add_argument("--speed", choices=["fast", "standard"])
     parser.add_argument("-d", "--detach", action="store_true")
     parser.add_argument("--thoughts", action="store_true")
     parser.add_argument("--json", action="store_true")

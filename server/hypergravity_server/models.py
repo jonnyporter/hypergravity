@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 from pydantic import (
+    StrictBool,
     AfterValidator,
     BaseModel,
     Field,
@@ -742,6 +743,7 @@ class SessionSummary(BaseModel):
     # For another agent, the name that agent has for its model, or "default".
     model_id: str
     reasoning_effort: ReasoningEffort = "medium"
+    fast: StrictBool = False
     agent_mode: AgentMode = "agent"
     sandbox_policy: SandboxPolicy = "workspace"
     context_length: int = 32768
@@ -804,6 +806,7 @@ class CreateSessionRequest(BaseModel):
     own_copy: bool = False
     model_id: str | None = None
     reasoning_effort: ReasoningEffort = "medium"
+    fast: StrictBool = False
     agent_mode: AgentMode = "agent"
     sandbox_policy: SandboxPolicy = "workspace"
     context_length: ContextLength = 0
@@ -874,6 +877,7 @@ class UpdateSessionRequest(BaseModel):
     agent_id: AgentID | None = None
     model_id: str | None = None
     reasoning_effort: ReasoningEffort | None = None
+    fast: StrictBool | None = None
     agent_mode: AgentMode | None = None
     sandbox_policy: SandboxPolicy | None = None
     context_length: ContextLength | None = None

@@ -1402,6 +1402,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     /// The repository its own copy was made from.
     var copyOf: String? = nil
     var modelID: String
+    var fast = false
     var reasoningEffort: ReasoningEffort
     var agentMode: AgentMode
     var sandboxPolicy: SandboxPolicy
@@ -1445,6 +1446,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case agentID = "agent_id"
         case copyOf = "copy_of"
         case modelID = "model_id"
+        case fast
         case reasoningEffort = "reasoning_effort"
         case agentMode = "agent_mode"
         case sandboxPolicy = "sandbox_policy"
@@ -1557,6 +1559,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         agentID = try c.decodeIfPresent(String.self, forKey: .agentID) ?? Worker.local
         copyOf = try c.decodeIfPresent(String.self, forKey: .copyOf)
         modelID = try c.decodeIfPresent(String.self, forKey: .modelID) ?? ""
+        fast = try c.decodeIfPresent(Bool.self, forKey: .fast) ?? false
         let effortRaw = try c.decodeIfPresent(String.self, forKey: .reasoningEffort)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         reasoningEffort = (effortRaw?.isEmpty == false) ? ReasoningEffort(rawValue: effortRaw!) : .medium
@@ -1648,6 +1651,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         try c.encode(agentID, forKey: .agentID)
         try c.encodeIfPresent(copyOf, forKey: .copyOf)
         try c.encode(modelID, forKey: .modelID)
+        if fast { try c.encode(fast, forKey: .fast) }
         try c.encode(reasoningEffort, forKey: .reasoningEffort)
         try c.encode(agentMode, forKey: .agentMode)
         try c.encode(sandboxPolicy, forKey: .sandboxPolicy)
@@ -1783,6 +1787,7 @@ struct UpdateSessionRequest: Codable, Sendable {
     var title: String?
     var agentID: String?
     var modelID: String?
+    var fast: Bool? = nil
     var reasoningEffort: ReasoningEffort?
     var agentMode: AgentMode?
     var sandboxPolicy: SandboxPolicy?
@@ -1795,6 +1800,7 @@ struct UpdateSessionRequest: Codable, Sendable {
     var archived: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
+        case fast
         case title
         case agentID = "agent_id"
         case modelID = "model_id"

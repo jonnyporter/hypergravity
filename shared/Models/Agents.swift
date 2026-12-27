@@ -87,6 +87,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         let isOlder: Bool
         /// Only for the entry "default": the name of the model behind it right now.
         let standsFor: String?
+        var fastDescription: String? = nil
         /// True when this model accepts recorded audio input clips.
         let acceptsAudio: Bool
 
@@ -95,6 +96,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             case defaultEffort = "default_effort"
             case isOlder = "is_older"
             case standsFor = "stands_for"
+            case fastDescription = "fast_description"
             case acceptsAudio = "accepts_audio"
         }
 
@@ -121,6 +123,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             id = try c.decode(String.self, forKey: .id)
             name = try c.decode(String.self, forKey: .name)
             efforts = ReasoningEffort.unique(c.kindly(all: .efforts))
+            fastDescription = c.kindly(.fastDescription)
             let rawDefault = (c.kindly(.defaultEffort) as String?)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             defaultEffort = (rawDefault?.isEmpty == false) ? ReasoningEffort(rawValue: rawDefault!) : nil

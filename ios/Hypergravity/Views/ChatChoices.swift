@@ -17,6 +17,9 @@ struct ChatModelsScreen: View {
                     if let problem = chat.socket.lastError {
                         NoticeLine(text: problem, isProblem: true) { chat.socket.lastError = nil }
                     }
+                    SpeedChoice(session: chat.session, agents: appState.agents, working: chat.isWorking) {
+                        chat.choose(SessionChanges(fast: $0))
+                    }
                     WorkerPicker(
                         worker: chat.session.worker, isWorking: chat.isWorking,
                         effort: Binding(get: { chat.session.reasoningEffort }, set: { chat.choose(SessionChanges(effort: $0)) }),

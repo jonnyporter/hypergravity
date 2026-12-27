@@ -58,6 +58,7 @@ enum ChoiceWords {
 /// Choices for a session that the Mac has not confirmed yet.
 struct SessionChanges: Equatable, Sendable {
     var mode: AgentMode?
+    var fast: Bool?
     var effort: ReasoningEffort?
     var sandbox: SandboxPolicy?
     var context: Int?
@@ -74,6 +75,8 @@ struct SessionChanges: Equatable, Sendable {
     func applied(to session: SessionSummary, archivedAt: String? = nil) -> SessionSummary {
         var session = session
         if let mode { session.agentMode = mode }
+        if let fast { session.fast = fast }
+        if worker != nil { session.fast = false }
         if let effort { session.reasoningEffort = effort }
         if let sandbox { session.sandboxPolicy = sandbox }
         if let context { session.contextLength = context }

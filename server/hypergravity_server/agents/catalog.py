@@ -763,6 +763,13 @@ class AgentCatalog:
 
     # Working
 
+    def fast_description(self, id: str, model: str) -> str | None:
+        info = self._info(id)
+        if not info or (info.parent_id or id) != "codex":
+            return None
+        chosen = model if model not in ("", "default") else info.default_model
+        return next((m.fast_description for m in info.models if m.id == chosen), None)
+
     def efforts_of(self, id: str, model_id: str) -> list[str] | None:
         """Levels of a model of this agent, or `None` when they are not known yet."""
         known = self._known.get(id)

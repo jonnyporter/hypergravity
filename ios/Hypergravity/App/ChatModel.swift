@@ -1175,7 +1175,7 @@ final class ChatModel: ObservableObject, Hashable {
             }
             do {
                 confirmed = try await appState.updateSession(
-                    id: session.id, title: change.title, worker: change.worker, reasoningEffort: change.effort,
+                    id: session.id, title: change.title, worker: change.worker, fast: change.fast, reasoningEffort: change.effort,
                     agentMode: change.mode, sandboxPolicy: change.sandbox, contextLength: change.context,
                     autoApprove: change.approvesEverything, workspacePath: change.folder
                 )

@@ -521,6 +521,7 @@ struct ChatScreen: View {
 
     private var head: some View {
         let facts = chat.work.map(WorkFact.all) ?? []
+        let speed = chat.session.fast ? " · " + Copy.Agents.speedFast : ""
         return VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
                 BackButton { navigator.back() }
@@ -534,9 +535,9 @@ struct ChatScreen: View {
                         navigator.open(.project(ProjectWork.projectPath(of: chat.session)))
                     } label: {
                         ViewThatFits(in: .horizontal) {
-                            Text(place(appState.name(chat.session.worker)))
+                            Text(place(appState.name(chat.session.worker) + speed))
                             // The box below names the model as well.
-                            Text(place(agentName))
+                            Text(place(agentName + speed))
                         }
                         .type(.label)
                         .foregroundStyle(HG.muted)

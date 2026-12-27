@@ -145,6 +145,7 @@ class AgentModel(BaseModel):
     is_older: bool = False
     stands_for: str | None = None
     accepts_audio: bool = False
+    fast_description: str | None = None
 
 
 class AgentUsage(BaseModel):
@@ -759,6 +760,11 @@ async def _check_codex(
                 info.models.append(
                     AgentModel(
                         id=model["model"],
+                        fast_description=next((
+                            item["description"].strip() for item in model.get("serviceTiers") or []
+                            if isinstance(item, dict) and item.get("id") == "priority"
+                            and isinstance(item.get("description"), str) and item["description"].strip()
+                        ), None),
                         name=model["displayName"],
                         efforts=levels,
                         default_effort=default_effort,

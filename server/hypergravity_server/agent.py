@@ -1222,6 +1222,7 @@ class AgentRunner:
         self._closing: set[asyncio.Task[None]] = set()
         self._finishing: dict[asyncio.Task[None], str] = {}
         self._rule_sessions: set[str] = set()
+        self.night_tracks: Callable[[str], bool] = lambda _: False
         # Takes notes on what each session changes, when there is one.
         self.keeper: WorkKeeper | None = None
         # Keeps encrypted snapshots of files with keys before each run, when there is one.

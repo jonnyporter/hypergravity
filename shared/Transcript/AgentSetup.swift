@@ -195,3 +195,24 @@ struct AgentProgramButton: View {
         }
     }
 }
+
+struct SpeedChoice: View {
+    let session: SessionSummary
+    let agents: [AgentInfo]
+    let working: Bool
+    let choose: (Bool) -> Void
+
+    var body: some View {
+        if let agent = agents.first(where: { $0.id == session.agentID }),
+           let model = agent.models.first(where: { $0.id == (session.modelID == "default" ? agent.defaultModel : session.modelID) }),
+           let price = model.fastDescription {
+            Toggle(isOn: Binding(get: { session.fast }, set: choose)) {
+                VStack(alignment: .leading) {
+                    Text(Copy.Agents.speedFast)
+                    Text(verbatim: price).font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .disabled(working)
+        }
+    }
+}

@@ -515,6 +515,8 @@ async def worker_name(mac: Mac, session: dict[str, Any]) -> str:
         if agent["id"] == session["agent_id"]:
             title = _agent_title(agent)
             model = next((m["name"] for m in agent["models"] if m["id"] == session["model_id"]), session["model_id"])
+            if session.get("fast"):
+                title += " · Fast"
             return title if model in ("", "default") else f"{title}, {model}"
     return str(session["agent_id"])
 
@@ -624,6 +626,8 @@ async def begin(desk: Desk) -> dict[str, Any]:
         body["model_id"] = model
     if args.effort is not None:
         body["reasoning_effort"] = args.effort
+    if getattr(args, "speed", None):
+        body["fast"] = args.speed == "fast"
     session = await mac.post("/api/sessions", body, limit=120)
     if not args.json:
         await introduce(desk, session)
@@ -752,6 +756,8 @@ async def go(desk: Desk) -> int:
         )
         await check_effort(desk.mac, target_agent, target_model, args.effort)
         changes["reasoning_effort"] = args.effort
+    if getattr(args, "speed", None):
+        changes["fast"] = args.speed == "fast"
     if args.edits:
         changes["auto_approve"] = True
     if changes:
@@ -1996,6 +2002,9 @@ async def agents(desk: Desk) -> int:
         screen.tell(f"{screen.bold(title)}  {', '.join(w for w in words if w)}")
         if agent["models"]:
             names = ", ".join(m["name"] for m in agent["models"])
+            for model in agent["models"]:
+                if cost := model.get("fast_description"):
+                    screen.tell(f"  {model['name']} · --speed fast · {plain(cost, strict=True)}")
             screen.tell(f"  {screen.dim(f'hyg -a {agent["id"]} -m …: {names}')}")
         for note in agent["notes"]:
             screen.tell(f"  {screen.dim(note)}")

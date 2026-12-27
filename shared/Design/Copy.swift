@@ -981,6 +981,7 @@ enum Copy {
         /// The same button and the one for the code, for two seconds after a click.
         static var copied: String { tr("Agents.copied", "Copied") }
         /// When: it is not installed. Opens the page of the maker.
+        static var speedFast: String { tr("Agents.speedFast", "Speed · Fast") } // words: draft
         static var get: String { tr("Agents.get", "Open website") }
         /// When: someone is signing in right now. Ends that.
         static var cancel: String { tr("Agents.cancel", "Cancel") }

@@ -656,6 +656,7 @@ SCHEMA_SQL += _keep_new_fields(
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("title_key", "TEXT"),
+    ("fast", "INTEGER NOT NULL DEFAULT 0"),
     ("agent_mode", "TEXT NOT NULL DEFAULT 'agent'"),
     ("sandbox_policy", "TEXT NOT NULL DEFAULT 'workspace'"),
     ("context_length", "INTEGER NOT NULL DEFAULT 32768"),
@@ -1590,6 +1591,7 @@ class Database:
             copy_of=row["copy_of"],
             model_id=row["model_id"],
             reasoning_effort=row["reasoning_effort"],
+            fast=bool(row["fast"]),
             agent_mode=row["agent_mode"] or "agent",
             sandbox_policy=row["sandbox_policy"] or "workspace",
             context_length=int(row["context_length"]),
@@ -1772,6 +1774,7 @@ class Database:
         workspace_path: str,
         model_id: str,
         reasoning_effort: ReasoningEffort = "medium",
+        fast: bool = False,
         agent_mode: AgentMode = "agent",
         sandbox_policy: SandboxPolicy = "workspace",
         context_length: int = 0,
@@ -1806,11 +1809,11 @@ class Database:
                         """
                         INSERT INTO sessions (
                             id, title, title_key, workspace_path, agent_id, copy_of, model_id,
-                            reasoning_effort, agent_mode, sandbox_policy, context_length,
+                            reasoning_effort, fast, agent_mode, sandbox_policy, context_length,
                             auto_approve, plan_steps_json, current_focus,
                             created_at, updated_at, agent_refs_json,
                             imported_from, imported_summary, imported_source_path
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             sid,
@@ -1821,6 +1824,7 @@ class Database:
                             copy_of,
                             model_id,
                             reasoning_effort,
+                            int(fast),
                             agent_mode,
                             sandbox_policy,
                             int(context_length),
@@ -1979,6 +1983,7 @@ class Database:
             "agent_id",
             "model_id",
             "reasoning_effort",
+            "fast",
             "agent_mode",
             "sandbox_policy",
             "context_length",
@@ -2005,6 +2010,8 @@ class Database:
                     fields[k] = int(v)
                 else:
                     fields[k] = v
+        if "agent_id" in fields or "model_id" in fields:
+            fields.setdefault("fast", False)
         if "title" in fields:
             fields["title_key"] = "custom"
         if self.prepare_search is not None and ("title" in fields or "workspace_path" in fields):

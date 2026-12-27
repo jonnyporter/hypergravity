@@ -398,6 +398,8 @@ class Outcomes:
                 await conn.executescript(_SCHEMA_SQL)
                 async with conn.execute("PRAGMA table_info(session_outcomes)") as cur:
                     columns = {row[1] for row in await cur.fetchall()}
+                if "fast" not in columns:
+                    await conn.execute("ALTER TABLE session_outcomes ADD COLUMN fast INTEGER NOT NULL DEFAULT 0")
                 for column in ("five_hour_share", "weekly_share"):
                     if column not in columns:
                         await conn.execute(f"ALTER TABLE session_outcomes ADD COLUMN {column} REAL")
@@ -415,6 +417,7 @@ class Outcomes:
         project_path: str,
         agent_id: str,
         model_id: str | None,
+        fast: bool = False,
         outcome: str = "completed",
         detail: str | None = None,
         tokens_in: int | None = None,
@@ -485,7 +488,7 @@ class Outcomes:
                             if raw_model and raw_model not in _DEFAULT_MODEL_IDS
                             else effective_model
                         )
-                        usd = estimate_cost_usd(agent_id, rate_model, new_in, new_cached, new_out)
+                        usd = None if existing["fast"] else estimate_cost_usd(agent_id, rate_model, new_in, new_cached, new_out)
                         is_finalized = existing["duration_seconds"] is not None
                         next_outcome = str(existing["outcome"]) if is_finalized else outcome
                         next_detail = (
@@ -520,6 +523,8 @@ class Outcomes:
                                 run_id,
                             ),
                         )
+                    if fast:
+                        await conn.execute("UPDATE session_outcomes SET fast=1, estimated_usd=NULL WHERE run_id=?", (run_id,))
                     await conn.execute("COMMIT")
                 except Exception:
                     await conn.execute("ROLLBACK")
@@ -643,7 +648,7 @@ class Outcomes:
                                 if raw_model and raw_model not in _DEFAULT_MODEL_IDS
                                 else effective_model
                             )
-                            usd = estimate_cost_usd(agent_id, rate_model, new_in, new_cached, new_out)
+                            usd = None if existing["fast"] else estimate_cost_usd(agent_id, rate_model, new_in, new_cached, new_out)
                         created = started_at or str(existing["created_at"])
                         next_duration = duration if duration is not None else existing["duration_seconds"]
                         await conn.execute(
@@ -853,7 +858,7 @@ class Outcomes:
             await self._db._configure_conn(conn)
             async with conn.execute(
                 f"""
-                SELECT model_id, tokens_in, tokens_cached, tokens_out, estimated_usd, created_at
+                SELECT model_id, fast, tokens_in, tokens_cached, tokens_out, estimated_usd, created_at
                 FROM session_outcomes {where}
                 ORDER BY created_at ASC
                 """,
@@ -870,7 +875,7 @@ class Outcomes:
             if all(row[key] is None for key in ("tokens_in", "tokens_cached", "tokens_out")):
                 continue
             date = str(row["created_at"])[:10]
-            name = str(row["model_id"] or "")
+            name = str(row["model_id"] or "") + (" (Fast)" if row["fast"] else "")
             if date not in days_by_date:
                 days_by_date[date] = DailyCost(day=date, estimated_usd=0.0)
             daily = days_by_date[date]
@@ -1099,6 +1104,7 @@ async def _record_ending_inner(
                 agent_id=session.agent_id,
                 model_id=model_id or session.model_id,
                 outcome=ending.outcome,
+                fast=ending.fast,
                 detail=ending.detail,
                 tokens_in=ending.tokens_in,
                 tokens_cached=ending.tokens_cached,
