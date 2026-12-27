@@ -44,6 +44,7 @@ struct ColorChoices: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            AppIconRow().padding(.bottom, 18)
             accent
             background.padding(.top, 14)
             hole.padding(.top, 22)

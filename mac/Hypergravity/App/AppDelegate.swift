@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var notifier = Notifier(desk: desk)
     private lazy var presence = Presence(desk: desk)
     private lazy var quick = QuickQuestion(app: desk.app)
+    private var iconAppearance: NSKeyValueObservation?
     private var isQuitting = false
 
     func applicationWillFinishLaunching(_ note: Notification) {
@@ -35,6 +36,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             self, selector: #selector(languageChanged(_:)), name: AppLanguage.changed, object: nil
         )
+        DeviceIcon.apply()
+        iconAppearance = NSApp.observe(\.effectiveAppearance) { _, _ in
+            Task { @MainActor in DeviceIcon.apply() }
+        }
         notifier.start()
         presence.start()
         desk.app.start()

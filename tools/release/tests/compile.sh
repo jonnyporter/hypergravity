@@ -17,7 +17,7 @@ swiftc -disable-sandbox -parse-as-library -swift-version 5 -module-name Hypergra
     -enable-batch-mode -j 4 -output-file-map "$made/parts/map.json" "$sources[@]" \
     -o "$out/MacOS/Hypergravity"
 cp -R ../vendor/SwiftMath/mathFonts.bundle ../shared/Fonts/*.ttf ../shared/Resources/default-keybindings.json \
-    licenses/{ghostty,swiftmath}.txt "$out/Resources/"
+    Hypergravity/IconPictures/*.png licenses/{ghostty,swiftmath}.txt "$out/Resources/"
 for file in ../shared/Resources/*.xcstrings Hypergravity/*.xcstrings; do
     xcstringstool compile "$file" -o "$out/Resources"
 done
@@ -25,3 +25,8 @@ sed -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/net.oovra.hypergravity.mac/g' -e 's/$(DEV
     -e 's/$(EXECUTABLE_NAME)/Hypergravity/g' -e 's/$(PRODUCT_NAME)/Hypergravity/g' \
     -e "s/\$(MARKETING_VERSION)/$RELEASE_VERSION/g" -e "s/\$(CURRENT_PROJECT_VERSION)/$RELEASE_BUILD/g" \
     Hypergravity/Info.plist > "$out/Info.plist"
+dock="$out/PlugIns/DockTile.docktileplugin/Contents"
+mkdir -p "$dock/MacOS"
+clang -target arm64-apple-macos14.0 -fobjc-arc -bundle -framework AppKit DockTile/DockTile.m -o "$dock/MacOS/DockTile"
+sed -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/net.oovra.hypergravity.mac.docktile/g' -e 's/$(DEVELOPMENT_LANGUAGE)/en/g' \
+    -e 's/$(EXECUTABLE_NAME)/DockTile/g' -e 's/$(PRODUCT_NAME)/DockTile/g' DockTile/Info.plist > "$dock/Info.plist"

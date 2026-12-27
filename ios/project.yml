@@ -49,6 +49,7 @@ targets:
         PRODUCT_NAME: Hypergravity
         INFOPLIST_KEY_CFBundleDisplayName: "Hypergravity"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconLens AppIconWaves
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SWIFT_EMIT_LOC_STRINGS: YES
         CODE_SIGN_STYLE: Automatic

@@ -491,6 +491,7 @@ import XCTest
                 StepList(steps: steps)
                 MessageText(text: answer)
             }),
+            ("icons", panel { AppIconRow() }),
             ("changes", panel {
                 WorkHead(title: "Harbor", note: "Two changes")
                 DiffView(path: "Shipping/Delivery.swift", diff: diff)

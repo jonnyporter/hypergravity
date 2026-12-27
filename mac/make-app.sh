@@ -188,7 +188,8 @@ done < <(find "$IN" -type f ! -path "$IN/bin/*" \( -name '*.so' -o -name '*.dyli
 "${sign[@]}" --identifier net.oovra.hypergravity.docs "$IN/bin/hypergravity-docs" 2>/dev/null
 "${sign[@]}" $entitled --identifier net.oovra.hypergravity.helper "$IN/bin/hypergravity-helper" 2>/dev/null
 "${sign[@]}" "$NEW/Contents/Helpers/Hypergravity Hands.app" 2>/dev/null
-signedParts=$(( $#libraries + 4 ))
+"${sign[@]}" "$NEW/Contents/PlugIns/DockTile.docktileplugin"
+signedParts=$(( $#libraries + 5 ))
 if [[ -x "$NEW/Contents/Helpers/hypergravity-update" ]]; then
   (( signedParts += 1 ))
   "${sign[@]}" --identifier net.oovra.hypergravity.update "$NEW/Contents/Helpers/hypergravity-update"

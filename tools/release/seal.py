@@ -12,6 +12,7 @@ APPLE = HERE / "apple.sh"
 ROOT = HERE.parents[1]
 RIGHTS = ROOT / "mac/Hypergravity/Hypergravity.entitlements"
 ALLOWED = {"com.apple.security.automation.apple-events": True, "com.apple.security.device.audio-input": True}
+DOCK = Path("Contents/PlugIns/DockTile.docktileplugin")
 HANDS = Path("Contents/Helpers/Hypergravity Hands.app")
 BUNDLE = "net.oovra.hypergravity.mac"
 
@@ -52,6 +53,9 @@ def verify(app: Path, version: str, build: str, team: str) -> None:
     for bundle in (app, app / HANDS):
         info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
         require((info["CFBundleShortVersionString"], info["CFBundleVersion"]) == (version, build), "Wrong bundle version")
+    require((app / DOCK / "Contents/MacOS/DockTile").is_file(), "Missing Dock plug-in")
+    require(plistlib.loads((app / "Contents/Info.plist").read_bytes()).get("NSDockTilePlugIn") == DOCK.name,
+            "Wrong Dock plug-in")
     main = app / "Contents/MacOS/Hypergravity"
     programs = parts(app)
     require(main in programs and app / "Contents/Helpers/hypergravity-update" in programs, "Missing app or updater")
@@ -75,11 +79,12 @@ def seal(app: Path, configuration: Path) -> None:
     info.write_bytes(plistlib.dumps(facts))
     require(plistlib.loads(RIGHTS.read_bytes()) == ALLOWED, "Review the app rights")
     for program in parts(app):
-        if program == app / "Contents/MacOS/Hypergravity" or program.is_relative_to(app / HANDS):
+        if program == app / "Contents/MacOS/Hypergravity" or program.is_relative_to(app / HANDS) or program.is_relative_to(app / DOCK):
             continue
         identifiers = {"hypergravity-helper": "helper", "hypergravity-engine": "engine", "hypergravity-docs": "docs"}
         ident = identifiers.get(program.name)
         run(APPLE, "sign", *(["--identifier", f"net.oovra.hypergravity.{ident}"] if ident else []), program)
+    run(APPLE, "sign", app / DOCK)
     run(APPLE, "sign", app / HANDS)
     run(APPLE, "sign", "--entitlements", RIGHTS, app)
     verify(app, facts["CFBundleShortVersionString"], facts["CFBundleVersion"], os.environ["RELEASE_TEAM"])

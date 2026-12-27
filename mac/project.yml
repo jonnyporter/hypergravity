@@ -31,6 +31,11 @@ targets:
     type: application
     platform: macOS
     dependencies:
+      - target: DockTile
+        embed: true
+        link: false
+        copy:
+          destination: plugins
       - package: updater
         product: UpdateKit
       - package: updater
@@ -55,6 +60,7 @@ targets:
     info:
       path: Hypergravity/Info.plist
       properties:
+        NSDockTilePlugIn: DockTile.docktileplugin
         CFBundleDisplayName: Hypergravity
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
@@ -87,6 +93,23 @@ targets:
             LSHandlerRank: None
             LSItemContentTypes:
               - public.folder
+  DockTile:
+    type: bundle
+    platform: macOS
+    sources: [DockTile]
+    settings:
+      base:
+        WRAPPER_EXTENSION: docktileplugin
+        MACH_O_TYPE: mh_bundle
+        CLANG_ENABLE_OBJC_ARC: YES
+        PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity.mac.docktile
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
+    info:
+      path: DockTile/Info.plist
+      properties:
+        CFBundleExecutable: "$(EXECUTABLE_NAME)"
+        NSPrincipalClass: HGDockTile
   HypergravityTests:
     type: bundle.unit-test
     platform: macOS

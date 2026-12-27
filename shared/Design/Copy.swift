@@ -206,6 +206,11 @@ enum Copy {
         static var runChecks: String { tr("List.runChecks", "Check this Mac") } // words: draft
         static var fix: String { tr("List.fix", "Try safe repairs") } // words: draft
         static var endLeft: String { tr("List.endLeft", "Stop leftover commands") } // words: draft
+        static var iconSetting: String { tr("List.iconSetting", "App icon") } // words: draft
+        static var iconOriginal: String { tr("List.iconOriginal", "Original") } // words: draft
+        static var iconLens: String { tr("List.iconLens", "Lens") } // words: draft
+        static var iconWaves: String { tr("List.iconWaves", "Waves") } // words: draft
+        static var iconFailed: String { tr("List.iconFailed", "Could not change the app icon.") } // words: draft
         static var pin: String { tr("List.pin", "Pin") }
         // words: draft
         static var unpin: String { tr("List.unpin", "Unpin") }
