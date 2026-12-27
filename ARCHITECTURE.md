@@ -41,13 +41,13 @@ All timestamps are ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`). All JSON keys use `sna
 - `GET /api/status`
   ```json
   {
-    "hostname": "sams-macbook-pro",
+    "hostname": "Sams-MacBook-Pro",
     "server_id": "<uuid4>",
-    "lan_url": "http://192.168.1.24:8765",
+    "lan_url": "http://192.0.2.8:8765",
     "tailscale_url": null,
     "lm_studio_online": true,
     "loaded_models": ["muse-glimmer-1.5-30b-mlx"],
-    "default_workspace": "/Users/alex/Developer",
+    "default_workspace": "/Users/sam/Developer",
     "memory_total_gb": 36.0,
     "memory_used_gb": 22.4,
     "memory_available_gb": 13.6,
@@ -90,8 +90,8 @@ All timestamps are ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`). All JSON keys use `sna
 - `GET /api/workspaces?path=<optional_dir>`
   ```json
   {
-    "current_path": "/Users/alex/Developer",
-    "parent_path": "/Users/alex",
+    "current_path": "/Users/sam/Developer",
+    "parent_path": "/Users/sam",
     "quick_paths": [{"name": "Scratch", "path": "..."}],
     "entries": [{"name": "hypergravity", "path": "...", "is_dir": true}]
   }
@@ -179,7 +179,7 @@ All timestamps are ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`). All JSON keys use `sna
 {
   "id": "uuid",
   "title": "New Chat",
-  "workspace_path": "/Users/alex/Developer/hypergravity",
+  "workspace_path": "/Users/sam/Developer/hypergravity",
   "model_id": "muse-glimmer-1.5-30b-mlx",
   "reasoning_effort": "medium",
   "agent_mode": "agent",

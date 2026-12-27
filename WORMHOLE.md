@@ -58,3 +58,26 @@ faults, each shown with the old code:
 
 After the update the Mac keeps the old room open, but only to tell a phone from then what it has to do (`before.py`).
 No request from there reaches the app. The room and its key go as soon as the first phone is paired anew.
+
+## Run your own relay
+
+In `relay/`, with Node and a Cloudflare account, run `npm ci` and `npx wrangler login`.
+Enable workers.dev in your account. Keep the Worker name and Durable Object migration
+in wrangler.jsonc. Account selection stays in your shell. Deploy from this folder
+with the following command, replacing the placeholder with your dashboard account ID.
+
+```sh
+CLOUDFLARE_ACCOUNT_ID="your-account-id" npm run deploy
+```
+
+Use the HTTPS origin printed by Wrangler, without a path. The Pages proxy is optional.
+Quit the Mac app and stop the helper. In the existing `~/.hypergravity/config.json`
+set `"wormhole_url": "https://hypergravity-wormhole.your-subdomain.workers.dev"`.
+Keep all other fields. For a standalone helper you can instead set
+`HYPERGRAVITY_WORMHOLE_URL` in its environment. Start the Mac app again.
+The Mac uses the helper's address. Pair the phone again using its new code,
+which carries the address and room proof. Test away from Wi-Fi.
+
+Notifications are optional. Set APNS_BUNDLE_ID in wrangler.jsonc to your phone
+app's bundle ID. Use `npx wrangler secret put` once for each of APNS_KEY_P8
+(the entire Apple key), APNS_KEY_ID and APNS_TEAM_ID. Keep them out of Git.

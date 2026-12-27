@@ -469,9 +469,8 @@ enum ConnectionConfigStore {
     // Older versions kept their keys in these places. They open nothing any more, so they only go.
     private static let oldDefaults = [
         "net.oovra.hypergravity.connection.meta", "net.oovra.hypergravity.connection.token",
-        "net.oovra.museremote.connection.meta", "net.oovra.museremote.connection.token",
     ]
-    private static let oldKeychainServices = [keychainService, "net.oovra.museremote"]
+    private static let oldKeychainServices = [keychainService]
     private static let oldKeychainAccount = "bearer_token"
 
     private struct StoredConnectionRecord: Codable {

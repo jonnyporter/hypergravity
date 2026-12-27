@@ -77,3 +77,13 @@ def test_no_file_needs_itself_while_it_loads() -> None:
     for name in sorted(files):
         circle = look(name, [])
         assert circle is None, "A circle: " + " needs ".join(one.removeprefix("hypergravity_server.") for one in circle or [])
+
+
+def test_tracked_source_is_public_safe() -> None:
+    from tests.source_privacy import findings, scan
+
+    for sample in (b"/Users/" + b"unlisted", b"f1" * 16, b"dev@" + b"real.org",
+                   b"192.168." + b"66.45", b"ghp_" + b"x" * 36):
+        assert findings("sample", b"first\n" + sample)[0].startswith("sample:2 ")
+    problems = scan()
+    assert not problems, "\n".join(problems)
