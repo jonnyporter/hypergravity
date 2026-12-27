@@ -177,6 +177,7 @@ class Live:
     # Files it changed since the last message that began a run, and those that it changed for the first
     # time since the last look at the folder.
     run: set[str] = field(default_factory=set)
+    turn_start: tuple[str, float] | None = None
     unseen: set[str] = field(default_factory=set)
     # How the folder was before the step that is under way.
     tip: str | None = None
@@ -2188,6 +2189,8 @@ class WorkKeeper:
                 if isinstance(message, dict) and message.get("role") == "user":
                     live = self.live(session_id)
                     live.prompt = str(message.get("content") or "")
+                    if not live.has_begun and message.get("id"):
+                        live.turn_start = (message["id"], time.time())
                     raw_asked = message.get("asked")
                     if raw_asked:
                         try:
@@ -2497,6 +2500,39 @@ class WorkKeeper:
             self._look_later(session_id)
             self.tell(session_id)
 
+    async def _after_turn(self, session_id: str, number: int, message: str, began: float) -> None:
+        """Agents can change files without ever reporting a tool step."""
+        from .change_ranges import Folder, compare
+
+        record, live = self._records.get(session_id), self.live(session_id)
+        if not record or not record.root or len(record.repos) >= 2 or session_id in self._paused:
+            return
+        ref = f"refs/hypergravity/{session_id}/{message}"
+        folder = Folder(record.folder, "", record.target or "main")
+        try:
+            async with asyncio.timeout(_MOST_WAIT):
+                store = git_work._store_of(record.folder)
+                if (store / "HEAD").is_file() and not await git_run.ask(record.folder, "rev-parse", "--git-dir"):
+                    with git_run.with_store(store, Path(record.folder)):
+                        changes = await compare(folder, "turn", ref, space=False, count=True, store=store)
+                else:
+                    changes = await compare(folder, "turn", ref, space=False, count=True)
+        except (GitProblem, OSError, TimeoutError) as exc:
+            logger.info("Could not compare the turn: %s", type(exc).__name__)
+            return
+        if live.run_number != number or self._records.get(session_id) is not record or session_id in self._paused:
+            return
+        paths = []
+        for change in changes or []:
+            path = _below(record.root, record.folder, change["path"])
+            if not path or path in live.run:
+                continue
+            owner, at = self._claims.get((record.root, path), (session_id, 0.0))
+            if owner == session_id or at < began:
+                paths.append(path)
+        if paths:
+            self._add(session_id, paths)
+
     async def _after_command(self, session_id: str, began: float, ended: float) -> None:
         """A command does not say what it changed. So everything counts that changed while it ran."""
         record, live = self._records.get(session_id), self.live(session_id)
@@ -2551,12 +2587,17 @@ class WorkKeeper:
         live.has_begun = False
         if self.files is not None:
             self.files.run_ended(session_id)
+        start, live.turn_start = live.turn_start, None
         if record is None or told is None:
             self._clear_run_timing(live)
             return
         run = LastRun(**told)
+        if start and record.can_go_back:
+            task = self.in_background(self._after_turn(session_id, live.run_number, *start))
+            live.commands.add(task)
+            task.add_done_callback(live.commands.discard)
         span_data = self._take_run_span(session_id, live, record, run)
-        live.is_looking = self._engine.is_there and (record.is_copy or bool(record.touched))
+        live.is_looking = self._engine.is_there and bool(record.is_copy or record.touched or live.commands)
         record.run_files = len(live.run)
         self.checker.drop(session_id)
         if len(record.repos) < 2 and run.outcome == "completed" and (live.run or live.commands):
