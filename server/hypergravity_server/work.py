@@ -293,6 +293,8 @@ class RepoRecord(BaseModel):
     start: str | None = None
     touched: list[str] = Field(default_factory=list)
     facts: Facts | None = None
+    guard_tree: str | None = None
+    guard_findings: list[GuardFinding] = Field(default_factory=list)
     proven: str | None = None
     sorted_out: list[str] = Field(default_factory=list)
     request: WorkRequest | None = None
@@ -371,6 +373,7 @@ class WorkRecord(BaseModel):
     fix_tree: str | None = None
     agreed: Agreed | None = None
     failed_tries: list[FailedTry] = Field(default_factory=list)
+    seen_tests: list[str] = Field(default_factory=list)
     guard_tree: str | None = None
     guard_findings: list[GuardFinding] = Field(default_factory=list)
     read_first: ReadFirst | None = None
@@ -526,8 +529,25 @@ def can_bundle_approval(tool_name: str | None, command: str | None, sandboxed: b
     return tool_name == "run_command" and sandboxed is True and bool(command and command.strip())
 
 
+def test_notice(findings: list[GuardFinding]) -> str:
+    return words.TEST_REVERSED if any(f.kind == "reversed" for f in findings) else words.TEST_CHANGED
+
+
+def test_differences(findings: list[GuardFinding]) -> str:
+    lines = [str(test_notice(findings))]
+    for item in sorted(findings, key=lambda f: f.kind != "reversed")[:3]:
+        left, right = (plain(x, strict=True).strip() for x in (item.before, item.after))
+        lines.append(f"{plain(item.path, strict=True)}  {left or '∅'}  →  {right or '∅'}")
+    if len(findings) > 3:
+        lines.append(words.more_tests(len(findings) - 3))
+    return "\n".join(lines)
+
+
 def active_guard_findings(record: WorkRecord | None) -> list[GuardFinding]:
     """Findings stored for the exact content tree in `record.facts`."""
+    if record and len(record.repos) >= 2:
+        return [f for repo in record.repos if repo.facts and repo.guard_tree
+                and repo.guard_tree == repo.facts.tree for f in repo.guard_findings]
     if record is None or record.facts is None or not record.facts.tree:
         return []
     if record.guard_tree != record.facts.tree:
@@ -634,6 +654,9 @@ def work_of(
             if len(outside) >= MAX_TAINT_SOURCES:
                 break
     work.outside_read = outside
+    findings = active_guard_findings(known)
+    if work.state == "ready" and findings and known.seen_tests != [f.id for f in findings]:
+        work.line = test_notice(findings)
     raw_line = work.line
     clean_line = scrub(raw_line) if scrub is not None else raw_line
     if clean_line != raw_line and work.asks is not None and work.asks.fits_banner:

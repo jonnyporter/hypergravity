@@ -16,8 +16,10 @@ from ..computer import words as computer_words
 from ..files.api import place_for
 from ..files.spots import Refused, find
 from ..lifecycle import CommandRegistry
+from ..work import GuardFinding, active_guard_findings, test_differences
 from ..words import clean_said
 
+TEST_ACTIONS = {"merge", "merge_all", "pull", "pulls", "merge_pr", "squash", "auto_merge", "commit", "commit_push", "push"}
 GIT = {"incoming", "commit", "merge", "merge_all", "push", "commit_push", "copy", "restore", "discard", "pull", "pulls",
        "undo_merge", "publish", "move", "merge_pr", "squash", "close_pr", "ready", "base", "auto_merge"}
 OUTSIDE = {"push", "commit_push", "pull", "pulls", "publish", "move", "merge_pr", "squash", "close_pr",
@@ -30,6 +32,9 @@ class View:
     kind: str
     subject: str = ""
     step: bool = False
+    tests: list[GuardFinding] = field(default_factory=list)
+    reviewed: dict[str, list[str]] = field(default_factory=dict)
+    group_tests: list[str] | None = None
     group_merge: bool = False
     branch: str = ""
     facts: list[str] = field(default_factory=list)
@@ -159,7 +164,12 @@ async def _session(request: Request, view: View, sid: str, proposal: dict[str, A
     if multi:
         await keeper.refresh_repos(sid, record)
     elif record and (record.is_copy or record.touched):
-        await keeper.look(sid, update_read_first=False)
+        await keeper.look(sid, run_guard=view.kind in TEST_ACTIONS, update_read_first=False)
+    if view.kind in TEST_ACTIONS and (found := active_guard_findings(record)):
+        view.tests.extend(found)
+        view.reviewed[sid] = [f.id for f in found]
+        item["tests"] = view.reviewed[sid]
+        view.seen.append((sid, found))
     work = keeper.work_for(session)
     facts = keeper.facts_of(sid)
     view.seen.append((work.checks, work.main, work.changes, work.clash, work.request, work.repos, work.landing_id))
@@ -176,7 +186,7 @@ async def _session(request: Request, view: View, sid: str, proposal: dict[str, A
     if facts:
         view.seen.append((facts.branch, facts.tip, facts.tree, facts.results, facts.remote))
         view.targets.append((facts.target, facts.target_tip))
-        view.approved[sid] = (facts.tip, facts.tree, facts.target, facts.target_tip)
+        view.approved[sid] = (facts.tip, facts.tree, facts.target, facts.target_tip, *view.reviewed.get(sid, []))
         view.commits += facts.unpushed
         if view.kind in {"merge", "merge_all", "undo_merge"}:
             view.branch = facts.target or view.branch
@@ -304,6 +314,21 @@ async def look(
         for part in group.parts:
             if part.session_id:
                 await _session(request, view, part.session_id)
+        if kind == "merge":
+            from ..groups import _project_values, _scrub
+            source = await git_work.tip_of(group.project, f"refs/heads/{group.integration_branch}")
+            target = await git_work.tip_of(group.project, f"refs/heads/{group.target}")
+            if source and target:
+                values = await _project_values(group.project)
+                try:
+                    found = await request.app.state.work.lander.branch_findings(
+                        group.project, target, source, task=group.title, scrub=lambda text: _scrub(text, values)
+                    )
+                except git_run.GitProblem as exc:
+                    raise HTTPException(409, words.COULD_NOT_LOOK) from exc
+                view.tests = found
+                view.group_tests = [source, target, *(f.id for f in found)]
+                view.seen.append(view.group_tests)
         view.subject, view.branch = _short(group.title), group.target
         await _tree(group.project, view, group.target)
     if race := path.get("race_id"):
@@ -557,4 +582,8 @@ async def look(
         view.subject = _short(specific)
     if not view.subject:
         view.subject = _short(next(iter(path.values()), None))
+    if view.tests:
+        view.warning = "\n".join(filter(None, [test_differences(view.tests), view.warning]))
+        if view.checks and view.checks["state"] == "passed":
+            view.checks = None
     return view

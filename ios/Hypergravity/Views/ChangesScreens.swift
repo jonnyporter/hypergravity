@@ -114,6 +114,15 @@ struct ChangesScreen: View {
                                 ScrollView {
                                     VStack(alignment: .leading, spacing: 0) {
                                         heading
+                                        if let findings = answer?.guardFindings, !findings.isEmpty {
+                                            ForEach(findings.prefix(3)) { finding in
+                                                Text(verbatim: "\(finding.before) → \(finding.after)")
+                                                    .foregroundStyle(HG.bad)
+                                            }
+                                            .task(id: findings) {
+                                                await chat.client.sawTests(findings.map(\.id), sessionID: chat.session.id)
+                                            }
+                                        }
                                         notices
                                         if isFinding, showsFindButton {
                                             findBar

@@ -272,6 +272,12 @@ struct SureSheet: View {
                     .accessibilityAddTraits(.isHeader)
                 if let warning = facts.warning {
                     Text(verbatim: warning).foregroundStyle(HG.bad)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .task(id: facts.code) {
+                            for item in facts.tasks ?? [] {
+                                if let ids = item.tests { await prompt.client?.sawTests(ids, sessionID: item.id) }
+                            }
+                        }
                 }
                 if let consequence = facts.consequence {
                     Text(verbatim: consequence)

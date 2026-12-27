@@ -1050,6 +1050,7 @@ enum MultiRepo {
     static func weakestChecks(in repos: [WorkRepo]) -> Work.Checks? {
         let checked = repos.filter { $0.isWritableGit && $0.checks != nil }.compactMap(\.checks)
         guard var weakest = checked.min(by: { checkRank($0) < checkRank($1) }) else { return nil }
+        weakest.guardWarned = checked.reduce(0) { $0 + $1.guardWarned }
         weakest.guardBlocked = checked.reduce(0) { $0 + $1.guardBlocked }
         switch weakest.state {
         case .passed:

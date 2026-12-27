@@ -165,7 +165,7 @@ struct MainWords: Equatable, Sendable {
                 title = Copy.Main.isIn(totalLines, branch)
             }
             if let at = main?.at ?? piece?.landedBy?.at { facts.append(Fact(title: Copy.Main.merged, value: TimestampFormatter.short(at))) }
-            if let checks, checks.state == .passed {
+            if let checks, checks.state == .passed, checks.guardWarned == 0 {
                 facts.append(Fact(title: Copy.Main.checked, value: Copy.Main.checkedValue(checks.passed)))
             }
             if let changed = main?.changed, changed > 0 { facts.append(Fact(title: Copy.Main.changedLater, value: CountWords.lines(changed))) }

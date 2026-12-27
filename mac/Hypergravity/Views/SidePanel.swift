@@ -555,6 +555,9 @@ struct ChangesPage: View {
 
         if !changes.files.isEmpty, !changes.guardFindings.isEmpty {
             guardFindingsSummary(buckets: buckets, proxy: proxy)
+                .task(id: changes.guardFindings) {
+                    await app.client?.sawTests(changes.guardFindings.map(\.id), sessionID: session.id)
+                }
         }
         if !changes.files.isEmpty, let readFirst = changes.readFirst, !readFirst.places.isEmpty {
             readFirstPlacesSummary(buckets: buckets, proxy: proxy)

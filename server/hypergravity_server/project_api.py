@@ -183,8 +183,11 @@ def register_project_routes(app: FastAPI, require_auth: Callable[..., Any]) -> N
         return _detail(await _ask(app.state.work.requests.detail(session.id)))
 
     @app.post("/api/sessions/{session_id}/request/{action}", dependencies=change)
-    async def act(session: Session, action: RequestAction, body: ActionBody) -> dict[str, Any]:
-        return _detail(await _ask(app.state.work.requests.act(session.id, action, **body.model_dump())))
+    async def act(session: Session, action: RequestAction, body: ActionBody, request: Request) -> dict[str, Any]:
+        reviewed = getattr(request.state, "reviewed_tests", {}).get(session.id)
+        return _detail(await _ask(app.state.work.requests.act(
+            session.id, action, reviewed=reviewed, **body.model_dump()
+        )))
 
     @app.get("/api/project/requests", dependencies=look)
     async def requests(path: ProjectFolder, view: RequestView = "open", page: int = Query(1, ge=1)) -> PullRequestPage:

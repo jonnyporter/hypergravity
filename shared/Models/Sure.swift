@@ -17,6 +17,7 @@ struct Sure: Decodable, Equatable, Sendable {
         var added: Int?
         var removed: Int?
         var summary: String?
+        var tests: [String]?
         var multi: Bool?
     }
 

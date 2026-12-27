@@ -270,10 +270,13 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     mac_guards = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
 
     @app.post("/api/sessions/{session_id}/seen", dependencies=[*look_guards, Depends(writable_session)])
-    async def mark_seen(session: Session, request: Request) -> SessionSummary:
+    async def mark_seen(session: Session, request: Request, body: dict[str, list[str]] | None = None) -> SessionSummary:
         """A person has looked at the newest state, on any device."""
         keeper: WorkKeeper = request.app.state.work
-        await keeper.seen(session.id)
+        if body and "tests" in body:
+            await keeper.saw_tests(session.id, body["tests"])
+        else:
+            await keeper.seen(session.id)
         return await as_it_is_now(session, request)
 
     @app.post("/api/sessions/{session_id}/do", dependencies=answer_guards, response_model=Work)
@@ -536,7 +539,8 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
                 if keeper.move_lock_reason(session.id) or body.why and keeper.work_for(session).why != body.why:
                     raise HTTPException(409, words.NOT_OFFERED)
                 failure = await checked(keeper, session, keeper.multi.start(
-                    session, body.expected_tips or {}, body.repo_messages or {}
+                    session, body.expected_tips or {}, body.repo_messages or {},
+                    reviewed=getattr(request.state, "reviewed_tests", {}).get(session.id),
                 ))
                 return failure or keeper.work_for(session)
         if body.expected_tips or body.repo_messages:
@@ -597,7 +601,8 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         project = await _checked_project(body.path, request)
         lander = request.app.state.work.lander
         try:
-            return await lander.start_batch(project, body.target, body.sessions, auto_resolve=body.auto_resolve)
+            return await lander.start_batch(project, body.target, body.sessions, auto_resolve=body.auto_resolve,
+                                            reviewed=getattr(request.state, "reviewed_tests", None))
         except BatchConflict as exc:
             return JSONResponse(status_code=409, content={
                 "detail": str(exc), "eligible": [row.model_dump() for row in exc.eligible], "reasons": exc.reasons,
@@ -773,7 +778,7 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
     async def land_group(group_id: GroupId, request: Request) -> GroupSummary:
         groups = await _groups_of(request)
         try:
-            return await groups.land(group_id)
+            return await groups.land(group_id, reviewed=getattr(request.state, "group_tests", None))
         except GroupNotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except GroupConflict as exc:

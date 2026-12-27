@@ -418,6 +418,15 @@ def said_nothing(check: str) -> Part:
 
 # Clear test-guard findings stopped landing and auto-fix.
 # words: draft
+TEST_CHANGED = _i.Word("tests.changed", "A test now expects something else.")  # words: draft
+TEST_REVERSED = _i.Word("tests.reversed", "A test now expects the opposite answer.")  # words: draft
+TEST_REVIEW = _i.Word("tests.review", "Review the changed tests before merging.")  # words: draft
+
+
+def more_tests(n: int) -> str:
+    return _i.t("tests.more", "{n} more test changes", n=n)  # words: draft
+
+
 def tests_bent(checks: int, paths: list[str], kinds: set[str] | None = None) -> Line:
     if kinds == {"check_weakened"}:
         fact = _i.t("tests_bent", "{count} weakened", count=count(checks, 'check'))  # words: draft

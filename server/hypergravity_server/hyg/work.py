@@ -1467,6 +1467,9 @@ async def review(desk: Desk) -> int:
         )
         return FAILED if blocked or incomplete_run else DONE
     _print_review(desk.screen, findings, read_first, review_data)
+    if findings:
+        with contextlib.suppress(HygProblem):
+            await desk.mac.post(f"{path}/seen", {"tests": [f.get("id") for f in findings]})
     return FAILED if blocked or incomplete_run else DONE
 
 

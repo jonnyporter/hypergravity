@@ -1527,6 +1527,9 @@ class Groups:
             if anc_code == 0:
                 return None
             try:
+                await self._keeper.lander._run_branch_guard(
+                    part.copy_path, integration_tip, part_tip, task=part.title
+                )
                 await git_work.refuse_keys_in(part.copy_path, integration_tip, part_tip)
                 await git_merge.put_into(
                     part.copy_path, group.integration_branch, integration_tip, part_tip
@@ -1675,7 +1678,7 @@ class Groups:
             self._notify_work(model)
             await self._emit(model)
 
-    async def land(self, group_id: str) -> GroupSummary:
+    async def land(self, group_id: str, *, reviewed: list[str] | None = None) -> GroupSummary:
         await self._ensure_schema()
         async with self._lock(group_id):
             row = await self._load_group(group_id)
@@ -1706,7 +1709,7 @@ class Groups:
                     row.target,
                     work_dir=row.integration_copy,
                     sandbox_policy=row.sandbox_policy,
-                    task=row.title,
+                    task=row.title, reviewed=reviewed, scrub=lambda text: _scrub(text, values),
                 )
             except BaseException as exc:
                 fresh_values = values

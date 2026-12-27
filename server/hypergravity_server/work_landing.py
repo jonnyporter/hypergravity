@@ -15,7 +15,7 @@ import os
 import sqlite3
 import tempfile
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -35,7 +35,8 @@ from .projects import ChosenCheck, Projects
 from .tests_guard import compare
 from .tools import WorkspaceSecurityError, command_profile
 from .work import GOES_TO_ITS_END, CheckResult, Facts, SingleLanding, WorkRecord, said_by, active_guard_findings
-from .work_checks import _read_tree_blobs
+from .work import GuardFinding
+from .work_checks import _guard_finding, _load_guard_blobs
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -115,6 +116,7 @@ class _Entry:
     stopped: bool = False
     batch_id: str | None = None
     finished: bool = False
+    reviewed: tuple[str, ...] = ()
     approved: tuple[str | None, str | None] | None = None
     destination: tuple[str | None, str | None] | None = None
 
@@ -236,7 +238,8 @@ class WorkLander:
         first = words.compares_with(record.facts.target if record.facts and record.facts.target else "main")
         entry = _Entry(session.id, WorkLanding(step="compare", line=first, at=utc_now()))
         if confirmed:
-            tip, tree, target, target_tip = confirmed
+            tip, tree, target, target_tip, *ids = confirmed
+            entry.reviewed = tuple(x for x in ids if x)
             entry.approved = tip, tree
             entry.destination = target, target_tip
         self._lines.setdefault(project, []).append(entry)
@@ -385,6 +388,7 @@ class WorkLander:
         target: str,
         sessions: Sequence[BatchSessionSpec | dict[str, Any]],
         *,
+        reviewed: dict[str, list[str]] | None = None,
         auto_resolve: bool = True,
     ) -> dict[str, Any]:
         """Validates exact `(id, tip, tree, target)` snapshots atomically and starts a merge batch."""
@@ -581,6 +585,7 @@ class WorkLander:
                     session.id,
                     WorkLanding(step=items[idx].step, line=first_line, place=idx + 1, at=utc_now()),
                     batch_id=batch_id,
+                    reviewed=tuple((reviewed or {}).get(session.id, ())),
                     approved=(spec.tip, spec.tree),
                 )
                 record.batch_id = batch_id
@@ -797,21 +802,30 @@ class WorkLander:
                 return place
         return None
 
-    async def _run_branch_guard(
-        self, project: str, target_tip: str, source_tip: str, *, task: str = ""
-    ) -> None:
+    async def branch_findings(
+        self, project: str, target_tip: str, source_tip: str, *, task: str = "",
+        scrub: Callable[[str], str] = without_secrets,
+    ) -> list[GuardFinding]:
         try:
-            before, after = await _read_tree_blobs(project, target_tip, source_tip, None)
+            before, after = await _load_guard_blobs(project, target_tip, source_tip, None)
         except (OSError, TimeoutError, GitProblem) as exc:
             logger.warning("tests_guard could not read branch snapshots (%s)", type(exc).__name__)
             raise GitProblem(words.COULD_NOT_LOOK) from exc
-        if not before and not after:
-            return
         report = await asyncio.to_thread(compare, before, after, task)
-        blocked = [finding for finding in report.findings if finding.clear]
+        return [_guard_finding(f, scrub) for f in report.findings]
+
+    async def _run_branch_guard(
+        self, project: str, target_tip: str, source_tip: str, *, task: str = "",
+        reviewed: list[str] | None = None, scrub: Callable[[str], str] = without_secrets,
+    ) -> None:
+        findings = await self.branch_findings(project, target_tip, source_tip, task=task, scrub=scrub)
+        blocked = [finding for finding in findings if finding.clear]
         if blocked:
             paths = list(dict.fromkeys(without_secrets(finding.path) for finding in blocked))
             raise GitProblem(without_secrets(words.tests_bent(len(blocked), paths, {f.kind for f in blocked})))
+
+        if findings and reviewed != [source_tip, target_tip, *(f.id for f in findings)]:
+            raise GitProblem(words.TEST_REVIEW)
 
     async def _run_branch_checks(
         self, source_tip: str, project: str, sandbox_policy: str
@@ -860,6 +874,8 @@ class WorkLander:
         work_dir: str | None = None,
         sandbox_policy: str = "workspace",
         task: str = "",
+        reviewed: list[str] | None = None,
+        scrub: Callable[[str], str] = without_secrets,
     ) -> str:
         """Merges `branch` (such as `hyg/group-<short>`) into `target` as one verified merge."""
         canonical = os.path.realpath(project)
@@ -916,7 +932,9 @@ class WorkLander:
                         if not source_tip:
                             raise GitProblem(words.COULD_NOT_LOOK)
                     await git_work.refuse_keys_in(merge_root, target_tip, source_tip)
-                    await self._run_branch_guard(canonical, target_tip, source_tip, task=task)
+                    await self._run_branch_guard(
+                        canonical, target_tip, source_tip, task=task, reviewed=reviewed, scrub=scrub
+                    )
                     await self._run_branch_checks(source_tip, canonical, sandbox_policy)
                     if await git_work.tip_of(merge_root, f"refs/heads/{branch}") != source_tip:
                         continue
@@ -1761,7 +1779,7 @@ class WorkLander:
                 if any(check.id not in results or results[check.id].state != "passed" for check in chosen):
                     await self._abort_resolve(batch, item, session_id, record, cancelled=False)
                     return
-            if any(finding.clear for finding in active_guard_findings(record)):
+            if active_guard_findings(record):
                 await self._abort_resolve(batch, item, session_id, record, cancelled=False)
                 return
             if facts.clash and (not started_agent or record.resolve_round >= MAX_RESOLVE_ROUNDS):
@@ -2072,6 +2090,8 @@ class WorkLander:
             if any(finding.clear for finding in findings):
                 self._keeper.is_news(entry.session_id)
                 return None
+            if findings and tuple(f.id for f in findings) != entry.reviewed:
+                raise _NotLanded(words.TEST_REVIEW)
         return facts
 
 

@@ -39,6 +39,7 @@ class Expected(BaseModel, extra="forbid"):
 
 
 class Journal(BaseModel):
+    reviewed: dict[str, list[str]] = Field(default_factory=dict, exclude=True)
     landing_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
     session_id: str
     project: str
@@ -392,19 +393,21 @@ class WorkMultiLander:
                 await self.finish(record, j)
 
     async def start(
-        self, session: SessionSummary, expected: dict[str, Expected], messages: dict[str, str]
+        self, session: SessionSummary, expected: dict[str, Expected], messages: dict[str, str],
+        *, reviewed: list[str] | None = None,
     ) -> None:
         sid = session.id
         if sid in self._starting:
             raise GitProblem(words.NOT_OFFERED)
         self._starting.add(sid)
         try:
-            await self._start(session, expected, messages)
+            await self._start(session, expected, messages, reviewed=reviewed)
         finally:
             self._starting.discard(sid)
 
     async def _start(
-        self, session: SessionSummary, expected: dict[str, Expected], messages: dict[str, str]
+        self, session: SessionSummary, expected: dict[str, Expected], messages: dict[str, str],
+        *, reviewed: list[str] | None = None,
     ) -> None:
         sid = session.id
         record = self.record(sid)
@@ -457,6 +460,10 @@ class WorkMultiLander:
             j.repos = [r.id for r in all_repos if r.id in included]
         for r in repos:
             assert r.facts and r.facts.target and r.facts.target_tip and r.facts.tip
+            if r.guard_tree == r.facts.tree and r.guard_findings:
+                if any(f.clear or f.id not in (reviewed or ()) for f in r.guard_findings):
+                    raise GitProblem(words.TEST_REVIEW)
+                j.reviewed[r.id] = [f.id.split(":")[-2] for f in r.guard_findings]
             j.targets[r.id] = r.facts.target
             j.before_target_tips[r.id] = r.facts.target_tip
             j.before_source_tips[r.id] = r.facts.tip
@@ -611,6 +618,12 @@ class WorkMultiLander:
             except git_merge.Clash:
                 j.clash_repos.append(key)
                 raise
+            findings = await self.keeper.lander.branch_findings(
+                r.path, before, after, scrub=lambda text: self.keeper._scrub_text(session.id, text)
+            )
+            if findings and (any(f.clear for f in findings) or j.reviewed.get(key) != [f.id for f in findings]):
+                j.errors[key] = words.TEST_REVIEW
+                raise GitProblem(words.TEST_REVIEW)
             j.prepared_merges[key] = after
             j.manifests[key] = await git_multi.build_manifest(r.path, before, after)
             place = await git_merge._folder_on(r.path, target)

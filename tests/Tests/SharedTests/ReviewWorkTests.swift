@@ -337,6 +337,7 @@ struct ReviewWorkTests {
             project: "harbor-api"
         )
         #expect(warnedOnly.stage == .passed)
+        #expect(warnedOnly.title == Copy.Changes.guardFindings)
         #expect(!warnedOnly.isBlocked)
 
         let running = ChecksWords(

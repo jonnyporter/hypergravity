@@ -1,4 +1,8 @@
 {
+  "tests.more": "{n} more test changes",
+  "tests.review": "Review the changed tests before merging.",
+  "tests.reversed": "A test now expects the opposite answer.",
+  "tests.changed": "A test now expects something else.",
   "process.other": "This also stops programs outside this session ({ids}).",
   "sure.actions.left": "Stop leftover commands",
   "LEFT_COMMANDS": "Only commands left running by an earlier helper will stop. Unsaved work may be lost.",

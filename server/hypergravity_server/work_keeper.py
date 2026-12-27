@@ -950,6 +950,13 @@ class WorkKeeper:
         if self.notifications is not None:
             await self.notifications.on_session_seen(session_id)
 
+    async def saw_tests(self, sid: str, ids: list[str]) -> None:
+        record = self.record_of(sid)
+        if record and ids and ids != record.seen_tests and ids == [f.id for f in active_guard_findings(record)]:
+            record.seen_tests = ids
+            await self.save(sid)
+            self.tell(sid)
+
     async def look(
         self, session_id: str, *, run_guard: bool = False, update_read_first: bool = True
     ) -> Facts | None:
@@ -3094,6 +3101,10 @@ class WorkKeeper:
             self.live(sid).is_looking = self.live(sid).is_stale = False
             return
 
+        scrub = await self.requests._project_scrubber(
+            sid, record.project, *(p for r in record.repos for p in (r.folder, r.path))
+        )
+
         async def refresh(repo: RepoRecord) -> None:
             try:
                 facts = await self.repo_facts(repo)
@@ -3104,6 +3115,17 @@ class WorkKeeper:
                     else:
                         live.blocked_checks.pop(repo.id, None)
                 repo.facts = facts
+                if (scrub and facts.tree and facts.target_tip and not facts.is_in_main
+                        and (facts.files or facts.open_files)):
+                    repo.guard_findings = await self.lander.branch_findings(
+                        repo.folder, facts.target_tip, facts.tree, scrub=scrub
+                    )
+                    for item in repo.guard_findings:
+                        item.path = f"{scrub(repo.rel_path)}/{item.path}"
+                        item.id = f"{repo.id}:{item.id}:{facts.tree}"
+                    repo.guard_tree = facts.tree
+                else:
+                    repo.guard_findings, repo.guard_tree = [], None
             except (EngineProblem, GitProblem):
                 repo.facts = None
 

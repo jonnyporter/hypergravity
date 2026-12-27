@@ -651,6 +651,12 @@ extension APIClient: AgreedHelper, ChecksHelper, MergeQueueHelper, PullRequestHe
     }
 
     /// Someone has looked at how it stands now.
+    func sawTests(_ ids: [String], sessionID: String) async {
+        guard !ids.isEmpty else { return }
+        let _: WorkAnswer? = try? await send(method: "POST", path: "/api/sessions/\(sessionID)/seen",
+                                            body: ["tests": ids], timeout: 15)
+    }
+
     func markSeen(sessionID: String) async throws -> Work? {
         let answer: WorkAnswer = try await send(method: "POST", path: "/api/sessions/\(sessionID)/seen", timeout: 15)
         return answer.work
