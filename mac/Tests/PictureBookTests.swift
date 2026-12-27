@@ -328,6 +328,16 @@ import XCTest
         XCTAssertGreaterThan(Sized.blockGap, Sized.itemGap)
     }
 
+    func testIconPictures() throws {
+        for icon in DeviceIcon.allCases {
+            for dark in [false, true] {
+                let image = try XCTUnwrap(icon.image(dark: dark), icon.picture(dark: dark))
+                XCTAssertEqual(image.width, image.height)
+                XCTAssertGreaterThanOrEqual(image.width, 216)
+            }
+        }
+    }
+
     func testPages() async throws {
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
         try Self.registerFonts()

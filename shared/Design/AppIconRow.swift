@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 
 enum DeviceIcon: String, CaseIterable {
@@ -19,6 +20,13 @@ enum DeviceIcon: String, CaseIterable {
         rawValue + (dark ? "-Dark" : "-Default")
     }
 
+    func image(dark: Bool) -> CGImage? {
+        let resources = Bundle(for: IconResources.self)
+        guard let url = resources.url(forResource: picture(dark: dark), withExtension: "png"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
     #if os(macOS)
     static let key = "AppIconChoice"
     static var current: Self { Self(stored: UserDefaults.standard.string(forKey: key)) }
@@ -34,7 +42,7 @@ enum DeviceIcon: String, CaseIterable {
     #endif
 }
 
-private final class IconResources {}
+private final class IconResources: NSObject {}
 
 struct AppIconRow: View {
     @Environment(\.colorScheme) private var scheme
@@ -50,8 +58,12 @@ struct AppIconRow: View {
                 ForEach(DeviceIcon.allCases, id: \.self) { icon in
                     Button { choose(icon) } label: {
                         VStack(spacing: 4) {
-                            Image(decorative: icon.picture(dark: scheme == .dark), bundle: Bundle(for: IconResources.self))
-                                .resizable().frame(width: 72, height: 72)
+                            Group {
+                                if let image = icon.image(dark: scheme == .dark) {
+                                    Image(decorative: image, scale: 1).resizable()
+                                }
+                            }
+                                .frame(width: 72, height: 72)
                                 .padding(3)
                                 .overlay {
                                     if selected == icon {

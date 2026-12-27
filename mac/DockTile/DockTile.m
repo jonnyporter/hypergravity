@@ -16,7 +16,8 @@
                               @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
     NSString *look = [style isEqual:NSAppearanceNameDarkAqua] ? @"Dark" : @"Default";
     NSString *file = [NSString stringWithFormat:@"%@-%@", name, look];
-    NSImage *image = [app imageForResource:file];
+    NSURL *url = [app URLForResource:file withExtension:@"png"];
+    NSImage *image = url ? [[NSImage alloc] initWithContentsOfURL:url] : nil;
     [image drawInRect:self.bounds];
 }
 @end
