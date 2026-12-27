@@ -219,7 +219,7 @@ struct ToolServerFormState: Equatable, Sendable {
 
     func parsedTimeout() -> Int? {
         let trimmed = timeoutText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Int(trimmed), (5...120).contains(value) else { return nil }
+        guard let value = Int(trimmed), (5...3600).contains(value) else { return nil }
         return value
     }
 

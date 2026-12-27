@@ -53,6 +53,12 @@ def _git_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
+@pytest.fixture(autouse=True)
+def _roomy_mac(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What this Mac has free is not what these tests are about."""
+    monkeypatch.setattr(groups_mod, "_default_memory_gb", lambda: 64.0)
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     folder = tmp_path / "harbor"
@@ -84,6 +90,14 @@ def client(db_path: Path, repo: Path) -> Iterator[TestClient]:
     with TestClient(_make_app(db_path, repo), client=("127.0.0.1", 50000)) as test_client:
         test_client.headers["Authorization"] = f"Bearer {KEY}"
         yield test_client
+
+
+def _local_is_there(app: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stands in for the model runner, which is not running in a test."""
+    async def fine(parts: Any) -> None:
+        return None
+
+    monkeypatch.setattr(app.state.groups, "_validate_agents", fine)
 
 
 def _set_agent(app: Any, agent_id: str, name: str, state: str = "ready", detail: str | None = None) -> None:
@@ -743,6 +757,7 @@ def test_low_memory_caps_parallel_parts_to_one(
     app = client.app
     _set_agent(app, "codex", "Codex", "ready")
     _stub_start(app, monkeypatch)
+    _local_is_there(app, monkeypatch)
     monkeypatch.setattr(app.state.groups, "_memory_available_gb", lambda: 4.5)
 
     group = client.post(
@@ -751,14 +766,15 @@ def test_low_memory_caps_parallel_parts_to_one(
             "project": str(repo),
             "title": "Low memory",
             "parts": [
-                {"id": "p1", "title": "First", "agent_id": "codex"},
-                {"id": "p2", "title": "Second", "agent_id": "codex"},
+                {"id": "p1", "title": "First", "agent_id": "local", "model_id": "small"},
+                {"id": "p2", "title": "Second", "agent_id": "local", "model_id": "large"},
             ],
         },
     ).json()
     started = client.post(f"/api/groups/{group['id']}/start").json()
     stages = [p["stage"] for p in started["parts"]]
     assert stages == ["working", "waiting"]
+    assert started["waiting_for_memory"] == 1 and "1 waiting for memory" in started["line"]
 
     p1 = started["parts"][0]
     _finish_part(db_path, p1["session_id"])
@@ -767,6 +783,49 @@ def test_low_memory_caps_parallel_parts_to_one(
     advanced = _wait_group(client, group["id"], lambda g: g["parts"][1]["stage"] == "working")
     assert advanced["parts"][0]["stage"] == "merged"
 
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        [("codex", "default"), ("codex", "default")],
+        [("local", "small"), ("codex", "default")],
+        [("local", "small"), ("local", "small")],
+    ],
+)
+def test_parts_that_need_no_more_memory_start_side_by_side(
+    client: TestClient, repo: Path, monkeypatch: pytest.MonkeyPatch, parts: list[tuple[str, str]]
+) -> None:
+    app = client.app
+    _set_agent(app, "codex", "Codex", "ready")
+    _stub_start(app, monkeypatch)
+    _local_is_there(app, monkeypatch)
+    monkeypatch.setattr(app.state.groups, "_memory_available_gb", lambda: 1.0)
+    group = client.post("/api/groups", json={
+        "project": str(repo), "title": "Side by side",
+        "parts": [{"id": f"p{i}", "title": f"Part {i}", "agent_id": a, "model_id": m} for i, (a, m) in enumerate(parts)],
+    }).json()
+    started = client.post(f"/api/groups/{group['id']}/start").json()
+    assert [p["stage"] for p in started["parts"]] == ["working", "working"]
+    assert started["waiting_for_memory"] == 0
+
+
+def test_a_part_waiting_for_memory_starts_when_the_person_says_so(
+    client: TestClient, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = client.app
+    _stub_start(app, monkeypatch)
+    _local_is_there(app, monkeypatch)
+    monkeypatch.setattr(app.state.groups, "_memory_available_gb", lambda: 1.0)
+    group = client.post("/api/groups", json={
+        "project": str(repo), "title": "Anyway",
+        "parts": [{"id": "p1", "title": "One", "agent_id": "local", "model_id": "small"},
+                  {"id": "p2", "title": "Two", "agent_id": "local", "model_id": "large"}],
+    }).json()
+    held = client.post(f"/api/groups/{group['id']}/start").json()
+    assert held["waiting_for_memory"] == 1
+    anyway = client.post(f"/api/groups/{group['id']}/start").json()
+    assert [p["stage"] for p in anyway["parts"]] == ["working", "working"]
 
 def test_land_branch_checks_failure_clash_and_temp_worktree(
     client: TestClient, repo: Path, monkeypatch: pytest.MonkeyPatch

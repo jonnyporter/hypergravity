@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import time
+import shutil
 import json
 import os
 import re
@@ -1417,6 +1419,32 @@ class _PendingMessage:
     scrub: Callable[[str], str] | None = None
 
 
+# How long the text a file had before it was emptied stays beside the database.
+KEPT_BEFORE_DAYS = 30
+
+
+def drop_kept_before(data_folder: Path, session_id: str) -> None:
+    """Takes away the copies of emptied files that belong to one session."""
+    if Path(session_id).name == session_id and session_id not in ("", ".."):
+        shutil.rmtree(data_folder / "kept_before" / session_id, ignore_errors=True)
+
+
+def drop_old_kept_before(data_folder: Path, now: float | None = None) -> None:
+    """Takes away the copies older than `KEPT_BEFORE_DAYS`, and the folders left empty."""
+    oldest = (time.time() if now is None else now) - KEPT_BEFORE_DAYS * 24 * 3600
+    for folder in (data_folder / "kept_before").glob("*"):
+        try:
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            for copy in folder.iterdir():
+                if copy.lstat().st_mtime < oldest:
+                    copy.unlink()
+            if not any(folder.iterdir()):
+                folder.rmdir()
+        except OSError:
+            continue  # Looked at again at the next start.
+
+
 class Database:
     def __init__(self, db_path: Path | str | None = None) -> None:
         self.db_path = Path(db_path) if db_path is not None else get_db_path()
@@ -2587,6 +2615,7 @@ class Database:
                         )
                     await conn.execute("COMMIT")
                     if removed:
+                        await asyncio.to_thread(drop_kept_before, self.db_path.parent, session_id)
                         self.disk_paused.discard(session_id)
                         for mid, item in list(self._unsaved.items()):
                             if item.message.session_id == session_id:

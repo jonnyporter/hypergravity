@@ -3882,7 +3882,7 @@ enum Copy {
         // words: draft
         static var projectRequired: String { tr("Tools.projectRequired", "Choose a project folder.") }
         // words: draft
-        static var invalidTimeout: String { tr("Tools.invalidTimeout", "Enter a timeout from 5 to 120 seconds.") }
+        static var invalidTimeout: String { tr("Tools.invalidTimeout", "Enter a timeout from 5 to 3,600 seconds.") }
         // words: draft
         static var envKeyRequired: String { tr("Tools.envKeyRequired", "Enter a variable name.") }
         // words: draft
@@ -3986,6 +3986,7 @@ enum Copy {
         static func startParts(_ count: Int) -> String {
             trPlural("Workers.startParts", count, "Start {1} part", "Start {1} parts", "\(CountWords.number(count))") // words: draft
         }
+        static var startAnyway: String { tr("Workers.startAnyway", "Start anyway") } // words: draft
         // words: draft
         static func mergeInto(_ branch: String) -> String { tr("Workers.mergeInto", "Merge into {1}", "\(branch)") }
         // words: draft
@@ -4911,9 +4912,9 @@ enum Copy {
         // words: draft
         static var keyUnavailable: String { tr("Rules.keyUnavailable", "Couldn’t access your Mac’s Keychain to save the web message secret.") }
         // words: draft
-        static var budgetMinutesError: String { tr("Rules.budgetMinutesError", "Time limit must be between 1 and 120 minutes.") }
+        static var budgetMinutesError: String { tr("Rules.budgetMinutesError", "Time limit must be between 1 and 1,440 minutes.") }
         // words: draft
-        static var budgetWorkError: String { tr("Rules.budgetWorkError", "Work budget must be between 1,000 and 500,000.") }
+        static var budgetWorkError: String { tr("Rules.budgetWorkError", "Work budget must be between 1,000 and 10,000,000.") }
         // words: draft
         static var budgetRunsError: String { tr("Rules.budgetRunsError", "Runs per day must be between 1 and 48.") }
         // words: draft

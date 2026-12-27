@@ -1282,6 +1282,12 @@ struct GroupDetailView: View {
                 }
                 .buttonStyle(.pill(isQuiet ? .outlined : .filled))
                 .disabled(isBusy)
+            } else if group.waitingForMemory > 0 {
+                Button(Copy.Workers.startAnyway) {
+                    Task { await startGroup() }
+                }
+                .buttonStyle(.pill(.outlined))
+                .disabled(isBusy)
             } else if canMerge {
                 Button(Copy.Workers.mergeInto(group.displayTarget)) {
                     Task { await landGroup() }

@@ -2919,6 +2919,11 @@ def group_working_count(working: int) -> Part:
 
 
 # words: draft
+def group_waiting_for_memory(waiting: int) -> Part:
+    return _i.t("group_waiting_for_memory", "{waiting} waiting for memory", waiting=waiting)
+
+
+# words: draft
 def group_waiting_for(waiting: int, blocker: str | None) -> Part:
     return _i.t("group_waiting_for", "{waiting} waiting for {blocker}", waiting=waiting, blocker=blocker) if blocker else _i.t("group_waiting_for.2", "{waiting} waiting", waiting=waiting)
 

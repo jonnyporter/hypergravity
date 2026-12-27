@@ -68,7 +68,7 @@ from .config import (
     normalize_wormhole_url,
     resolve_effective_wormhole_url,
 )
-from .db import Database, utc_now
+from .db import Database, drop_old_kept_before, utc_now
 from .devices import Devices
 from .docs.tools import attach_doc_diffs
 from .door import Door
@@ -1110,6 +1110,7 @@ def create_app(
         )
         # Reconcile stale pending approvals/questions from any prior crashed process (H03).
         await agent.reconcile_startup()
+        sweep = asyncio.create_task(asyncio.to_thread(drop_old_kept_before, database.db_path.parent))
         await agent.own_folders.start()
         await agent.agents.load(database)
         agent.guard_settings_provider = lambda: cfg.workers.get("guards")

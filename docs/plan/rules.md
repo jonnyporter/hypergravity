@@ -172,8 +172,8 @@ commands = ["pytest"]
 paths = ["src/", "tests/"]
 
 [stop]
-max_minutes = 15
-max_tokens = 100000
+max_minutes = 60
+max_tokens = 500000
 max_runs_per_day = 6
 max_consecutive_failures = 3
 
@@ -183,7 +183,7 @@ kind = "agent"
 effect = "read_only"
 prompt = "List new open issues labeled bug and pick the easiest reproducible one."
 retries = 2
-timeout_seconds = 180
+timeout_seconds = 1800
 
 [[steps]]
 id = "draft_fix"
@@ -225,7 +225,7 @@ Single write-ahead journal in SQLite shared by `rules.md` (`r7`) and `night.md` 
 - **Untrusted outside data**: issue, PR, and web message payloads enter `t5-1a`'s `<external_content source="github|webhook">...</external_content>` wrapper (control/bidi chars and delimiter tags stripped) and populate `WorkRecord.tainted_by` (reusing `t5-2b`/`t5-2c`) before step 1. Outside text can never widen tools, budgets, paths, or skip holds.
 - **Agents cannot manage rules**: `Callers` blocks child agents on loopback HTTP, every rule-mutating route rejects agent callers (`403`) and requires `confirm: true`, and no agent tool can create, edit, enable, delete, or start a rule. Child agents propose drafts only through read-only `suggest_rule` appended as tool #31 in `tools.py` (after `d6-2b`'s 30 tools) and `agents/bridge.py`. `agents/external_mcp.py` stays at 6 tools owned by `g8-2` (`update_widget`).
 - **Held steps in the single decision queue**: `r7-5` feeds held rule steps into `a8-1a`'s `GET /api/decisions` (`speaking_api.py`). `a8-4` (`DecisionQueue`) owns ordering and eligibility.
-- **Budgets, three-failure stop, quiet runs, kill switch**: `max_minutes` 1..120 (15), `max_tokens` 1,000..500,000 (100,000; external CLIs checked per turn and noted plainly), `max_runs_per_day` 1..48 (6). Three consecutive failed runs (excluding `disk_low` and manual cancel) set `enabled = false`, `paused_reason = "failed_three_times"`, write one history line, and send one alert (`alerted_stop = true`). Quiet runs (`has_result == false`, no file changes, no findings, no holds) write one history line, archive any linked session, and send no alert, badge, or Live Activity bump. `rules_paused = true` stops everything at once.
+- **Budgets, three-failure stop, quiet runs, kill switch**: `max_minutes` 1..1,440 (60), `max_tokens` 1,000..10,000,000 (500,000; external CLIs checked per turn and noted plainly), `max_runs_per_day` 1..48 (6). Three consecutive failed runs (excluding `disk_low` and manual cancel) set `enabled = false`, `paused_reason = "failed_three_times"`, write one history line, and send one alert (`alerted_stop = true`). Quiet runs (`has_result == false`, no file changes, no findings, no holds) write one history line, archive any linked session, and send no alert, badge, or Live Activity bump. `rules_paused = true` stops everything at once.
 
 ### SQLite tables and routes
 
@@ -265,7 +265,7 @@ All routes below declare `allow(scope)` via `p8-1`'s `rights.py`, use `require_a
 
 ```json
 // POST /api/rules/preview response (excerpt)
-{"parts": {"name": "Triage new issues", "when": {"kind": "schedule", "days": ["mon","tue","wed","thu","fri"], "time": "08:00", "zone": "America/Denver", "missed_policy": "once"}, "where": {"project_path": "/work/harbor-api", "session": "new", "copy": true}, "who": {"agent": "codex", "model": "default"}, "may_do": {"mode": "agent", "commands": ["pytest"]}, "stop": {"max_minutes": 15, "max_tokens": 100000, "max_runs_per_day": 6}}, "last_three_runs": ["2026-12-23T15:00:00Z", "2026-12-24T15:00:00Z", "2026-12-25T15:00:00Z"], "dst_note": null, "source": "parser"}
+{"parts": {"name": "Triage new issues", "when": {"kind": "schedule", "days": ["mon","tue","wed","thu","fri"], "time": "08:00", "zone": "America/Denver", "missed_policy": "once"}, "where": {"project_path": "/work/harbor-api", "session": "new", "copy": true}, "who": {"agent": "codex", "model": "default"}, "may_do": {"mode": "agent", "commands": ["pytest"]}, "stop": {"max_minutes": 60, "max_tokens": 500000, "max_runs_per_day": 6}}, "last_three_runs": ["2026-12-23T15:00:00Z", "2026-12-24T15:00:00Z", "2026-12-25T15:00:00Z"], "dst_note": null, "source": "parser"}
 ```
 
 **Older helper and relay:** `404` on `GET /api/rules` hides the `Rules` row on Mac and iPhone (or shows `Copy.Rules.updateMac` if opened directly). On an older relay without `/v1/hooks`, web message rules save locally and show `Update the relay to receive web messages.` Missing fields decode via `kindly(_:)` defaults.

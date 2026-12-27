@@ -49,7 +49,7 @@ _ADD_ATTRS = ("name", "transport", "url", "command", "server_args", "env_keys", 
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,128}$", re.ASCII)
 # Matches call timeout bounds in tools_store.py / mcp_client.py.
 _MIN_TIMEOUT = 5
-_MAX_TIMEOUT = 120
+_MAX_TIMEOUT = 3600
 _WEB_PROVIDERS = {
     "duckduckgo": "DuckDuckGo",
     "custom": "Custom",

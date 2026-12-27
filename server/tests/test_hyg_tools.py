@@ -628,7 +628,7 @@ def test_argument_parsing_and_help(home: ToolsHome) -> None:
         ["tools", "servers", "add", "--transport", "http", "--command", "npx"],
         ["tools", "servers", "add", "--transport", "stdio", "--url", "https://example.com"],
         ["tools", "servers", "add", "--name", "FS", "--command", "npx", "--timeout", "4"],
-        ["tools", "servers", "add", "--name", "FS", "--command", "npx", "--timeout", "999"],
+        ["tools", "servers", "add", "--name", "FS", "--command", "npx", "--timeout", "99999"],
         ["tools", "skills", "--name", "Linear"],
     ):
         with pytest.raises(HygProblem) as exc:

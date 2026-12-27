@@ -197,7 +197,7 @@ def test_tool_caps_sanitization_and_schema_hash() -> None:
     assert sanitize_description("<b>hi</b>\nworld") == "bhi/b world"
     assert clamp_call_timeout(None) == DEFAULT_CALL_TIMEOUT_SECONDS
     assert clamp_call_timeout(1) == MIN_CALL_TIMEOUT_SECONDS
-    assert clamp_call_timeout(999) == MAX_CALL_TIMEOUT_SECONDS
+    assert clamp_call_timeout(99_999) == MAX_CALL_TIMEOUT_SECONDS
 
 
 def test_format_tool_result_scrubs_and_truncates() -> None:

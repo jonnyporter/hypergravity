@@ -1065,9 +1065,11 @@ struct GroupSummary: Codable, Equatable, Identifiable, Sendable {
     var state: String
     var line: String
     var parts: [Part]
+    var waitingForMemory = 0
 
     enum CodingKeys: String, CodingKey {
         case id, project, title, target, state, line, parts
+        case waitingForMemory = "waiting_for_memory"
         case integrationBranch = "integration_branch"
         case sourceSessionID = "source_session_id"
     }
@@ -1107,6 +1109,7 @@ struct GroupSummary: Codable, Equatable, Identifiable, Sendable {
         state = c.kindly(.state) ?? ""
         line = c.kindly(.line) ?? ""
         parts = c.kindly(all: .parts)
+        waitingForMemory = c.kindly(.waitingForMemory) ?? 0
     }
 
     func encode(to encoder: Encoder) throws {

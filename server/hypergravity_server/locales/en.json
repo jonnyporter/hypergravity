@@ -2509,5 +2509,6 @@
   "file_now_empty": "{name} is now empty.",
   "file_now_empty.2": "{said} Undo changes brings it back.",
   "file_now_empty.3": "{said} The text from before is kept in {kept}.",
-  "hyg.fix_round_open": "Asked agent to fix failed checks, round {number}"
+  "hyg.fix_round_open": "Asked agent to fix failed checks, round {number}",
+  "group_waiting_for_memory": "{waiting} waiting for memory"
 }
