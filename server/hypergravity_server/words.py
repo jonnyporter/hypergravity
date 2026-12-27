@@ -4624,6 +4624,7 @@ REWIND_FILES = _i.Word("REWIND_FILES", "Files from before this request. Keep lat
 REWIND_CHAT = _i.Word("REWIND_CHAT", "Leave the files and commits alone.")  # words: draft
 SAVED_THREAD = _i.Word("SAVED_THREAD", "The full conversation stays in a linked fork.")  # words: draft
 FORK_MEMORY = _i.Word("FORK_MEMORY", "Other workers start fresh with a recap. Their private memory stays behind.")  # words: draft
+OUTBOX_PRIVATE = _i.Word("OUTBOX_PRIVATE", "Check the waiting message for keys before sending.")  # words: draft
 
 
 def fork_title(title: str, saved: bool) -> str:

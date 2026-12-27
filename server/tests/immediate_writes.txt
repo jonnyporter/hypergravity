@@ -15,6 +15,7 @@ POST models/load/cancel night/pause rules/suggestions/{}/never rules/suggestions
 PATCH sessions/{}/agreed sessions/{}/comments/{} sessions/{}/parts/include sessions/{}/steers/{}
 POST env/make env/show files/new files/rename files/undo guests/suggest project/issues questions/{}
 POST rules/{}/steps/{}/decide secrets/{} sessions/{}/comments sessions/{}/messages sessions/{}/suggestions/{}
+POST sessions/{}/outbox
 PUT files/save sessions/{}/fine widgets/{}
 
 # Local settings, organization, notifications and presence. Auto has its own local mode question.

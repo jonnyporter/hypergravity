@@ -416,6 +416,11 @@ actor APIClient {
         try await send(method: "GET", path: "/api/sessions/\(id)", timeout: 15)
     }
 
+    func deliver(sessionID: String, request: WaitingMessage.Request) async throws -> WaitingMessage.Reply {
+        guard request.serverID == config.serverID else { throw CancellationError() }
+        return try await send(method: "POST", path: "/api/sessions/\(sessionID)/outbox", body: request, timeout: 60)
+    }
+
     func branch(sessionID: String, request: BranchRequest) async throws -> BranchRequest.Result {
         if request.lastID == nil {
             return try await send(method: "POST", path: "/api/sessions/\(sessionID)/fork", body: request, timeout: 30)
@@ -578,8 +583,10 @@ actor APIClient {
         if !isSafeRead {
             // Mutations (POST/PATCH/DELETE): verify a single route before sending,
             // and NEVER retry the mutation across routes after transmission (M03).
+            let epoch = networkEpoch
             var route = routes[0]
             if !(await isVerified(route)) { (route, _) = try await probeFastestRoute(timeout: min(timeout, 3.5)) }
+            guard networkEpoch == epoch else { throw APIError.notConfigured }
             return try await execute(
                 method, path, queryItems: queryItems, bodyData: bodyData, on: route, timeout: timeout
             )

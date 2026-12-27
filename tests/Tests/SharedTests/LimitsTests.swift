@@ -660,6 +660,35 @@ struct LimitsTests {
         #expect(logSupported.snapshot().filter { $0.path == "/api/workers" }.count == 2)
     }
 
+    @Test func outboxDoesNotFollowAnotherMacDuringRouteSelection() async throws {
+        let entered = Gate(), release = Gate()
+        let (client, _) = makeClient(port: 19427) { _ in
+            entered.open()
+            release.wait(timeout: 5)
+            return (503, Data())
+        }
+        let log = RequestLog()
+        StubURLProtocol.register(port: 19428, log: log) { _ in
+            (200, Data(#"{"status":"ok","app":"Hypergravity","server_id":"B","hostname":"B","version":"1"}"#.utf8))
+        }
+        defer {
+            release.open()
+            StubURLProtocol.unregister(port: 19427)
+            StubURLProtocol.unregister(port: 19428)
+        }
+        let first = "http://127.0.0.1:19427"
+        await client.updateConfig(.init(macName: "A", lanURL: first, tailscaleURL: first, token: "a", serverID: "A"))
+        let body = WaitingMessage.Request(id: UUID().uuidString, serverID: "A", stamp: "one",
+                                          lastID: nil, afterID: nil, writtenAt: 1, content: "For A only")
+        let sending = Task { try? await client.deliver(sessionID: "s", request: body) }
+        for _ in 0..<500 where !entered.isOpened { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(entered.isOpened)
+        await client.updateConfig(.init(macName: "B", lanURL: "http://127.0.0.1:19428", token: "b", serverID: "B"))
+        release.open()
+        _ = await sending.value
+        #expect(log.snapshot().allSatisfy { $0.method == "GET" })
+    }
+
     @Test func apiClientIgnoresStaleWorkersProbeAfterUpdateConfig() async throws {
         let portA = 19405
         let portB = 19406

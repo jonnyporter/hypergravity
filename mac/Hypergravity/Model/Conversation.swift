@@ -142,7 +142,9 @@ final class Conversation: Identifiable {
         defer { sendingPins -= sentPins.count }
         pins = []
         let didSend: Bool
-        if socket.agentState.canSteer {
+        if let kept = await socket.keepIfOffline(text, hasExtras: !images.isEmpty || !sentPins.isEmpty || audio != nil, interrupt: now) {
+            didSend = kept
+        } else if socket.agentState.canSteer {
             didSend = await socket.sendSteer(
                 content: text, mode: now ? .interrupt : .queue, images: images, pins: sentPins, audio: audio
             )
@@ -154,10 +156,11 @@ final class Conversation: Identifiable {
             return
         }
         if draft == text { draft = history.afterSend() }
+        if !socket.waiting.isEmpty { MessageDrafts.shared.flush() }
         if pictures == images { pictures = [] }
         if voice.state.attachedClip == audio { voice.removeClip() }
         lastRemovedComment = nil
-        Task { await loadChanges() }
+        if socket.connectionState.isConnected { Task { await loadChanges() } }
     }
 
     /// Notes when tools begin and end. Only the last messages can still change.

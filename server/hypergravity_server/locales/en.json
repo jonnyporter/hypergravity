@@ -345,6 +345,7 @@
   "OPEN_PULL_REQUESTS": "Open pull requests",
   "OPEN_REQUEST": "Open on GitHub",
   "OTHER_TAKES_IT_IN": "Leaves a clash for the other session",
+  "OUTBOX_PRIVATE": "Check the waiting message for keys before sending.",
   "OUTSIDE_COMMANDS_NOTE": "Commands already started by this agent may finish.",
   "OVERWRITES_FILES": "Overwrites files",
   "OVERWRITES_SERVER": "Overwrites the remote branch",

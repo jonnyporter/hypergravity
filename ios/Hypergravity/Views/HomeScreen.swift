@@ -23,6 +23,9 @@ struct HomeScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             head
+            WaitingList(serverID: appState.connectionConfig?.serverID) {
+                navigator.openSession(id: $0, in: appState, tipJar: tipJar)
+            }
             if let issue = appState.connectionIssue, !appState.isConnected {
                 OfflineHome(issue: issue)
             } else if !hasLoadedHome {

@@ -501,6 +501,7 @@ struct ConversationView: View {
                             if !done.isEmpty { ComputerStepLines(steps: done, socket: socket) }
                         }
                     }
+                    WaitingMessages(socket: socket)
                     // The buttons for both stand in the row above the message box.
                     if let approval = now.approval, window.openApproval != approval.id, let question = ComputerQuestion(approval) {
                         ComputerCard(approval: approval, question: question, socket: socket) { decision in
@@ -690,7 +691,8 @@ struct ConversationView: View {
 
     /// Nothing was said in it yet. Before the Mac has answered, only its count of messages tells.
     private var isBlank: Bool {
-        guard socket.messages.isEmpty, socket.queuedSteers.isEmpty, socket.forks?.isEmpty != false, !isWorking else { return false }
+        guard socket.messages.isEmpty, socket.queuedSteers.isEmpty, socket.forks?.isEmpty != false,
+              socket.waiting.isEmpty, !isWorking else { return false }
         return socket.hasHistory || session.messageCount == 0
     }
 
@@ -798,7 +800,7 @@ struct ConversationView: View {
         socket.messages.last { $0.role == .assistant && !$0.content.isEmpty }?.id
     }
 
-    private var isSteering: Bool { isWorking && conversation.hasDraft }
+    private var isSteering: Bool { isWorking && conversation.hasDraft && socket.connectionState.isConnected && socket.waiting.isEmpty }
 
     private func box(_ now: Standing) -> some View {
         @Bindable var conversation = conversation
@@ -806,7 +808,7 @@ struct ConversationView: View {
         let isFilled = now.row?.filled == nil
         let canSendNow = !conversation.sendingDraft && voice.canSend(
             hasTextOrImages: conversation.hasDraft,
-            isConnected: socket.connectionState.isConnected,
+            isConnected: socket.connectionState.isConnected || (conversation.pictures.isEmpty && conversation.pins.isEmpty && voice.state.attachedClip == nil),
             agentID: session.agentID,
             acceptsAudio: acceptsAudio
         )

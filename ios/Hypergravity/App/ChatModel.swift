@@ -1122,7 +1122,9 @@ final class ChatModel: ObservableObject, Hashable {
             defer { sendingDraft = false }
             guard !session.isImportedPhone, audio == nil || acceptsAudio else { return }
             let arrived: Bool
-            if let steer {
+            if let kept = await socket.keepIfOffline(words, hasExtras: !sentPictures.isEmpty || !sentPins.isEmpty || audio != nil, interrupt: steer == .interrupt) {
+                arrived = kept
+            } else if let steer {
                 arrived = await socket.sendSteer(content: words, mode: steer, images: sentPictures, pins: sentPins, audio: audio)
             } else {
                 arrived = await socket.sendMessage(content: words, images: sentPictures, pins: sentPins, audio: audio)
@@ -1133,6 +1135,7 @@ final class ChatModel: ObservableObject, Hashable {
                 draft = history.afterSend()
                 linkSource = nil
             }
+            if !socket.waiting.isEmpty { MessageDrafts.shared.flush() }
             if pictures == sentPictures { pictures = [] }
             pins.removeAll { sentPins.contains($0) }
             if voice.state.attachedClip == audio { voice.removeClip() }

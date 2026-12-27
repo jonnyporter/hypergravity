@@ -12,6 +12,7 @@ from typing import Any
 import aiosqlite
 
 from .db import Database, utc_now
+from .delivery import stamp
 from .models import SessionSummary
 
 
@@ -49,8 +50,10 @@ async def edits_since(db: Database, sid: str, mid: str) -> dict[str, list[tuple[
     return edits
 
 
-async def details(db: Database, sid: str) -> dict[str, Any]:
+async def details(db: Database, sid: str, server_id: str) -> dict[str, Any]:
     async with db._connect() as conn:
+        await conn.execute("BEGIN")
+        delivery = dict(server_id=server_id, stamp=await stamp(conn, sid))
         history = await conn.execute_fetchall("SELECT history_revision, quote_ids_json FROM sessions WHERE id = ?", (sid,))
         rows = await conn.execute_fetchall(
             """SELECT s.id, s.title, here.id, there.id,
@@ -66,7 +69,7 @@ async def details(db: Database, sid: str) -> dict[str, Any]:
         for other, title, mid, target, parent, saved in rows
     ]
     revision, ids = history[0] if history else (0, "{}")
-    return dict(forks=links, history_revision=revision, quote_ids=json.loads(ids))
+    return dict(forks=links, history_revision=revision, quote_ids=json.loads(ids), delivery=delivery)
 
 
 async def message_ids(db: Database, sid: str) -> list[tuple[str, str]]:

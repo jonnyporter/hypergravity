@@ -218,6 +218,7 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "POST /api/sessions/{session_id}/restore": "all",
     "POST /api/sessions/{session_id}/rewind": "all",
     "POST /api/sessions/{session_id}/fork": "all",
+    "POST /api/sessions/{session_id}/outbox": "all",
     # localmodels/routes.py
     "GET /api/models": "look",
     "POST /api/models/load": "all",

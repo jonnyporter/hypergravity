@@ -17,6 +17,7 @@ from . import words
 from .agent import AgentRunner
 from .clients import is_this_mac
 from .db import Database
+from .delivery import Delivery
 from .glance import (
     MAX_WIDGET_BYTES,
     MAX_WIDGET_SLOTS,
@@ -180,6 +181,34 @@ def register_glance_routes(app: FastAPI, require_auth: Guard) -> None:
         if not deleted:
             return _error(404, "Widget not found.")  # words: draft
         return _ok({"deleted": True, "slot": slot_id})
+
+    @app.post("/api/sessions/{session_id}/outbox", dependencies=all_guards)
+    async def deliver(session_id: str, body: Delivery, request: Request) -> JSONResponse:
+        state = request.app.state
+        if body.server_id != state.config.server_id:
+            return _ok({"state": "wrong"})
+        async with state.work.step_lock(session_id):
+            async with state.db._connect() as conn:
+                result = await body.status(conn, session_id)
+            if result["state"] != "ready":
+                return _ok(result)
+            agent: AgentRunner = state.agent
+            session = await state.db.get_session(session_id)
+            if not session:
+                return _ok({"state": "gone"})
+            if state.work.move_lock_reason(session_id):
+                return _ok({"state": "changed"})
+            if (agent.is_running(session_id) or agent._rt(session_id).stopping_run_id or agent.get_queued_steers(session_id)
+                    or session.has_pending_approval or session.has_pending_question or state.work.live(session_id).pending_send):
+                return _ok({"state": "busy"})
+            if body.content is None:
+                return _ok(result)
+            if not body.content.strip():
+                return _ok({"state": "blocked"})
+            await agent.handle_user_message(session_id, body.content, delivery=body)
+            async with state.db._connect() as conn:
+                result = await body.status(conn, session_id)
+            return _ok(result if result["state"] != "ready" else {"state": "blocked"})
 
     @app.post("/api/sessions/{session_id}/messages", dependencies=all_guards)
     async def send_session_message(

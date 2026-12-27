@@ -168,7 +168,10 @@ struct ComposerBar: View {
         isCommand && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines) == "/"
     }
 
-    private var hasFooter: Bool { chat.isWorking && chat.canSend && !isCommand && !isTight }
+    private var hasFooter: Bool { canSteer && !isTight }
+    private var canSteer: Bool {
+        chat.isWorking && chat.canSend && !isCommand && chat.socket.connectionState.isConnected && chat.socket.waiting.isEmpty
+    }
 
     var body: some View {
         let row = chat.row
@@ -570,7 +573,7 @@ struct ComposerBar: View {
     @ViewBuilder
     private func buttons(_ isFilled: Bool) -> some View {
         // Two answers need the room while it works, and nobody else can take over then.
-        let isSteering = chat.isWorking && chat.canSend && !isCommand
+        let isSteering = canSteer
         let mic = VoiceMicControls(voice: chat.voice, draft: $chat.draft, acceptsAudio: chat.acceptsAudio,
                                    source: source, imported: chat.session.isImportedPhone)
             .disabled(chat.sendingDraft)

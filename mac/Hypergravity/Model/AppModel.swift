@@ -648,6 +648,7 @@ final class AppModel {
         if sameInProject != openSame { sameInProject = openSame }
         let newIDs = Set(new.map(\.id))
         MessageDrafts.shared.reconcile(newIDs, archived: archivedCount, client: client)
+        Outbox.shared.connected(client)
         let previousArchivedCount = self.archivedCount
         let archivedGrew: Bool
         if let newCount = archivedCount {

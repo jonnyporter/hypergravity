@@ -3161,6 +3161,7 @@ final class AppState: ObservableObject {
         let new = reply.sessions
         let newIDs = Set(new.map(\.id))
         MessageDrafts.shared.reconcile(newIDs, archived: reply.archivedCount, client: apiClient)
+        if deviceRights == .all { Outbox.shared.connected(apiClient) }
         for session in confirmedSessions where !newIDs.contains(session.id) {
             if let pending = pendingOrgChanges[session.id]?.applied(to: session), pending.isArchived {
                 cachedSessions[session.id] = pending

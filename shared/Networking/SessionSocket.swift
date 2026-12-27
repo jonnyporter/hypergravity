@@ -45,7 +45,49 @@ final class SessionSocket: ObservableObject {
 
     @Published var messages: [ChatMessage] = []
     @Published private(set) var forks: [ForkLink]?
+    @Published private(set) var delivery: DeliveryAddress?
+    private var conversationTitle = ""
     private var historyClock: UInt64 = 0
+
+    var waiting: [WaitingMessage] {
+        Outbox.shared.waiting(on: delivery?.serverID, in: sessionID)
+    }
+
+    /// Return nil when this message belongs on the live connection.
+    func keepIfOffline(_ text: String, hasExtras: Bool, interrupt: Bool = false) async -> Bool? {
+        let box = Outbox.shared
+        let online = connectionState.isConnected && hasActiveTransport && connectionError == nil
+        guard !online || box.messages.contains(where: { $0.sessionID == sessionID }) else { return nil }
+        guard !hasExtras, !interrupt else {
+            lastError = Copy.Screen.extrasOnline
+            return false
+        }
+        guard let serverID = await apiClient.currentConfig().serverID, !serverID.isEmpty,
+              let target = delivery ?? (hasHistory ? nil : DeliveryAddress(serverID: serverID, stamp: "")),
+              target.serverID == serverID else {
+            lastError = Copy.Screen.outboxUpdate
+            return false
+        }
+        if online, box.waiting(on: serverID, in: sessionID).isEmpty { return nil }
+        if delivery == nil { delivery = target }
+        // A streaming answer may have changed while keeping the same message ID.
+        let address = agentState.isActive && waiting.isEmpty ? DeliveryAddress(serverID: serverID, stamp: "") : target
+        guard box.enqueue(text, in: sessionID, title: conversationTitle, address: address, lastID: messages.last?.id) else {
+            lastError = Copy.Screen.outboxRefused
+            return false
+        }
+        lastError = nil
+        if connectionState.isConnected { Outbox.shared.connected(apiClient) }
+        return true
+    }
+
+    func confirm(_ row: WaitingMessage) {
+        guard row.sessionID == sessionID, connectionState.isConnected, let delivery else { return }
+        if Outbox.shared.approve(row, address: delivery, lastID: messages.last?.id) {
+            Outbox.shared.connected(apiClient)
+        }
+    }
+
     @Published private(set) var changingHistory = false
     private(set) var historyRevision = 0
     private var quoteIDs: [String: String] = [:]
@@ -757,6 +799,9 @@ final class SessionSocket: ObservableObject {
         guard change != .stale else { return false }
         historyRevision = detail.historyRevision ?? 0
         if forks != detail.forks { forks = detail.forks }
+        if delivery != detail.delivery { delivery = detail.delivery }
+        conversationTitle = detail.session.title
+        if isAttached { Outbox.shared.connected(apiClient) }
         quoteIDs = detail.quoteIDs ?? [:]
         let fetched = detail.messages
 
@@ -2222,6 +2267,8 @@ final class SessionSocket: ObservableObject {
 
         case .pong:
             awaitingPongSince = nil
+            // A dropped receipt need not break the live conversation.
+            if isAttached { Outbox.shared.connected(apiClient) }
             if language.acceptPong(event) {
                 Task { [weak self] in await self?.sendLanguage() }
             }

@@ -22,6 +22,7 @@ from pydantic import ValidationError
 from . import disk_space, git_run
 from . import i18n
 from .config import get_db_path, is_config_file
+from .delivery import Delivery
 from .conversation import is_secret_path
 from .files import text as texts
 from .files.hiding import Values, looks_secret, without_secrets
@@ -109,6 +110,12 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_session_seq
     ON messages(session_id, seq);
+
+CREATE TABLE IF NOT EXISTS deliveries (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    message_id TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS session_forks (
     child TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -2059,7 +2066,7 @@ class Database:
                 conn.row_factory = aiosqlite.Row
                 await self._configure_conn(conn)
                 cur = await conn.execute(
-                    "UPDATE sessions SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+                    "UPDATE sessions SET deleted_at = ?, history_revision = history_revision + 1 WHERE id = ? AND deleted_at IS NULL",
                     (deleted_at, session_id),
                 )
                 await conn.commit()
@@ -2888,13 +2895,15 @@ class Database:
         self,
         msg: ChatMessage,
         *,
+        delivery: Delivery | None = None,
         attach_comments: bool = False,
         scrub: Callable[[str], str] | None = None,
     ) -> ChatMessage | None:
         try:
-            return await self._add_message(msg, attach_comments=attach_comments, scrub=scrub)
+            return await self._add_message(msg, attach_comments=attach_comments, scrub=scrub, delivery=delivery)
         except Exception as exc:
-            if disk_space.is_disk_full_error(exc, self.db_path) and msg.asked is None:
+            # The sender keeps a durable outbox until its receipt arrives.
+            if delivery is None and disk_space.is_disk_full_error(exc, self.db_path) and msg.asked is None:
                 self._unsaved[msg.id] = _PendingMessage(msg.model_copy(deep=True), True, attach_comments, scrub)
                 self.disk_paused.add(msg.session_id)
             raise
@@ -2903,6 +2912,7 @@ class Database:
         self,
         msg: ChatMessage,
         *,
+        delivery: Delivery | None = None,
         attach_comments: bool = False,
         scrub: Callable[[str], str] | None = None,
     ) -> ChatMessage | None:
@@ -2943,6 +2953,9 @@ class Database:
                             await conn.execute("ROLLBACK")
                             return None
 
+                    if delivery is not None and not await delivery.record(conn, msg.session_id, msg.id):
+                        await conn.execute("ROLLBACK")
+                        return None
                     async with conn.execute(
                         "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?",
                         (msg.session_id,),

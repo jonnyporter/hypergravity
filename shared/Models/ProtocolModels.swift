@@ -1848,6 +1848,7 @@ struct SessionDetail: Codable, Equatable, Sendable {
     let messages: [ChatMessage]
     var forks: [ForkLink]?
     var historyRevision: Int?
+    var delivery: DeliveryAddress?
     var quoteIDs: [String: String]?
     let pendingApprovals: [ApprovalRequest]
     let pendingQuestions: [UserQuestion]
@@ -1871,6 +1872,7 @@ struct SessionDetail: Codable, Equatable, Sendable {
         case messages
         case forks
         case historyRevision = "history_revision"
+        case delivery
         case quoteIDs = "quote_ids"
         case pendingApprovals = "pending_approvals"
         case pendingQuestions = "pending_questions"
@@ -1915,6 +1917,7 @@ struct SessionDetail: Codable, Equatable, Sendable {
         messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
         forks = try c.decodeIfPresent([ForkLink].self, forKey: .forks)
         historyRevision = try c.decodeIfPresent(Int.self, forKey: .historyRevision)
+        delivery = try c.decodeIfPresent(DeliveryAddress.self, forKey: .delivery)
         quoteIDs = try c.decodeIfPresent([String: String].self, forKey: .quoteIDs)
         pendingApprovals = try c.decodeIfPresent([ApprovalRequest].self, forKey: .pendingApprovals) ?? []
         pendingQuestions = try c.decodeIfPresent([UserQuestion].self, forKey: .pendingQuestions) ?? []

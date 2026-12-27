@@ -278,6 +278,7 @@ _ROUTES = {
     f"POST {_SESSION}/proof": _HERE,
     f"GET {_SESSION}/proof/{{artifact_id}}": 404,
     f"POST {_SESSION}/messages": 422,
+    f"POST {_SESSION}/outbox": 422,
     "GET /api/files/open": 422,
     "GET /api/files/raw": 422,
     "GET /api/files/table": 422,

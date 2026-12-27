@@ -17334,6 +17334,138 @@
         }
       }
     },
+    "Screen.extrasOnline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send pictures, recordings or interruptions when your Mac is connected."
+          }
+        }
+      }
+    },
+    "Screen.outboxUpdate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to an updated Mac before sending offline."
+          }
+        }
+      }
+    },
+    "Screen.outboxRefused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save this message. Check for keys and available space."
+          }
+        }
+      }
+    },
+    "Screen.outboxCount": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for your Mac · {1}"
+          }
+        }
+      }
+    },
+    "Screen.outboxWaiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for your Mac"
+          }
+        }
+      }
+    },
+    "Screen.outboxChecking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking whether your Mac received this"
+          }
+        }
+      }
+    },
+    "Screen.outboxOld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Over an hour has passed. Review before sending."
+          }
+        }
+      }
+    },
+    "Screen.outboxChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation changed. Review before sending."
+          }
+        }
+      }
+    },
+    "Screen.outboxGone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The session is gone. You can copy the words here."
+          }
+        }
+      }
+    },
+    "Screen.outboxBlocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t send. Check the message and try again."
+          }
+        }
+      }
+    },
+    "Screen.outboxKeys": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove keys before saving."
+          }
+        }
+      }
+    },
+    "Screen.outboxStorage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save this change. Check available space."
+          }
+        }
+      }
+    },
     "Screen.sideHint": {
       "extractionState": "manual",
       "localizations": {

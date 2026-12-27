@@ -1834,7 +1834,7 @@ def create_app(
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
         session = _as_it_is_now(session, request)
-        history = await branch_store.details(database, session_id)
+        history = await branch_store.details(database, session_id, request.app.state.config.server_id)
         messages = await database.list_messages(session_id)
         pending_approvals = await database.list_pending_approvals(session_id)
         pending_questions = await database.list_pending_questions(session_id)

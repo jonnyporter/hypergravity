@@ -1237,7 +1237,8 @@ private struct Conversation: View {
     }
 
     private var isEmpty: Bool {
-        chat.items.isEmpty && chat.need?.approval == nil && chat.socket.queuedSteers.isEmpty && chat.socket.forks?.isEmpty != false
+        chat.items.isEmpty && chat.need?.approval == nil && chat.socket.queuedSteers.isEmpty
+            && chat.socket.forks?.isEmpty != false && chat.socket.waiting.isEmpty
     }
 
     private var mayBranch: Bool {
@@ -1292,6 +1293,7 @@ private struct Conversation: View {
                                 .id(item.id)
                             ForkLinks(links: links[item.id], open: openFork)
                         }
+                        WaitingMessages(socket: chat.socket)
                         ending
                     }
                     .padding(.horizontal, Space.side)

@@ -1,0 +1,127 @@
+import Foundation
+import Testing
+@testable import Shared
+
+@MainActor
+struct OutboxTests {
+    let address = DeliveryAddress(serverID: "my-mac", stamp: "history")
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+
+    @Test func restartEditWithdrawAndStayOnOneMac() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let box = Outbox(folder: folder)
+        for text in ["first", "second", "third"] {
+            #expect(box.enqueue(text, in: "s", title: "Work", address: address, lastID: "there"))
+        }
+        let ids = box.messages.map(\.id)
+        #expect(box.edit(box.messages[0], text: "edited"))
+        #expect(box.withdraw(box.messages[1]))
+        let restored = Outbox(folder: folder)
+        #expect(restored.messages.map(\.text) == ["edited", "third"])
+        #expect(restored.messages.last?.afterID == ids[0])
+        await restored.deliver(on: "another") { _, _ in Issue.record("Crossed Macs")
+            return .init(state: .blocked)
+        }
+        var sent: [String] = []
+        await restored.deliver(on: address.serverID) { sid, request in
+            #expect(sid == "s" && request.lastID == "there")
+            if let words = request.content {
+                sent.append(words)
+                if sent.count == 1 { throw URLError(.networkConnectionLost) }
+                return .init(state: .sent)
+            }
+            return .init(state: .ready)
+        }
+        let retry = Outbox(folder: folder)
+        #expect(retry.messages.first?.state == .checking)
+        #expect(!retry.withdraw(retry.messages[0]))
+        await retry.deliver(on: address.serverID) { _, request in
+            if let words = request.content {
+                sent.append(words)
+                return .init(state: .sent)
+            }
+            return .init(state: request.id == ids[0] ? .sent : .ready)
+        }
+        #expect(sent == ["edited", "third"])
+        #expect(Outbox(folder: folder).messages.isEmpty)
+    }
+
+    @Test func reviewAgeAndChangesAndKeepDeletedSessionText() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let box = Outbox(folder: folder)
+        let past = Date().addingTimeInterval(-3602)
+        #expect(box.enqueue("remember", in: "s", title: "Work", address: address, lastID: nil, now: past))
+        await box.deliver(on: address.serverID) { _, request in
+            #expect(request.content == nil)
+            return .init(state: .ready)
+        }
+        let old = try #require(box.messages.first)
+        #expect(old.state == .old)
+        #expect(box.approve(old, address: address, lastID: "reviewed"))
+        await box.deliver(on: address.serverID) { _, request in
+            #expect(request.lastID == "reviewed" && request.content == nil)
+            return .init(state: .changed)
+        }
+        let changed = try #require(box.messages.first)
+        #expect(changed.state == .changed)
+        #expect(box.approve(changed, address: address, lastID: "new"))
+        await box.deliver(on: address.serverID) { _, _ in .init(state: .gone) }
+        let kept = try #require(Outbox(folder: folder).messages.first)
+        #expect(kept.state == .gone && kept.text == "remember")
+        #expect(box.withdraw(kept))
+    }
+
+    @Test func changeOrCancelDuringProbeAndNeverOvertake() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let box = Outbox(folder: folder)
+        #expect(box.enqueue("first", in: "s", title: "Work", address: address, lastID: nil))
+        #expect(box.enqueue("second", in: "s", title: "Work", address: address, lastID: nil))
+        await box.deliver(on: address.serverID) { _, request in
+            #expect(request.content == nil)
+            #expect(box.edit(box.messages[0], text: "new"))
+            return .init(state: .ready)
+        }
+        await box.deliver(on: address.serverID) { _, request in
+            #expect(request.content == nil && request.id == box.messages.first?.id)
+            return .init(state: .busy)
+        }
+        await box.deliver(on: address.serverID) { _, request in
+            #expect(request.content == nil)
+            #expect(box.withdraw(box.messages[0]))
+            return .init(state: .ready)
+        }
+        #expect(box.messages.map(\.text) == ["second"] && box.messages.first?.afterID == nil)
+    }
+
+    @Test func aBusyReplyLeavesAnUnsentMessageEditable() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let box = Outbox(folder: folder)
+        #expect(box.enqueue("first", in: "s", title: "Work", address: address, lastID: nil))
+        await box.deliver(on: address.serverID) { _, request in
+            .init(state: request.content == nil ? .ready : .busy)
+        }
+        let waiting = try #require(box.messages.first)
+        #expect(waiting.state == .waiting)
+        box.pause(waiting)
+        await box.deliver(on: address.serverID) { _, _ in
+            Issue.record("Still editing")
+            return .init(state: .blocked)
+        }
+        #expect(box.edit(waiting, text: "new words"))
+        box.resume(waiting)
+        var sent: [String] = []
+        await box.deliver(on: address.serverID) { _, request in
+            if let text = request.content { sent.append(text) }
+            return .init(state: request.content == nil ? .ready : .sent)
+        }
+        #expect(sent == ["new words"] && box.messages.isEmpty)
+    }
+
+    @Test func diskFailureNeverClaimsToHaveSavedTheDraft() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data().write(to: folder)
+        let box = Outbox(folder: folder)
+        #expect(!box.enqueue("keep this draft", in: "s", title: "Work", address: address, lastID: nil))
+        #expect(box.messages.isEmpty && box.saveFailed)
+    }
+}

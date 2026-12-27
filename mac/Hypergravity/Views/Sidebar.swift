@@ -48,6 +48,8 @@ struct Sidebar: View {
             .padding(.horizontal, 20)
 
             mac.padding(.horizontal, 20).padding(.top, 14)
+            WaitingList(serverID: app.supervisor.running?.serverID ?? app.status?.serverID) { window.show($0) }
+                .padding(.horizontal, 20)
 
             if showsOrderToggle {
                 orderToggle

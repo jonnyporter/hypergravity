@@ -44,6 +44,7 @@ from .agents.turn import (
 from .computer.local import do_in_apps, pictures_for
 from .computer.tools import COMPUTER_TOOLS
 from .db import Database, utc_now
+from .delivery import Delivery
 from .drafts import DraftFollower
 from .files import env
 from .files.hiding import Values, has_secret, without_secrets
@@ -3684,6 +3685,7 @@ class AgentRunner:
         content: str,
         images: list[str] | None = None,
         *,
+        delivery: Delivery | None = None,
         asked: Asked | None = None,
         audio: dict[str, Any] | None = None,
         pins: list[PreviewPin | dict[str, Any]] | None = None,
@@ -3713,6 +3715,7 @@ class AgentRunner:
             session_id,
             content,
             images=images,
+            delivery=delivery,
             asked=asked,
             audio_input=audio_input,
             pins=pins,
@@ -3725,6 +3728,7 @@ class AgentRunner:
         content: str,
         images: list[str] | None = None,
         *,
+        delivery: Delivery | None = None,
         asked: Asked | None = None,
         audio_input: AudioPayload | None = None,
         audio_checked_for: tuple[str, str] | None = None,
@@ -3852,6 +3856,9 @@ class AgentRunner:
 
             # Learn `.env` values before db.add_message so search indexing and session titles scrub them.
             keys_learned = await self._learn_keys(session)
+            if delivery and (not keys_learned or has_secret(content) or self.nets.out_of(session_id, content) != content):
+                await self.finish_run(session_id, run_id, "error", app_words.OUTBOX_PRIVATE)
+                return
             if asked is not None and asked.do == "hand_over" and not keys_learned:
                 # This message was assembled from earlier work. The caller rolls
                 # back the switch when the replacement run never starts.
@@ -3940,9 +3947,12 @@ class AgentRunner:
             )
             saving = True
             saved = await self.db.add_message(
-                user_msg, attach_comments=attach_comments, scrub=scrub_comment
+                user_msg, attach_comments=attach_comments, scrub=scrub_comment, delivery=delivery
             )
             if saved is None:
+                if delivery:
+                    await self.finish_run(session_id, run_id, "error", app_words.THREAD_CHANGED)
+                    return
                 async with rt.lock:
                     if rt.active_run_id == run_id:
                         self._clear_run_audio(session_id, run_id=run_id)
