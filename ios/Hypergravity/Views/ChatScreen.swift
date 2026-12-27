@@ -1600,7 +1600,7 @@ private struct BlankConversation: View {
                     Spacer(minLength: 12)
                     let size = min(230, max(120, proxy.size.height * 0.4))
                     BlackHoleView(
-                        state: .idle, size: size, framing: .open, touch: .turnAndRipple,
+                        state: .idle, size: size, framing: .open, touch: .turnAndRipple, hasSky: true,
                         isCovered: navigator.path.last != .chat(chat)
                     )
                     Text(Copy.FirstStart.prompt)
