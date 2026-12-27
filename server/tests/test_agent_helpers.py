@@ -107,6 +107,10 @@ def main():
     server = config["mcpServers"]["hypergravity"]
     for raw in sys.stdin:
         msg = json.loads(raw)
+        if msg.get("type") == "control_request":
+            assert msg["request"]["subtype"] == "initialize"
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"], "response": {}}})
+            continue
         word = msg["message"]["content"][0]["text"].rsplit("\n", 1)[-1]
         out({"type": "system", "subtype": "init", "session_id": "claude-sub-1"})
         helper_in = {"description": "Edit via child", "subagent_type": "Coder", "prompt": word}

@@ -94,6 +94,7 @@ class ClaudeCode:
         self._started_with: list[str] = []
         self._todo: dict[str, PlanStep] = {}
         self._streamed: set[str] = set()
+        self._commands: dict[str, tuple[str, str]] = {}
         # Keyed by (parent_tool_use_id, block index) so parent and child streams do not collide.
         self._drafts: dict[tuple[str | None, int], list[str]] = {}
         self._child_parents: dict[str, str] = {}
@@ -116,6 +117,7 @@ class ClaudeCode:
             json.dump(self._bridge.config, file)
 
     def _reset_process_state(self) -> None:
+        self._commands.clear()
         self._streamed.clear()
         self._drafts.clear()
         self._child_parents.clear()
@@ -260,6 +262,13 @@ class ClaudeCode:
             self._process = await AgentProcess.start(
                 [self._program, *arguments, *resume], cwd=self._turn.folder, env=self._env
             )
+            await self._process.send({
+                "type": "control_request", "request_id": "initialize",
+                "request": {"subtype": "initialize", "hooks": {
+                    "PreToolUse": [{"matcher": "Bash", "hookCallbackIds": ["folder"]}],
+                }},
+            })
+        self._commands.clear()
         process = self._process
         text = self._bridge.with_apps(text)
         content: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []
@@ -302,6 +311,14 @@ class ClaudeCode:
 
     async def _take(self, message: dict[str, Any]) -> Ending | None:
         kind = message.get("type")
+        if kind == "control_request" and self._process:
+            request = message.get("request") or {}
+            if request.get("subtype") == "hook_callback" and request.get("callback_id") == "folder":
+                self._remember_command(request)
+                await self._process.send({"type": "control_response", "response": {
+                    "subtype": "success", "request_id": message["request_id"], "response": {},
+                }})
+            return None
         raw_parent = message.get("parent_tool_use_id")
         parent_id = str(raw_parent) if raw_parent else None
         if parent_id is None and kind in ("result", "assistant", "prompt_suggestion"):
@@ -698,6 +715,20 @@ class ClaudeCode:
         guard, message = hit
         return guard, self._turn.scrub_text(message)
 
+    def _remember_command(self, request: dict[str, Any]) -> None:
+        # Only the control stream knows the shell's folder. The permission arrives over MCP.
+        data = request.get("input")
+        if not isinstance(data, dict) or data.get("hook_event_name") != "PreToolUse" or data.get("tool_name") != "Bash":
+            return
+        step = data.get("tool_use_id") or request.get("tool_use_id")
+        if not isinstance(step, str) or not step or request.get("tool_use_id") not in (None, step):
+            return
+        self._commands.pop(step, None)
+        given, folder = data.get("tool_input"), data.get("cwd")
+        command = given.get("command") if isinstance(given, dict) else None
+        if isinstance(command, str) and isinstance(folder, str) and "\0" not in folder and os.path.isabs(folder):
+            self._commands[step] = command, folder
+
     async def _decide(self, name: str, given: dict[str, Any], id: str) -> dict[str, Any]:
         def no(why: str) -> dict[str, Any]:
             return {"behavior": "deny", "message": why}
@@ -786,7 +817,8 @@ class ClaudeCode:
                 return no(message)
         await self._note_step(id, name, given, parent_call_id=parent_id)
         command = str(given.get("command") or "") if name == "Bash" else None
-        folder = str(given.get("cwd") or "") if self._turn.session.agent_mode == "agent" else ""
+        observed = self._commands.pop(id, None)
+        folder = observed[1] if observed and command == observed[0] else ""
         if await self._turn.may(id, command=command, why=str(given.get("description") or ""), folder=folder):
             return allowed
         if self._turn.session.agent_mode in ("ask", "plan"):

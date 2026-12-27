@@ -66,6 +66,10 @@ def _sent() -> dict[str, set[str]]:
                 result["tool_draft"].update(entries)
             kind = entries.pop("type", None)
             if isinstance(kind, ast.Constant) and isinstance(kind.value, str):
+                if kind.value == "control_response" and path == SERVER / "agents/claude_code.py":
+                    # The PreToolUse answer goes only to the agent's stdin.
+                    assert set(entries) == {"response"}
+                    continue
                 result[kind.value].update(entries)
             if isinstance(kind, ast.Constant) and kind.value == "session_purged":
                 result[kind.value].update(re.findall(r'event\["(\w+)"\] = ', path.read_text()))

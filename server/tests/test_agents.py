@@ -979,3 +979,30 @@ async def test_claude_suggestion():
         assert turn._suggestion is None
     await driver._take({"type": "prompt_suggestion", "suggestion": "Check it"})
     assert turn._suggestion == "Check it"
+
+
+@pytest.mark.parametrize("mode", ["agent", "auto"])
+async def test_shell_folder_comes_from_the_step(desk: Desk, mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = await desk.session("claude", agent_mode=mode, sandbox_policy="workspace")
+    sub = desk.folder / "child"
+    sub.mkdir()
+    seen = []
+    judge = desk.runner.calm_command
+
+    async def watch(session: SessionSummary, command: str, folder: str) -> bool:
+        seen.append((command, folder))
+        return await judge(session, command, folder)
+
+    monkeypatch.setattr(desk.runner, "calm_command", watch)
+    helper = desk.folder / "helper"
+    helper.mkdir()
+    for folder in (desk.folder, "after-cd", "helper"):
+        assert await desk.says(session, f"shell {folder}") == "completed"
+    assert seen == [("pwd", str(desk.folder)), ("pwd", str(sub)), ("pwd", str(helper))]
+    assert any("--resume" in args for args in desk.notes("args"))
+    assert desk.event("approval_required") is None
+    await desk.runner.handle_user_message(session.id, "shell unknown")
+    asked = await desk.until(lambda: desk.event("approval_required"))
+    await desk.runner.resolve_approval(asked["approval"]["id"], "reject")
+    await desk.done(session)
+    assert len(seen) == 3

@@ -373,6 +373,11 @@ def claude() -> None:
         assistant(id, {"type": "text", "text": "".join(parts)})
 
     for message in lines():
+        if message.get("type") == "control_request":
+            assert message["request"]["hooks"]["PreToolUse"] == [{"matcher": "Bash", "hookCallbackIds": ["folder"]}]
+            assert message["request"]["subtype"] == "initialize"
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"], "response": {}}})
+            continue
         text = message["message"]["content"][0]["text"]
         note(prompt=text, blocks=[b["type"] for b in message["message"]["content"]])
         out({"type": "system", "subtype": "init", "session_id": session})
@@ -389,6 +394,38 @@ def claude() -> None:
             out({"type": "result", "is_error": True, "subtype": "success", "session_id": session,
                  "result": limit.read_text()})  # fmt: skip
             continue
+        if word.startswith("shell "):
+            command = "pwd"
+            step = f"c{count}"
+            folder = word.removeprefix("shell ")
+            if folder == "after-cd":
+                folder = str(Path.cwd() / "child")
+                assistant("cd", {"type": "tool_use", "id": "cd", "name": "Bash", "input": {"command": "cd child"}})
+                result("cd", "")
+            child = folder == "helper"
+            if child:
+                folder = str(Path.cwd() / "helper")
+                assistant("task", {"type": "tool_use", "id": "task", "name": "Task", "input": {"description": "Child"}})
+            if folder != "unknown":
+                data = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
+                        "cwd": folder, "tool_use_id": step}
+                out({"type": "control_request", "request_id": step, "request": {
+                    "subtype": "hook_callback", "callback_id": "folder", "input": data, "tool_use_id": step,
+                }})
+                reply = json.loads(sys.stdin.readline())
+                assert reply["response"] == {"subtype": "success", "request_id": step, "response": {}}
+            given = {"command": command}
+            out({"type": "assistant", "parent_tool_use_id": "task" if child else None, "message": {
+                "id": f"m{count}a", "content": [{"type": "tool_use", "id": step, "name": "Bash", "input": given}],
+            }})
+            answer = ask_permission(server, "Bash", given, step)
+            if child:
+                out({"type": "user", "parent_tool_use_id": "task", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": step, "content": folder},
+                ]}})
+                result("task", "done")
+            else:
+                result(step, folder, answer["behavior"] != "allow")
         if word.startswith("run "):
             given = {"command": word.removeprefix("run ")}
             assistant(f"m{count}a", {"type": "tool_use", "id": f"c{count}", "name": "Bash", "input": given})
