@@ -145,7 +145,7 @@ struct SpeechScriptTests {
         """
 
         let spoken = SpeechScript.answer(raw)
-        #expect(spoken == "Summary. Updated Checkout. Check before saving. See the notes for details.")
+        #expect(spoken == "Summary.\nUpdated Checkout. Check before saving.\nSee the notes for details.")
         #expect(!spoken.contains("/"))
         #expect(!spoken.contains("9a8b7c6d5e4f"))
         #expect(!spoken.contains("secretToken"))
@@ -212,6 +212,29 @@ struct SpeechScriptTests {
         +echo new
         """
         #expect(SpeechScript.answer(modeDiff) == "One file changed, script, one line added and one removed.")
+    }
+
+    @Test func readsParagraphsWrappedLinesAndListsAsAPersonWould() {
+        // A line that was only full goes on. A short one of its own does not.
+        #expect(
+            SpeechScript.answer("The importer gave up when a row had two dates, so it skipped\nforty rows without telling you.\nI fixed it.")
+                == "The importer gave up when a row had two dates, so it skipped forty rows without telling you. I fixed it."
+        )
+        #expect(SpeechScript.answer("Tests: 14 passed\nTime: 3 seconds") == "Tests: 14 passed. Time: 3 seconds.")
+        #expect(
+            SpeechScript.answer("## Done ✅\nThree things changed:\n\n- Faster start\n- Clearer words\n  in the menu\n\n---\nWant more?")
+                == "Done.\nThree things changed.\nFaster start. Clearer words in the menu.\nWant more?"
+        )
+    }
+
+    @Test func namesInACodeSpanAreSaid() {
+        #expect(
+            SpeechScript.answer("I renamed `getUserData()` to `store.loadUser(id)` and ran `npm run build`.")
+                == "I renamed getUserData to store loadUser and ran npm run build."
+        )
+        #expect(SpeechScript.answer("Use `git push --force origin main` or `--verbose`.") == "Use git push force origin main or verbose.")
+        #expect(SpeechScript.answer("Set `const a = { b: 1 }` first.") == "Set first.")
+        #expect(SpeechScript.answer("Went from 3 → 5.") == "Went from 3 to 5.")
     }
 
     @Test func replacesOnlyCodeAndReturnsShortFallbackWhenNothingElseRemains() {

@@ -88,7 +88,7 @@ protocol SpeechSpeaking: AnyObject {
     var onFinished: ((Bool) -> Void)? { get set }
 
     @discardableResult
-    func speakAnswer(_ markdown: String, language: String?) -> Bool
+    func speakAnswer(_ markdown: String, language: String?, onlyHere: Bool) -> Bool
     @discardableResult
     func speakDiff(_ rawDiff: String, language: String?) -> Bool
     @discardableResult
@@ -260,14 +260,15 @@ final class SpeechPlayback {
         return toggleAnswer(text, sessionID: sessionID)
     }
 
+    /// `onlyHere` for a conversation that never leaves this device.
     @discardableResult
-    func toggleAnswer(_ markdown: String, sessionID: String, language: String? = nil) -> Bool {
+    func toggleAnswer(_ markdown: String, sessionID: String, language: String? = nil, onlyHere: Bool = false) -> Bool {
         let target = Target.answer(sessionID: sessionID)
         if isReading(target) {
             stop()
             return false
         }
-        return start(target: target) { output.speakAnswer(markdown, language: language) }
+        return start(target: target) { output.speakAnswer(markdown, language: language, onlyHere: onlyHere) }
     }
 
     @discardableResult

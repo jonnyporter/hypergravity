@@ -6,12 +6,15 @@ import asyncio
 import fcntl
 import json
 import os
+import plistlib
+import shutil
 import socket
 import struct
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -130,6 +133,38 @@ async def test_what_macos_builds_for_a_program_can_have_folders_of_its_own(tmp_p
     assert sandbox.built_by_macos(Path("/x/llama-server")) == [
         caches / "llama-server", caches / "com.apple.metal", caches / "com.apple.metalfe",
     ]
+
+
+async def test_a_program_of_a_signed_app_names_its_folders_itself(tmp_path: Path) -> None:
+    """There macOS ignores the variable. Without the folders it builds everything for the graphics chip anew, each
+    time a model is loaded."""
+    real, name = Path(os.path.realpath(sys.executable)), f"net.oovra.hypergravity.test-{os.getpid()}"
+    signed, rights = tmp_path / "signed/bin" / real.name, tmp_path / "rights.plist"
+    signed.parent.mkdir(parents=True)
+    shutil.copy(real, signed)
+    (tmp_path / "signed/lib").symlink_to(real.parent.parent / "lib")
+    # The libraries of this Python carry no signature of the same maker.
+    rights.write_bytes(plistlib.dumps({"com.apple.security.cs.disable-library-validation": True}))
+    subprocess.run(
+        ["/usr/bin/codesign", "--force", "--options", "runtime", "--entitlements", str(rights), "--sign", "-", str(signed)],
+        check=True, capture_output=True,
+    )
+    beginning = (Path(process.__file__).parent / "mlx_worker/start.py").read_text().split("    sys.path[:0]")[0]
+    ending = "    sys.stdout.write(os.path.basename(os.path.realpath(os.confstr(65538))))\n"
+    code = tmp_path / "start.py"
+    told = {}
+    for kind, text in (("alone", "import os, sys\nif True:\n" + ending), ("itself", beginning + ending)):
+        code.write_text(text)
+        done = subprocess.run(
+            [str(signed), "-I", "-B", str(code), "{}"], capture_output=True, text=True, timeout=60,
+            env={"PATH": "/usr/bin:/bin", "DIRHELPER_USER_DIR_SUFFIX": name},
+        )
+        assert done.returncode == 0, done.stderr
+        told[kind] = done.stdout
+    assert told == {"alone": "C", "itself": name}
+    for which in (65537, 65538):
+        with suppress(OSError):
+            (Path(os.confstr(which) or "/x") / name).rmdir()
 
 
 # --- Starting and ending -----------------------------------------------------------------------

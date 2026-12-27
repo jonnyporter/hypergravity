@@ -118,7 +118,7 @@ final class SpeakingMacTests: XCTestCase {
         var speakResult = true
 
         @discardableResult
-        func speakAnswer(_ markdown: String, language: String?) -> Bool {
+        func speakAnswer(_ markdown: String, language: String?, onlyHere: Bool) -> Bool {
             speakPlain(SpeechScript.answer(markdown), language: language)
         }
 

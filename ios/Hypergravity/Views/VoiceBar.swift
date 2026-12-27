@@ -171,20 +171,28 @@ struct ReadAloudControl: View {
     let target: SpeechPlayback.Target
     /// What it reads, where that is not what stands above it.
     var title: String?
+    /// A conversation on this iPhone alone, which the voices of the Mac never read.
+    var isLocal = false
     let action: () -> Void
+    @EnvironmentObject private var navigator: Navigator
     private var playback: SpeechPlayback { .shared }
 
     var body: some View {
         let active = playback.isReading(target)
-        Group {
-            if let title {
-                Button(action: action) { IconLabel(icon: .speak, title: active ? Copy.Speaking.stopReading : title, size: Sized.iconSmall) }
-                    .buttonStyle(.quiet(active ? HG.accentText : HG.muted, .label, alignment: .leading))
-            } else {
-                IconButton(.speak, active ? Copy.Speaking.stopReading : Copy.Speaking.readAloud, isActive: active, action: action)
+        HStack(spacing: 4) {
+            Group {
+                if let title {
+                    Button(action: action) { IconLabel(icon: .speak, title: active ? Copy.Speaking.stopReading : title, size: Sized.iconSmall) }
+                        .buttonStyle(.quiet(active ? HG.accentText : HG.muted, .label, alignment: .leading))
+                } else {
+                    IconButton(.speak, active ? Copy.Speaking.stopReading : Copy.Speaking.readAloud, isActive: active, action: action)
+                }
+            }
+            .accessibilityHint(title == nil ? Copy.Speaking.readAloudHint : Copy.Speaking.readSummaryHint)
+            if active, !isLocal, MacVoices.shared.isOffering {
+                Button(Copy.Voices.better) { navigator.open(.voice) }.buttonStyle(.quiet(HG.muted, .label))
             }
         }
-        .accessibilityHint(title == nil ? Copy.Speaking.readAloudHint : Copy.Speaking.readSummaryHint)
         .onDisappear { if playback.isReading(target) { playback.stop() } }
     }
 }

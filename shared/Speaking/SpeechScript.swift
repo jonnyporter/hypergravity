@@ -166,6 +166,10 @@ enum SpeechScript {
     private static let markdownImageRegex = try! NSRegularExpression(pattern: "!\\[([^\\]]*)\\]\\([^)]+\\)")
     private static let markdownLinkRegex = try! NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\([^)]+\\)")
     private static let htmlTagRegex = try! NSRegularExpression(pattern: "</?[A-Za-z][^>]{0,120}>")
+    private static let callRegex = try! NSRegularExpression(
+        pattern: "^[$_A-Za-z][\\w$]*(?:(?:\\.|::|->|#)[$_A-Za-z][\\w$]*)*\\([^()`]*\\)$"
+    )
+    private static let commandWordRegex = try! NSRegularExpression(pattern: "^-{0,2}[A-Za-z0-9][\\w.:/@+-]*$")
     private static let inlineCodeRegex = try! NSRegularExpression(pattern: "`([^`\\n]+)`")
     private static let urlRegex = try! NSRegularExpression(
         pattern: "(?i)(?:https?|file|ssh)://\\S+|git@[^\\s:]+:\\S+"
@@ -247,7 +251,8 @@ enum SpeechScript {
 
         s = scrubPathsHashesAndURLs(s)
         s = cleanupRemovedArtifacts(s)
-        s = finalizeSpeechText(s)
+        // Each line is a paragraph now. The voice pauses longer between two of them.
+        s = s.split(separator: "\n").map { finalizeSpeechText(String($0)) }.filter { !$0.isEmpty }.joined(separator: "\n")
 
         if s.isEmpty {
             if removedCode { return Copy.Screen.labelCodeOmitted }
@@ -370,8 +375,14 @@ enum SpeechScript {
     ) -> (text: String, removedCode: Bool, removedTable: Bool) {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var out: [String] = []
+        /// The end of the last line as it was written, while the next one may go on with its sentence.
+        var open: String?
         var fence: String?
         var inDiff = false
+        func endParagraph() {
+            open = nil
+            if let last = out.popLast() { out.append(last.hasSuffix("\n") ? last : last + "\n") }
+        }
         var removedCode = false
         var removedTable = false
         var i = 0
@@ -392,6 +403,7 @@ enum SpeechScript {
                 fence = String(trimmed.prefix(3))
                 removedCode = true
                 replaceTrailingColonWithPeriod(&out)
+                endParagraph()
                 i += 1
                 continue
             }
@@ -411,22 +423,20 @@ enum SpeechScript {
                 inDiff = true
                 removedCode = true
                 replaceTrailingColonWithPeriod(&out)
+                endParagraph()
                 i += 1
                 continue
             }
 
             if isMarkdownTableRow(trimmed) {
                 removedTable = true
+                endParagraph()
                 i += 1
                 continue
             }
 
-            if isHorizontalRule(trimmed) {
-                i += 1
-                continue
-            }
-
-            if trimmed.isEmpty {
+            if trimmed.isEmpty || isHorizontalRule(trimmed) {
+                endParagraph()
                 i += 1
                 continue
             }
@@ -438,22 +448,37 @@ enum SpeechScript {
                 }
                 cleaned = cleaned.trimmingCharacters(in: .whitespaces)
             }
+            let quoted = cleaned
             cleaned = replacing(headingPrefixRegex, in: cleaned) { _, _ in "" }
+            let isHeading = cleaned != quoted
             cleaned = replacing(bulletPrefixRegex, in: cleaned) { _, _ in "" }
+            let isPlain = cleaned == quoted
             cleaned = cleaned.trimmingCharacters(in: .whitespaces)
             guard !cleaned.isEmpty else {
                 i += 1
                 continue
             }
 
+            if isPlain, let before = open, goesOn(before, with: cleaned) {
+                out.removeLast()
+                cleaned = before + " " + cleaned
+            }
+            open = cleaned
             if let last = cleaned.last, !".?!,:;".contains(last) {
                 cleaned.append(".")
             }
             out.append(cleaned)
+            if isHeading { endParagraph() }
             i += 1
         }
 
         return (out.joined(separator: " "), removedCode, removedTable)
+    }
+
+    /// Whether a line break only stands where the line was full, in the middle of a sentence.
+    private static func goesOn(_ line: String, with next: String) -> Bool {
+        guard let last = line.last, let first = next.first, !".?!:;".contains(last) else { return false }
+        return first.isLowercase || last == "," || line.count >= 60
     }
 
     private static func isDiffStartLine(_ line: String, nextLine: String?) -> Bool {
@@ -518,8 +543,8 @@ enum SpeechScript {
 
     private static func replaceTrailingColonWithPeriod(_ lines: inout [String]) {
         guard let last = lines.popLast() else { return }
-        if last.hasSuffix(":") {
-            lines.append(String(last.dropLast()) + ".")
+        if last.hasSuffix(":") || last.hasSuffix(":\n") {
+            lines.append(last.trimmingCharacters(in: .newlines).dropLast() + ".")
         } else {
             lines.append(last)
         }
@@ -534,6 +559,9 @@ enum SpeechScript {
         if isHashLike(trimmed) || isURLLike(trimmed) {
             return removedMark
         }
+        if let called = spokenCall(trimmed) ?? spokenCommand(trimmed) {
+            return called
+        }
         if looksLikeCodeExpression(trimmed) {
             return removedMark
         }
@@ -543,6 +571,25 @@ enum SpeechScript {
         }
         // Keep short plain words and identifiers spoken cleanly without backticks.
         return trimmed.replacingOccurrences(of: "_", with: " ")
+    }
+
+    /// `store.loadUser(id)` is called "store loadUser". Without the name its sentence says nothing.
+    private static func spokenCall(_ text: String) -> String? {
+        let whole = NSRange(text.startIndex..., in: text)
+        guard callRegex.firstMatch(in: text, range: whole) != nil, let end = text.firstIndex(of: "(") else { return nil }
+        return text[..<end].split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+
+    /// A short command, such as `npm run build` or `git push --force`, is read like words.
+    private static func spokenCommand(_ text: String) -> String? {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard (1...5).contains(words.count), words.count > 1 || text.hasPrefix("-"), words.allSatisfy({ word in
+            commandWordRegex.firstMatch(in: word, range: NSRange(word.startIndex..., in: word)) != nil
+        }) else { return nil }
+        return words.map { word in
+            let bare = String(word.drop { $0 == "-" })
+            return isFileOrPathLike(bare) ? spokenFileName(from: bare) : bare.replacingOccurrences(of: "_", with: " ")
+        }.joined(separator: " ")
     }
 
     private static func scrubPathsHashesAndURLs(_ text: String) -> String {
@@ -605,6 +652,9 @@ enum SpeechScript {
         s = s.replacingOccurrences(of: "\u{2013}", with: ", ")
         s = s.replacingOccurrences(of: " -- ", with: ", ")
         s = s.replacingOccurrences(of: "!", with: ".")
+        s = s.replacingOccurrences(of: "\u{2192}", with: " to ")
+        // Small pictures such as a check mark say nothing that the words don't.
+        s.unicodeScalars.removeAll { $0.properties.isEmojiPresentation || (0x2700...0x27BF).contains($0.value) || $0.value == 0xFE0F }
 
         while s.contains("  ") {
             s = s.replacingOccurrences(of: "  ", with: " ")

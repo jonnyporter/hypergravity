@@ -73,6 +73,9 @@ struct ConnectionScreen: View {
                     if let problem = appState.startModeProblem { ProblemText(problem) }
                     Toggle(Copy.Screen.nextPrompt, isOn: $suggests).toggleStyle(.switch)
                     SectionLabel(Copy.MovingIn.preferencesHeading).padding(.top, 20).padding(.bottom, 8)
+                    if let voices = MacVoices.shared.now {
+                        link(Copy.Voices.title, voices.chosen?.name ?? Copy.Voices.system, to: .voice)
+                    }
                     link(Copy.Screen.labelColors, Copy.Screen.labelAccentBlackHoleChangedLines, to: .colors)
                     if AppLanguage.shared.available.count > 1 {
                         link(Copy.Language.title, AppLanguage.shared.selectionName, to: .language)

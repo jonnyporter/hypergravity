@@ -564,7 +564,7 @@ private struct PhoneLocalChatScreen: View {
             if message.role == .assistant, message.id == lastAnswerID, let sessionID {
                 HStack(spacing: 0) {
                     CopyButton(label: Copy.Screen.labelCopyAnswer) { UIPasteboard.general.string = message.content }
-                    ReadAloudControl(target: .answer(sessionID: sessionID)) { readAloud(message.content, sessionID) }
+                    ReadAloudControl(target: .answer(sessionID: sessionID), isLocal: true) { readAloud(message.content, sessionID) }
                         .disabled(voice.isBusy)
                 }
                 .atEdge(.leading)
@@ -715,7 +715,7 @@ private struct PhoneLocalChatScreen: View {
 
     private func readAloud(_ text: String, _ sessionID: String) {
         let playback = SpeechPlayback.shared
-        if !playback.toggleAnswer(text, sessionID: sessionID), let error = playback.error {
+        if !playback.toggleAnswer(text, sessionID: sessionID, onlyHere: true), let error = playback.error {
             errorMessage = error.message
         }
     }

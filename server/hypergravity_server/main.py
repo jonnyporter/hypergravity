@@ -95,7 +95,7 @@ from .git_work import (
     why_keep_copy,
 )
 from .lmstudio import LMStudioClient
-from .localmodels.service import models_for
+from .localmodels.service import installed, models_for
 from .local_api import register_local_routes, register_overview_routes, require_this_mac
 from .model_memory import ModelMemory
 from .models import (
@@ -161,6 +161,7 @@ from .tools import (
 )
 from .tools_api import prune_allowed_tools, register_tools_routes
 from .tools_store import ToolsStore
+from .voices.service import Voices
 from .work_api import _asked_of_app, register_work_routes
 from .host_api import register_host_routes
 from .host_keys import keys as host_keys
@@ -1169,6 +1170,8 @@ def create_app(
         app.state.config = cfg
         app.state.db = database
         app.state.lmstudio = lm_client
+        app.state.voices = voices = Voices(database.db_path.parent / "voices", installed())
+        await voices.start()
         app.state.broadcaster = broadcaster
         app.state.approvals = approvals
         app.state.questions = questions
@@ -1506,6 +1509,7 @@ def create_app(
             events.close_all()
             await asked.close()
             await work.close()
+            await voices.close()
             await lm_client.close()
             await app.state.model_memory.close()
             await mdns.close()
@@ -1609,6 +1613,7 @@ def create_app(
         from .places.api import register_places_routes
         from .project_api import register_project_routes
         from .speaking_api import register_speaking_routes
+        from .voices.routes import register_voice_routes
         from .workers_api import register_worker_routes
 
         register_actions_routes(app, require_auth)
@@ -1623,6 +1628,7 @@ def create_app(
         register_phone_import_routes(app, require_auth)
         register_places_routes(app, require_auth, require_this_mac, socket_is_allowed)
         register_speaking_routes(app, require_auth)
+        register_voice_routes(app, require_auth)
         register_worker_routes(app, require_auth, require_this_mac)
         register_project_routes(app, require_auth)
         register_import_routes(

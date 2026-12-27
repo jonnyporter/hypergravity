@@ -53,7 +53,8 @@ struct SpeechPlaybackTracker: Equatable, Sendable {
     }
 }
 
-/// Speaks plain-word scripts through `AVSpeechSynthesizer` without ever opening the microphone.
+/// Speaks plain-word scripts without ever opening the microphone: with the voice that the Mac has for all devices, or
+/// else with one of this device itself.
 @MainActor
 final class SpeechOutput: ObservableObject {
     @Published private(set) var isSpeaking = false
@@ -68,8 +69,21 @@ final class SpeechOutput: ObservableObject {
     private var delegate: SynthesizerDelegate?
     private var tracker = SpeechPlaybackTracker()
     private var ownsAudioSession = false
+    private let mac: MacVoices
+    private let player: any SoundPlaying
+    /// Asks the Mac for one part after the other and plays them.
+    private var reading: Task<Void, Never>?
+    private let say: (AVSpeechSynthesizer, AVSpeechUtterance) -> Void
 
-    init() {
+    /// `say` is there for tests, which make no sound.
+    init(
+        mac: MacVoices? = nil,
+        player: (any SoundPlaying)? = nil,
+        say: @escaping (AVSpeechSynthesizer, AVSpeechUtterance) -> Void = { $0.speak($1) }
+    ) {
+        self.mac = mac ?? .shared
+        self.player = player ?? SoundPlayer()
+        self.say = say
         let synthDelegate = SynthesizerDelegate(
             onStart: { [weak self] token in
                 Task { @MainActor [weak self] in
@@ -86,12 +100,14 @@ final class SpeechOutput: ObservableObject {
         synthesizer.delegate = synthDelegate
     }
 
+    deinit { reading?.cancel() }
+
     // MARK: - Playback entry points
 
+    /// `onlyHere` for a conversation that never leaves this device.
     @discardableResult
-    func speakAnswer(_ markdown: String, language: String? = nil) -> Bool {
-        let script = SpeechScript.answer(markdown)
-        return speakPlain(script, language: language)
+    func speakAnswer(_ markdown: String, language: String? = nil, onlyHere: Bool = false) -> Bool {
+        speak(SpeechScript.answer(markdown), language: language, onlyHere: onlyHere)
     }
 
     @discardableResult
@@ -123,31 +139,86 @@ final class SpeechOutput: ObservableObject {
 
     @discardableResult
     func speakPlain(_ rawText: String, language: String? = nil) -> Bool {
+        speak(rawText, language: language, onlyHere: false)
+    }
+
+    private func speak(_ rawText: String, language: String?, onlyHere: Bool) -> Bool {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
 
-        guard let voice = Self.resolveVoice(language: language) else {
-            error = .noVoiceAvailable
-            return false
-        }
-
-        if synthesizer.isSpeaking || isSpeaking || isPreparing {
-            _ = synthesizer.stopSpeaking(at: .immediate)
-        }
-
+        let language = language ?? SpeechParts.language(of: text) ?? AppLanguage.locale.identifier
+        silence()
         error = nil
         isPreparing = true
         isSpeaking = false
         currentText = text
         activatePlaybackSessionIfNeeded()
 
+        let token = tracker.begin()
+        // The better voices speak English only.
+        if !onlyHere, language.lowercased().hasPrefix("en") {
+            reading = Task { [weak self] in await self?.read(text, language, token: token) }
+            return true
+        }
+        return speakHere(text, language, token: token)
+    }
+
+    @discardableResult
+    private func speakHere(_ text: String, _ language: String, token: Int) -> Bool {
+        guard let voice = Self.voice(for: language) else {
+            handleDidEnd(token, finishedNaturally: false)
+            error = .noVoiceAvailable
+            return false
+        }
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
-        let token = tracker.begin()
+        // On this scale 0.5 is the usual speed, and 0.6 already half as fast again.
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate + Float(mac.speed - 1) * 0.2
         delegate?.register(utterance, token: token)
-        synthesizer.speak(utterance)
+        say(synthesizer, utterance)
         return true
+    }
+
+    /// Plays what the Mac speaks, and has the next two parts ready while it does. When the Mac cannot go on, this
+    /// device reads the rest itself, so that nobody waits in silence.
+    private func read(_ text: String, _ language: String, token: Int) async {
+        guard await mac.readsAloud() else {
+            if tracker.matches(token) { speakHere(text, language, token: token) }
+            return
+        }
+        let parts = SpeechParts.of(text)
+        var sounds: [Int: Task<Data, any Error>] = [:]
+        defer { sounds.values.forEach { $0.cancel() } }
+        for index in parts.indices {
+            // One after the other, so that the next words are never kept waiting by later ones.
+            for next in index..<min(parts.count, index + 3) where sounds[next] == nil {
+                let (part, before) = (parts[next], sounds[next - 1])
+                sounds[next] = Task { [mac] in
+                    _ = try await before?.value
+                    return try await mac.sound(of: part, patience: next == 0 ? 8 : 20)
+                }
+            }
+            do {
+                guard let sound = try await sounds[index]?.value, tracker.matches(token) else { return }
+                if index == 0 { handleDidStart(token) }
+                try await player.play(sound, speed: 1)
+            } catch {
+                let rest = parts[index...].joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                if tracker.matches(token) { speakHere(rest, language, token: token) }
+                return
+            }
+            guard tracker.matches(token) else { return }
+            sounds[index] = nil
+        }
+        handleDidEnd(token, finishedNaturally: true)
+    }
+
+    /// Ends whatever speaks, without telling anybody.
+    private func silence() {
+        reading?.cancel()
+        reading = nil
+        player.stop()
+        if synthesizer.isSpeaking || isSpeaking || isPreparing { _ = synthesizer.stopSpeaking(at: .immediate) }
     }
 
     func stop(immediate: Bool = true) {
@@ -160,9 +231,7 @@ final class SpeechOutput: ObservableObject {
             acceptedWordStop = synthesizer.stopSpeaking(at: .word)
         } else {
             acceptedWordStop = false
-            if synthesizer.isSpeaking || wasActive {
-                _ = synthesizer.stopSpeaking(at: .immediate)
-            }
+            silence()
         }
         let outcome = tracker.beginStop(
             immediate: immediate,
@@ -197,17 +266,18 @@ final class SpeechOutput: ObservableObject {
         onFinished?(outcome.reportedFinished)
     }
 
-    private static func resolveVoice(language: String?) -> AVSpeechSynthesisVoice? {
-        let preferred = language ?? AppLanguage.locale.identifier
-        if let exact = AVSpeechSynthesisVoice(language: preferred) {
-            return exact
+    /// The best one of this device for a language. Somebody who got a better one in the system's settings hears it.
+    private static func voice(for language: String) -> AVSpeechSynthesisVoice? {
+        let usual = AVSpeechSynthesisVoice(language: language)
+        let wanted = usual?.language ?? language
+        let code = wanted.prefix { $0 != "-" && $0 != "_" }.lowercased()
+        let voices = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.lowercased().hasPrefix(code) && $0.voiceTraits.isDisjoint(with: [.isNoveltyVoice, .isPersonalVoice])
         }
-        let prefix = preferred.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init)
-        let voices = AVSpeechSynthesisVoice.speechVoices()
-        if let prefix, let matched = voices.first(where: { $0.language.lowercased().hasPrefix(prefix.lowercased()) }) {
-            return matched
+        let better = voices.filter { $0.quality != .default }.max {
+            ($0.language == wanted ? 1 : 0, $0.quality.rawValue) < ($1.language == wanted ? 1 : 0, $1.quality.rawValue)
         }
-        return voices.first
+        return better ?? usual ?? voices.first
     }
 
     private func activatePlaybackSessionIfNeeded() {

@@ -245,12 +245,16 @@ class Downloads:
             # The small ones first. They say what the model is.
             files=sorted(files, key=lambda f: f.size),
         )
+        return await self.begin(download)
+
+    async def begin(self, download: Download) -> Download:
+        """Fetches exactly these files."""
         download.done = await _ask(download, _there, download)
         await _ask(download, _check_room, download)
         # Two calls at once may have come this far.
-        if there := self.of(variant.repo, variant.name):
+        if there := self.of(download.repo, download.variant):
             return there
-        self.all = [d for d in self.all if (d.repo, d.variant) != (variant.repo, variant.name)]
+        self.all = [d for d in self.all if (d.repo, d.variant) != (download.repo, download.variant)]
         self.all.append(download)
         self._next()
         await self._changed(download)
