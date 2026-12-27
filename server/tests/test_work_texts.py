@@ -48,12 +48,18 @@ class _FakeLM:
     def __init__(self, loaded: list[str], reply: str | Exception) -> None:
         self._loaded = loaded
         self._reply = reply
+        self.forgotten: list[str] = []
+        self.turns: list[str] = []
         self.prompts: list[list[dict[str, Any]]] = []
+
+    async def forget(self, conversation: str) -> None:
+        self.forgotten.append(conversation)
 
     async def get_loaded_models(self) -> list[str]:
         return list(self._loaded)
 
     async def stream_chat_completion(self, **kwargs: Any) -> AsyncIterator[StreamEvent]:
+        self.turns.append(kwargs.get("conversation", ""))
         self.prompts.append(kwargs["messages"])
         if isinstance(self._reply, Exception):
             raise self._reply
@@ -107,6 +113,7 @@ class _FakeAgents:
 
     async def driver(self, agent_id: str, turn: Any, ref: str | None) -> _FakeDriver:
         call: dict[str, Any] = {
+            "session_id": turn.session.id,
             "agent_id": agent_id,
             "model_id": turn.session.model_id,
             "agent_mode": turn.session.agent_mode,
@@ -597,8 +604,32 @@ async def test_side_question_never_switches_accounts(tmp_path: Path) -> None:
     with pytest.raises(GitProblem):
         await writer.side(_session(tmp_path), "Which file?", runner)
     assert not agents.calls
-    assert await writer.side(_session(tmp_path, agent_id="claude"), "Which file?", runner) == "ok"
+    session = _session(tmp_path, agent_id="claude")
+    assert await writer.side(session, "Which file?", runner) == "ok"
     call = agents.calls[0]
+    assert call["session_id"] != session.id
     assert not call["may_run"]
     assert call["ref"] is None and call["sandbox_policy"] == "read_only"
     assert call["cwd"] != str(tmp_path) and not Path(call["cwd"]).exists()
+
+
+async def test_side_uses_and_releases_a_private_turn(tmp_path: Path) -> None:
+    session = _session(tmp_path, agent_id="local").model_copy(update={"model_id": "blue"})
+    lm = _FakeLM(["red", "blue"], "Done")
+    writer = WorkTexts(None, lm, None, Nets())
+    assert await writer.side(session, "Why?", None) == "Done"
+    assert lm.turns[0] and lm.turns[0] != session.id
+    assert lm.forgotten == lm.turns
+
+
+async def test_side_includes_focus_and_steering(tmp_path: Path) -> None:
+    db = Database(tmp_path / "side.db")
+    await db.init()
+    session = await db.create_session(title="Test", workspace_path=str(tmp_path), agent_id="local", model_id="blue")
+    await db.add_message(ChatMessage(id="nudge", session_id=session.id, role="steer",
+                                     content="Only Monday", created_at=session.created_at))
+    lm = _FakeLM(["blue"], "Done")
+    writer = WorkTexts(db, lm, None, Nets())
+    session = session.model_copy(update={"current_focus": "Paris"})
+    await writer.side(session, "Where and when?", None)
+    assert "Only Monday" in str(lm.prompts) and "Paris" in str(lm.prompts)

@@ -28,3 +28,10 @@ import Testing
     #expect(ReferenceQuery(draft.message) == nil)
     #expect(query.inserting(item, into: draft.message) == draft.message)
 }
+
+@Test func sideQuestionPreservesCaseAndLines() {
+    #expect(SideQuestion.command("/side")?.text == "")
+    #expect(SideQuestion.command("/side What about\nX?")?.text == "What about\nX?")
+    #expect(SideQuestion.command("/sideways") == nil)
+    #expect(SideQuestion.command("ask /side") == nil)
+}

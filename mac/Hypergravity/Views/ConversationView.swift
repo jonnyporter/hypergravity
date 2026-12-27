@@ -722,7 +722,7 @@ struct ConversationView: View {
             }
             if let client = app.client {
                 ComposerReferences(client: client, session: session, draft: Bindable(conversation).draft,
-                                   commands: ["/model", "/diff", "/read", "/stop", "/term"]
+                                   commands: ["/model", "/diff", "/read", "/stop", "/term", "/side"]
                                     + AgentMode.allCases.map { "/mode " + $0.rawValue })
                     .id(session.id)
             }
