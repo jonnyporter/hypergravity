@@ -213,6 +213,7 @@ struct ComposerBar: View {
                             .padding(.bottom, 8)
                     }
                     PasteFiles(draft: $chat.draft)
+                    if !isTight, let offered { offer(offered).padding(.bottom, 4) }
                     HStack(alignment: .top, spacing: 8) {
                         field
                         // Its touch area reaches out of the line.
@@ -545,16 +546,37 @@ struct ComposerBar: View {
 
     @State private var editor = PromptEditor()
 
-    private var field: some View {
+    /// What could be written next. It is only offered, and becomes text when it is tapped.
+    private var offered: String? {
         let last = chat.socket.messages.last
-        let hint = suggests && chat.draft.isEmpty && ignoredPrompt != last?.id &&
-            chat.pictures.isEmpty && chat.pins.isEmpty && chat.voice.state.attachedClip == nil
-            ? NextPrompt.make(message: last, work: chat.work,
-                              plan: chat.socket.planSteps.isEmpty ? chat.session.planSteps : chat.socket.planSteps,
-                              busy: chat.isWorking || chat.need != nil) : nil
-        return TextField(
+        guard suggests, chat.draft.isEmpty, ignoredPrompt != last?.id,
+              chat.pictures.isEmpty, chat.pins.isEmpty, chat.voice.state.attachedClip == nil else { return nil }
+        return NextPrompt.make(message: last, work: chat.work,
+                               plan: chat.socket.planSteps.isEmpty ? chat.session.planSteps : chat.socket.planSteps,
+                               busy: chat.isWorking || chat.need != nil)
+    }
+
+    /// On its own line above the field, so a tap into the field never takes it.
+    private func offer(_ hint: String) -> some View {
+        Button { chat.draft = hint; isTyping.wrappedValue = true } label: {
+            HStack(spacing: 8) {
+                Text(hint).type(.body).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.left").font(.footnote)
+            }
+            .foregroundStyle(HG.muted)
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Copy.Screen.suggestedMessage(hint))
+    }
+
+    private var field: some View {
+        TextField(
             "", text: PastedDraft.field($chat.draft),
-            prompt: Text(hint == nil ? ChoiceWords.prompt(isWorking: chat.isWorking, isWaiting: chat.need != nil) : "").foregroundStyle(HG.dim),
+            prompt: Text(ChoiceWords.prompt(isWorking: chat.isWorking, isWaiting: chat.need != nil)).foregroundStyle(HG.dim),
             axis: .vertical
         )
         .type(isCommand ? .mono : .body)
@@ -563,15 +585,8 @@ struct ComposerBar: View {
         .lineLimit(1...(typeSize.isAccessibilitySize || isTight ? 2 : 7))
         .fixedSize(horizontal: false, vertical: true)
         .focused(isTyping)
-        .overlay(alignment: .leading) {
-            if let hint {
-                Button { chat.draft = hint; isTyping.wrappedValue = true } label: {
-                    Text(hint).type(.body).foregroundStyle(HG.dim).lineLimit(1)
-                }.buttonStyle(.plain)
-            }
-        }
         .onChange(of: chat.draft) { _, draft in
-            if !draft.isEmpty { ignoredPrompt = last?.id }
+            if !draft.isEmpty { ignoredPrompt = chat.socket.messages.last?.id }
         }
         .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) {
             editor.input = $0.object as? UITextView

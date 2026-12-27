@@ -53828,6 +53828,17 @@
           }
         }
       }
+    },
+    "Screen.suggestedMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggestion: {1}. Puts it in the message box."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
