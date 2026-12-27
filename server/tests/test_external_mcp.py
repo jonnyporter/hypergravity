@@ -227,7 +227,7 @@ def test_claude_code_denies_mcp_token_and_mcp_json(tmp_path: Path, monkeypatch: 
         str((cfg_dir / "mcp.json").resolve()),
         str((get_db_path().parent / "computer").resolve()),
     ]
-    turn = SimpleNamespace(_runner=SimpleNamespace(tainted_by=lambda _sid: []))
+    turn = SimpleNamespace(_runner=SimpleNamespace(tainted_by=lambda _sid: []), given_folder=lambda: None)
     claude = ClaudeCode("claude", {}, turn, None)  # type: ignore[arg-type]
 
     auto_session = SessionSummary(

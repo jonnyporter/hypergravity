@@ -21,6 +21,13 @@ enum WithoutProject {
         path == folder && status?.workWithoutProject != true ? (ConversationDisplay.questionFolder, .ask) : (path, mode)
     }
 
+    /// `~/Hypergravity/2026-12-27 Letter to my landlord`, also after it was made a project.
+    static func wasMadeForOne(_ path: String) -> Bool {
+        let parts = path.split(separator: "/").suffix(2)
+        guard parts.count == 2, let above = parts.first, let name = parts.last, ["Hypergravity", "Hypergravity Files"].contains(above) else { return false }
+        return name.prefixMatch(of: #/\d{4}-\d{2}-\d{2}( |$)/#) != nil
+    }
+
     static func note(on status: ServerStatus?) -> String {
         onlyAsks(folder, on: status) ? Copy.Screen.emptyFolder : Copy.Screen.ownFolder
     }

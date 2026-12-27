@@ -146,6 +146,8 @@ final class AppState: ObservableObject {
     #endif
 
     @Published private(set) var apiClient: APIClient?
+    /// Where documents go before their message, once the helper takes them.
+    var takesDocuments: APIClient? { serverStatus?.takesFiles == true ? apiClient : nil }
     private var projectWorks: [String: ProjectWork] = [:]
     private var projectActionsModels: [String: ProjectActionsSpaceModel] = [:]
     private var shouldResetProjectCapabilities = false
@@ -2763,6 +2765,17 @@ final class AppState: ObservableObject {
             lastMode = lastMode.remembered(after: agentMode, in: updated.workspacePath)
         }
         upsertLocalSession(updated)
+        return updated
+    }
+
+    /// The folder of its own becomes a project, and the conversation stays in it.
+    func makeProject(of id: String) async throws -> SessionSummary {
+        guard let client = apiClient else { throw APIError.notConfigured }
+        let generation = pairingGeneration, deletions = deleteGenerations[id, default: 0]
+        let updated = try await client.makeProject(of: id)
+        guard pairingGeneration == generation, apiClient === client else { throw CancellationError() }
+        if deleteGenerations[id, default: 0] == deletions { upsertLocalSession(updated) }
+        await refreshProjects()
         return updated
     }
 

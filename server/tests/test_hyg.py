@@ -337,11 +337,26 @@ def test_a_key_that_came_too_early_does_not_count(home: Home) -> None:
     assert (folder / "made.txt").exists()
 
 
+@pytest.mark.parametrize("word", ["confirm", "agent"])
+def test_the_third_stop_is_confirm_and_its_old_word_still_works(home: Home, word: str) -> None:
+    repo = home.folder(f"Confirm {word}")
+    done = home.hyg(repo, "--mode", word, "hello")
+    assert done.returncode == 0, done.stderr
+    assert "Confirm: asks before editing files or running commands" in done.stderr
+    assert home.last()["agent_mode"] == "agent"
+    assert home.hyg(repo, "mode", "ask").returncode == 0
+    assert home.hyg(repo, "mode", word).returncode == 0
+    assert home.last()["agent_mode"] == "agent"
+    refused = home.hyg(repo, "--mode", "careful", "hello")
+    assert refused.returncode != 0
+    assert "confirm" in refused.stderr and "agent" not in refused.stderr
+
+
 def test_auto_explains_automatic_review(home: Home) -> None:
     repo = home.folder("Auto")
     help_text = home.hyg(repo, "--help")
     assert help_text.returncode == 0
-    assert "agent, auto or bypass" in help_text.stdout
+    assert "ask, plan, confirm, auto or bypass" in help_text.stdout
     done = home.hyg(repo, "--mode", "auto", "hello")
     assert done.returncode == 0
     assert "Auto: uses automatic review" in done.stderr
@@ -886,7 +901,7 @@ def test_from_the_checks_to_main(home: Home, rounds: int) -> None:
     done = home.hyg(folder, "go", "--edits", "[write broken]")
     assert done.returncode == 1 and f"{texts.FIX_CHECKS}: hyg fix" in done.stderr, done.stderr
     assert not home.last()["is_active"]
-    assert ("round 1 of 3" in done.stderr) == bool(rounds)
+    assert ("failed checks, round 1\n" in done.stderr) == bool(rounds)
     assert "1 is not 2" in home.hyg(folder, "check").stdout
     assert home.hyg(folder, "land", "--yes").returncode == 1
     assert home.hyg(folder, "ls", "--here").stdout.startswith(texts.STATES["needs_you"])

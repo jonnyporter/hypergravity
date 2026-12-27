@@ -165,10 +165,9 @@ async def test_nobody_asks_without_a_reason(office: Office, github: Path) -> Non
     assert office.keeper.requests._next() is None and not (github.parent / "said").exists()
 
 
-async def test_watch_taints_scrubs_and_caps_at_three_rounds(
+async def test_watch_taints_scrubs_and_goes_on_until_nothing_moves(
     office: Office, tmp_path: Path, monkeypatch: pytest.MonkeyPatch  # noqa: F811
 ) -> None:
-    from hypergravity_server import hosts
     from hypergravity_server.hosts import (
         CheckItem,
         PullRequestDetail,
@@ -285,7 +284,7 @@ async def test_watch_taints_scrubs_and_caps_at_three_rounds(
     assert secret_val not in msg
     assert "ghp_1234567890abcdef1234567890abcdef1234" not in msg
     assert "Do not push" in msg
-    assert "Watch round 1 of 3." in msg
+    assert "Watch round 1." in msg
     assert requests.watch_rounds(session.id) == 1
     assert (await office.work(session)).outside_read == ["GitHub PR #214"]
 
@@ -293,20 +292,48 @@ async def test_watch_taints_scrubs_and_caps_at_three_rounds(
     assert await requests._maybe_wake(session.id, record, fake, detail1) is False  # type: ignore[arg-type]
     assert len(sent) == 1
 
-    # Round 2 wakes on a new reply inside the same unresolved thread; round 3 on a different failing check.
+    # A new reply and another failing check are news.
     assert await requests._maybe_wake(session.id, record, fake, make_detail(tip, "PRRT_1", body="Follow-up reply")) is True  # type: ignore[arg-type]
-    assert await requests._maybe_wake(session.id, record, fake, make_detail(tip, "PRRT_1", body="Follow-up reply", check_name="lint")) is True  # type: ignore[arg-type]
-    assert requests.watch_rounds(session.id) == 3
+    other = make_detail(tip, "PRRT_1", body="Follow-up reply", check_name="lint")
+    assert await requests._maybe_wake(session.id, record, fake, other) is True  # type: ignore[arg-type]
+
+    # The same failures and the same words after our push, also in a new thread and at another commit:
+    # two more tries, then it stops and says so.
+    async def woke(sha: str, thread: str, body: str) -> bool:
+        return await requests._maybe_wake(session.id, record, fake, make_detail(sha, thread, body=body, check_name="lint"))  # type: ignore[arg-type]
+
+    said = "Follow-up reply\n\nSeen at {0} on 2026-12-27 10:{1}: https://example.com/{0}"
+    assert await woke("1111111a", "PRRT_2", "Follow-up reply") is True
+    assert await woke("2222222b", "PRRT_3", "Follow-up reply\n\nFollow-up reply") is False
+    assert requests.watch_rounds(session.id) == 4 and len(sent) == 4
     await office.keeper.seen(session.id)
-    assert await requests._maybe_wake(session.id, record, fake, make_detail(tip, "PRRT_4")) is False  # type: ignore[arg-type]
-    assert len(sent) == 3
-    assert record.seen is False
+    view = requests._to_session_detail(session.id, make_detail(tip, "PRRT_3"), scrub=str)
+    assert view.watch_stopped is True and view.watch_rounds >= 3
     assert not fake.actions
 
-    # Pushing an update resets watch rounds.
+    # A push keeps what was tried. A new comment of a person goes on by itself.
     await requests.opened(session.id, git_work.PullRequest(url=URL, number=214, state="OPEN"))
-    assert requests.watch_rounds(session.id) == 0
-    assert hosts.MAX_WATCH_ROUNDS == 3
+    assert requests.watch_rounds(session.id) == 0 and record.watch_seen
+    assert await woke("3333333c", "PRRT_3", "Follow-up reply") is False
+    assert requests.watch_stopped(session.id)
+    assert await woke("4444444d", "PRRT_3", "Please also handle the empty list") is True
+    assert not requests.watch_stopped(session.id)
+
+    # Switching it on again is the button that goes on.
+    assert await woke("5555555e", "PRRT_3", "Please also handle the empty list") is True
+    assert await woke("6666666f", "PRRT_3", "Please also handle the empty list") is False
+    assert requests.watch_stopped(session.id)
+    requests.set_watch(session.id, True)
+    assert not requests.watch_stopped(session.id)
+    assert await woke("6666666f", "PRRT_3", "Please also handle the empty list") is True
+
+    # While the checks are still running, only something new that was said wakes it.
+    waiting = make_detail("7777777a", "PRRT_3", body="Please also handle the empty list")
+    waiting.checks = [CheckItem(name="lint", workflow="CI", state="pending")]
+    waiting.failed = 0
+    before = len(sent)
+    assert await requests._maybe_wake(session.id, record, fake, waiting) is False  # type: ignore[arg-type]
+    assert len(sent) == before and not requests.watch_stopped(session.id)
 
 
 async def test_watch_rollback_preserves_taint_on_error(

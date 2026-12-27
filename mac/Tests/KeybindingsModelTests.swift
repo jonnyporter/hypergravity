@@ -13,6 +13,14 @@ final class KeybindingsModelTests: XCTestCase {
         XCTAssertEqual(Set(KeymapStore.reservedManifestDefaults.map(\.command)), ["agreed", "whyLine"])
     }
 
+    func testALineThatOnlyRepeatsTheNameIsLeftOut() {
+        XCTAssertTrue(AppCommand.restates("Next session in list", "Next session"))
+        XCTAssertTrue(AppCommand.restates("Open session in a separate window", "Open in separate window"))
+        XCTAssertTrue(AppCommand.restates("New session in a chosen folder", "New session in folder…"))
+        XCTAssertFalse(AppCommand.restates("Steer agent while working", "Steer now"))
+        XCTAssertFalse(AppCommand.restates("Set session aside", "Later…"))
+    }
+
     func testClosingAnOpenedSideKeepsTheConversation() {
         let window = WindowModel()
         window.show("delivery")

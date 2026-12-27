@@ -545,7 +545,7 @@ private struct ActionTrustSheet: View {
     }
 }
 
-private struct ClearCachesSheet: View {
+struct ClearCachesSheet: View {
     let space: ProjectSpace
     let onCancel: () -> Void
     let onConfirm: () -> Void

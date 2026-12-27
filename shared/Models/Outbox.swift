@@ -42,6 +42,16 @@ struct WaitingMessage: Codable, Equatable, Identifiable, Sendable {
         let images: [String]
     }
 
+    /// Its documents have arrived before it. An older helper sees no content here and sends nothing without them.
+    struct FileMessage: Encodable, Sendable {
+        struct Named: Encodable, Sendable { let id: String, title: String }
+
+        let content: String
+        let images: [String]
+        let worker: TurnWorker?
+        let files: [Named]
+    }
+
     struct Request: Encodable, Sendable {
         let id: String
         let serverID: String
@@ -52,9 +62,11 @@ struct WaitingMessage: Codable, Equatable, Identifiable, Sendable {
         let content: String?
         var pictureMessage: PictureMessage?
         var workerMessage: WorkerMessage?
+        var fileMessage: FileMessage?
 
         enum CodingKeys: String, CodingKey {
             case id, stamp, content
+            case fileMessage = "file_message"
             case workerMessage = "worker_message"
             case pictureMessage = "picture_message"
             case serverID = "server_id", lastID = "last_id", afterID = "after_id", writtenAt = "written_at"
@@ -69,14 +81,19 @@ struct WaitingMessage: Codable, Equatable, Identifiable, Sendable {
         var blocked: String?
     }
 
-    func request(checkOnly: Bool) -> Request {
+    func request(checkOnly: Bool, files: [MessageAttachment] = []) -> Request {
         // Older helpers see a probe, so they cannot deliver a caption without its pictures.
-        let directed = checkOnly ? nil : worker.map { WorkerMessage(worker: $0, content: text, images: images ?? []) }
-        let picture = checkOnly || directed != nil ? nil : images.map { PictureMessage(caption: text, images: $0) }
+        let said = PastedDraft(text).said
+        let named = files.compactMap { file in file.id.map { FileMessage.Named(id: $0, title: file.title) } }
+        let withFiles = checkOnly || named.isEmpty ? nil
+            : FileMessage(content: said, images: images ?? [], worker: worker, files: named)
+        let directed = checkOnly || withFiles != nil ? nil
+            : worker.map { WorkerMessage(worker: $0, content: said, images: images ?? []) }
+        let picture = checkOnly || directed != nil || withFiles != nil ? nil : images.map { PictureMessage(caption: said, images: $0) }
         return Request(id: id, serverID: address.serverID, stamp: address.stamp, lastID: lastID,
                        afterID: afterID, writtenAt: writtenAt.timeIntervalSince1970,
-                       content: checkOnly || directed != nil || picture != nil ? nil : text,
-                       pictureMessage: picture, workerMessage: directed)
+                       content: checkOnly || directed != nil || picture != nil || withFiles != nil ? nil : said,
+                       pictureMessage: picture, workerMessage: directed, fileMessage: withFiles)
     }
 }
 
@@ -189,21 +206,30 @@ final class Outbox {
         guard let client, messages.contains(where: \.automatic) else { return }
         Task {
             guard let server = await client.currentConfig().serverID else { return }
-            await deliver(on: server) { sessionID, request in
+            await deliver(on: server, bring: { try await GivenFiles.shared.arrived($0, through: client) }) { sessionID, request in
                 try await client.deliver(sessionID: sessionID, request: request)
             }
         }
     }
 
-    /// Only the first unacknowledged message of each session can go next.
-    func deliver(on server: String, send: (String, WaitingMessage.Request) async throws -> WaitingMessage.Reply) async {
+    /// Only the first unacknowledged message of each session can go next. `bring` takes its documents to the Mac.
+    func deliver(
+        on server: String, bring: ([GivenFile]) async throws -> [MessageAttachment] = { _ in [] },
+        send: (String, WaitingMessage.Request) async throws -> WaitingMessage.Reply
+    ) async {
         guard running.insert(server).inserted else { return }
         defer { running.remove(server) }
-        let sessions = Set(waiting(on: server).map(\.sessionID))
-        for sid in sessions {
+        // Words are there at once, a document can take its time.
+        let isLong = { (sid: String) in self.waiting(on: server, in: sid).contains { !PastedDraft($0.text).given.isEmpty } }
+        let sessions = Set(waiting(on: server).map(\.sessionID)).map { ($0, isLong($0)) }.sorted { !$0.1 && $1.1 }
+        for (sid, _) in sessions {
             while var row = waiting(on: server, in: sid).first, row.automatic,
                   !editing.contains(row.id), !Task.isCancelled {
                 do {
+                    // Its documents go first. Until they are there it can still be changed or taken back.
+                    let files = PastedDraft(row.text).given
+                    let named = files.isEmpty ? [] : try await bring(files)
+                    guard messages.contains(row), !editing.contains(row.id) else { break }
                     // Check the receipt first, even when the message is old or the session disappeared.
                     let initial = row.state
                     var reply = try await send(sid, row.request(checkOnly: true))
@@ -216,8 +242,8 @@ final class Outbox {
                             checking.state = .checking
                             guard replace(row, with: checking) else { break }
                             row = checking
-                            reply = try await send(sid, row.request(checkOnly: false))
-                            if reply.state == .ready && (row.images != nil || row.worker != nil) {
+                            reply = try await send(sid, row.request(checkOnly: false, files: named))
+                            if reply.state == .ready && (row.images != nil || row.worker != nil || !named.isEmpty) {
                                 reply = .init(state: .blocked, blocked: row.worker == nil ? nil : Copy.Screen.workerGone)
                             }
                         }
@@ -227,6 +253,7 @@ final class Outbox {
                     switch reply.state {
                     case .sent:
                         guard save(messages.filter { $0.id != row.id }) else { return }
+                        GivenFiles.shared.sent(files)
                         continue
                     case .busy, .ready:
                         // A refusal is safe to edit unless an earlier attempt still lacks a reply.
@@ -240,7 +267,7 @@ final class Outbox {
                     }
                     _ = replace(row, with: updated)
                     break
-                } catch let error as APIError where error.isTerminalAuthOrNotFound || error.statusCode == 422 {
+                } catch let error where Self.isForGood(error) {
                     if row.state == .waiting {
                         var blocked = row
                         blocked.state = .blocked
@@ -253,6 +280,11 @@ final class Outbox {
                 }
             }
         }
+    }
+
+    private static func isForGood(_ error: Error) -> Bool {
+        if let error = error as? APIError { return error.isTerminalAuthOrNotFound || error.statusCode == 422 }
+        return (error as? GivenFiles.Problem)?.isForGood == true
     }
 
     private func replace(_ row: WaitingMessage, with new: WaitingMessage) -> Bool {

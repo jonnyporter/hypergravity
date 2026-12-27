@@ -139,7 +139,7 @@ private struct GeneralPage: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 8)
             }
-            SwitchRow(title: Copy.Screen.nextPrompt, isOn: $suggests)
+            SwitchRow(title: Copy.Screen.nextPrompt, note: Copy.Screen.nextPromptNote, isOn: $suggests)
             SwitchRow(title: MacWords.staysInMenuBar, note: MacWords.staysInMenuBarNote, isOn: $preferences.showsMenuBarItem)
             SwitchRow(
                 title: Copy.Screen.labelKeepMacAwakeWhileWorking,
@@ -393,8 +393,14 @@ private struct AgentsPage: View {
     @State private var accountSheetMaker: String?
     @State private var showsACPSheet = false
     @State private var endpointSheetMode: EndpointSheetMode?
+    @State private var pendingRemoval: PendingRemoval?
     @State private var rowProblem: String?
     @State private var copiedText: String?
+
+    /// Said once at the top. Until the first answer nobody knows, and nothing is said.
+    private var isOlderThanAccounts: Bool {
+        app.hasOverview && (app.isOldHelper || app.agentManagementUnsupported)
+    }
 
     private var managementDisabled: Bool {
         app.isOldHelper || app.agentManagementUnsupported || app.isMutatingAgent
@@ -408,9 +414,11 @@ private struct AgentsPage: View {
             }
 
             installedSection
-            customACPSection
-            customEndpointsSection
-            externalAgentsSection
+            if !isOlderThanAccounts {
+                customACPSection
+                customEndpointsSection
+                externalAgentsSection
+            }
         }
         .onAppear {
             app.refresh(all: true)
@@ -436,6 +444,12 @@ private struct AgentsPage: View {
         .sheet(isPresented: $showsACPSheet) {
             AddACPSheet()
         }
+        .sheet(item: $pendingRemoval) { target in
+            SureLocal(Sure(title: target.title, action: Copy.Agents.remove, facts: [],
+                           undo: Copy.Agents.addAgain, reversible: true, destructive: true)) {
+                performRemoval(target)
+            }
+        }
         .sheet(item: $endpointSheetMode) { mode in
             switch mode {
             case .add: EndpointSheet(existing: nil)
@@ -458,7 +472,7 @@ private struct AgentsPage: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.bottom, 10)
 
-        if app.agentManagementUnsupported && !app.isOldHelper {
+        if isOlderThanAccounts && !app.isOldHelper {
             olderHelperRow
         }
 
@@ -490,7 +504,7 @@ private struct AgentsPage: View {
             agentInfoBlock(account, trailingAction: {
                 if !app.isOldHelper && !app.agentManagementUnsupported {
                     Button(Copy.Agents.remove) {
-                        performRemoval(.account(account))
+                        pendingRemoval = .account(account)
                     }
                     .buttonStyle(.macQuiet(HG.bad))
                     .disabled(managementDisabled)
@@ -517,7 +531,7 @@ private struct AgentsPage: View {
                             agentInfoBlock(account, trailingAction: {
                                 if !app.isOldHelper && !app.agentManagementUnsupported {
                                     Button(Copy.Agents.remove) {
-                                        performRemoval(.account(account))
+                                        pendingRemoval = .account(account)
                                     }
                                     .buttonStyle(.macQuiet(HG.bad))
                                     .disabled(managementDisabled)
@@ -541,11 +555,6 @@ private struct AgentsPage: View {
                     .disabled(managementDisabled)
                     .fixedSize()
                 }
-            } else {
-                Text(Copy.Agents.accountUnsupported)
-                    .type(.macNote)
-                    .foregroundStyle(HG.dim)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 14)
@@ -569,9 +578,6 @@ private struct AgentsPage: View {
         .padding(.top, 28)
         .padding(.bottom, 6)
 
-        if app.isOldHelper || app.agentManagementUnsupported {
-            olderHelperRow
-        }
         if acps.isEmpty {
             if !app.isOldHelper && !app.agentManagementUnsupported {
                 emptySectionRow(Copy.Agents.noCustomACPYet)
@@ -583,7 +589,7 @@ private struct AgentsPage: View {
                         agentInfoBlock(agent, trailingAction: {
                             if !app.isOldHelper && !app.agentManagementUnsupported {
                                 Button(Copy.Agents.remove) {
-                                    performRemoval(.acp(agent))
+                                    pendingRemoval = .acp(agent)
                                 }
                                 .buttonStyle(.macQuiet(HG.bad))
                                 .disabled(managementDisabled)
@@ -622,9 +628,6 @@ private struct AgentsPage: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.bottom, 10)
 
-        if app.isOldHelper || app.agentManagementUnsupported {
-            olderHelperRow
-        }
         if endpoints.isEmpty {
             if !app.isOldHelper && !app.agentManagementUnsupported {
                 emptySectionRow(Copy.Agents.noCustomEndpointsYet)
@@ -700,7 +703,7 @@ private struct AgentsPage: View {
         .disabled(managementDisabled)
         .fixedSize()
         Button(Copy.Agents.remove) {
-            performRemoval(.endpoint(endpoint))
+            pendingRemoval = .endpoint(endpoint)
         }
         .buttonStyle(.macQuiet(HG.bad))
         .disabled(managementDisabled)
@@ -789,6 +792,7 @@ private struct AgentsPage: View {
             Rule()
         } else {
             HStack(spacing: 12) {
+                Text(Copy.Agents.externalAgentsUnloaded).type(.macRow).foregroundStyle(HG.muted)
                 Spacer(minLength: 0)
                 Button(Copy.Agents.tryAgain) {
                     Task { await app.loadExternalMCP() }
@@ -1459,7 +1463,7 @@ private struct PhonesRow: View {
         let phone = app.phones.first(where: \.connected)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                MacRowText(title: phone == nil ? Copy.Screen.labelNoPhoneConnected : Copy.Screen.labelPhoneConnected, note: phone?.place)
+                MacRowText(title: phone == nil ? Copy.Screen.labelNoPhoneConnected : Copy.Screen.labelPhoneConnected, note: app.phones.isEmpty ? phone?.place : nil)
                 Button(Copy.Screen.labelPairAPhone) { Desk.shared.openPairing() }.buttonStyle(.macPill(isFilled: false, height: 28))
             }
             .frame(minHeight: 50)
@@ -1543,14 +1547,6 @@ private struct KeyboardPage: View {
         PageScroll {
             controls
                 .padding(.bottom, 12)
-            Text(verbatim: Copy.MovingIn.portableFile(PathWords.short(keymap.fileURL.path)))
-                .type(.macMonoSmall)
-                .foregroundStyle(HG.dim)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(keymap.fileURL.path)
-                .padding(.bottom, 14)
-
             if let error = pageProblem ?? keymap.lastError {
                 ProblemLine(text: error) {
                     if pageProblem != nil {
@@ -1581,6 +1577,14 @@ private struct KeyboardPage: View {
                 }
                 Rule()
             }
+
+            Text(verbatim: Copy.MovingIn.portableFile(PathWords.short(keymap.fileURL.path)))
+                .type(.macMonoSmall)
+                .foregroundStyle(HG.dim)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(keymap.fileURL.path)
+                .padding(.top, 14)
         }
         .onDisappear { stopListening() }
         .sheet(isPresented: $showsResetConfirm) {
@@ -1612,10 +1616,10 @@ private struct KeyboardPage: View {
         return HStack(spacing: 8) {
             field
             MoreMenu(label: Copy.Places.moreActions) {
-                Button(Copy.MovingIn.exportShortcuts) { exportKeymap() }
-                Button(Copy.MovingIn.importShortcuts) { importKeymap() }
+                Button(Copy.MovingIn.exportShortcuts, sign: .share) { exportKeymap() }
+                Button(Copy.MovingIn.importShortcuts, sign: .download) { importKeymap() }
                 Divider()
-                Button(Copy.MovingIn.resetAllShortcuts) {
+                Button(Copy.MovingIn.resetAllShortcuts, sign: .undo) {
                     stopListening()
                     showsResetConfirm = true
                 }
@@ -1719,7 +1723,7 @@ private struct KeyboardPage: View {
 
     /// Nothing where the explanation only says the name again.
     private func note(for command: AppCommand) -> String? {
-        command.title.hasPrefix(command.explanation) ? nil : command.explanation
+        AppCommand.restates(command.explanation, command.title) ? nil : command.explanation
     }
 
     private func rowBindingDetails(keyLabel: String, context: KeyContext, isCustom: Bool, isUnbound: Bool) -> some View {

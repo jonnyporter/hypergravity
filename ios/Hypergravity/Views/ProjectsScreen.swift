@@ -4,6 +4,7 @@ import SwiftUI
 struct ProjectsScreen: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
+    @EnvironmentObject private var first: FirstMessages
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var showsArchived = false
@@ -87,7 +88,7 @@ struct ProjectsScreen: View {
                                 .type(.small)
                                 .foregroundStyle(HG.muted)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Button(Copy.Screen.labelNewSession, .new) { navigator.open(.newSession(NewSessionDraft(mode: appState.startMode))) }
+                            Button(Copy.Screen.labelNewSession, .new) { navigator.open(.newSession(first.open)) }
                                 .buttonStyle(.pill(.filled, height: 48, fillsWidth: false))
                                 .padding(.top, 8)
                         }

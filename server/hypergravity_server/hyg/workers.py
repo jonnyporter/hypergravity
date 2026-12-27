@@ -17,7 +17,6 @@ from . import limits, words as hyg_words
 from .commands import (
     DONE,
     FAILED,
-    MODES,
     Desk,
     reviews,
     agent_choice,
@@ -27,7 +26,7 @@ from .commands import (
 )
 from .mac import HygProblem
 from .screen import Screen
-from .words import count, one_line, plain, span
+from .words import ModeChoice, count, one_line, plain, span
 
 _OLD_HELPER = "Update Hypergravity on your Mac to use this command."
 _MAX_DAYS = 365
@@ -53,7 +52,7 @@ def add_parsers(add: Callable[..., argparse.ArgumentParser]) -> None:
     race_parser.add_argument("words", nargs="*")
     race_parser.add_argument("-a", "--agent", action="append", dest="agents", type=agent_choice)
     race_parser.add_argument("-m", "--model", action="append", dest="models")
-    race_parser.add_argument("--mode", choices=list(MODES))
+    race_parser.add_argument("--mode", action=ModeChoice, bypass=False)
     race_parser.add_argument("--effort")
     race_parser.add_argument("--json", action="store_true")
 
@@ -62,7 +61,7 @@ def add_parsers(add: Callable[..., argparse.ArgumentParser]) -> None:
     split_parser.add_argument("--start", action="store_true")
     split_parser.add_argument("--title")
     split_parser.add_argument("--target", dest="branch_target")
-    split_parser.add_argument("--mode", choices=list(MODES))
+    split_parser.add_argument("--mode", action=ModeChoice, bypass=False)
     split_parser.add_argument("--json", action="store_true")
 
 

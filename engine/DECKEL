@@ -105,3 +105,13 @@ Part operations (in EngineKit, not yet in DeckelCore)
   FolderFacts.swift, LandedSurvey.swift  Follow recorded target merges and keep open changes out of loss counts.
   LandedPath.swift                  Follow a move from take-in only if the target had that order.
   GitWorkspace and LandedWork       Include conflict paths from merge-tree messages for directory moves.
+  LandedVerdict.swift               Follow surviving lines from an exact file snapshot after a squash.
+  LandedPath.swift                  Check both the spelling and destination before treating edits as shared.
+  LandedVerdict.swift               Ignore later copies and mode-only edits when identifying overwritten text.
+  LandedPath.swift                  Keep unrelated deletions when removing duplicate additions.
+  LandedPath.swift, LandedRun.swift  Follow the recorded target parent when both sides edited landed work.
+  LandedDecision.swift              Check the other parent under its old name before crediting a rewrite.
+  LandedVerdict.swift               Look behind a merge for the revert that took back a file without lines, a name or permissions.
+  LandedRun.swift                   Never take one empty file for another under a new name.
+  LandedRun.swift, LandedVerdict.swift  Look for taken back lines under every name that the target had for the file.
+  WorktreeWatcher.swift             A new list of folders begins with what the old one was not told yet.

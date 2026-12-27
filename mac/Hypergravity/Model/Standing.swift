@@ -149,8 +149,8 @@ struct MacSentence {
             return nil
         case let .restarting(count):
             return count > 1 ? Copy.Summary.stopping : nil
-        case let .portTaken(port, _):
-            return Copy.Screen.labelPortIsInUse("\(port)")
+        case .portTaken:
+            return Copy.StartPage.connectionTaken
         case .damagedSettings:
             return Copy.Screen.labelCanTReadSettingsFile
         case .failed:

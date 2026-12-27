@@ -28,6 +28,14 @@ struct PromptHistory {
     /// its way, and what was sent must not come back with it to be sent a second time.
     mutating func afterSend(_ draft: String, sent: String) -> String {
         if draft == sent { return afterSend() }
+        let gone = PastedDraft(sent)
+        if !gone.given.isEmpty {
+            // It took its documents along, whatever was written meanwhile.
+            let now = PastedDraft(draft)
+            var left = PastedDraft(afterSend(now.said, sent: gone.said))
+            left.given = now.given.filter { file in !gone.given.contains { $0.id == file.id } }
+            return left.message
+        }
         // Only text added after it: "Run" must not eat the start of "Running".
         guard !sent.isEmpty, draft.hasPrefix(sent), draft.dropFirst(sent.count).first?.isWhitespace == true
         else { return draft }

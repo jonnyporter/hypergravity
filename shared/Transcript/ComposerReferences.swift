@@ -155,7 +155,7 @@ struct ComposerReferences: View {
                                 : nil)
                             .contextMenu {
                                 if row.isSnippet {
-                                    Button(Copy.Screen.labelDelete3, role: .destructive) { removing = row }
+                                    Button(Copy.Screen.labelDelete3, sign: .trash, role: .destructive) { removing = row }
                                 }
                             }
                         }
@@ -267,7 +267,7 @@ struct SnippetMenu: ViewModifier {
     func body(content: Content) -> some View {
         content.contextMenu {
             if client != nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button(Copy.Screen.saveSnippet) { name = ""; naming = true }
+                Button(Copy.Screen.saveSnippet, sign: .bookmark) { name = ""; naming = true }
             }
         }
         .alert(Copy.Screen.saveSnippet, isPresented: $naming) {

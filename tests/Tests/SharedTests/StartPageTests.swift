@@ -151,6 +151,49 @@ import Testing
         #expect(StartPage.points(in: folder, starters: [], sessions: [away]).isEmpty)
     }
 
+    @Test func anEmptyFolderOffersWhatAnybodyCanMake() {
+        let empty = StartPage.starters(FirstStartState.fallbackStarters(for: "/Users/sam/Wedding", kind: .empty))
+        #expect(empty.map(\.id) == ["document", "table", "plan", "website"])
+        #expect(!empty.contains { $0.label.contains("Python") })
+        // A folder with something in it is asked about what is in it.
+        let docs = FirstStartState.fallbackStarters(for: "/Users/sam/Letters", kind: .docs)
+        #expect(StartPage.starters(docs) == docs.starters && !docs.starters.isEmpty)
+    }
+
+    @Test func whatCanBeBegunWithCarriesASign() {
+        let points = StartPage.points(in: WithoutProject.folder, starters: [], sessions: [])
+        #expect(points.map(\.icon) == [.document, .table, .folder, .plan])
+        // What the helper offers in a project, and what a newer one may add.
+        let offered = [
+            "uncommitted", "checks", "tests", "overview", "summarize", "organize", "web_colors", "web_mobile", "web_overview",
+            "empty_web", "empty_python", "empty_project",
+        ].map { StartPage.Point(id: $0, label: $0, does: .write($0)).icon }
+        #expect(!offered.contains(.edit))
+        #expect(StartPage.Point(id: "a_new_one", label: "New", does: .write("New")).icon == .edit)
+    }
+
+    @Test func aStartingPointNeverTakesSomebodysOwnWords() {
+        let points = StartPage.points(in: WithoutProject.folder, starters: [], sessions: [])
+        #expect(StartPage.mayFill("", with: points))
+        // Trying one after the other goes on until something of their own stands there.
+        for point in points {
+            guard case let .write(words) = point.does else { continue }
+            #expect(StartPage.mayFill(words, with: points))
+            #expect(!StartPage.mayFill(words + "my garden", with: points))
+        }
+        #expect(!StartPage.mayFill("Dear Sir or Madam", with: points))
+        #expect(!StartPage.mayFill("Dear Sir or Madam", with: []))
+    }
+
+    @Test func aConversationThatStandsEmptyIsOnlyOfferedWords() throws {
+        let starters = [FolderStarter(id: "tests", label: "Run the tests", prompt: "Run the tests", mode: .agent)]
+        let inProject = try session("blank", in: "/Users/sam/Harbor", begun: "2026-12-03T10:00:00Z")
+        #expect(StartPage.points(for: inProject, starters: starters).map(\.does) == [.write("Run the tests")])
+        // Its folder stands already, so it doesn't ask for another one, and nothing speaks of a project.
+        let alone = try session("alone", in: "/Users/sam/Hypergravity/2026-12-03 New", begun: "2026-12-03T10:00:00Z", ["without_project": true])
+        #expect(StartPage.points(for: alone, starters: starters).map(\.id) == ["document", "table", "plan"])
+    }
+
     // MARK: - Waiting
 
     @Test func aMessageWaitsForWhoeverIsReadyFirst() throws {

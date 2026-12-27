@@ -7,7 +7,6 @@ from importlib import import_module
 
 from .. import git_run, git_work
 from .base import (
-    MAX_WATCH_ROUNDS,
     PAGE_SIZE,
     CheckItem,
     Host,
@@ -35,7 +34,6 @@ from .github import GitHubHost
 from .gitlab import GitLabHost
 
 __all__ = [
-    "MAX_WATCH_ROUNDS",
     "PAGE_SIZE",
     "CheckItem",
     "ForgejoHost",

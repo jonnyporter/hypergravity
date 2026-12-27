@@ -21,6 +21,11 @@ POST rules/{}/steps/{}/decide secrets/{} sessions/{}/comments sessions/{}/messag
 POST sessions/{}/outbox
 PUT files/save sessions/{}/fine widgets/{}
 
+# A copy of a file that goes along with a message. The message names it, and until then it can be taken off again.
+DELETE given/{}
+POST given
+PUT given/{}
+
 # Local settings, organization, notifications and presence. Auto has its own local mode question.
 DELETE devices/me/push
 PATCH groups/{} models/settings night/settings settings workers/settings
@@ -32,7 +37,7 @@ POST project/clone
 
 # Start work in front of the person. A branch here is a fresh branch. Keeping a winner keeps both copies.
 POST groups groups/propose groups/{}/start imports/scan imports/{}/continue project/checkpoints project/init
-POST races races/{}/keep sessions/import-phone sessions/{}/fix sessions/{}/git/branch
+POST races races/{}/keep sessions/import-phone sessions/{}/fix sessions/{}/git/branch sessions/{}/steps/{}/put-back
 POST sessions/{}/side sessions/{}/git/draft sessions/{}/review simulators/boot simulators/{}/tap terminals terminals/{}/excerpt
 
 # Configure, test or sign in. System and provider permission prompts belong to their owners.

@@ -51,7 +51,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose project picture"
+            "value": "Choose project image"
           }
         }
       }
@@ -62,7 +62,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove project picture"
+            "value": "Remove project image"
           }
         }
       }
@@ -73,7 +73,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a PNG or JPEG up to 256 KB and 2048 pixels per side."
+            "value": "Choose a PNG or JPEG up to 256 KB and 2,048 pixels per side."
           }
         }
       }
@@ -128,7 +128,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Please clarify this question"
+            "value": "Clarify this question"
           }
         }
       }
@@ -177,17 +177,6 @@
         }
       }
     },
-    "FirstStart.noRecentFolders": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No recent folders found. Choose one or ask without a project."
-          }
-        }
-      }
-    },
     "Opening.settings": {
       "extractionState": "manual",
       "localizations": {
@@ -216,7 +205,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checking for a running helper"
+            "value": "Checking if Hypergravity is running"
           }
         }
       }
@@ -227,7 +216,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for the helper to answer"
+            "value": "Waiting for Hypergravity on this Mac to respond"
           }
         }
       }
@@ -238,7 +227,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Starting the helper"
+            "value": "Starting Hypergravity"
           }
         }
       }
@@ -249,7 +238,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for macOS to start the helper"
+            "value": "Waiting for macOS to start Hypergravity"
           }
         }
       }
@@ -260,7 +249,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connecting to the helper"
+            "value": "Connecting to Hypergravity on this Mac"
           }
         }
       }
@@ -271,7 +260,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for the helper to finish starting"
+            "value": "Waiting for Hypergravity to finish starting"
           }
         }
       }
@@ -282,7 +271,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The helper stopped. Trying again."
+            "value": "Hypergravity stopped. Trying again."
           }
         }
       }
@@ -293,7 +282,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reading work"
+            "value": "Loading your work"
           }
         }
       }
@@ -304,7 +293,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for the helper to send your work"
+            "value": "Waiting for your work to load"
           }
         }
       }
@@ -359,7 +348,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Looking for agents and models on this Mac."
+            "value": "Looking for agents and models on this Mac"
           }
         }
       }
@@ -436,7 +425,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remember this choice on this device. The file stays as it is."
+            "value": "Remember this choice on this device. The file won’t change."
           }
         }
       }
@@ -4565,7 +4554,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unknown mode “{1}”. Use Ask, Plan, Agent, Auto, or Bypass."
+            "value": "Unknown mode “{1}”. Use Ask, Plan, Confirm, Auto, or Bypass."
           }
         }
       }
@@ -4631,7 +4620,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This applies to every agent and folder you choose on this device. New sessions will start without asking again."
+            "value": "Applies to every agent and folder on this device. New sessions will start in Bypass without asking again."
           }
         }
       }
@@ -4665,23 +4654,11 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only applies in Agent mode."
+            "value": "Only applies in Confirm mode."
           }
         }
       },
       "comment": "Where: under the switch. When: another stop than \"Agent\" is chosen, so the switch rests. Longest: 60."
-    },
-    "Box.addPicture": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add image"
-          }
-        }
-      },
-      "comment": "Where: VoiceOver only, for the small drawing of a picture in the box on the iPhone. It opens the photo library. Longest: 30."
     },
     "Box.addingPicture": {
       "extractionState": "manual",
@@ -5923,7 +5900,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speed · Fast"
+            "value": "Fast speed"
           }
         }
       }
@@ -5956,7 +5933,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No update found."
+            "value": "No update found"
           }
         }
       }
@@ -6393,7 +6370,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Let other agents use MCP to check for clashes, run checks, save checkpoints, ask questions, request merges, update widgets and follow session events."
+            "value": "Let other agents use MCP to check for clashes, run checks, save checkpoints, ask questions, request merges, update widgets, and follow session events."
           }
         }
       }
@@ -13605,7 +13582,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your camera is only used to scan the code."
+            "value": "Your camera is only used to scan the QR code."
           }
         }
       },
@@ -13629,7 +13606,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Hypergravity on your Mac and choose Pair a device to show a code."
+            "value": "Open Hypergravity on your Mac and choose “Pair a device” to show a QR code."
           }
         }
       },
@@ -14421,7 +14398,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sends failed checks back to the agent as long as each try comes closer."
+            "value": "Sends failed checks back to the agent while each attempt makes progress."
           }
         }
       }
@@ -14762,7 +14739,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sends both versions and both goals, up to 2 rounds."
+            "value": "Sends both versions and both goals."
           }
         }
       }
@@ -14806,7 +14783,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Resolving clash, round {1} of {2}"
+            "value": "Resolving clash"
           }
         }
       }
@@ -17149,7 +17126,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1}. Commands and sends ask first, even in Auto."
+            "value": "Read outside text from {1}. Every command asks first again."
           }
         }
       }
@@ -17790,7 +17767,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter a timeout from 5 to 120 seconds."
+            "value": "Enter a timeout from 5 to 3,600 seconds."
           }
         }
       }
@@ -17856,7 +17833,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add your Bitbucket Cloud key in Trackers on your Mac."
+            "value": "Add your Bitbucket Cloud key in Task tools on your Mac."
           }
         }
       }
@@ -17900,7 +17877,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fork after this message"
+            "value": "New session after this message"
           }
         }
       }
@@ -17922,7 +17899,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Go back with files…"
+            "value": "Go back and restore files…"
           }
         }
       }
@@ -17944,7 +17921,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Send recordings, pins or interruptions when your Mac is connected."
+            "value": "Send recordings, pins, or interruptions when your Mac is reachable."
           }
         }
       }
@@ -17955,7 +17932,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect to an updated Mac before sending offline."
+            "value": "Update Hypergravity on your Mac and connect before sending offline."
           }
         }
       }
@@ -17966,7 +17943,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t save this message. Check for keys and available space."
+            "value": "Couldn’t save this message. Check for secrets and free disk space."
           }
         }
       }
@@ -17977,7 +17954,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for your Mac · {1}"
+            "value": "{1} waiting for your Mac"
           }
         }
       }
@@ -18032,7 +18009,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The session is gone. You can copy the words here."
+            "value": "This session is no longer available. You can still copy your message."
           }
         }
       }
@@ -18054,7 +18031,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove keys before saving."
+            "value": "Remove any secrets before saving."
           }
         }
       }
@@ -18065,7 +18042,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t save this change. Check available space."
+            "value": "Couldn’t save this change. Check free disk space."
           }
         }
       }
@@ -18120,7 +18097,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This agent or model is unavailable. Check the helper and try again."
+            "value": "This agent or model is unavailable. Check Hypergravity on your Mac and try again."
           }
         }
       }
@@ -18131,7 +18108,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uses recent messages. The answer stays out of the conversation."
+            "value": "Uses recent messages. The answer isn’t added to the conversation."
           }
         }
       }
@@ -18142,7 +18119,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quiet view"
+            "value": "Hide steps"
           }
         }
       }
@@ -18175,7 +18152,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ask in a new empty folder on the Mac."
+            "value": "Uses Ask mode in a new empty folder on your Mac."
           }
         }
       }
@@ -21587,7 +21564,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for device"
+            "value": "Waiting for the other Mac"
           }
         }
       }
@@ -22709,7 +22686,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Works in its own copy. Asks before merging, pushing, publishing, sending, buying, deleting, or changing rules."
+            "value": "Works in its own copy. Asks before merging, publishing, or deleting outside it, and before every change after reading outside text. Auto mode also uses connected tools without asking, and some can send or post."
           }
         }
       }
@@ -23281,7 +23258,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Time limit must be between 1 and 120 minutes."
+            "value": "Time limit must be between 1 and 1,440 minutes."
           }
         }
       }
@@ -23292,7 +23269,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Work budget must be between 1,000 and 500,000."
+            "value": "Work budget must be between 1,000 and 10,000,000."
           }
         }
       }
@@ -23479,7 +23456,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose Ask, Plan, or Agent mode."
+            "value": "Choose Ask, Plan, or Confirm mode."
           }
         }
       }
@@ -24018,7 +23995,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent"
+            "value": "Confirm"
           }
         }
       }
@@ -28449,7 +28426,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trackers"
+            "value": "Task tools"
           }
         }
       },
@@ -28461,7 +28438,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No trackers connected"
+            "value": "No task tools connected"
           }
         }
       }
@@ -28594,7 +28571,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Signs in with the tracker’s CLI, OAuth, or a scoped key saved in Keychain. Hypergravity never sees your password."
+            "value": "Uses the tool’s own sign-in, or a scoped key saved in Keychain. Hypergravity never sees your password."
           }
         }
       },
@@ -28683,7 +28660,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update Hypergravity on your Mac to manage trackers."
+            "value": "Update Hypergravity on your Mac to manage task tools."
           }
         }
       }
@@ -28815,7 +28792,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deletes the key stored in Keychain for this tracker."
+            "value": "Deletes the key stored in Keychain for this tool."
           }
         }
       }
@@ -28859,7 +28836,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Project trackers"
+            "value": "Task tool for each project"
           }
         }
       }
@@ -28870,7 +28847,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No projects yet. Open a folder in Hypergravity to choose a tracker."
+            "value": "No projects yet. Open a folder in Hypergravity to choose its task tool."
           }
         }
       }
@@ -30424,7 +30401,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Added to tonight"
+            "value": "Added to tonight’s queue"
           }
         }
       }
@@ -30490,7 +30467,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a morning time between 4:00 AM and 11:00 AM."
+            "value": "Choose an hour of the day."
           }
         }
       }
@@ -32617,18 +32594,6 @@
       },
       "comment": "ChangesScreens.swift"
     },
-    "Screen.labelAgentAndModel": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent and model"
-          }
-        }
-      },
-      "comment": "ChatChoices.swift"
-    },
     "Screen.labelFailedToLoad": {
       "extractionState": "manual",
       "localizations": {
@@ -32804,18 +32769,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Waiting for your Mac to respond"
-          }
-        }
-      },
-      "comment": "ChatScreen.swift"
-    },
-    "Screen.labelWhatSTheTask": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What’s the task?"
           }
         }
       },
@@ -33391,7 +33344,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent mode, {1}"
+            "value": "Mode, {1}"
           }
         }
       },
@@ -33463,7 +33416,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unknown mode “{1}”. Use Ask, Plan, Agent, or Auto."
+            "value": "Unknown mode “{1}”. Use Ask, Plan, Confirm, or Auto."
           }
         }
       },
@@ -33655,7 +33608,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This iPhone forgets the pairing keys and clears drafts and waiting messages for this Mac. Sessions on the Mac stay in place."
+            "value": "Removes the pairing keys, drafts, and waiting messages for your Mac from this iPhone. Sessions on your Mac won’t be deleted."
           }
         }
       },
@@ -34249,18 +34202,6 @@
       },
       "comment": "HomeScreen.swift"
     },
-    "Screen.labelNoModelLoaded": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No model loaded"
-          }
-        }
-      },
-      "comment": "HomeScreen.swift"
-    },
     "Screen.labelConnectingToYourMac": {
       "extractionState": "manual",
       "localizations": {
@@ -34813,18 +34754,6 @@
       },
       "comment": "MacScreen.swift"
     },
-    "Screen.labelFolderOnYourMac": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder on your Mac"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
     "Screen.labelChooseFolder": {
       "extractionState": "manual",
       "localizations": {
@@ -34837,54 +34766,6 @@
       },
       "comment": "NewSessionScreens.swift"
     },
-    "Screen.labelThisDraftMayContainAKeyCheck": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your message may contain a secret. Check before sending."
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
-    "Screen.labelNoModels": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No models"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
-    "Screen.labelOnYourMacWithYourAccount": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On your Mac with your account"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
-    "Screen.labelDownloadOrAddOneOnYourMac": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Download or add one on your Mac"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
     "Screen.labelLoadedFirstReplyTakesLonger": {
       "extractionState": "manual",
       "localizations": {
@@ -34892,42 +34773,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Loaded, first reply takes longer"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
-    "Screen.labelLoadedReadyNow": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loaded, ready now"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
-    "Screen.labelTooLargeForYourMac": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Too large for your Mac"
-          }
-        }
-      },
-      "comment": "NewSessionScreens.swift"
-    },
-    "Screen.labelLoadsOnYourFirstMessage": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loads on your first message"
           }
         }
       },
@@ -35203,7 +35048,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Light off"
+            "value": "Turn light off"
           }
         }
       },
@@ -35215,7 +35060,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Light on"
+            "value": "Turn light on"
           }
         }
       },
@@ -37283,18 +37128,6 @@
       },
       "comment": "Pairing.swift"
     },
-    "Screen.labelPortIsInUse": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Port {1} is in use"
-          }
-        }
-      },
-      "comment": "Standing.swift"
-    },
     "Screen.labelCanTReadSettingsFile": {
       "extractionState": "manual",
       "localizations": {
@@ -37457,7 +37290,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent mode"
+            "value": "Mode"
           }
         }
       },
@@ -38806,7 +38639,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only while a session is working. A sleeping Mac can’t be reached from your phone. The screen may go dark."
+            "value": "Your phone can reach this Mac while work is running. The screen may go dark. When nothing is running, this Mac sleeps as usual and can’t be reached."
           }
         }
       },
@@ -39070,7 +38903,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uses an end-to-end encrypted relay that only forwards sealed messages and can’t read them. When off, phones connect only on the same network."
+            "value": "Uses an end-to-end encrypted relay that only forwards sealed messages and can’t read them. When off, paired devices connect only on the same network."
           }
         }
       },
@@ -39460,18 +39293,6 @@
       },
       "comment": "SplitDiff.swift"
     },
-    "Screen.labelUsePort": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use port {1}"
-          }
-        }
-      },
-      "comment": "StartView.swift"
-    },
     "Screen.labelHypergravityKeepsStopping": {
       "extractionState": "manual",
       "localizations": {
@@ -39491,30 +39312,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "The background service stopped {1} times and restarted each time. Check the log for details."
-          }
-        }
-      },
-      "comment": "StartView.swift"
-    },
-    "Screen.labelAnotherProcessIsUsingThisPortStop": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Another process is using this port. Stop it and try again."
-          }
-        }
-      },
-      "comment": "StartView.swift"
-    },
-    "Screen.labelAnotherProcessIsUsingThisPortSwitching": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Another process is using this port. Switching ports works right away on this Mac, but paired devices will need to pair again."
           }
         }
       },
@@ -40090,7 +39887,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tell a model after the same thing came back this often (2 to 20)"
+            "value": "Same error count before telling the model (2 to 20)"
           }
         }
       },
@@ -46301,42 +46098,6 @@
       },
       "comment": "Plan.swift"
     },
-    "Transcript.labelExploreThisProject": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Explore this project"
-          }
-        }
-      },
-      "comment": "ChatScreen.swift"
-    },
-    "Transcript.labelReviewTheLatestChanges": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Review the latest changes"
-          }
-        }
-      },
-      "comment": "ChatScreen.swift"
-    },
-    "Transcript.labelFindBugsAndIssues": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Find bugs and issues"
-          }
-        }
-      },
-      "comment": "ChatScreen.swift"
-    },
     "Transcript.remaining.one": {
       "extractionState": "manual",
       "localizations": {
@@ -47751,7 +47512,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
+            "value": "Read outside text from {1} and {2} more. Every command asks first again."
           }
         }
       }
@@ -47971,7 +47732,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
+            "value": "Read outside text from {1} and {2} more. Every command asks first again."
           }
         }
       }
@@ -48037,7 +47798,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
+            "value": "Read outside text from {1} and {2} more. Every command asks first again."
           }
         }
       }
@@ -48620,7 +48381,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read outside text from {1} and {2} more. Commands and sends ask first, even in Auto."
+            "value": "Read outside text from {1} and {2} more. Every command asks first again."
           }
         }
       }
@@ -52427,7 +52188,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This replaces the pairing and clears drafts and waiting messages for the previous pairing on this iPhone."
+            "value": "Replaces the current pairing and clears its drafts and waiting messages on this iPhone."
           }
         }
       }
@@ -52812,7 +52573,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Space on this Mac"
+            "value": "Disk space on this Mac"
           }
         }
       }
@@ -52845,7 +52606,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Session copies"
+            "value": "Copies of projects"
           }
         }
       }
@@ -52856,7 +52617,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checkpoint objects"
+            "value": "Saved checkpoints"
           }
         }
       }
@@ -52867,7 +52628,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saved model states"
+            "value": "Model memory kept for speed"
           }
         }
       }
@@ -52878,7 +52639,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clear saved states"
+            "value": "Clear"
           }
         }
       }
@@ -52889,7 +52650,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pack Git objects"
+            "value": "Make smaller"
           }
         }
       }
@@ -52900,7 +52661,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pack older results"
+            "value": "Make smaller"
           }
         }
       }
@@ -52911,7 +52672,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clear build caches"
+            "value": "Clear build files"
           }
         }
       }
@@ -53098,7 +52859,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check for updates"
+            "value": "Check automatically"
           }
         }
       }
@@ -53120,7 +52881,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check now"
+            "value": "Check for updates"
           }
         }
       }
@@ -53186,7 +52947,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This copy is updated by hand."
+            "value": "This build doesn’t update itself."
           }
         }
       }
@@ -53824,7 +53585,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not change the app icon."
+            "value": "Couldn’t change the app icon."
           }
         }
       }
@@ -53868,7 +53629,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Everything you asked for is there"
+            "value": "Everything you asked for is done"
           }
         }
       }
@@ -53890,7 +53651,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The one thing you asked for is missing"
+            "value": "What you asked for is missing"
           }
         }
       }
@@ -53901,7 +53662,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} of {2} points are missing"
+            "value": "{1} of {2} points missing"
           }
         }
       }
@@ -53912,7 +53673,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not everything could be checked"
+            "value": "Couldn’t check everything"
           }
         }
       }
@@ -53934,7 +53695,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not yet checked against what you asked"
+            "value": "Not checked against what you asked for"
           }
         }
       }
@@ -53945,7 +53706,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The work could not be checked."
+            "value": "Couldn’t check the work."
           }
         }
       }
@@ -53967,7 +53728,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reads with {1}"
+            "value": "Checks with {1}"
           }
         }
       }
@@ -54000,7 +53761,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "From before the latest changes"
+            "value": "Checked before the latest changes"
           }
         }
       }
@@ -54044,7 +53805,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "These things I asked for are not done yet. Please finish them."
+            "value": "Finish what’s missing from what I asked for:"
           }
         }
       }
@@ -54055,7 +53816,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fine like this"
+            "value": "Skip"
           }
         }
       }
@@ -54066,7 +53827,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Count it again"
+            "value": "Include again"
           }
         }
       }
@@ -54088,7 +53849,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What to look at in the code"
+            "value": "Code to review"
           }
         }
       }
@@ -54099,7 +53860,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Changed although you did not ask"
+            "value": "Changed, though you didn’t ask"
           }
         }
       }
@@ -54110,7 +53871,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In the answer"
+            "value": "In the reply"
           }
         }
       }
@@ -54132,7 +53893,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Partly there"
+            "value": "Partly done"
           }
         }
       }
@@ -54165,7 +53926,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fine like this"
+            "value": "Skipped"
           }
         }
       }
@@ -54187,7 +53948,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reads what you asked for next to what was made. Free means a model that is already loaded on this Mac."
+            "value": "Compares what you asked for with what was done. “When it’s free” uses a model already loaded on this Mac."
           }
         }
       }
@@ -54231,7 +53992,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Files go to a new folder in ~/Hypergravity"
+            "value": "Files go to a new folder inside Hypergravity in your home folder."
           }
         }
       }
@@ -54726,7 +54487,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} wasn’t installed. Its installer ended with “{2}”."
+            "value": "Couldn’t install {1}. The installer stopped with “{2}”."
           }
         }
       }
@@ -54869,7 +54630,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tidy up this folder. Show me the new order first, and move files only after I agree."
+            "value": "Tidy up this folder. Show me your plan first, and move files only after I agree."
           }
         }
       }
@@ -55035,6 +54796,699 @@
           "stringUnit": {
             "state": "translated",
             "value": "Who does it, 2 or 3"
+          }
+        }
+      }
+    },
+    "Workers.startAnyway": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start anyway"
+          }
+        }
+      }
+    },
+    "Freely.confirmLabel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm"
+          }
+        }
+      }
+    },
+    "Made.document": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Document"
+          }
+        }
+      }
+    },
+    "Made.table": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Table"
+          }
+        }
+      }
+    },
+    "Made.slides": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slides"
+          }
+        }
+      }
+    },
+    "Made.pdf": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF"
+          }
+        }
+      }
+    },
+    "Made.picture": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Picture"
+          }
+        }
+      }
+    },
+    "Made.page": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web page"
+          }
+        }
+      }
+    },
+    "Made.audio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio"
+          }
+        }
+      }
+    },
+    "Made.video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video"
+          }
+        }
+      }
+    },
+    "Made.archive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive"
+          }
+        }
+      }
+    },
+    "Made.folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder"
+          }
+        }
+      }
+    },
+    "Made.file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File"
+          }
+        }
+      }
+    },
+    "Made.about": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, {2}"
+          }
+        }
+      }
+    },
+    "Made.others.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more file"
+          }
+        }
+      }
+    },
+    "Made.others.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more files"
+          }
+        }
+      }
+    },
+    "Made.others.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more files"
+          }
+        }
+      }
+    },
+    "Made.others.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more files"
+          }
+        }
+      }
+    },
+    "Made.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        }
+      }
+    },
+    "Made.share": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share {1}"
+          }
+        }
+      }
+    },
+    "Made.getting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading from your Mac, {1}"
+          }
+        }
+      }
+    },
+    "Made.makeProject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make this a project"
+          }
+        }
+      }
+    },
+    "Made.makeProjectNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keeps this conversation and its files where they are."
+          }
+        }
+      }
+    },
+    "Made.notYet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created with the first file"
+          }
+        }
+      }
+    },
+    "GlanceCopy.whatToWorkOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What do you want to work on?"
+          }
+        }
+      }
+    },
+    "Agents.addAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can add it again later."
+          }
+        }
+      }
+    },
+    "Screen.nextPromptNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows a suggestion above the message box. Nothing is sent automatically."
+          }
+        }
+      }
+    },
+    "StartPage.connectionTaken": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another program is using Hypergravity’s connection"
+          }
+        }
+      }
+    },
+    "StartPage.anotherConnection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity can use another connection and start right away. Paired devices reconnect automatically."
+          }
+        }
+      }
+    },
+    "StartPage.anotherConnectionPairAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity can use another connection and start right away. Pair your devices again after that."
+          }
+        }
+      }
+    },
+    "StartPage.quitTheOther": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit that program, then try again."
+          }
+        }
+      }
+    },
+    "StartPage.useAnother": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use another connection"
+          }
+        }
+      }
+    },
+    "StartPage.portsOther": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Port {1} is in use. Port {2} is free."
+          }
+        }
+      }
+    },
+    "StartPage.ports": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Port {1} is in use."
+          }
+        }
+      }
+    },
+    "Agents.externalAgentsUnloaded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load external agents."
+          }
+        }
+      }
+    },
+    "Computer.loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading"
+          }
+        }
+      }
+    },
+    "Agents.addAnAgent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add an agent"
+          }
+        }
+      }
+    },
+    "Agents.shown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shown"
+          }
+        }
+      }
+    },
+    "Agents.hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hidden"
+          }
+        }
+      }
+    },
+    "Agents.signInTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to {1}"
+          }
+        }
+      }
+    },
+    "Places.otherComputers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other computers"
+          }
+        }
+      }
+    },
+    "Given.sending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} of {2}"
+          }
+        }
+      }
+    },
+    "Given.hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, secrets hidden"
+          }
+        }
+      }
+    },
+    "Given.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent"
+          }
+        }
+      }
+    },
+    "Given.cantRead": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open {1}. Choose it again."
+          }
+        }
+      }
+    },
+    "Given.notSent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t send {1} to your Mac. Try sending again."
+          }
+        }
+      }
+    },
+    "Given.most": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A message can include at most {1} files."
+          }
+        }
+      }
+    },
+    "Given.remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove {1}"
+          }
+        }
+      }
+    },
+    "Given.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add photos or files"
+          }
+        }
+      }
+    },
+    "Given.photos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos"
+          }
+        }
+      }
+    },
+    "Given.camera": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera"
+          }
+        }
+      }
+    },
+    "Given.files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files"
+          }
+        }
+      }
+    },
+    "Given.cameraOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera access is off for Hypergravity. Turn it on in Settings."
+          }
+        }
+      }
+    },
+    "PullRequest.watchStopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped. The last attempts made no changes."
+          }
+        }
+      }
+    },
+    "Screen.labelPausedMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused, not sent"
+          }
+        }
+      }
+    },
+    "Speaking.morningReport.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Report"
+          }
+        }
+      }
+    },
+    "Night.queueForTonight.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queue for later"
+          }
+        }
+      }
+    },
+    "Night.editMorningTime.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit end time"
+          }
+        }
+      }
+    },
+    "Night.emptyQueue.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No tasks queued."
+          }
+        }
+      }
+    },
+    "Night.buildingPlan.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Building the plan"
+          }
+        }
+      }
+    },
+    "Night.addedToTonight.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added to the queue"
+          }
+        }
+      }
+    },
+    "Night.planStale.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The plan changed before starting. Review the updated plan."
+          }
+        }
+      }
+    },
+    "Night.tonightSummary.3": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} queued, done by {2}"
           }
         }
       }

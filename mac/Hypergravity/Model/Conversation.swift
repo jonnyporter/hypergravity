@@ -137,14 +137,19 @@ final class Conversation: Identifiable {
         defer { sendingDraft = false }
         let text = draft
         let images = pictures
+        socket.says(text, pictures: images, audio: audio)
         let sentPins = pins
         sendingPins += sentPins.count
         defer { sendingPins -= sentPins.count }
         pins = []
         let worker = socket.turnWorker
         let didSend: Bool
+        // They can take a while, and what the agent does by then says how the message goes.
+        let isComplete = await socket.bringDocuments(of: text)
         if let kept = await socket.keepIfOffline(text, images: images, hasExtras: !sentPins.isEmpty || audio != nil, interrupt: now) {
             didSend = kept
+        } else if !isComplete {
+            didSend = false
         } else if !(await socket.checkWorker(worker)) {
             didSend = false
         } else if socket.agentState.canSteer {
@@ -154,6 +159,7 @@ final class Conversation: Identifiable {
         } else {
             didSend = await socket.sendMessage(content: text, images: images, pins: sentPins, audio: audio, worker: worker)
         }
+        socket.hasSaid(didSend)
         guard didSend else {
             pins = Array((sentPins + pins).prefix(PreviewPin.maxPerMessage))
             return

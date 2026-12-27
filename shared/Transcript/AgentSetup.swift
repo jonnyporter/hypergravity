@@ -161,11 +161,13 @@ struct AgentProgramButton: View {
     let client: APIClient
     var updating = false
     var isFilled = true
+    /// In a list: the name stands before the button, a tap on it opens the agent, and what the program says has the whole width below.
+    var openRow: (() -> Void)?
     let lookAgain: () async -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var busy = false
     @State private var install = AgentInstall()
     @State private var said = ""
-    private var output: String { said.isEmpty ? install.output : said }
     @State private var latest: String?
     @State private var manager: String?
     private struct Release: Decodable {
@@ -175,21 +177,33 @@ struct AgentProgramButton: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading) {
-            if let manager { Text(verbatim: manager).font(.caption) }
-            if let latest {
-                Text(Copy.Agents.versions(agent.version ?? "", latest)).font(.caption)
+        VStack(alignment: .leading, spacing: 6) {
+            if let openRow {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                    : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+                layout {
+                    Button(action: openRow) {
+                        Text(agent.displayName)
+                            .type(.rowStrong)
+                            .foregroundStyle(HG.ink)
+                            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.row)
+                    start
+                }
+            } else {
+                if let latest {
+                    note([Copy.Agents.versions(agent.version ?? "", latest), manager].compactMap { $0 }.joined(separator: ", "))
+                }
+                start
             }
-            Button(updating ? (latest == nil ? Copy.Agents.checkUpdate : Copy.Agents.updateAgent) : Copy.Install.install) {
-                busy = true
-                Task { await run() }
-            }
-            .mainButton(isFilled: isFilled, size: .small)
-            .disabled(busy)
-            if busy { ProgressView() }
-            if !output.isEmpty {
+            if !said.isEmpty {
+                note(said)
+            } else if !install.output.isEmpty {
                 ScrollView {
-                    Text(verbatim: output)
+                    Text(verbatim: install.output)
                         .type(Sized.mono)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -199,6 +213,31 @@ struct AgentProgramButton: View {
                 .accessibilityLabel(Copy.Terminal.title)
             }
         }
+    }
+
+    /// Looking for an update is never the main thing on a page.
+    private var start: some View {
+        HStack(spacing: 10) {
+            let button = Button(updating ? (latest == nil ? Copy.Agents.checkUpdate : Copy.Agents.updateAgent) : Copy.Install.install) {
+                busy = true
+                Task { await run() }
+            }
+            if openRow != nil || (updating && latest == nil) {
+                button.buttonStyle(.quiet(HG.accentText, Sized.text, alignment: .leading)).fixedSize()
+            } else {
+                button.mainButton(isFilled: isFilled && !updating, size: .small)
+            }
+            if busy { ProgressView().controlSize(.small) }
+        }
+        .disabled(busy)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(verbatim: text)
+            .type(Sized.text)
+            .foregroundStyle(HG.muted)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     @MainActor private func run() async {

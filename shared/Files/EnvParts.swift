@@ -287,8 +287,8 @@ private struct EnvRow: View {
         }
         .contentShape(Rectangle())
         .contextMenu {
-            Button(Copy.Env.copyName) { Clipboard.copy(name.name) }
-            Button(Copy.Env.remove) { env.remove(row) }
+            Button(Copy.Env.copyName, sign: .copy) { Clipboard.copy(name.name) }
+            Button(Copy.Env.remove, sign: .trash) { env.remove(row) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: Copy.Env.remove) { env.remove(row) }

@@ -86,12 +86,12 @@ async def begin_merge(
                 raise GitProblem(in_words(err or out))
             return []
     disputed = await _disputed(root)
-    if not disputed and code != 0:
+    if code != 0:
         # Some directory conflicts leave no higher stages in the index.
-        _, paths = await _merge_tree(root, "HEAD", "MERGE_HEAD")
-        if paths:
-            return [Disputed(path, "whole") for path in paths]
-        if code:
+        _, paths = await _merge_tree(root, "HEAD", "MERGE_HEAD", messages_only=bool(disputed))
+        known = {item.path for item in disputed}
+        disputed.extend(Disputed(path, "whole") for path in paths if path not in known)
+        if code and not disputed:
             raise GitProblem(in_words(err or out))
     if not disputed:
         await conclude_merge(root, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
@@ -170,7 +170,7 @@ async def join(folder: str, ours: str, theirs: str, message: str) -> str:
     return await _commit(folder, tree, ours, theirs, message)
 
 
-async def _merge_tree(folder: str, ours: str, theirs: str) -> tuple[str, list[str]]:
+async def _merge_tree(folder: str, ours: str, theirs: str, *, messages_only: bool = False) -> tuple[str, list[str]]:
     code, out, err = await run(
         ["git", "merge-tree", "--write-tree", "--name-only", "-z", "--messages", ours, theirs], folder, limit=120
     )
@@ -181,14 +181,17 @@ async def _merge_tree(folder: str, ours: str, theirs: str) -> tuple[str, list[st
         raise GitProblem(in_words(err or out))
     # After the unmerged names Git lists messages as path count, paths, type and text.
     fields = iter(rest.split("\0"))
-    files = set(iter(lambda: next(fields, ""), ""))
+    indexed = set(iter(lambda: next(fields, ""), ""))
+    files = set() if messages_only else indexed.copy()
     while count := next(fields, ""):
         paths = [next(fields) for _ in range(int(count))]
         kind = next(fields)
         next(fields)
-        if kind.startswith("CONFLICT"):
+        # Use the actual index for staged conflicts. Temporary names in
+        # merge-tree can differ from the working tree's names.
+        if kind.startswith("CONFLICT") and (not messages_only or indexed.isdisjoint(paths)):
             files.update(paths)
-    if not files:
+    if not files and not indexed:
         raise GitProblem(in_words(err or out))
     return tree, sorted(files)
 

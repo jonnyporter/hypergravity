@@ -110,16 +110,24 @@ final class WindowModel {
             }
         }
 
-        /// The tabs of the panel. Plan, checks, race, and pull request tabs only appear when available.
-        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasRequest: Bool = false, hasRace: Bool = false, hasPreview: Bool = false, hasWorkList: Bool = false) -> [Side] {
+        /// Changes are what Git knows. Where there is none nobody is told about it, and a conversation without a project
+        /// has none until something made it.
+        static func hasChanges(_ changes: WorkspaceChangesResponse?, in session: SessionSummary) -> Bool {
+            session.work?.isMultiRepo == true || (changes?.isGitRepo ?? !session.hasNoProject)
+        }
+
+        /// The tabs of the panel. Changes, plan, checks, race, and pull request tabs only appear when available.
+        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasChanges: Bool = true, hasRequest: Bool = false, hasRace: Bool = false, hasPreview: Bool = false, hasWorkList: Bool = false) -> [Side] {
             var order: [Side] = []
             if hasRequest || open == .request {
                 order.append(.request)
             }
             for side in allCases where side != .request {
                 switch side {
-                case .changes, .files, .env:
+                case .files, .env:
                     order.append(side)
+                case .changes:
+                    if hasChanges || open == side { order.append(side) }
                 case .preview:
                     if hasPreview || open == side { order.append(side) }
                 case .checks:

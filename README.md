@@ -35,7 +35,7 @@ Use the built-in engines for local models or connect a local model server.
 External agents include Claude Code, Codex, Antigravity, OpenCode, Kiro, GitHub Copilot, Pi, Muse Code, fx and Grok Build.
 Hypergravity can install the ones that are missing and start their own sign-in. It never sees the login.
 
-**Ask** answers without editing files. **Plan** proposes steps. **Agent** asks before edits and commands by default.
+**Ask** answers without editing files. **Plan** proposes steps. **Confirm** asks before edits and commands by default.
 
 **Auto** starts new sessions unless you choose another mode. Claude Code, Codex and supported ACP agents use their own automatic review. If they refer a decision to you, you see their question. With a local model, an endpoint or a program without automatic review, Hypergravity [checks the step](docs/plan/modes.md#4a-our-own-review). Tests, installs, web reads, project edits, deletions and pushes to a feature branch can run without a question. Scripts can do more than their command line shows.
 

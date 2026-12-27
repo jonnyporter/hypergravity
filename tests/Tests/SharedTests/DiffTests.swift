@@ -19,6 +19,13 @@ struct DiffTests {
         #expect(list.selection("missing") == "pending")
     }
 
+    @Test func whatIsCommittedOpensInsteadOfAnEmptyPage() {
+        let list = ChangeRanges(ranges: ["turn": 0, "pending": 0, "main": 3], commits: [])
+        #expect(list.selection(nil) == "main")
+        #expect(list.selection("pending") == "pending")
+        #expect(ChangeRanges(ranges: ["pending": 0, "main": 0], commits: []).selection(nil) == "pending")
+    }
+
     @Test func aShortPreviewStopsReadingAtItsLastRow() {
         let line = DiffLine(id: 0, kind: .added, text: "hello", number: 1)
         var reads = 0

@@ -376,7 +376,7 @@ struct ModelPageTests {
             chosenContext: 0,
             loadedContext: 131_072
         )
-        #expect(loadedSame.main == .init(title: "Unload", offer: .unload(modelID: "m1"), isFilled: true))
+        #expect(loadedSame.main == .init(title: "Unload", offer: .unload(modelID: "m1"), isFilled: false))
         #expect(loadedSame.secondary == nil)
         #expect(!loadedSame.showsTrash)
         #expect(ModelPageModel.showsContextChooser(for: loaded))

@@ -1157,7 +1157,7 @@ async def test_skips_comment_refresh_when_idle_and_keeps_steers_on_cancel(
     assert [s.id for s in runner.get_queued_steers(session.id)] == ["st-cancel"]
     await runner.stop(session.id)
     assert any(
-        e.get("type") == "steer_cancelled" and e.get("steer_id") == "st-cancel" for e in events
+        e.get("type") == "steer_queued" and e["steer"]["id"] == "st-cancel" and e["steer"]["paused"] for e in events
     )
 
 

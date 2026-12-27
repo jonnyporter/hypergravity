@@ -93,6 +93,13 @@ struct PlanLimits: Equatable, Sendable {
     let usage: [WorkerEntry]
 
     var isEmpty: Bool { rows.isEmpty }
+
+    /// Without the plans about which no number has been read yet.
+    func leavingOutUnknown() -> PlanLimits {
+        var shown = self
+        shown.rows.removeAll { row in ([row.main] + row.others).allSatisfy { $0.amount == .noNumbers } }
+        return shown
+    }
     var showsResetTimes: Bool { rows.contains { $0.main.resetsAt != nil } }
 
     init(agents: [AgentInfo], workers: [WorkerEntry] = [], now: Date = .now) {
@@ -1065,9 +1072,11 @@ struct GroupSummary: Codable, Equatable, Identifiable, Sendable {
     var state: String
     var line: String
     var parts: [Part]
+    var waitingForMemory = 0
 
     enum CodingKeys: String, CodingKey {
         case id, project, title, target, state, line, parts
+        case waitingForMemory = "waiting_for_memory"
         case integrationBranch = "integration_branch"
         case sourceSessionID = "source_session_id"
     }
@@ -1107,6 +1116,7 @@ struct GroupSummary: Codable, Equatable, Identifiable, Sendable {
         state = c.kindly(.state) ?? ""
         line = c.kindly(.line) ?? ""
         parts = c.kindly(all: .parts)
+        waitingForMemory = c.kindly(.waitingForMemory) ?? 0
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1268,6 +1278,30 @@ enum GlobalEvent: Decodable, Equatable, Sendable {
             self = .pong(supportsSetLocale: (try? c.decode(Bool.self, forKey: .supportsSetLocale)) ?? false)
         default:
             self = .unknown(type)
+        }
+    }
+}
+
+/// What the iPhone's page about the Mac shows for each agent: one state and at most one short line.
+enum MacPageAgents {
+    static func present(_ agents: [AgentInfo]) -> [AgentInfo] { agents.filter { $0.state != .missing } }
+    static func addable(_ agents: [AgentInfo]) -> [AgentInfo] { agents.filter { $0.state == .missing } }
+
+    static func offersSignIn(_ agent: AgentInfo, on device: AgentInfo.Device) -> Bool {
+        agent.state == .signedOut && agent.signIn == nil && agent.canSignIn(on: device)
+    }
+
+    /// Only what helps right now. A command or a path to a program is for the agent's own page.
+    static func line(for agent: AgentInfo, advice: String?, isInPlanTable: Bool) -> String? {
+        switch agent.state {
+        case .ready:
+            return advice ?? (isInPlanTable ? nil : agent.usage.first?.words())
+        case .problem, .tooOld:
+            guard let problem = Copy.Agents.problemLine(for: agent),
+                  !problem.contains("`"), !problem.contains("/") else { return nil }
+            return problem
+        case .checking, .signedOut, .missing:
+            return nil
         }
     }
 }

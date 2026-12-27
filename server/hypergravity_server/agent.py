@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import base64
 import binascii
@@ -13,6 +14,7 @@ import math
 import os
 import re
 import secrets
+import sqlite3
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
@@ -46,9 +48,11 @@ from .db import Database, utc_now
 from .delivery import Delivery
 from .drafts import DraftFollower
 from .files import env
+from .files.given import GIVEN_READS, Given, is_coming
 from .files.hiding import Values, has_secret, without_secrets
 from .files.net import Nets, scrub_image_data_url
 from .files.rules import WITHOUT_PROJECT
+from .files.spots import Refused
 from .work_agreed import _merge_net_values
 from .git_multi import take_multi_snapshot
 from .git_work import GitProblem, name_copy, take_snapshot
@@ -64,12 +68,15 @@ from .models import (
     MAX_ATTACHMENT_SOURCE_CHARS,
     MAX_ATTACHMENT_TEXT_BYTES,
     MAX_ATTACHMENT_TITLE_CHARS,
+    MAX_GIVEN_FILES,
+    MAX_GIVEN_SOURCE_CHARS,
     MAX_MESSAGE_ATTACHMENTS,
     Asked,
     title_for,
     ApprovalRequest,
     AudioClip,
     ChatMessage,
+    GivenFile,
     Instructions,
     LastRun,
     LoadModelRequest,
@@ -85,6 +92,7 @@ from .models import (
     ToolCallItem,
     UserQuestion,
     clamp_utf8_bytes,
+    within_limits,
 )
 from .projects import AllowedTool, Project
 from .preview.store import normalize_pins, scrub_pins
@@ -338,10 +346,10 @@ MODE_INSTRUCTIONS: dict[str, str] = {
         "(edit_file, write_file, run_command, web_search, web_fetch, call_tool) "
         "are disabled. Inspect files with read-only tools, build and update a structured checklist via update_plan, "
         "report progress with update_focus, use ask_user if important decisions need clarification, and ask the user "
-        "for confirmation before switching to Agent mode to execute changes."
+        "for confirmation before switching to Confirm or Auto mode to execute changes."
     ),
     "agent": (
-        "Mode: AGENT (interactive coding). Read-only and coordination tools run automatically. "
+        "Mode: AGENT (interactive work, shown to the user as Confirm). Read-only and coordination tools run automatically. "
         "File edits and writes pause for user approval unless auto-approve is enabled; shell commands always require approval. "
         "Use update_plan for multi-step work and update_focus to communicate your current activity."
     ),
@@ -1097,6 +1105,9 @@ class _SessionRuntime:
     own_temp: dict[str, tuple[int, int]] = field(default_factory=dict)
     worker: TurnWorker | None = None
     # A change of agent starts a new run. Later messages keep their place behind it.
+    # What a Stop left unsent, in the order it was written, with its recordings.
+    held: list[QueuedSteer] = field(default_factory=list)
+    held_audio: dict[str, list[AudioPayload]] = field(default_factory=dict)
     following: list[QueuedSteer] = field(default_factory=list)
     following_audio: dict[str, AudioPayload] = field(default_factory=dict)
 
@@ -1189,16 +1200,20 @@ def _invalid_attachment_message(exc: ValidationError) -> str:
 
 def _validate_raw_attachments(
     attachments: Sequence[MessageAttachment | dict[str, Any]] | None,
-    *,
-    limit: int = MAX_MESSAGE_ATTACHMENTS,
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """Validate fields without cutting `text` so secrets crossing 16 KB stay scrubbable."""
-    if not attachments or limit <= 0:
-        return []
-    out: list[dict[str, str]] = []
-    for raw in attachments:
+    out: list[dict[str, Any]] = []
+    left = {"window": MAX_MESSAGE_ATTACHMENTS, "file": MAX_GIVEN_FILES}
+    for raw in attachments or []:
+        kind = raw.kind if isinstance(raw, MessageAttachment) else raw.get("kind", "window") if isinstance(raw, dict) else None
+        if left.get(str(kind), 1) <= 0:
+            continue
         if isinstance(raw, MessageAttachment):
             data = raw.model_dump()
+        elif isinstance(raw, dict) and kind == "file":
+            # An app names a file that it has sent. Where it lies then is for the helper to say.
+            named = GivenFile.model_validate(raw)
+            data = {"kind": "file", "id": named.id, "title": named.title, "source": "", "text": "", "size": 0}
         elif isinstance(raw, dict):
             MessageAttachment.model_validate({**raw, "text": ""})
             raw_text = raw.get("text", "")
@@ -1213,9 +1228,8 @@ def _validate_raw_attachments(
         else:
             MessageAttachment.model_validate(raw)
             continue
+        left[data["kind"]] -= 1
         out.append(data)
-        if len(out) >= limit:
-            break
     return out
 
 
@@ -1265,6 +1279,7 @@ class AgentRunner:
         db.without_values = self.nets.out_of
         self.outcomes = Outcomes(db)
         self.own_folders = OwnFolders(db)
+        self.given = Given(db)
         # Optional provider for user-configured guard thresholds (defaults until l5-1 is connected).
         self.guard_settings_provider: Callable[[], Any] | None = None
 
@@ -1442,8 +1457,46 @@ class AgentRunner:
         except OSError as exc:
             logger.warning("Could not keep a file from before (%s)", type(exc).__name__)
             return ""
-        self._rt(session_id).kept_before[Path(path).name] = str(copy)
+        self._rt(session_id).kept_before[str((Path(folder) / path).resolve())] = str(copy)
         return str(copy)
+
+    async def put_back(self, session_id: str, call_id: str) -> str:
+        """Give an emptied file its text from before. Returns why not, or nothing when it is done."""
+        session = await self.session_for_step(session_id)
+        found = None
+        if session is not None:
+            for message in reversed(await self.db.list_messages(session_id)):
+                call = next((c for c in message.tool_calls or [] if c.id == call_id and c.kept and c.kept_path), None)
+                if call is not None:
+                    found = message, call
+                    break
+        if found is None:
+            return app_words.nothing_kept()
+        message, call = found
+        copy = self.db.db_path.parent / "kept_before" / session_id / Path(call.kept).name
+
+        def write() -> str:
+            root = Path(session.workspace_path).resolve()
+            target = root / call.kept_path
+            try:
+                data = copy.read_bytes()
+                if target.is_symlink() or not target.resolve().is_relative_to(root):
+                    return app_words.nothing_kept()
+                if hashlib.sha256(target.read_bytes()).hexdigest() != call.kept_after:
+                    return app_words.changed_since(str(copy))
+                target.write_bytes(data)
+            except FileNotFoundError:
+                return app_words.nothing_kept()
+            except OSError:
+                return app_words.changed_since(str(copy))
+            return ""
+
+        if why := await asyncio.to_thread(write):
+            return why
+        line = app_words.file_put_back(call.kept_path)
+        call.kept = call.kept_path = call.kept_after = None
+        await self._add_to_step(session_id, message, call, self.nets.out_of(session_id, line))
+        return ""
 
     async def say_emptied(
         self, session_id: str, assistant_msg: ChatMessage, tc: ToolCallItem, guard: Guard
@@ -1453,7 +1506,12 @@ class AgentRunner:
         name = guard.file or ""
         if session is None or not (Path(session.workspace_path) / name).is_file():
             return
-        kept = self._rt(session_id).kept_before.get(Path(name).name, "")
+        target = (Path(session.workspace_path) / name).resolve()
+        kept = self._rt(session_id).kept_before.get(str(target), "")
+        if kept:
+            with contextlib.suppress(OSError):
+                tc.kept_after = hashlib.sha256(target.read_bytes()).hexdigest()
+                tc.kept, tc.kept_path = Path(kept).name, name
         line = app_words.file_now_empty(name, self.is_guard_saved(session_id), kept)
         await self._add_to_step(session_id, assistant_msg, tc, self.nets.out_of(session_id, line))
 
@@ -1617,7 +1675,42 @@ class AgentRunner:
     async def reconcile_startup(self) -> tuple[int, int]:
         """Mark stale approvals, questions and runs from prior crashed processes as over."""
         await self.db.close_open_runs()
+        for session_id, messages in (await self.db.all_held()).items():
+            held = [QueuedSteer.model_validate(message) for message in messages]
+            self._rt(session_id).held = [s for s in held if s.content.strip() or s.image_data_urls or s.attachments]
         return await self.db.cancel_all_pending()
+
+    def _hold(self, rt: _SessionRuntime) -> list[str]:
+        """Sets aside what has not been sent. Call with the lock held."""
+        waiting = [*rt.steer_queue, *rt.following]
+        for steer in waiting:
+            steer.pins = list(rt.steer_pins.get(steer.id, steer.pins))
+            steer.paused, steer.mode = True, "queue"
+            recorded = rt.pending_steer_audio.get(steer.id) or (
+                [rt.following_audio[steer.id]] if steer.id in rt.following_audio else []
+            )
+            if recorded:
+                rt.held_audio[steer.id] = list(recorded)
+        rt.held.extend(waiting)
+        rt.steer_queue.clear()
+        rt.steer_pins.clear()
+        rt.take_following()
+        return [steer.id for steer in waiting]
+
+    async def _keep_held(self, session_id: str) -> None:
+        """So that a restart of the helper does not lose them."""
+        messages = [s.model_dump(exclude={"audio_clips"}) for s in self._rt(session_id).held]
+        try:
+            await self.db.save_held(session_id, messages)
+        except sqlite3.IntegrityError:
+            pass  # The session is gone.
+        except Exception as exc:
+            logger.warning("Could not keep the paused messages: %s", type(exc).__name__)
+
+    async def _say_queued(self, session_id: str, ids: list[str]) -> None:
+        for steer in self.get_queued_steers(session_id):
+            if steer.id in ids:
+                await self.broadcaster.broadcast(session_id, {"type": "steer_queued", "steer": steer.model_dump()})
 
     def _move_lock_reason(self, session_id: str) -> str | None:
         if self.keeper is None:
@@ -1753,7 +1846,7 @@ class AgentRunner:
                 "pins": self._scrub_session_pins(session_id, rt.steer_pins.get(item.id, item.pins)),
                 "attachments": self._scrub_session_attachments(session_id, item.attachments),
             })
-            for item in (*rt.steer_queue, *rt.following)
+            for item in (*rt.steer_queue, *rt.following, *rt.held)
         ]
 
     def _has_queued_steers(self, session_id: str) -> bool:
@@ -2170,9 +2263,7 @@ class AgentRunner:
             rt.stopping_run_id = target_run_id or "__stopping__"
             rt.pending_interrupt = False
 
-            cancelled_steers = [*rt.steer_queue, *rt.take_following()]
-            rt.steer_queue.clear()
-            rt.steer_pins.clear()
+            held = self._hold(rt)
             self._clear_run_audio(session_id, steers=True)
 
             fut_app_ids = self.approvals.cancel_for_session(session_id)
@@ -2230,11 +2321,9 @@ class AgentRunner:
             )
         if self.asked is not None:
             await self.asked.stop(session_id)
-        for steer in cancelled_steers:
-            await self.broadcaster.broadcast(
-                session_id,
-                {"type": "steer_cancelled", "steer_id": steer.id},
-            )
+        if held:
+            await self._keep_held(session_id)
+            await self._say_queued(session_id, held)
 
         # Before a new message can come in, which is refused until the lines below.
         last_run = await self._end_run(session_id, outcome, run_id=target_run_id)
@@ -2923,10 +3012,11 @@ class AgentRunner:
             return self.nets.out_of(session_id, text)
 
         out: list[MessageAttachment] = []
-        for item in raw_attachments[:MAX_MESSAGE_ATTACHMENTS]:
+        for item in raw_attachments:
             data = item.model_dump() if isinstance(item, MessageAttachment) else dict(item)
+            is_file = data.get("kind") == "file"
             title = _scrub_text(str(data.get("title", "")))[:MAX_ATTACHMENT_TITLE_CHARS]
-            source = _scrub_text(str(data.get("source", "")))[:MAX_ATTACHMENT_SOURCE_CHARS]
+            source = _scrub_text(str(data.get("source", "")))[:MAX_GIVEN_SOURCE_CHARS if is_file else MAX_ATTACHMENT_SOURCE_CHARS]
             text = clamp_utf8_bytes(
                 _scrub_text(str(data.get("text", ""))), MAX_ATTACHMENT_TEXT_BYTES
             )
@@ -2935,9 +3025,25 @@ class AgentRunner:
                 "title": title,
                 "source": source,
                 "text": text,
+                "size": data.get("size", 0) if is_file else 0,
+                "id": data.get("id", "") if is_file else "",
             }
             out.append(MessageAttachment.model_validate(cleaned))
-        return out
+        return within_limits(out)
+
+    async def _take_given(self, session: SessionSummary, attachments: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+        """Puts the files of a message where the agent works. When one is missing the message stays with the person."""
+        if not any(map(is_coming, attachments)):
+            return attachments
+        try:
+            if session.without_project:
+                await self.own_folders.ready(session.workspace_path)
+            return await self.given.take(session, attachments)
+        except (Refused, GitProblem, OSError) as exc:
+            said = exc.detail if isinstance(exc, Refused) else str(exc) if isinstance(exc, GitProblem) else app_words.given_gone("")
+            logger.warning("Files of a message stayed behind: %s", type(exc).__name__)
+            await self.broadcaster.broadcast(session.id, {"type": "error", "message": str(said)})
+            return None
 
     async def handle_steer(
         self,
@@ -3040,6 +3146,9 @@ class AgentRunner:
                 {"type": "error", "message": "Message can’t be empty."},
             )
             return
+        if (taken := await self._take_given(session, raw_attachments)) is None:
+            return
+        raw_attachments = taken
 
         scrubbed_pins: list[PreviewPin] = []
         scrubbed_attachments: list[MessageAttachment] = []
@@ -3245,6 +3354,8 @@ class AgentRunner:
             if values is None or self.nets.out_of(session_id, values.out_of(content)) != content:
                 return False
 
+        if any(item.id == steer_id for item in rt.held):
+            return await self._change_held(session_id, rt, steer_id, original, content)
         async with rt.lock:
             if self._move_lock_reason(session_id) is not None or rt.stopping_run_id is not None:
                 return False
@@ -3274,6 +3385,55 @@ class AgentRunner:
             await self._finish_interrupt(session_id, *cancelled)
         return True
 
+    async def _change_held(
+        self, session_id: str, rt: _SessionRuntime, steer_id: str, original: str, content: str | None
+    ) -> bool:
+        """New words for a paused message, or, without them, a person sends it."""
+        cancelled: tuple[list[str], list[str], list[str]] | None = None
+        async with rt.lock:
+            item = next((s for s in rt.held if s.id == steer_id), None)
+            if item is None or item.content != original or rt.stopping_run_id is not None:
+                return False
+            if self._move_lock_reason(session_id) is not None:
+                return False
+            if content is not None:
+                item.content = content
+            else:
+                rt.held.remove(item)
+                item.paused = False
+                recorded = rt.held_audio.pop(item.id, [])
+                idle = rt.active_run_id is None
+                if idle or item.worker or rt.worker or rt.following:
+                    rt.following.insert(0, item)
+                    if recorded:
+                        rt.following_audio[item.id] = recorded[0]
+                else:
+                    rt.steer_queue.append(item)
+                    if item.pins:
+                        rt.steer_pins[item.id] = list(item.pins)
+                    if recorded:
+                        rt.pending_steer_audio[item.id] = recorded
+                if not idle:
+                    item.mode = "interrupt"
+                    cancelled = self._interrupt_step(session_id, rt)
+        if content is None and cancelled is None:
+            try:
+                await self._start_following(session_id)
+            finally:
+                async with rt.lock:
+                    if item in rt.following and rt.active_run_id is None:
+                        # It could not be sent. It waits here again.
+                        if item.id in rt.following_audio:
+                            rt.held_audio[item.id] = [rt.following_audio.pop(item.id)]
+                        rt.following.remove(item)
+                        item.paused, item.mode = True, "queue"
+                        rt.held.insert(0, item)
+        await self._keep_held(session_id)
+        await self._say_queued(session_id, [steer_id])
+        if cancelled:
+            await self._finish_interrupt(session_id, *cancelled)
+        return True
+
     async def cancel_steer(self, session_id: str, steer_id: str) -> bool:
         rt = self._rt(session_id)
         removed = False
@@ -3281,6 +3441,10 @@ class AgentRunner:
         async with rt.lock:
             if self._move_lock_reason(session_id) is not None:
                 return False
+            if paused := next((s for s in rt.held if s.id == steer_id), None):
+                rt.held.remove(paused)
+                rt.held_audio.pop(steer_id, None)
+                removed = True
             for idx, item in enumerate((*rt.steer_queue, *rt.following)):
                 if item.id == steer_id:
                     if idx < len(rt.steer_queue):
@@ -3294,6 +3458,7 @@ class AgentRunner:
                     removed = True
                     break
         if removed:
+            await self._keep_held(session_id)
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "steer_cancelled", "steer_id": steer_id},
@@ -3911,6 +4076,10 @@ class AgentRunner:
                 {"type": "error", "message": _invalid_attachment_message(exc)},
             )
             return
+        if any(map(is_coming, raw_attachments)) and (there := await self.db.get_session(session_id)):
+            if (taken := await self._take_given(there, raw_attachments)) is None:
+                return
+            raw_attachments = taken
 
         rt = self._rt(session_id)
         run_id = str(uuid.uuid4())
@@ -4149,7 +4318,9 @@ class AgentRunner:
                     else:
                         rt.active_turn_audio = []
 
-            if asked is None and session.is_unnamed() and content.strip():
+            # A file without a word names the session too.
+            asked_for = content.strip() or next((one.title for one in user_msg.attachments if one.kind == "file"), "")
+            if asked is None and session.is_unnamed() and asked_for:
                 if not keys_learned or not self.nets.knows(session_id):
                     if self.db.prepare_search is not None:
                         folders = tuple(self._session_folders(session))
@@ -4160,9 +4331,9 @@ class AgentRunner:
                                 "Could not refresh keys before title: %s",
                                 type(exc).__name__,
                             )
-                    new_title = title_for(self.db.scrub_search(session_id, content))
+                    new_title = title_for(self.db.scrub_search(session_id, asked_for))
                 else:
-                    new_title = title_for(without_secrets(self.nets.out_of(session_id, content)))
+                    new_title = title_for(without_secrets(self.nets.out_of(session_id, asked_for)))
                 await self.db.update_session(session_id, title=new_title)
                 if session.copy_of:
                     try:
@@ -6137,6 +6308,8 @@ class AgentRunner:
         tainted = self.tainted_by(session_id)
         is_rule = await self.is_rule_session(session_id)
         bypass = session.agent_mode == "auto" and session.bypass and not is_rule
+        # A rule that outside text has reached asks as before. Without it, Auto is Auto.
+        guarded = is_rule and bool(tainted)
         exec_sandbox_policy = pinned_sandbox_policy
         if (
             tc.name in APPROVAL_REQUIRED_TOOLS - PREVIEW_TOOLS
@@ -6301,6 +6474,7 @@ class AgentRunner:
             await self._wait_pending_taint(session_id)
             tainted = self.tainted_by(session_id)
             start_tainted = bool(tainted)
+            guarded = is_rule and start_tainted
             approval_policy_rev = rt.policy_revision
             taint_gated = start_tainted and _is_taint_gated(tc.name)
             touches_protected = tc.name in ("edit_file", "write_file") and is_rule_protected_path(
@@ -6316,10 +6490,11 @@ class AgentRunner:
             reason = None
             auto = session.agent_mode == "auto"
             serious = not auto and tc.name == "run_command" and await self.serious_command(session, preview.command)
-            if auto and not is_rule:
+            if auto and not guarded:
                 if not bypass:
                     reason = await self.auto_question(session, tc.name, arguments, preview.command)
-                requires_approval = bool(reason)
+                # A rule may never change what rules may do.
+                requires_approval = bool(reason) or (is_rule and touches_protected)
             elif serious or taint_gated or is_rule or touches_protected:
                 requires_approval = True
             elif tc.name == "call_tool":
@@ -6720,7 +6895,7 @@ class AgentRunner:
             session_id, "running_tool", f"Running {tc.name}..."
         )
         await self._wait_pending_taint(session_id)
-        if session.agent_mode == "auto" and not is_rule:
+        if session.agent_mode == "auto" and not guarded:
             current = await self.session_for_step(session_id)
             if current is None:
                 return
@@ -6733,7 +6908,8 @@ class AgentRunner:
             if current.agent_mode != session.agent_mode or current.bypass != bypass:
                 return await retry()
             # Outside text can arrive while the tool start is being broadcast.
-            if not bypass and not start_tainted and not approved_by_person and tc.name == "run_command" and self.tainted_by(session_id):
+            if (not bypass and not start_tainted and not approved_by_person and self.tainted_by(session_id)
+                    and (tc.name == "run_command" or is_rule and _is_taint_gated(tc.name))):
                 return await retry()
         elif (not approved_by_person or not start_tainted) and _is_taint_gated(tc.name) and self.tainted_by(session_id):
             tc.status = "rejected"
@@ -6843,10 +7019,12 @@ class AgentRunner:
                     await self.keeper.wrote(session, tc.id, mutation_plan.rel_path,
                                             mutation_plan.before, mutation_plan.proposed_bytes)
             else:
+                # What the person gave along with a message lies beside the project, where only looking is possible.
+                given = self.given.place_of(session_id, str(arguments.get("path") or "")) if tc.name in GIVEN_READS else None
                 execution = execute_tool_detailed(
-                    pinned_workspace,
+                    given[0] if given else pinned_workspace,
                     tc.name,
-                    arguments,
+                    {**arguments, "path": given[1]} if given else arguments,
                     widget_env=await self.widget_environment(session_id, run_id)
                     if tc.name == "run_command" and not is_rule else None,
                     on_output_delta=_on_output_delta if tc.name == "run_command" else None,

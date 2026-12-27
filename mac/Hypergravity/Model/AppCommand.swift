@@ -89,6 +89,15 @@ enum AppCommand: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The explanation adds nothing when every word of the name is already in it, and it only
+    /// says which thing is meant ("Next session", "Next session in list").
+    static func restates(_ explanation: String, _ title: String) -> Bool {
+        func words(_ text: String) -> Set<String> {
+            Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        }
+        return words(title).isSubset(of: words(explanation))
+    }
+
     /// For the page that lists the keys, in sentence case.
     var explanation: String {
         switch self {

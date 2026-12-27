@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -50,6 +51,15 @@ def out(message: dict[str, Any]) -> None:
 def lines() -> Any:
     for line in sys.stdin:
         yield json.loads(line)
+
+
+def to_read(text: str) -> str:
+    """The file it is to read: `read` and a path, or the first one that came along with the message."""
+    word = text.partition("\n\n(The person")[0].rsplit("\n", 1)[-1]
+    if word != "open it":
+        return word.removeprefix("read ") if word.startswith("read ") else ""
+    came = re.search(r'^- (".+?")(?:$|\. )', text, re.MULTILINE)
+    return json.loads(came[1]) if came else ""
 
 
 def told(name: str, otherwise: str = "") -> str:
@@ -477,6 +487,18 @@ def claude() -> None:
             result(id, answer["behavior"], answer["behavior"] != "allow")
             return answer["behavior"] == "allow"
 
+        if path := to_read(text):
+            # As the real one: it reads in its folder and where a rule lets it, and asks everywhere else.
+            given, step = {"file_path": str(Path(os.getcwd(), path))}, f"r{count}"
+            assistant(f"m{count}a", {"type": "tool_use", "id": step, "name": "Read", "input": given})
+            free = [os.getcwd(), *(r[6:-4] for r in allowed_tools if r.startswith("Read(//") and r.endswith("/**)"))]
+            allowed = any(Path(given["file_path"]).is_relative_to(folder) for folder in free) or (
+                ask_permission(server, "Read", given, step)["behavior"] == "allow"
+            )
+            note(read=Path(given["file_path"]).read_text() if allowed else None)
+            result(step, "The text" if allowed else "Refused", not allowed)
+            opened = mcp_call(server, "tools/call", {"name": "read_document", "arguments": {"path": path}})
+            note(document=opened["result"]["content"][0]["text"])
         if word == "working":
             assistant("work", {"type": "tool_use", "id": "work", "name": "Bash", "input": {"command": "npm test"}})
             in_command()
@@ -667,6 +689,9 @@ def codex() -> None:
             item("completed", **call, status="completed" if allowed else "declined")
             return allowed
 
+        if path := to_read(params["input"][0]["text"]):
+            # None of its sandboxes keeps it from reading.
+            note(read=Path(os.getcwd(), path).read_text())
         if word == "working":
             call = {"id": "work", "type": "commandExecution", "command": "npm test", "commandActions": []}
             item("started", **call, status="inProgress")
@@ -1050,6 +1075,19 @@ def _run_acp(
             if allowed:
                 write_file()
             update("tool_call_update", toolCallId="w1", status="completed" if allowed else "failed")
+        if path := to_read(params["prompt"][0]["text"]):
+            full = str(Path(os.getcwd(), path))
+            call = {"toolCallId": "r1", "title": "Read a file", "kind": "read",
+                    "locations": [{"path": full}], "rawInput": {"AbsolutePath": full}}
+            update("tool_call", **call, status="pending")
+            allowed = Path(full).is_relative_to(os.getcwd())
+            if not allowed:
+                choices = [{"optionId": "yes", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]
+                said = line.ask("session/request_permission", sessionId=session, toolCall=call, options=choices)
+                allowed = said["outcome"].get("optionId") == "yes"
+            note(read=Path(full).read_text() if allowed else None)
+            update("tool_call_update", toolCallId="r1", status="completed" if allowed else "failed")
+
         def permission(id: str, command: str) -> bool:
             call = {"toolCallId": id, "kind": "execute", "title": command, "rawInput": {"CommandLine": command}}
             choices = [{"optionId": "yes", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]

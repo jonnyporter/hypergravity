@@ -46,9 +46,15 @@ extension LandedRun {
         var old = [try await file(oldPath, in: own)]
         for parent in merge.parents where parent != own {
             var text = try await file(path, in: parent)
-            if text == nil { text = try await file(oldPath, in: parent) }
+            // The merge may keep our new name but the other side's text.
+            if text == nil, let rename = try await rawChanges(parent, merge.oid).first(where: { $0.path == path && $0.isRenamed }) {
+                text = try await self.text(rename.oldOID)
+                others += try await self.hunks(of: rename.oldOID, rename.newOID)
+            } else {
+                if text == nil { text = try await file(oldPath, in: parent) }
+                others += try await self.hunks(from: parent, to: merge.oid, path: path)
+            }
             if let text { theirs.append(text) }
-            others += try await self.hunks(from: parent, to: merge.oid, path: path)
             if let start = try await mergeBase(own, parent) { old.append(try await file(oldPath, in: start)) }
         }
         let known = old.compactMap { $0 }

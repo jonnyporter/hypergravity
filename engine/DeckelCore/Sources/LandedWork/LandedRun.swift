@@ -33,6 +33,7 @@ actor LandedRun {
     private var historyCache: [String: [HistoryCommit]] = [:]
     private var lineCache: [String: String?] = [:]
     var patchCache: [String: [DiffFile]] = [:]
+    private var nameCache: [String: [String]] = [:]
     /// Lines of the target's files, for finding text that moved to another file.
     private var indexedPaths: [String] = []
     private var indexedSet: Set<String> = []
@@ -42,6 +43,7 @@ actor LandedRun {
     private(set) var couldNotSearchEverything = false
 
     // What is known about the way of finished work through the history. See LandedPath.swift.
+    var previousTarget: [String: String]?
     var routes: [String: Route?] = [:]
     var editCache: [String: [String: [Edit]]] = [:]
     var baseCache: [String: [String]] = [:]
@@ -87,10 +89,11 @@ actor LandedRun {
 
     // MARK: - Reading, with caches
 
+    /// All empty files are alike, so one that is gone and a new one somewhere else are never the same file under another name.
     func rawChanges(_ old: String, _ new: String) async throws -> [RawChange] {
         let key = "\(old) \(new)"
         if let known = rawCache[key] { return known }
-        let result = RawChange.parse(try await git.data(["diff-tree", "-r", "--raw", "-M", "-z", old, new]))
+        let result = RawChange.parse(try await git.data(["diff-tree", "-r", "--raw", "-M", "--no-rename-empty", "-z", old, new]))
         rawCache[key] = result
         return result
     }
@@ -134,6 +137,18 @@ actor LandedRun {
     func targetHistory(since fork: String?, paths: [String]) async throws -> [HistoryCommit] {
         let range = fork.map { "\($0)..\(target.oid)" } ?? target.oid
         return try await history([range], options: ["--first-parent", "--diff-merges=first-parent", "-U0"], paths: paths)
+    }
+
+    /// What the target called a file before it got the name that it has now.
+    func formerNames(of path: String, since fork: String?) async throws -> [String] {
+        let range = fork.map { "\($0)..\(target.oid)" } ?? target.oid, key = "\(range)\0\(path)"
+        if let known = nameCache[key] { return known }
+        let output = try await git.data([
+            "log", "--follow", "--first-parent", "--diff-merges=first-parent", "--format=", "--raw", "-M", "-z", "--diff-filter=R", range, "--", path,
+        ])
+        let result = RawChange.parse(output).compactMap(\.oldPath)
+        nameCache[key] = result
+        return result
     }
 
     /// Everything that one commit changed.
@@ -230,6 +245,8 @@ actor LandedRun {
         /// The rest of the same block was found, here or in another file.
         var mostWasFound = false
         var foundIn: String?
+        /// Other names that the target had for the file in the meantime.
+        var formerNames: [String] = []
         /// What the target has in that place.
         var targetText: [String] = []
         /// The text itself is not new, only its spacing or its place.
@@ -260,7 +277,7 @@ actor LandedRun {
             let distinctive = keys.filter(Canonical.isDistinctive)
             return Set(distinctive.isEmpty ? keys : distinctive)
         }
-        var historyPaths: [String] { [change.path, change.oldPath, targetPath, foundIn].compactMap { $0 } }
+        var historyPaths: [String] { [change.path, change.oldPath, targetPath, foundIn].compactMap { $0 } + formerNames }
     }
 
     /// One hunk or one whole-file change.
@@ -324,7 +341,7 @@ actor LandedRun {
         for change in texts {
             if targetTree[change.path] != nil { targetPaths[change.path] = change.path; continue }
             if renames == nil {
-                let output = try await git.data(["diff-tree", "-r", "--raw", "-M", "-z", "--diff-filter=R", segment.tip, target.oid])
+                let output = try await git.data(["diff-tree", "-r", "--raw", "-M", "--no-rename-empty", "-z", "--diff-filter=R", segment.tip, target.oid])
                 renames = Dictionary(RawChange.parse(output).compactMap { raw in raw.oldPath.map { ($0, raw.path) } }, uniquingKeysWith: { first, _ in first })
             }
             if let new = renames?[change.path] {

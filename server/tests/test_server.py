@@ -1872,7 +1872,7 @@ def test_h02_stop_emits_cancellations_and_stale_approve_session_409_no_auto_appr
             for e in stop_events
         )
         assert any(
-            e.get("type") == "steer_cancelled" and e.get("steer_id") == steer_id
+            e.get("type") == "steer_queued" and e["steer"]["id"] == steer_id and e["steer"]["paused"]
             for e in stop_events
         )
         assert any(
@@ -1892,7 +1892,8 @@ def test_h02_stop_emits_cancellations_and_stale_approve_session_409_no_auto_appr
         detail = client.get(f"/api/sessions/{sid}", headers=_auth_headers()).json()
         assert detail["session"]["auto_approve"] is False
         assert detail["pending_approvals"] == []
-        assert detail["queued_steers"] == []
+        # What was waiting stays, paused.
+        assert [steer["paused"] for steer in detail["queued_steers"]] == [True]
         assert detail["is_active"] is False
         assert detail["active_state"] == "idle"
         assert not (workspace / "stale.txt").exists()

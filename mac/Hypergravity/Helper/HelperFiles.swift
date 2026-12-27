@@ -45,6 +45,10 @@ struct SavedSettings: Equatable, Sendable {
     var port: Int
     var token: String
     var serverID: String
+    /// Something is paired that may know the port.
+    var hasDevices = false
+    /// Paired devices find this Mac over the relay too, and learn the new port there. It is on unless somebody turned it off.
+    var hasRelay = true
 
     enum ReadError: Error { case damaged }
 
@@ -62,7 +66,10 @@ struct SavedSettings: Equatable, Sendable {
         return SavedSettings(
             port: environment["HYPERGRAVITY_PORT"].flatMap { Int($0) } ?? values["port"] as? Int ?? defaultPort,
             token: token,
-            serverID: values["server_id"] as? String ?? ""
+            serverID: values["server_id"] as? String ?? "",
+            // One from an older version still has to scan the new code, and it knocks where this Mac was.
+            hasDevices: (values["devices"] as? [String: Any])?.isEmpty == false || values["before"] is [String: Any],
+            hasRelay: values["wormhole_url"].map { ($0 as? String)?.contains("://") == true } ?? true
         )
     }
 

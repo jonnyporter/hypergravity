@@ -368,13 +368,13 @@ private struct PreviewPageContent<Proof: View>: View {
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
             MoreMenu(label: Copy.Places.moreActions) {
-                Button(Copy.Preview.find) { openFind() }
-                Toggle(Copy.Preview.autoReload, isOn: $controller.autoReload)
+                Button(Copy.Preview.find, sign: .search) { openFind() }
+                Toggle(isOn: $controller.autoReload) { MenuLine(title: Copy.Preview.autoReload, icon: .refresh) }
                 Divider()
-                Button(controller.isRecording ? Copy.Preview.stopRecording : Copy.Preview.record) {
+                Button(controller.isRecording ? Copy.Preview.stopRecording : Copy.Preview.record, sign: controller.isRecording ? .stop : .capture) {
                     Task { await controller.toggleRecording() }
                 }
-                Button(Copy.Preview.signIn) { controller.openSignInSheet() }
+                Button(Copy.Preview.signIn, sign: .key) { controller.openSignInSheet() }
             }
         }
         .padding(.horizontal, 16)

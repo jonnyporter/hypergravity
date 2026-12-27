@@ -325,7 +325,7 @@ struct RulesWorkTests {
 
         let base = RuleSpec(id: "r1", name: "R1", mayDo: RuleMayDo(mode: .agent, commands: ["pytest"], paths: ["src/"]))
         var widened = base
-        widened.stop.maxMinutes = 30
+        widened.stop.maxMinutes = 90
         #expect(RuleDraftValidation.widensPermissions(from: base, to: widened))
         var narrowed = base
         narrowed.stop.maxMinutes = 10

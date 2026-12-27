@@ -41,6 +41,7 @@ private struct OneFile: View {
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
     @State private var isTyping = false
+    @State private var shareProblem: String?
 
     var body: some View {
         let files = PhoneFiles.of(chat.client), work = files.work(FileKey(place: .session(chat.session.id), path: path), asText: isAsText || isTableText, isTable: isTableText)
@@ -48,6 +49,7 @@ private struct OneFile: View {
             ScreenHead(title: work.key.name) {
                 HStack(spacing: 14) {
                     FileState(work: work)
+                    if !isTyping { ShareFileButton(file: work.key, service: files.service, problem: $shareProblem) }
                     if work.canType, work.text != nil, work.question == nil {
                         IconButton(isTyping ? .check : .edit, isTyping ? Copy.Files.done : Copy.Files.edit, color: HG.accentText) { isTyping.toggle() }
                             .atEdge(.trailing)
@@ -56,6 +58,7 @@ private struct OneFile: View {
             }
             .overlay(alignment: .bottom) { Rule() }
             FileNotices(work: work) { navigator.back() }
+            if let shareProblem { ProblemText(shareProblem).padding(.horizontal, Space.side).padding(.vertical, 10) }
             // Back from the text, and it could not be written: say so and lead back to it.
             if !work.isAsText, let typed = files.typed(work.key), typed.hasUnsaved {
                 HStack {
@@ -196,7 +199,8 @@ private struct PhonePicture: View {
 struct FilesScreen: View {
     @ObservedObject var chat: ChatModel
     @Binding var search: String
-    var besideFile = false
+    /// The file that is open beside this list.
+    var besideFile: String?
 
     @EnvironmentObject private var navigator: Navigator
     @State private var lookup: FileLookup?
@@ -207,8 +211,8 @@ struct FilesScreen: View {
     var body: some View {
         let files = PhoneFiles.of(chat.client), place = FilePlace.session(chat.session.id), tree = files.tree(place)
         VStack(spacing: 0) {
-            if besideFile {
-                Text(Copy.Files.title).type(.bar).frame(minHeight: 50).accessibilityAddTraits(.isHeader)
+            if besideFile != nil {
+                ListHead(title: Copy.Files.title)
             } else {
                 ScreenHead(title: Copy.Files.title)
             }
@@ -239,8 +243,11 @@ struct FilesScreen: View {
                             else if lookup.names.isEmpty, lookup.lines.isEmpty { quiet(Copy.Files.nothing) }
                         }
                     } else {
-                        line(Copy.Env.title, Copy.Env.whatItIs) { navigator.open(.chatEnv(chat)) }
-                        Rule().padding(.horizontal, Space.side)
+                        // A conversation without a project has none.
+                        if !chat.session.withoutProject {
+                            line(Copy.Env.title, Copy.Env.whatItIs, icon: .key) { navigator.open(.chatEnv(chat)) }
+                            Rule().padding(.horizontal, Space.side)
+                        }
                         if let problem = tree.problem, UpdateNote.isOne(problem) { UpdateNote(text: problem) { Task { await tree.load() } } }
                         else if let problem = tree.problem {
                             quiet(problem)
@@ -248,7 +255,7 @@ struct FilesScreen: View {
                         } else if !tree.isLoaded { quiet(Copy.Models.loading) }
                         else if tree.rows.isEmpty { quiet(Copy.Files.empty) }
                         ForEach(tree.rows) { row in
-                            TreeLine(row: row, isOpen: tree.open.contains(row.file.path)) {
+                            TreeLine(row: row, isOpen: tree.open.contains(row.file.path), isBeside: row.file.path == besideFile) {
                                 if row.file.isFolder { Task { await tree.toggle(row.file.path) } } else { open(row.file.path) }
                             }
                         }
@@ -260,7 +267,10 @@ struct FilesScreen: View {
             .scrollDismissesKeyboard(.immediately)
         }
         .screen()
-        .task { await tree.load() }
+        .task(id: besideFile) {
+            await tree.load()
+            if let besideFile { await tree.reveal(besideFile) }
+        }
         .task(id: [words, String(retry)]) {
             guard !words.isEmpty else { return lookup = nil }
             let next = FileLookup(words)
@@ -273,14 +283,17 @@ struct FilesScreen: View {
 
     private func open(_ path: String, _ line: Int? = nil) {
         let route = Route.chatFile(chat, path: path, line: line, word: line == nil ? nil : search.trimmingCharacters(in: .whitespaces))
-        if besideFile { navigator.replaceTop(with: route) } else { navigator.open(route) }
+        if besideFile != nil { navigator.replaceTop(with: route) } else { navigator.open(route) }
     }
 
-    private func line(_ title: String, _ note: String, isCode: Bool = false, action: @escaping () -> Void) -> some View {
+    private func line(_ title: String, _ note: String, icon: Icon? = nil, isCode: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title).type(isCode ? Sized.mono : .body).foregroundStyle(HG.ink).lineLimit(1)
-                if !note.isEmpty { Text(verbatim: note).type(.small).foregroundStyle(HG.muted).lineLimit(1).truncationMode(.head) }
+            HStack(spacing: 12) {
+                if let icon { IconView(icon, size: Sized.iconSmall, color: HG.dim) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: title).type(isCode ? Sized.mono : .body).foregroundStyle(HG.ink).lineLimit(1)
+                    if !note.isEmpty { Text(verbatim: note).type(.small).foregroundStyle(HG.muted).lineLimit(1).truncationMode(.head) }
+                }
             }
             .padding(.horizontal, Space.side)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
@@ -295,21 +308,25 @@ struct FilesScreen: View {
 private struct TreeLine: View {
     let row: FolderTree.Row
     let isOpen: Bool
+    let isBeside: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Chevron().rotationEffect(.degrees(isOpen ? 90 : 0)).foregroundStyle(HG.dim).opacity(row.file.isFolder ? 1 : 0).accessibilityHidden(true)
+            HStack(spacing: 12) {
+                IconView(MadeFiles.kind(of: row.file).icon, size: Sized.iconSmall, color: HG.dim)
                 Text(verbatim: row.file.name).type(.body).foregroundStyle(row.file.isIgnored && !row.file.name.hasPrefix(".env") ? HG.dim : HG.ink).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
+                if row.file.isFolder { Chevron().rotationEffect(.degrees(isOpen ? 90 : 0)).foregroundStyle(HG.dim).accessibilityHidden(true) }
             }
             .padding(.leading, Space.side + CGFloat(row.depth) * 18)
             .padding(.trailing, Space.side)
             .frame(minHeight: 46)
+            .background { if isBeside { HG.raised } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.row)
+        .accessibilityAddTraits(isBeside ? .isSelected : [])
         .accessibilityValue(row.file.isFolder ? (isOpen ? Copy.Files.isOpen : Copy.Files.isClosed) : "")
     }
 }

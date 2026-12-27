@@ -25,6 +25,10 @@ struct StartView: View {
     private var somebody: StartPage.Somebody {
         StartPage.somebody(window.new.worker ?? app.suggestedWorker, agents: app.agents, hasLoaded: hasLooked)
     }
+    /// What was sent and is on its way.
+    private var said: FirstWords? {
+        window.isStarting ? FirstWords(window.new.text, pictures: window.new.pictures, audio: voice.state.attachedClip) : nil
+    }
     private var hasLooked: Bool { app.hasSessions && app.hasOverview && app.modelsWork?.hasLoaded != false }
     private var notice: HelperNotice? { HelperNotice(app.supervisor.state) }
 
@@ -53,6 +57,15 @@ struct StartView: View {
                 .accessibilityHidden(window.isStarting)
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: grown)
+            // Where it stands in the conversation too, so only the box moves.
+            .background(alignment: .top) {
+                if let said {
+                    SentMessage(message: said.message, maxWidth: ConversationView.ownWidth)
+                        .frame(maxWidth: ConversationView.column)
+                        .padding(.horizontal, StartPlaces.side)
+                        .padding(.top, 24)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -95,8 +108,8 @@ struct StartView: View {
         let onlyAsks = WithoutProject.onlyAsks(folder, on: app.status)
         return MessageBox(
             prompt: Copy.FirstStart.prompt,
-            text: $window.new.text,
-            pictures: $window.new.pictures,
+            text: said.inBox($window.new.text),
+            pictures: said.inBox($window.new.pictures),
             folder: project,
             seesPictures: download != nil ? true : (worker?.seesPictures(models: app.models) ?? true),
             focusRequest: window.focusRequest,
@@ -106,6 +119,7 @@ struct StartView: View {
             dropped: dropped,
             isHeld: isOver,
             onFolder: { window.work(in: $0.path) },
+            documents: app.takesDocuments,
             onSend: { window.send(now: false, app) }
         ) {
             ModeChoice(mode: onlyAsks ? .ask : window.new.mode, bypassModes: app.status?.bypassModes == true,
@@ -131,7 +145,7 @@ struct StartView: View {
             }
             .contextMenu {
                 if app.night != nil {
-                    Button(Copy.Night.queueForTonight) { window.queueTonight(app) }
+                    Button(Copy.Night.queueForTonight, sign: .moon) { window.queueTonight(app) }
                 }
             }
             .disabled(!window.canSendFromStart(app: app) && !window.canWait(app))
@@ -172,8 +186,7 @@ struct StartView: View {
                     .padding(.horizontal, 16)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    points(folder: folder)
-                    others(folder: folder)
+                    toBeginWith(folder: folder)
                     ReachHint().padding(.horizontal, 12).padding(.top, 6)
                 }
             }
@@ -250,26 +263,23 @@ struct StartView: View {
     }
 
     @ViewBuilder
-    private func points(folder: String) -> some View {
+    private func toBeginWith(folder: String) -> some View {
         let points = StartPage.points(in: folder, starters: starters, sessions: app.sessions)
-        if !points.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(points) { point in
-                    StartRow(point: point) { begin(point) }
-                }
-            }
-        }
+        let words = PastedDraft(window.new.text).prompt
+        if !points.isEmpty { StartPoints(points: points, text: words, begin: begin) }
+        // The box names the folder too, and other folders behind it.
+        others(folder: folder).modifier(StepsBack(isBack: !StartPage.mayFill(words, with: points)))
     }
 
     private func begin(_ point: StartPage.Point) {
         switch point.does {
         case let .write(words):
-            window.new.text = words
+            window.new.text = PastedDraft(window.new.text).saying(words)
             window.focus()
         case let .writeInFolder(words):
             FolderPanel.choose { chosen in
                 window.work(in: chosen)
-                window.new.text = words
+                window.new.text = PastedDraft(window.new.text).saying(words)
                 window.focus()
             }
         case let .open(session):
@@ -304,6 +314,22 @@ struct StartView: View {
     }
 }
 
+/// What could be begun with. A click fills the box and starts nothing, and they step back once somebody writes.
+struct StartPoints: View {
+    let points: [StartPage.Point]
+    let text: String
+    let begin: (StartPage.Point) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(points) { point in
+                StartRow(point: point) { begin(point) }
+            }
+        }
+        .modifier(StepsBack(isBack: !StartPage.mayFill(text, with: points)))
+    }
+}
+
 /// One thing to begin with. Under the pointer it lies on a quiet ground, as a row of the list does.
 private struct StartRow: View {
     let point: StartPage.Point
@@ -313,6 +339,7 @@ private struct StartRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
+                IconView(point.icon, size: Sized.iconSmall, color: isOver ? HG.muted : HG.dim)
                 Text(verbatim: point.label)
                     .type(.macRow)
                     .foregroundStyle(isOver ? HG.ink : HG.muted)
@@ -500,7 +527,7 @@ private struct StartWatch: ViewModifier {
         let entry = app.suggestedFolders.first { $0.path == folder } ?? SuggestedFolder(path: folder, source: .recent)
         let found = await app.loadFolderStarters(for: entry)
         guard !Task.isCancelled else { return }
-        (starters, hasGit) = (found.starters, found.hasGit || entry.hasGit)
+        (starters, hasGit) = (StartPage.starters(found), found.hasGit || entry.hasGit)
         if !hasGit { window.new.ownCopy = false }
     }
 
@@ -640,7 +667,7 @@ struct HelperNotice: Equatable {
         var title: String {
             switch self {
             case .tryAgain: return Copy.Screen.labelTryAgain
-            case let .usePort(port): return Copy.Screen.labelUsePort("\(port)")
+            case .usePort: return Copy.StartPage.useAnother
             case .showSettings: return Copy.Screen.labelShowInFinder
             case .showLog: return Copy.Screen.labelShowLog
             }
@@ -650,6 +677,8 @@ struct HelperNotice: Equatable {
     let title: String
     let text: String
     let actions: [Action]
+    /// For whoever wants to know exactly.
+    var small: String?
 
     /// `nil` while everything is as it should be, or will be in a moment.
     init?(_ state: HelperSupervisor.State) {
@@ -662,12 +691,11 @@ struct HelperNotice: Equatable {
             title = Copy.Screen.labelHypergravityKeepsStopping
             text = Copy.Screen.labelTheBackgroundServiceStoppedTimesAndRestarts("\(count)")
             actions = [.showLog]
-        case let .portTaken(port, free):
-            title = Copy.Screen.labelPortIsInUse("\(port)")
-            text = free == nil
-                ? Copy.Screen.labelAnotherProcessIsUsingThisPortStop
-                : Copy.Screen.labelAnotherProcessIsUsingThisPortSwitching
+        case let .portTaken(port, free, devicesFollow):
+            title = Copy.StartPage.connectionTaken
+            text = free == nil ? Copy.StartPage.quitTheOther : Copy.StartPage.anotherConnection(devicesFollow: devicesFollow)
             actions = [free.map(Action.usePort), .tryAgain].compactMap { $0 }
+            small = Copy.StartPage.ports("\(port)", free: free.map(String.init))
         case .damagedSettings:
             title = Copy.Screen.labelCanTReadSettingsFile
             text = Copy.Screen.labelTheFileWasnTChangedRestoreA
@@ -698,6 +726,14 @@ struct NoticeView: View {
                 }
             }
             .padding(.top, 8)
+            if let small = notice.small {
+                Text(small)
+                    .type(.macNote)
+                    .foregroundStyle(HG.dim)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(20)

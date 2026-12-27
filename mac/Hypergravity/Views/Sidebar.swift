@@ -2010,12 +2010,12 @@ struct SessionMenu: View {
     var onUserChange: ((String) -> Void)?
 
     var body: some View {
-        Button(Copy.Screen.labelOpenInSeparateWindow) { Desk.shared.openAlone(session.id) }
+        Button(Copy.Screen.labelOpenInSeparateWindow, sign: .outside) { Desk.shared.openAlone(session.id) }
         if window.sessionID == session.id {
-            Button(Copy.Agreed.label) { window.toggleAgreed() }
+            Button(Copy.Agreed.label, sign: .plan) { window.toggleAgreed() }
         }
         if app.supportsProjects, !session.hasNoProject {
-            Button(Copy.Project.openProject) {
+            Button(Copy.Project.openProject, sign: .home) {
                 let path = session.effectiveProjectPath
                 if window.isSingle { Desk.shared.showProject(path) } else { window.showProject(path) }
             }
@@ -2024,11 +2024,11 @@ struct SessionMenu: View {
         if app.supportsOrganization {
             Divider()
             if !session.isArchived {
-                Button(session.pinned ? Copy.List.unpin : Copy.List.pin) {
+                Button(session.pinned ? Copy.List.unpin : Copy.List.pin, sign: .pin) {
                     app.setPinned(session.id, !session.pinned)
                     onUserChange?(session.id)
                 }
-                Menu(Copy.List.later) {
+                Menu {
                     if session.isLater {
                         Button(Copy.List.bringBack) {
                             app.setLater(session.id, "off")
@@ -2042,20 +2042,22 @@ struct SessionMenu: View {
                             onUserChange?(session.id)
                         }
                     }
+                } label: {
+                    MenuLine(title: Copy.List.later, icon: .clock)
                 }
             }
-            Button(session.isArchived ? Copy.List.unarchive : Copy.List.archive) {
+            Button(session.isArchived ? Copy.List.unarchive : Copy.List.archive, sign: .archive) {
                 app.setArchived(session.id, !session.isArchived)
                 onUserChange?(session.id)
             }
             .disabled(!session.isArchived && !ListRowActions.canArchive(session))
         }
         Divider()
-        Button(Copy.Screen.labelShowFolderInFinder) { Outside.showInFinder(session.workspacePath) }
-        Button(Copy.Screen.labelOpenTerminalInFolder) { Outside.openTerminal(in: session.workspacePath) }
+        Button(Copy.Screen.labelShowFolderInFinder, sign: .folder) { Outside.showInFinder(session.workspacePath) }
+        Button(Copy.Screen.labelOpenTerminalInFolder, sign: .terminal) { Outside.openTerminal(in: session.workspacePath) }
         Divider()
-        Toggle(Copy.Screen.quietSteps, isOn: $quietSteps)
-        Button(Copy.Screen.retitle) {
+        Toggle(isOn: $quietSteps) { MenuLine(title: Copy.Screen.quietSteps, icon: .eye) }
+        Button(Copy.Screen.retitle, sign: .refresh) {
             guard let client = app.client else { return }
             Task {
                 do {
@@ -2065,7 +2067,7 @@ struct SessionMenu: View {
                 } catch { app.problem = error.localizedDescription }
             }
         }
-        Button(Copy.Screen.labelRename) { window.ask = .rename(session.id) }
-        Button(Copy.Screen.labelDelete3) { Task { await app.delete(session.id) } }
+        Button(Copy.Screen.labelRename, sign: .edit) { window.ask = .rename(session.id) }
+        Button(Copy.Screen.labelDelete3, sign: .trash, role: .destructive) { Task { await app.delete(session.id) } }
     }
 }

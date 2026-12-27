@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 import os
 @testable import EngineKit
@@ -104,5 +105,42 @@ final class Talk: Sendable {
             try? await Task.sleep(for: .milliseconds(20))
         }
         return isSo()
+    }
+}
+
+/// What the system itself tells of a folder, next to what the engine makes of it.
+final class SystemTells: @unchecked Sendable {
+    private final class Heard: @unchecked Sendable {
+        let lock = NSLock()
+        var paths: Set<String> = []
+        var isAll = false
+    }
+
+    private let heard = Heard()
+    private let stream: FSEventStreamRef
+
+    init(_ folder: String) {
+        var info = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(heard).toOpaque(), retain: nil, release: nil, copyDescription: nil)
+        stream = FSEventStreamCreate(nil, { _, info, _, paths, flags, _ in
+            guard let info, let list = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as? [String] else { return }
+            let heard = Unmanaged<Heard>.fromOpaque(info).takeUnretainedValue()
+            heard.lock.withLock {
+                heard.paths.formUnion(list)
+                if list.indices.contains(where: { flags[$0] & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 }) { heard.isAll = true }
+            }
+        }, &info, [folder] as CFArray, FSEventsGetCurrentEventId(), 0.1, FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes))!
+        FSEventStreamSetDispatchQueue(stream, DispatchQueue(label: "test.system"))
+        FSEventStreamStart(stream)
+    }
+
+    func hasTold(of path: String) -> Bool {
+        let folder = realPath((path as NSString).deletingLastPathComponent)
+        return heard.lock.withLock { heard.isAll || heard.paths.contains(folder + "/" + (path as NSString).lastPathComponent) }
+    }
+
+    deinit {
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
     }
 }

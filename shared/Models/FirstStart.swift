@@ -601,6 +601,10 @@ struct MacReadySummary: Equatable, Sendable {
         }
     }
 
+    /// Below the name of the Mac while no model is loaded. Whoever works with a plan is missing nothing, so what is ready stands
+    /// there. That nothing is, only once it is certain.
+    func line(isCertain: Bool) -> String? { isReady || isCertain ? sidebarSubtitle : nil }
+
     var pairRow: PairRow {
         guard isReady else {
             return PairRow(

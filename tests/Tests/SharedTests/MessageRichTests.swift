@@ -95,6 +95,16 @@ struct MessageRichTests {
         socket.handleIncomingData(edited)
         #expect(socket.queuedSteers.map(\.content) == ["Changed"])
         #expect(socket.queuedSteers[0].canChange)
+        #expect(!socket.queuedSteers[0].paused)
+
+        // A Stop leaves it in the conversation, paused, also after the status says idle.
+        let paused = try JSONSerialization.data(withJSONObject: [
+            "type": "steer_queued",
+            "steer": ["id": "st1", "content": "Changed", "paused": true],
+        ])
+        socket.handleIncomingData(paused)
+        socket.handleIncomingData(try JSONSerialization.data(withJSONObject: ["type": "status", "state": "idle"]))
+        #expect(socket.queuedSteers.map(\.paused) == [true])
 
         let applied = try JSONSerialization.data(withJSONObject: [
             "type": "steer_applied",

@@ -19,6 +19,7 @@ from ..conversation import (
     told_attachments,
     told_by_hand,
     told_comments,
+    told_files,
     told_pins,
 )
 from ..files.hiding import without_secrets
@@ -319,6 +320,7 @@ def catching_up(
                 told_comments(message),
                 told_pins(message),
                 told_attachments(message, scrub=apply_scrub),
+                told_files(message, is_earlier=True),
                 message.content.strip(),
             )
             if part
@@ -504,6 +506,7 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
                 told_comments(m),
                 told_pins(m),
                 told_attachments(m, scrub=scrub),
+                told_files(m),
                 m.content,
             )
             if part

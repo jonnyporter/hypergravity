@@ -248,9 +248,9 @@ struct ProjectIcon: View {
         Group {
             if editable {
                 Menu {
-                    Button(Copy.Project.chooseIcon) { choosing = true }
+                    Button(Copy.Project.chooseIcon, sign: .picture) { choosing = true }
                     if image != nil {
-                        Button(Copy.Project.removeIcon, role: .destructive) { removing = true }
+                        Button(Copy.Project.removeIcon, sign: .trash, role: .destructive) { removing = true }
                     }
                 } label: { mark.menuName(Copy.Project.chooseIcon) }
                 #if os(macOS)

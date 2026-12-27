@@ -664,6 +664,17 @@ async def test_local_emptied_file_is_said_and_kept_and_the_work_goes_on(tmp_path
             assert f"{name} is now empty. Undo changes brings it back." in (call.output or "")
         kept = list((runner.db.db_path.parent / "kept_before" / session.id).iterdir())
         assert len(kept) == 2 and all(copy.read_text(encoding="utf-8") == LARGE_LINES for copy in kept)
+        # No snapshot holds an ignored file, so its line has an Undo of its own. It never overwrites later text.
+        log = folder / "notes.log"
+        log.write_text("written since\n", encoding="utf-8")
+        assert "has changed since" in await runner.put_back(session.id, calls[1].id)
+        assert log.read_text(encoding="utf-8") == "written since\n"
+        log.write_text("", encoding="utf-8")
+        assert await runner.put_back(session.id, calls[1].id) == ""
+        assert log.read_text(encoding="utf-8") == LARGE_LINES
+        after = [c for m in await runner.db.list_messages(session.id) for c in m.tool_calls][1]
+        assert after.kept is None and "notes.log is back as it was." in (after.output or "")
+        assert await runner.put_back(session.id, calls[1].id) != ""
         first_user = next(m for m in await runner.db.list_messages(session.id) if m.role == "user")
         await git_work.go_back(str(folder), session.id, first_user.id)
         assert router.read_text(encoding="utf-8") == LARGE_LINES

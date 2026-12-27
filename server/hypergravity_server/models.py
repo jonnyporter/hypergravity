@@ -131,12 +131,15 @@ class PlanStep(BaseModel):
     status: PlanStepStatus = "pending"
 
 
-MessageAttachmentKind = Literal["window"]
+MessageAttachmentKind = Literal["window", "file"]
 MAX_MESSAGE_ATTACHMENTS = 4
+MAX_GIVEN_FILES = 20
 MAX_MESSAGE_PICTURES = 20
 MAX_ATTACHMENT_TEXT_BYTES = 16 * 1024
 MAX_ATTACHMENT_TITLE_CHARS = 200
 MAX_ATTACHMENT_SOURCE_CHARS = 200
+# The whole path of a file, which is of no use without its end.
+MAX_GIVEN_SOURCE_CHARS = 4096
 
 
 def clamp_utf8_bytes(value: str, max_bytes: int = MAX_ATTACHMENT_TEXT_BYTES) -> str:
@@ -158,8 +161,34 @@ class MessageAttachment(BaseModel):
 
     kind: MessageAttachmentKind = "window"
     title: str = ""
+    # Of a file, where the agent finds it.
     source: str = ""
     text: str = ""
+    # Of a file: its bytes, and what the app that sent it knows it by, so that a message can be taken back and sent again.
+    size: int = Field(default=0, ge=0)
+    id: str = Field(default="", pattern=r"^([0-9a-f]{32})?$")
+
+    @property
+    def longest_source(self) -> int:
+        return MAX_GIVEN_SOURCE_CHARS if self.kind == "file" else MAX_ATTACHMENT_SOURCE_CHARS
+
+
+class GivenFile(BaseModel):
+    """A file of a message as an app names it, which it has sent before."""
+
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    title: str = ""
+
+
+def within_limits(attachments: list[MessageAttachment]) -> list[MessageAttachment]:
+    """As many as one message takes, of each kind."""
+    left = {"window": MAX_MESSAGE_ATTACHMENTS, "file": MAX_GIVEN_FILES}
+    kept = []
+    for one in attachments:
+        if left[one.kind] > 0:
+            left[one.kind] -= 1
+            kept.append(one)
+    return kept
 
 
 class AudioClip(BaseModel):
@@ -187,6 +216,8 @@ class TurnWorker(WorkerChoice):
 class QueuedSteer(BaseModel):
     worker: TurnWorker | None = None
     can_change: bool = True
+    # A Stop came before it was sent. It waits until a person sends it, and is never sent by itself.
+    paused: bool = False
     id: str
     content: str
     mode: SteerMode = "queue"
@@ -199,7 +230,7 @@ class QueuedSteer(BaseModel):
     @field_validator("attachments")
     @classmethod
     def _cap_attachments(cls, value: list[MessageAttachment]) -> list[MessageAttachment]:
-        return value[:MAX_MESSAGE_ATTACHMENTS]
+        return within_limits(value)
 
 
 class UserQuestion(BaseModel):
@@ -226,6 +257,10 @@ class ToolCallItem(BaseModel):
     question_id: str | None = None
     parent_call_id: str | None = None
     helper_name: str | None = None
+    # A file this step emptied, whose text from before is kept and can be put back.
+    kept: str | None = None
+    kept_path: str | None = None
+    kept_after: str | None = None
 
 
 class Asked(BaseModel):
@@ -357,7 +392,7 @@ class ChatMessage(BaseModel):
     @field_validator("attachments")
     @classmethod
     def _cap_attachments(cls, value: list[MessageAttachment]) -> list[MessageAttachment]:
-        return value[:MAX_MESSAGE_ATTACHMENTS]
+        return within_limits(value)
 
 
 class ApprovalRequest(BaseModel):

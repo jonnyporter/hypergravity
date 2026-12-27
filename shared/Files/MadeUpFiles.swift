@@ -372,7 +372,8 @@ actor MadeUpFiles: FilesService {
             let isFolder = name.count < rest.count
             entries[name] = FolderFile(
                 name: name, path: head + name, isFolder: isFolder, isIgnored: file.isIgnored,
-                state: isFolder ? entries[name]?.state ?? state.map { _ in .changed } : state
+                state: isFolder ? entries[name]?.state ?? state.map { _ in .changed } : state,
+                size: isFolder ? nil : Int64(file.raw.utf8.count)
             )
         }
         return entries.values.sorted { ($0.isFolder ? 0 : 1, $0.name) < ($1.isFolder ? 0 : 1, $1.name) }

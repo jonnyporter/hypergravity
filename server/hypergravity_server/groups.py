@@ -223,6 +223,7 @@ class GroupSummary(BaseModel):
     integration_branch: str
     state: GroupState
     line: str
+    waiting_for_memory: int = 0
     parts: list[GroupPart] = Field(default_factory=list)
     error: str | None = None
     source_session_id: str | None = None
@@ -289,6 +290,7 @@ class _GroupRow:
             integration_branch=self.integration_branch,
             state=self.state,
             line=self.line,
+            waiting_for_memory=len(_held_for_memory(self.parts)) if self.state == "working" else 0,
             parts=[part.to_model(clashes.get(part.id, [])) for part in self.parts],
             error=self.error,
             source_session_id=self.source_session_id,
@@ -476,6 +478,31 @@ def _compute_clashes(parts: list[_PartRow]) -> dict[str, list[str]]:
     return clashes
 
 
+def _fit_now(ready: list[_PartRow], parts: list[_PartRow], low_memory: bool) -> list[_PartRow]:
+    """Which parts can start now. Only a model on this Mac takes its memory: agents with a plan never wait,
+    and parts with the same model share it."""
+    loaded = {part.model_id for part in parts if part.agent_id == LOCAL_AGENT and part.stage == "working"}
+    fitting: list[_PartRow] = []
+    for part in ready:
+        if part.agent_id == LOCAL_AGENT:
+            if low_memory and loaded and part.model_id not in loaded:
+                continue
+            loaded.add(part.model_id)
+        fitting.append(part)
+    return fitting
+
+
+def _held_for_memory(parts: list[_PartRow]) -> list[_PartRow]:
+    """Parts that have nothing left to wait for but room for their model."""
+    if not any(part.agent_id == LOCAL_AGENT and part.stage == "working" for part in parts):
+        return []
+    merged = {part.id for part in parts if part.stage in ("merged", "landed")}
+    return [
+        part for part in parts
+        if part.agent_id == LOCAL_AGENT and part.stage == "waiting" and all(dep in merged for dep in part.after)
+    ]
+
+
 def _group_line(row: _GroupRow) -> str:
     if row.state == "failed" and row.error:
         return line_of(row.error)
@@ -496,6 +523,9 @@ def _group_line(row: _GroupRow) -> str:
     pieces: list[str] = []
     if working:
         pieces.append(words.group_working_count(working))
+    if held := _held_for_memory(row.parts):
+        pieces.append(words.group_waiting_for_memory(len(held)))
+        waiting_parts = [part for part in waiting_parts if part not in held]
     if waiting_parts:
         blocker = next(
             (
@@ -638,6 +668,7 @@ class Groups:
         self._groups: dict[str, GroupSummary] = {}
         self._session_to_group: dict[str, str] = {}
         self._starting: set[str] = set()
+        self._anyway: set[str] = set()
         self._advancing: set[str] = set()
         self._advance_again: set[str] = set()
         self._tasks: set[asyncio.Task[None]] = set()
@@ -1389,6 +1420,12 @@ class Groups:
 
     async def start_group(self, group_id: str) -> GroupSummary:
         await self._ensure_schema()
+        row = await self._load_group(group_id)
+        if row is not None and row.state == "working" and _held_for_memory(row.parts):
+            # The person says to start them anyway.
+            self._anyway.add(group_id)
+            await self._advance(group_id)
+            return await self.get(group_id)
         saved_working = False
         self._starting.add(group_id)
         try:
@@ -1433,8 +1470,8 @@ class Groups:
                     for part in row.parts:
                         part.stage = "waiting"
                     ready_parts = [part for part in row.parts if not part.after]
-                    limit = 1 if await asyncio.to_thread(self._memory_available_gb) < _LOW_MEMORY_GB else len(ready_parts)
-                    to_start = ready_parts[: max(1, limit)]
+                    low = await asyncio.to_thread(self._memory_available_gb) < _LOW_MEMORY_GB
+                    to_start = _fit_now(ready_parts, row.parts, low)
                     for part in to_start:
                         sid, copy_path = await self._start_one_part(
                             row,
@@ -1603,11 +1640,10 @@ class Groups:
                 for part in row.parts
                 if part.stage == "waiting" and all(dep in merged_ids for dep in part.after)
             ]
-            active_count = sum(part.stage == "working" for part in row.parts)
             if eligible:
-                available_gb = await asyncio.to_thread(self._memory_available_gb)
-                slots = (1 - active_count) if available_gb < _LOW_MEMORY_GB else len(eligible)
-                if slots > 0:
+                low = group_id not in self._anyway and await asyncio.to_thread(self._memory_available_gb) < _LOW_MEMORY_GB
+                to_start = _fit_now(eligible, row.parts, low)
+                if to_start:
                     integration_tip = await git_work.tip_of(
                         row.project, f"refs/heads/{row.integration_branch}"
                     )
@@ -1622,7 +1658,7 @@ class Groups:
                         used_branches = {row.integration_branch} | {
                             p.branch_name for p in row.parts if p.branch_name
                         }
-                        for part in eligible[:slots]:
+                        for part in to_start:
                             try:
                                 sid, _ = await self._start_one_part(
                                     row,

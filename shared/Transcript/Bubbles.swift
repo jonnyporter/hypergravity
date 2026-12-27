@@ -154,14 +154,17 @@ struct OwnMessage: View {
                 }
             }
             ClipLabels(clips: audio)
-            if !attachments.isEmpty {
+            let windows = attachments.filter { $0.knownKind != .file }
+            if !windows.isEmpty {
                 VStack(alignment: .trailing, spacing: 6) {
-                    ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
+                    ForEach(Array(windows.enumerated()), id: \.offset) { _, attachment in
                         AttachmentChipView(chip: AttachmentChip(attachment))
                     }
                 }
             }
             let pasted = PastedDraft(text)
+            // On its way it still stands in the words.
+            GivenRow(files: MessageAttachment.files(in: attachments) + pasted.given, alignment: .trailing)
             ForEach(pasted.files) { file in
                 DisclosureGroup(file.name) {
                     Text(verbatim: file.text).textSelection(.enabled)
@@ -404,7 +407,7 @@ final class QueueEdit {
 struct QueuedMessage: View {
     let text: String
     var pictureCount = 0
-    var attachmentCount = 0
+    var attachments: [MessageAttachment] = []
     var audio: [AudioClip] = []
     /// "Next in line", or its place further back.
     let place: String
@@ -472,8 +475,10 @@ struct QueuedMessage: View {
                         .foregroundStyle(HG.muted)
                 }
                 ClipLabels(clips: audio)
-                if attachmentCount > 0 {
-                    Text(Copy.Docs.queuedWindows(attachmentCount))
+                let files = MessageAttachment.files(in: attachments)
+                GivenRow(files: files)
+                if attachments.count > files.count {
+                    Text(Copy.Docs.queuedWindows(attachments.count - files.count))
                         .type(.label)
                         .foregroundStyle(HG.muted)
                 }
@@ -555,9 +560,12 @@ struct PastedDraft {
     }
     var prompt: String
     var files: [File] = []
+    /// Documents, which go with the message and are no part of its words.
+    var given: [GivenFile] = []
 
     init(_ content: String) {
         prompt = content
+        while let file = GivenFile.take(from: &prompt) { given.append(file) }
         while prompt.utf8.count >= 43 {
             let end = prompt.suffix(43)
             guard end.hasPrefix("~~~End-"), let id = UUID(uuidString: String(end.suffix(36))),
@@ -580,7 +588,7 @@ struct PastedDraft {
     }
 
     var message: String {
-        ((prompt.isEmpty ? [] : [prompt]) + files.map(\.block)).joined(separator: "\n\n")
+        ((prompt.isEmpty ? [] : [prompt]) + files.map(\.block) + given.map(\.block)).joined(separator: "\n\n")
     }
 
     mutating func change(_ next: String) {
@@ -633,7 +641,15 @@ struct PasteFiles: View {
     }
 
     var body: some View {
-        ForEach(PastedDraft(draft).files) { file in
+        let parts = PastedDraft(draft)
+        if !parts.given.isEmpty {
+            GivenRow(files: parts.given) { file in
+                update { $0.given.removeAll { $0.id == file.id } }
+                GivenFiles.shared.remove(file)
+            }
+            .padding(.bottom, 12)
+        }
+        ForEach(parts.files) { file in
             HStack {
                 Button { editing = file } label: {
                     IconLabel(icon: .file, title: file.name, size: Sized.iconSmall)

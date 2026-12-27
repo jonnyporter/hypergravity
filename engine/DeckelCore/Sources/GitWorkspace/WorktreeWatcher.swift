@@ -28,7 +28,7 @@ public final class WorktreeWatcher: @unchecked Sendable {
 
         func report(_ paths: [String], _ flags: UnsafePointer<FSEventStreamEventFlags>) {
             var changed: Set<String> = []
-            for (index, rawPath) in paths.enumerated() {
+            for (index, rawPath) in paths.enumerated() where flags[index] & UInt32(kFSEventStreamEventFlagHistoryDone) == 0 {
                 let path = rawPath.count > 1 && rawPath.hasSuffix("/") ? String(rawPath.dropLast()) : rawPath
                 if flags[index] & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 {
                     // Too much happened at once to list it. Everything below or around that folder counts.
@@ -54,9 +54,16 @@ public final class WorktreeWatcher: @unchecked Sendable {
     }
 
     private let stream: FSEventStreamRef
+    /// Where this one began.
+    private let start: FSEventStreamEventId
     private let queue = DispatchQueue(label: "net.oovra.deckel.watcher", qos: .utility)
 
-    public init?(worktrees: [Worktree], latency: Double = 1, onChange: @escaping @Sendable (Set<String>) -> Void) {
+    /// `before` is the one that this one takes over from. What that one was not told yet, this one is told:
+    /// on a busy Mac the system may be many seconds behind with what it tells.
+    public init?(
+        worktrees: [Worktree], latency: Double = 1, after before: WorktreeWatcher? = nil,
+        onChange: @escaping @Sendable (Set<String>) -> Void
+    ) {
         guard !worktrees.isEmpty else { return nil }
         let context = Context(worktrees: worktrees, onChange: onChange)
         var info = FSEventStreamContext(
@@ -66,6 +73,7 @@ public final class WorktreeWatcher: @unchecked Sendable {
             release: { info in info.map { Unmanaged<AnyObject>.fromOpaque($0).release() } },
             copyDescription: nil
         )
+        let start = before?.told ?? FSEventsGetCurrentEventId()
         let created = FSEventStreamCreate(
             nil,
             { _, info, count, paths, flags, _ in
@@ -74,14 +82,21 @@ public final class WorktreeWatcher: @unchecked Sendable {
             },
             &info,
             Array(Set(context.roots.map(\.path))) as CFArray,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            start,
             latency,
             FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes)
         )
         guard let created else { return nil }
         stream = created
+        self.start = start
         FSEventStreamSetDispatchQueue(stream, queue)
         FSEventStreamStart(stream)
+    }
+
+    /// The last that this one was told.
+    private var told: FSEventStreamEventId {
+        let last = FSEventStreamGetLatestEventId(stream)
+        return last == FSEventStreamEventId(kFSEventStreamEventIdSinceNow) ? start : max(start, last)
     }
 
     deinit {

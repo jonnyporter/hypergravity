@@ -391,16 +391,16 @@ def test_step_cap_and_hard_gated_actions() -> None:
 
 def test_budget_bounds_and_path_safety() -> None:
     edge_min = _base_spec(stop=RuleStop(max_minutes=1, max_tokens=1_000, max_runs_per_day=1, max_consecutive_failures=1))
-    edge_max = _base_spec(stop=RuleStop(max_minutes=120, max_tokens=500_000, max_runs_per_day=48, max_consecutive_failures=3))
+    edge_max = _base_spec(stop=RuleStop(max_minutes=1440, max_tokens=10_000_000, max_runs_per_day=48, max_consecutive_failures=3))
     assert parse_rule_toml(format_rule_toml(edge_min)) == edge_min
     assert parse_rule_toml(format_rule_toml(edge_max)) == edge_max
 
     bad_stops = [
         RuleStop(max_minutes=0),
-        RuleStop(max_minutes=121),
+        RuleStop(max_minutes=1441),
         RuleStop(max_minutes=True),  # type: ignore[arg-type]
         RuleStop(max_tokens=999),
-        RuleStop(max_tokens=500_001),
+        RuleStop(max_tokens=10_000_001),
         RuleStop(max_tokens=False),  # type: ignore[arg-type]
         RuleStop(max_runs_per_day=0),
         RuleStop(max_runs_per_day=49),

@@ -99,7 +99,7 @@ enum ProjectMergePolicy {
         let trimmed = item.line.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
         if item.resolveRound > 0 {
-            return Copy.MergeQueue.resolvingClash(round: item.resolveRound, of: 2)
+            return Copy.MergeQueue.resolvingClash
         }
         if item.isWaiting, let blocker = allItems.first(where: { $0.place == max(1, item.place - 1) && $0.sessionID != item.sessionID }) {
             return Copy.MergeQueue.waitingFor(blocker.title.cut(to: 40))

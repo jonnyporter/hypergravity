@@ -1,180 +1,232 @@
-# First start: the contract for the first minute
+# The first minute, and every new session after it
 
-This contract specifies the first minute of Hypergravity on Mac, on iPhone, in `hyg`, and in the helper (`server/hypergravity_server`). It builds on [the design notes](../contracts.md), [agents.md](agents.md), [models.md](models.md), and [voice.md](../voice.md).
+What happens between opening Hypergravity and the first message, on the Mac and on the iPhone, for somebody who only knows ChatGPT in a browser and for somebody with five agents and thirty projects. It is the same screen for both. There is no simple mode, no tour and no question before the first word. It builds on [agents.md](agents.md), [models.md](models.md), [modes.md](modes.md) and [voice.md](../voice.md).
 
-## 1. What it is for
+## 1. The rule
 
-Hypergravity has no tour and no setup settings before the first task. A person who has never seen the app opens it, sees who can work on this Mac and which folder to work in, and sends a first task within two minutes without help. Someone on an empty Mac with no coding agent gets a free model that fits this Mac with an honest size and download time, and can write their first task while it downloads.
+**One field first.** The page opens with the cursor in the box. Type, press Return, and it works. Everything else on the page is an offer that can be left alone:
 
-What a person can do with this that they cannot do today:
-- Start straight in `StartView` on Mac instead of hitting the separate `WelcomeView` phone-settings window at launch.
-- See Claude Code, Codex, Antigravity, and models on this Mac inline on first start, each showing `Ready` or the one missing step, with automatic detection of `claude auth login` in Terminal and one-click `Sign in` for Codex and Antigravity.
-- Download a suggested free model directly from first start with its disk size and estimated time, write a task (including images and options) while it downloads, and queue it with `Start when ready`.
-- Pick from recently modified folders (Git or plain folders) discovered safely without triggering macOS permission dialogs, and click one of three tailored starter sentences to fill the box.
-- Pair an iPhone with clear instructions on what the Mac needs, clear handling when not on the same network, and send a first task immediately on `HomeScreen` after pairing.
-- Add a second agent, add a model folder, or download another model later from `This Mac` (`MacView` and `MacScreen`) using the exact same rows.
+- Who works is chosen by itself, and shown as a chip.
+- Where it works is chosen by itself. "No folder" is a full answer, not a missing one.
+- How freely it works is the stop that was used last, and Auto for somebody who never chose.
+- What is missing never stops anybody from writing. The message waits and starts by itself.
 
-## 2. What one sees
+Nothing on the page says that something is wrong with a Mac that is merely new. "No model" and "Checking for models" are gone.
 
-Visual look stays unchanged: near black (`HG.background`), `Newsreader` serif (`TypeStyle.brand` / `brandLarge`) only for `Hypergravity` and the `PairView` heading, `Geist` (`TypeStyle`) for UI, `Geist Mono` for paths, sizes, and commands, one accent filled button (`HG.accent`) per screen always in the same action slot, thin `Rule()` lines instead of boxes or cards, no decorative icons, no badges, and no emoji.
+## 2. Two people, counted
 
-Decision: wait until the first sessions/status fetch finishes (`app.hasSessions` on Mac, `appState.serverStatus != nil` on iPhone) before deciding whether to show the inline `Who` and `Where` lists, rendering only the quiet black hole / loading view until then so returning users never see an empty-Mac flash. Once loaded, when `sessions` is non-empty and at least one agent or eligible model (`state == .loaded || .ready`) is ready, `StartView` hides inline `Who` and `Where` and keeps the hole, three starters, and `MessageBox`, so starting in the last project takes only the sentence and one tap.
+Clicks are counted from the open app until the answer begins. Return counts as a key. Words are all that can be read on the page without scrolling, the side list left out.
 
-### Mac: first start (`MainWindow`, 1,100 pt wide)
+### Somebody who only knows ChatGPT in a browser
 
-```text
-+--- Sidebar (270 pt) -----------+--- StartView (830 pt, content maxWidth 720) --------------------------+
-|                           [|]  |                                                                       |
-| Hypergravity              (+)  |                            (  black hole  )                           |
-|                                |                                                                       |
-| (o) This Mac                   |  Who should work for you?                                             |
-|     No agent or model          |  -------------------------------------------------------------------  |
-|     19.4 of 36 GB free         |  ( ) Claude Code       Not signed in. Run `claude auth login` in      |
-|                                |                        Terminal, and it connects automatically.       |
-| Your sessions will be          |                        [ Copy command ]                               |
-| listed here.                   |  -------------------------------------------------------------------  |
-|                                |  ( ) Codex             Not signed in. Sign in here or in the          |
-|                                |                        ChatGPT app.                       [ Sign in ] |
-|                                |  -------------------------------------------------------------------  |
-|                                |  ( ) Antigravity       Not installed on your Mac.    [ Open website ] |
-|                                |  -------------------------------------------------------------------  |
-|                                |  ( ) Qwen3.5 9B        Free model on this Mac, 6.0 GB, about 2 to     |
-|                                |                        10 min   More models                  [ Get ]  |
-|                                |  -------------------------------------------------------------------  |
-|                                |                                                                       |
-|                                |  Where?                                                               |
-|                                |  -------------------------------------------------------------------  |
-|                                |  (*) harbor-api        ~/Developer/harbor-api, 3 uncommitted changes  |
-|                                |  ( ) my-site           ~/Developer/my-site                            |
-|                                |  ( ) Choose a folder   macOS may ask for access so Hypergravity can   |
-|                                |                        read and edit files there.                     |
-|                                |  -------------------------------------------------------------------  |
-|                                |                                                                       |
-|                                |  Try starting with                                                    |
-|                                |  “Continue with my 3 uncommitted changes”                             |
-|                                |  “Explain why a check fails”                                          |
-|                                |  “Explain how this project works”                                     |
-|                                |                                                                       |
-|                                |  +-----------------------------------------------------------------+  |
-|                                |  | What should be done?                                            |  |
-|                                |  |                                                                 |  |
-|                                |  | Agent v   No agent v   harbor-api v              [ Start ]      |  |
-|  ----------------------------  |  +-----------------------------------------------------------------+  |
-|  Search          Pair a phone  |                                                                       |
-+--------------------------------+-----------------------------------------------------------------------+
-
-While Qwen3.5 9B downloads (the person can already write their first task):
-  (*) Qwen3.5 9B   Downloading, 2.1 of 6.0 GB, 42 MB a second, 1 min 30 s left       [ Pause ]  Cancel
-  Box footer:      Agent v   Qwen3.5 9B v   harbor-api v                         [ Start when ready ]
-```
-
-### iPhone: unpaired (`PairScreen`, 393 pt) and first task after pairing (`HomeScreen`, 393 pt)
-
-```text
-+--- PairScreen (393 pt) --------------+   +--- HomeScreen, 0 sessions (393 pt) ---+
-|                                      |   | Hypergravity                 Your Mac |
-|            ( black hole )            |   |                                       |
-|             (orbit ring)             |   | Who should work for you?              |
-|                                      |   | ------------------------------------- |
-| Hypergravity                         |   | (*) Codex           Ready, Plus       |
-| Run agents and models on your Mac,   |   | ( ) Claude Code     Sign in on Mac    |
-| where your projects live.            |   | ( ) Qwen3.5 9B      6.0 GB, 2 to 10   |
-|                                      |   |                     min       [ Get ] |
-| Open Hypergravity on your Mac and    |   | ------------------------------------- |
-| choose Pair a phone to show a code.  |   | Where?                                |
-|                                      |   | ------------------------------------- |
-| [        Scan pairing code        ]  |   | (*) harbor-api  3 uncommitted changes |
-| [        Paste pairing link       ]  |   | ( ) my-site     ~/Developer/my-site   |
-|                                      |   | Choose another folder               > |
-| Your camera is only used to scan the |   | ------------------------------------- |
-| code. iOS may ask for local network  |   | “Continue with my 3 uncommitted…”     |
-| access to reach your Mac on Wi-Fi.   |   | “Explain why a check fails”           |
-|                                      |   | “Explain how this project works”      |
-|                                      |   | +-----------------------------------+ |
-|                                      |   | | What should be done?         [img]| |
-|                                      |   | | Agent v  Codex v        [ Start ] | |
-+--------------------------------------+   +---------------------------------------+
-```
-
-### Parts from top to bottom
-
-| Screen and part | Shows | Route and field | `shared/Design` / view part |
-| --- | --- | --- | --- |
-| Mac `Sidebar` header | `Hypergravity`, `+`, `This Mac`, loaded model or ready agent summary (`MacSentence` via `MacReadySummary`), free memory | `GET /api/status`, `GET /api/models`, `GET /api/agents` | `TypeStyle.brand`, `HoleOfThisMac`, `MacLines` |
-| Mac `StartView` hole | Compact black hole (120 pt in first-start mode, up to 420 pt after) | `AppModel.isConnected`, `status` | `BlackHoleView(.opening)` / `QuietHole` |
-| Mac/iPhone `Who` heading | `Who should work for you?` | Static (`Copy.FirstStart`) | `MacLabel` / `SectionLabel`, `Rule` |
-| Mac/iPhone `Who` agent rows | Claude Code, Codex, Antigravity: `Ready, <plan>, from the <app> app` + usage, or `detail` + action; runs `watchAgents()` while visible | `GET /api/agents?in_view=true` (`state`, `plan`, `found_in`, `usage`, `detail`, `command`, `install`, `sign_in_on`, `sign_in`) | `ChoiceMark`, `MacRowText`/`RowText`, `AgentSetup(isFilled: false)`, `Rule` |
-| Mac/iPhone `Who` local model row | Eligible `.loaded`/`.ready` model if present; on empty Mac top suggested model with decimal GB size + estimated time (`Get`, `More models`), `Open page` if `gated`, `room_line` if disk full, or memory/engine notice (`models: []` or `409`); live progress row while downloading | `GET /api/models`, `GET /api/models/suggested`, `GET /api/models/downloads` (`state`, `size_bytes`, `helper_bytes`, `gated`, `gated_line`, `page`, `room_line`, `progress`, `bytes_per_second`, `left_line`) | `ChoiceMark`, `ModelListRow`, `ModelProgressLine`, `MacPillStyle(isFilled: false)` / `PillButtonStyle(.outlined)` |
-| Mac/iPhone `Where` list | Up to 3 recent folders (with uncommitted count if Git), plus `Choose a folder` + macOS folder permission half-sentence | `GET /api/workspaces/suggested` (`path`, `name`, `short_path`, `open_files`); fallback `AppModel.folders` / `GET /api/workspaces` | `MacChoiceRow` / `ChoiceRow`, `Rule`, `MacQuietStyle` / `LinkRowLabel` |
-| Mac/iPhone starter sentences | 3 tappable sentences tailored to the chosen folder | `GET /api/workspaces/starters?path=` (`starters[].label`, `.prompt`, `.mode`) | `MacQuietStyle(HG.muted, .macRow)` / `QuietButtonStyle`, `Rule` |
-| Mac `MessageBox` | Prompt, images, `ModeChoice`, `WorkerChoice`, `FolderChoice` (up to 200 folders), and the one filled button (`Start` or `Start when ready`) | Local draft + `POST /api/sessions` + WebSocket `send_message` | `MessageBox`, `KeyNotice`, `MacPillStyle(isFilled: true)` |
-| iPhone `PairScreen` | Black hole + `OrbitRing`, `Hypergravity`, Mac requirement, filled `Scan pairing code`, outlined `Paste pairing link`, camera/Wi-Fi half-sentence | `AppState.macBefore`, `lastError` | `BlackHoleView`, `OrbitRing`, `TypeStyle.brandLarge`, `PillButtonStyle` |
-| iPhone `ScanScreen` | Live QR finder, connecting status + Wi-Fi half-sentence, error line, `Paste pairing link` | `GET /health`, `GET /api/status` via `AppState.pair` | `ScreenHead`, `OrbitRing`, `StatusMark`, `PillButtonStyle` |
-| iPhone `HomeScreen` (0 sessions) | Compact `Who`, `Where`, 3 starters, inline box (`Mode`, `Who`, image button, filled `Start` / `Start when ready`; `Where` only here per Rule 6) | Same routes as Mac | `ScreenPage`, `ChoiceRow`, `AgentSetup`, `PillButtonStyle` |
-| Mac `MacView` and iPhone `MacScreen` (`This Mac`) | Memory ring + `ModelNowText`, `Agents` section (same 3 rows + `watchAgents()`), `Models on this Mac` + `Get a model` (`MacView` keeps `GetModelView` and adds inline `Model folders` footer/sheet with `Add folder` + drives pre-prompt; `MacScreen` adds `GetModelScreen` on `.phone` mode) | `GET /api/status`, `GET /api/agents?in_view=true`, `GET /api/models`, `GET /api/models/downloads`, `GET /api/models/suggested`, `POST/DELETE /api/models/places` | `MemoryHole`, `ModelNowText`, `AgentSetup(isFilled: false)`, `ModelListRow`, `ModelPlacesNoticeView` |
-| Mac `PairView` | QR code in `OrbitRing`, serif `Scan with your iPhone`, ready agent + eligible model count (replaces LM Studio text), phone status, `OpenAtStartRow`, local-network half-sentence, `Copy pairing link`, `New code` | `POST /api/pairing`, `GET /api/devices`, `GET /api/agents`, `GET /api/models`, `GET /api/settings` | `OrbitRing`, `QRView`, `ChoiceMark`, `MacRowText`, `OpenAtStartRow` |
-
-## 3. Every state
-
-| State | What is shown | Button |
+| Their Mac | Before | Now |
 | --- | --- | --- |
-| Nothing there yet (empty Mac) | All 3 agents show `detail` (`Sign in` / `Copy command` / `Open website`); local model row shows top fitting suggestion (size + time + `Get`), or `gated_line` (`Open page`), or `room_line` (no `Get`), or helper's `models: []` memory note, or `409` missing-engine note; `Where?` shows `Choose a folder` if no recent folders exist | Outlined `Get` / `Open page` / `Sign in` / `Copy command` per row; `Start` dimmed until eligible worker + folder + text (or `Start when ready` while downloading) |
-| Still looking | Before initial `hasSessions` / `serverStatus != nil`: quiet black hole / loading view only (never flashes empty-Mac lists). Inside first-start: `Checking status` on `checking` agents; `Looking for models` while `models.looking`; `Looking for folders` while `workspaces/suggested` loads | None on looking rows; `Start` enabled as soon as an eligible worker + folder + text are ready |
-| Helper not reachable | Mac: `NoticeView` (`HelperNotice` explains port taken, damaged settings, repeated crash, or failed start) with `QuietHole`. iPhone: `OfflineHome` (`ConnectionIssue` title, last connected time, message) | Mac: filled `Try again` / `Use port N` / `Show in Finder` + `Show log`. iPhone: filled `Try again` (or `Pair again`) + outlined `Connection` |
-| One | Single ready agent or `.loaded`/`.ready` model selected with filled `ChoiceMark`; single folder selected; 3 starters for that folder | Filled `Start` in box |
-| Many (200) | Sidebar/Home shows 4 states (Done collapsed to 5 with `Show all N`); `Where?` shows top 3 recent folders (full scrollable list behind `FolderChoice` / `FolderScreen`, capped at 200); `This Mac` shows search field when models > 6 | `Show all N`, `Choose a folder`, `Search` |
-| An error | Agent sign-in failure renders in `HG.ink` inside `AgentSetup` (`Sign in` / `Dismiss`). Download (`507` disk full, `503` offline, `409`), folder, pairing, and session errors render in red `ProblemLine` / `NoticeLine` stating what happened, what stayed safe, and next step | Row retry (`Sign in`, `Resume`, `Try again`), `Dismiss`, or `Paste pairing link` |
-| A very long name | Folder, model, or Mac names truncate tail at 1 line (`lineLimit(1)`) in headers and picker labels, wrap to 2 lines in rows; action buttons use `fixedSize()` so they never clip; full name in `.help` and VoiceOver | Same as normal row |
-| Large text (`isAccessibilitySize`) | Horizontal rows stack vertically via `ViewThatFits` / `AnyLayout`; `ScreenPage` moves bottom buttons into `ScrollView`; `StartView` scrolls cleanly above `MessageBox` so the field stays reachable | Same buttons, full width where needed |
-| Phone not on the same network | Pairing with relay on Mac: `probeFastestRoute` falls back from `lan` to `tailscale` to `wormhole` and pairs automatically. Pairing with relay off: `Copy.Pairing.noAnswer` says this code has no relay and names Wi-Fi or turning on Relay on Mac. Paired phone away without relay: `ConnectionIssue.needsLocalNetwork` | `Try again`, `Scan code`, or `Connection` |
+| Nothing is installed | 69 words. `Download`, `Without a project`, `Start`: 3 clicks | 57 words. Return, then `Download`: 1 click, and it starts by itself |
+| Claude Code is there and not signed in | 77 words. `Copy command`, then Terminal, paste and back again, then `Without a project`: 2 clicks here and 3 steps elsewhere | 58 words. Return, then `Sign in`: 1 click, then the page of its maker in the browser |
+| One can work already | 70 words. `Without a project`: 1 click, then Return | 28 words. Return |
+| A letter as a file at the end | Not possible. Without a project there were only answers | It stands at the end of the conversation, with its name, its kind and its size |
+| A contract somebody got, read by the agent | On the Mac only its path stood in the text, and nobody could be sure that the agent may open it. On the iPhone not possible | On the Mac drop it and press Return. On the iPhone the paper clip, `Files`, the contract, `Open`, then the arrow |
+| A new session on the iPhone | 62 words, 3 taps and a scroll, because the box stood below the edge | 30 words. The arrow. Once there is a list, 1 tap on its box before that |
 
-## 4. What each tap, click, and key does
+### Somebody with five agents and thirty projects
 
-Nothing is started, removed, or sent without the person. Clicking a starter sentence never sends it; it only fills the box and focuses the cursor at the end. While `Who` is visible, `StartView` and `HomeScreen` run `watchAgents()` continuously (polling `GET /api/agents?in_view=true` every 2 s while any agent has `looksByItself` or `.checking`), so running `claude auth login` directly in Terminal updates the row even without clicking `Copy command`.
+| What they want | Before | Now |
+| --- | --- | --- |
+| A new session in the last project, Mac | 30 words. Return | 47 words. Return |
+| In another of the last projects, Mac | 2 clicks, then Return | 1 click, then Return |
+| Back to what waits for them in this project, Mac | Looking for it in the list | 1 click. The page names it and says why it waits |
+| A new session in the last project, iPhone | 62 words, 3 taps and a scroll | 29 words. 1 tap on the box, then the arrow |
+| Another agent, model, folder or stop | 1 click for each and back to the box | The same |
 
-| Action | Trigger | While under way | On failure |
-| --- | --- | --- | --- |
-| Click/tap a ready `Who` row | Selects that agent or `.loaded`/`.ready` model in `window.new.worker` / `draft.worker` (disarms any `QueuedStart`) | Instant local state | None |
-| Click `Sign in` (Codex on Mac/iPhone; Antigravity on Mac) | `POST /api/agents/{id}/sign-in` (`{"on": "mac"}` or `"phone"`) | Row shows `sign_in.line`, browser page opens (Mac) or large code + `Copy code` + `Open sign-in page` (iPhone); `watchAgents()` detects completion; `Cancel` calls `DELETE` | Row shows `sign_in.line` in `HG.ink` with `Sign in` and `Dismiss` |
-| Click `Copy command` (Claude Code `claude auth login` or `too_old` update) | Copies `command` to clipboard; button reads `Copied` for 2 s | `watchAgents()` notices sign-in or update automatically | User can copy again or click `Check again` on older helpers |
-| Click `Open website` (`missing` agent) or `Open page` (`gated` model) | Opens validated `https` URL in browser | `watchAgents()` notices install automatically | System browser error |
-| Click `Get` on suggested free model | `POST /api/models/downloads` with `repo` and chosen `variant`; activates `ModelsWork.watch()` on `StartView`/`HomeScreen` | Row becomes `ModelListRow` with `ModelProgressLine`, decimal GB progress, `ModelRowWords.speedText` (`42 MB a second`), `left_line`, `Pause`, and `Cancel`; `Where?` and box stay live | Row shows helper error (`507`, `503`, `409`) with `Dismiss` |
-| Click `More models` | Opens `GetModelView` (Mac) or `GetModelScreen` (iPhone) | Loads `GET /api/models/suggested` and search | Shows `onOfferLine` |
-| Click/tap a `Where` row | Selects folder (disarms any `QueuedStart`), calls `GET /api/workspaces/starters?path=` | Keeps previous starters faded until fresh 3 arrive (<200 ms) | Falls back to 3 generic starters; folder stays selected |
-| Click `Choose a folder` | Mac: `NSOpenPanel` (`FolderPanel.choose`, `canCreateDirectories = true`). iPhone: opens `FolderScreen` | Native panel / `Loading folders` | Panel cancelled = no change; iPhone 403/404 shows `ProblemText` |
-| Click/tap a starter sentence | Fills box text (sets suggested `mode` only if unchanged), focuses box (disarms any `QueuedStart`) | Instant; never auto-sends | None |
-| Click `Start` / press Return (Mac) or tap `Start` (iPhone) | Requires eligible worker + folder + text; checks `KeyWatch.maySend` and confirms Bypass if needed; calls `POST /api/sessions` then sends message. On iPhone `HomeScreen`, creates `ChatModel(session:)`, seeds `draft`/`pictures`, calls `chat.open()`, pushes `.chat(chat)` on the same main-actor turn, and calls `chat.send()` | Button reads `Starting` and disables; navigates to `ConversationView` / `ChatScreen` | Mac: `ProblemLine`, keeps draft. iPhone: `POST` failure keeps `EmptyHome` draft; WebSocket failure restores `draft`/`pictures` in `ChatScreen` |
-| Click `Start when ready` (or press Return while downloading) | Checks `KeyWatch.maySend` and confirms Bypass if needed, then arms `QueuedStart` with full draft (`download_id`, `repo`, `variant`, `folder`, `mode`, `text`, `pictures`, `ownCopy`, `sandbox`, `effort`, `contextLength`, `approvesAll`); keeps `ModelsWork.watch()` active until resolved | Above box: `Starts once <model> finishes downloading` + `Cancel` (or paused/offline notice + `Resume`/`Cancel`). Editing text/images/options or switching worker/folder disarms `QueuedStart` keeping edits intact. On `.done`, waits for non-empty arrived `modelID` in refreshed `models` (`.ready`/`.loaded`, never `"download:<id>"`) before `POST /api/sessions` + send | Download failed/cancelled clears `QueuedStart`, keeps full draft intact, shows reason |
-| Tap `Scan pairing code` (iPhone) | Opens `PairByCamera` (`ScanScreen`), requests camera if `.notDetermined`, verifies `/health` (`server_id`) before `fetchStatus()` and Keychain save | `StatusMark(.working)` + `Connecting to your Mac`; switches to `HomeScreen` on success | Shows `PairingModel.problem` and re-arms scanner after 1.5 s |
-| Keys on Mac (`Commands.swift`) | `Return` sends (or arms `Start when ready`); `Option-Return` newline; `Command-O` `FolderPanel`; `Command-N` `StartView`; `Command-0` `This Mac`; `Command-Shift-P` `PairView`; `Esc` closes popovers/sheets | Same as clicks | Same as clicks |
+The page with projects says more than it did: 12 of its words name the open work and 7 the other projects. All of them can be left alone.
 
-Check against the plan tap table (`docs/plan/README.md`):
-- `Start something in the last project`: last/top folder and eligible ready worker are pre-selected and box is focused, meeting "the sentence and 1 tap".
-- `See what needs me` / `Know whether it works`: once any session exists, `HomeScreen` (iPhone) and `Sidebar` (Mac) show the 4-state list with 0 taps.
+## 3. What one sees
+
+### The start page on the Mac
+
+```text
++--- Side list ------------+--- Start page ---------------------------------------------------+
+| Hypergravity         (+) |                                                                  |
+| (o) This Mac             |                        (  black hole  )                          |
+|                          |                                                                  |
+| Needs you, Ready, Done   |   +----------------------------------------------------------+   |
+|                          |   | What do you want to work on?                             |   |
+|                          |   |                                                          |   |
+|                          |   | Auto   Claude Code   No folder        (clip) (mic) (^)  |   |
+|                          |   +----------------------------------------------------------+   |
+|                          |                                                                  |
+|                          |     Write a document                                             |
+|                          |     Make a table                                                 |
+|                          |     Tidy up a folder                                             |
+|                          |     Turn an idea into a plan                                     |
+|                          |                                                                  |
+| Search     Pair a device |     fieldnotes   atlas-web   harbor-api                          |
++--------------------------+------------------------------------------------------------------+
+```
+
+- The box is the middle of the page: at 46 percent of the height, at most 720 points wide. It grows downwards, so its first line never moves while somebody types.
+- The black hole stands above it, 64 to 260 points tall as the window allows, and stays away where there is no room. In a low window the box gives way next, and only then does what is below it scroll. The box itself is never out of sight.
+- Below the box stands exactly one thing: what the helper has to say, or how to get somebody who works, or a few things to begin with.
+- When a session begins the box moves down to its place in the conversation, as one movement. With Reduce Motion it is simply there.
+- What was sent stands above it at once, as a bubble where it stands in the conversation too, until the Mac tells the message itself. The box holds the words until they have arrived and only does not show them twice. If they do not arrive, they are in it again.
+- The one filled button is the arrow. While nobody can work, the filled one is the nearest step instead, and the arrow still takes the message.
+
+**Things to begin with** fill the box and never start anything. They step back as soon as somebody writes something of their own, so that no click can take those words away, and they are there again when the box is empty. On the Mac the names of the other projects leave with them, so the box stands alone.
+
+A small sign stands in front of each: a document, a table, a folder, a plan, a bubble for a conversation to go on with. They come from the one family of `Icons.swift`, quieter than the words, and the same signs stand in front of the files that were made. Plans and models carry none, because there are no foreign logos here.
+
+| Where | What stands there |
+| --- | --- |
+| No folder | Write a document, Make a table, Tidy up a folder (asks which one), Turn an idea into a plan |
+| A project | First a session of this project that needs somebody or is ready to be looked at, and it opens. Then up to three from the helper: open changes, checks, how it works |
+| An empty folder | What anybody can make: a document, a table, a plan, and a small website |
+| Below, in all of them | The names of the last three projects, each one click away, and "No folder" while a project is chosen |
+
+Dropping a file anywhere on the page attaches it, and the agent gets a copy that it can open, wherever the file lay. Dropping a folder works in it.
+
+### Nobody can work yet
+
+In the place of the starting points stands one short choice. It has as many rows as there are ways, and only the nearest one has the filled button.
+
+| Row | Its button |
+| --- | --- |
+| Claude, with Claude Code | `Sign in`, or `Install` |
+| ChatGPT, with Codex | `Sign in`, or `Install` |
+| Google, with Antigravity | `Sign in`, or `Install` |
+| A free model that fits this Mac, with its size and time | `Download`, and `More models` beside it |
+
+A row says only which program the plan works through, "With Claude Code". What is missing says its button. The nearest is a plan whose program is already here and only has to be signed in to. After that comes the free model, because it needs no account. After that comes a plan whose program has to be installed first. Once a sign-in or a download runs, that stays the nearest, and nothing is filled any more: there is nothing left to do but wait.
+
+A model that is here already and does not fit is not passed over in silence. One quiet line says that it is too large for this Mac's memory.
+
+**What was written waits.** Return works on this page too. The line below the box then says what the message waits for, and it starts by itself with whoever is ready first: a finished sign-in, a finished download. Changing the words lets it go, so nothing half written is ever sent. Keys in the text are asked about once, when it is sent.
+
+### Another program is in the way
+
+Another program may already listen on Hypergravity's port. While nothing is paired nobody knows the number, so Hypergravity takes the next free one and says nothing about it. If a device is paired, the page asks once, in plain words: that another program uses the connection, and whether the phone finds this Mac again by itself, which it does over the relay, or has to be paired again. The numbers stand in small print below the button.
+
+### The iPhone
+
+```text
++-----------------------------------+
+| <  New session                    |
+|                                   |
+|  Write a document                 |
+|  Make a table                     |
+|  Tidy up a folder                 |
+|  Turn an idea into a plan         |
+|                                   |
+|  +-----------------------------+  |
+|  | What do you want to      [] |  |
+|  | work on?                    |  |
+|  | Auto  Claude Code  No folder|  |
+|  |                    (mic)(^) |  |
+|  +-----------------------------+  |
+|  [ keyboard                    ]  |
++-----------------------------------+
+```
+
+- The box stands above the keyboard, and the keyboard is up. There is no page of settings before the first word.
+- With the largest type, and on a phone that lies on its side, the page scrolls as a whole. The box comes first there, as on the Mac.
+- Three chips: how freely, who, where. Each opens a sheet, and closing it leads back to the text.
+- While nobody can work, the same short choice as on the Mac stands above the box. A program that can only be signed in to on the Mac says so in its row: "With Claude Code, sign in on your Mac".
+- Without any session the home screen is this page. With sessions the same box stands closed at the foot of the list, and one tap opens it. It is one draft: what was begun on one of them stands in the other.
+- What was sent stands there as a bubble from the first moment on, as on the Mac.
+- What waits for a sign-in or a download goes on waiting while somebody looks at other pages. It starts while the app is open and opens nothing by itself.
+
+A conversation in which nothing was said yet, such as one that was begun in the terminal, offers the same things to begin with, on both.
+
+## 4. Who works
+
+One order in both apps and in `hyg` (`FirstStartState.suggestedWorker`):
+
+1. whoever worked last, if they still can
+2. a local model that is already in memory
+3. a plan that is ready: Claude Code, Codex, Antigravity, then the others
+4. a local model that fits and would have to be loaded
+
+A model that is being downloaded, does not fit or lies on a missing drive is never chosen.
+
+**Signing in never needs the Terminal.** Every agent that can sign in has `Sign in`.
+
+- Codex, Antigravity and Claude Code each run **their own, unchanged login**. It opens their maker's page in the browser. Hypergravity runs the program, waits, and looks again. It never sees or keeps the login.
+- Claude Code runs `claude auth login` in a terminal nobody has to look at. Where a login asks something, its terminal opens in place, on this Mac only. It keeps no log.
+- On the iPhone a program that offers a code can be signed in to from there. For the others the row says that it happens on the Mac.
+
+`Install` runs the maker's own installer. `Show details` shows what it says while it works, and if it ends without the program its last words stand in the row.
+
+## 5. Where it works
+
+A folder is an offer, not a condition.
+
+| | A project | No folder |
+| --- | --- | --- |
+| Where | the folder that was chosen | a folder of its own in `~/Hypergravity`, named by the date and the first words |
+| What it may do | all five stops | all five stops |
+| What is left behind | what was made | what was made. The folder goes again if nothing was made in it |
+
+- The helper removes only empty folders, only the ones it made itself, and never one a person made or put something into. A question that needs no file leaves nothing behind.
+- `~/Hypergravity` is used and never Documents or Desktop, because macOS would ask for those before anything was written. If a Git project already has that name, the place is `~/Hypergravity Files`.
+- A key that stands in the first words never becomes part of the name.
+- **What was made** stands at the end of the conversation as files: name, kind and size. A click opens a file here, `Open` opens it in its own app, `Show in Finder` shows it, and on the iPhone the share button hands it to any other app. The newest stand first, and what was asked for before the script that made it.
+- `Make this a project` keeps the conversation and the folder as they are. From then on it is in the list of projects and is never removed.
+- The question window (Option-Space) and `hyg ask --no-project` keep the old empty folder in which nothing can be written. So do sessions that began there.
+
+An older helper only knows that old folder. The app then shows Ask and says why, instead of offering what the Mac cannot do.
+
+**Git stands only where there is Git.** Uncommitted changes, branches, the page "Changes" and "Work in a separate copy" show for a folder that has it, and nowhere else.
+
+## 6. How freely it works
+
+Ask, Plan, Confirm, Auto, Bypass. The third was called Agent, which is also the word for whoever works. Its value in the protocol is still `agent`, `hyg --mode` and `/mode` take both words, and Auto is still where a new Mac begins. [modes.md](modes.md) has the rest.
+
+Things to begin with never change the stop.
+
+## 7. Every state
+
+| State | Mac | iPhone |
+| --- | --- | --- |
+| Hypergravity is starting | The same page, and it can be written on. Return works, and the message goes out once the Mac answers | The last list, or the page as it was |
+| Still looking for who can work | The box, without the chip for who. Nothing says that something is missing | The same |
+| Nobody can work | The short choice below the box | The same above the box |
+| Something waits | The line below the box says for what, with `Don’t start` | The same line above the box, and the keyboard makes room for the next step |
+| One can work | Their chip, the starting points | The same |
+| Many projects | The last three as one click, all others behind the folder chip | The last ones in the folder sheet, all others behind `Choose another folder` |
+| No network | Local models work. A sign-in or a download that fails says so in its row, and the message goes on waiting | `OfflineHome` with the reason and `Try again`. What was written stays |
+| The helper cannot start | Its reason and its button stand in the place of the starting points. The box can still be written in | The same as no network |
+| Signing in failed | The row says what happened, with `Sign in` again | The same |
+| No room for a model | The row says how much is missing, with `More models` | The same |
+| An older helper | The old rows for sign-in, Ask without a project | The same |
+
+## 8. Clicks and keys
+
+| What | Mac | iPhone |
+| --- | --- | --- |
+| Start | Return, or the arrow | the arrow |
+| New line | Option-Return | Return |
+| A new session | Command-N | the box at the foot of the list, or the plus of a project |
+| Another folder | Command-O, the chip, one of the last projects, or drop a folder | the chip |
+| Attach a picture or a document | the paper clip, drop, or paste | the paper clip with `Photos`, `Camera` and `Files`, or paste a picture |
+| Who, how freely | their chips | their chips |
+| A thing to begin with | fills the box, the cursor stands at its end | the same |
+| `Sign in` | starts the login, and `Cancel` stops it | the same |
+| `Download` | starts at once, with size and time | the same |
+
+Every control on the Mac can be reached and used with the keyboard. What stands as a picture alone has a name for VoiceOver.
 
 ### Before macOS and iOS ask on their own
 
-Each system prompt is preceded by half a sentence right next to the control that triggers it:
-- **macOS folders (`Desktop`, `Documents`, `Downloads`)**: never probed at launch (`find.py` ignores Spotlight hits under these paths unless user-added; `main.py` `_build_quick_paths` stops probing `Desktop`/`Documents`); half-sentence sits under `Choose a folder` in `StartView`.
-- **macOS external and network drives (`/Volumes/*`)**: ignored by Spotlight in `find.py` unless user-added; half-sentence stands beside `Add folder` in `MacView`'s inline `Model folders` footer/sheet, and `ModelPlacesNoticeView` shows `Open the setting` (`Outside.openPrivacyFilesAndFolders()`) on `no_access` / `drive_silent`.
-- **macOS local network (`_hypergravity._tcp`)**: deferred via locked `app.state.mdns` controller until paired phones, startup invitations (`cli.py`), or `POST /api/pairing`; half-sentence stands in `PairView` beside the phone row.
-- **macOS Login Items**: never registered without a click; `OpenAtStartRow` in `PairView` and `SettingsView` explains why, and `LoginTrouble` links to Login Items if macOS requires approval.
-- **iOS camera**: shown on `PairScreen` below `Scan pairing code` before `AVCaptureDevice.requestAccess`.
-- **iOS local network**: shown on `PairScreen` and `ScanScreen` while probing Wi-Fi before iOS shows its local network dialog.
+Half a sentence stands beside the control that makes the system ask, never earlier:
 
-## 5. Data
+- **Folders in Desktop, Documents and Downloads**: never looked into at launch. The half sentence stands where a folder is chosen.
+- **Other drives and network drives**: not looked into unless somebody added a folder there. The half sentence stands beside `Add folder` on This Mac.
+- **The local network, Mac**: the helper shows itself on the network only once an iPhone is paired or being paired.
+- **Login items**: never without a click.
+- **Camera and local network, iPhone**: on the pairing page, before iOS asks. For a picture in a message iOS asks when `Camera` is chosen, and its own sentence says what for.
 
-### Existing routes reused and shared rules
+## 9. What the helper does for it
 
-- **Eligible workers and unified priority**: only local models with `state == .loaded || state == .ready` (never `.downloading`, `.incomplete`, `.driveMissing`, `.noAccess`, `.tooLarge`, `.unsupported`, or synthetic `"download:<id>"`) may be selected as ready or counted in `PairView`/`MacReadySummary`. Mac (`AppModel`), iPhone (`AppState`, removing `"muse-glimmer-1.5-30b-mlx"` so `suggestedWorker` returns `Worker?`), and `hyg` (`choose_worker`) share one priority order (implemented in `FirstStartState.suggestedWorker`, keeping `Worker.suggested` intact for `AgentTests.swift`): (1) last session's worker if still usable; (2) currently `.loaded` local model; (3) first ready agent (`claude`, `codex`, `antigravity`); (4) default/last-used/first `.ready` fitting local model; (5) `nil`.
-- **Agents (`agents_api.py`)**: `GET /api/agents?in_view=true&again=true`, `POST /api/agents/{id}/sign-in` (`{"on": "mac" | "phone"}`), `DELETE /api/agents/{id}/sign-in`. Uses `id`, `name`, `state`, `detail`, `command`, `install`, `sign_in_on`, `sign_in`, `found_in`, `plan`, `models`, `default_model`, `usage`, `notes`.
-- **Models (`localmodels/routes.py`, `GetModelView.swift`)**: `GET /api/models?again=1`, `GET /api/models/suggested` (`409` `ENGINE_MISSING` when built-in engines are absent, treated as local-engine-unavailable rather than offline), `GET /api/models/search?q=`, `GET /api/models/downloads`, `POST /api/models/downloads`, `POST /api/models/downloads/{id}`, `POST/DELETE /api/models/places`. `DownloadEstimate` in `shared/` formats pre-download size in decimal Finder GB (`1e9`, matching `localmodels/words.py` `Downloading, X of Y GB` so sizes never jump, while keeping `ModelRowWords.sizeText`'s existing GiB unit for `GetModelTests`/`ModelPageTests`) and estimates time at 10 to 50 MB a second until live `bytes_per_second` and `left_line` arrive.
-- **Pairing and status (`main.py`, `pairing.py`)**: `GET /health`, `GET /api/status`, `GET /api/workspaces?path=`, `POST /api/sessions`, `POST /api/pairing`, `DELETE /api/pairing`, `GET /api/devices`, `DELETE /api/devices/{id}`, `GET /api/settings`, `PATCH /api/settings`.
-- **`hyg` (`hyg/commands.py`, `hyg/words.py`)**: reuses `hyg agents`, `hyg agents sign-in <name>`, `hyg get`, `hyg pair`, `hyg status`. `choose_worker` follows the unified priority order above (filtering out non-ready/downloading models); when neither a ready agent nor an eligible local model exists, raises `HygProblem(words.FIRST_START_NO_WORKER)` naming `hyg agents` and `hyg get`.
-
-### What the helper still lacks
-
-1. **`GET /api/workspaces/suggested`** (who may call: every paired phone and this Mac, `Depends(require_auth)`).
+1. **The last projects.** `GET /api/workspaces/suggested`, for every paired phone and this Mac.
    Discovers up to 200 folders safely: scans existing session project roots (guarded by `drives.at(path)` / liveness checks so disconnected or hanging `/Volumes/*` drives never block `stat()`) plus non-TCC dev roots (`~/Developer`, `~/Projects`, `~/Code`, `~/src`, `~/repos`, `~/Sites`, `~/Workspace`, `~/work`) up to depth 2 using `follow_symlinks=False` (skipping any symlink whose real path leaves those dev roots or enters `Desktop`, `Documents`, `Downloads`, or `/Volumes/*`). Capped at 300 ms; sets `looking: true` if truncated before completion. Never runs `git status --porcelain` across 200 repos: uses cached `open_files` from `WorkKeeper` for known sessions, and runs live `git status --porcelain` (80 ms per-subprocess timeout, `proc.kill()` + `await proc.wait()` on timeout) only for the top 3 displayed folders if uncached, leaving `open_files: null` on lower rows until selected.
    ```json
    {
@@ -188,7 +240,7 @@ Each system prompt is preceded by half a sentence right next to the control that
    Fields: `path: str`, `name: str`, `short_path: str`, `has_git: bool`, `open_files: int | null`, `kind: "web" | "code" | "docs" | "empty" | "other"`, `updated_at: str`, `source: "session" | "recent"`, `looking: bool`.
    Older helper: returns `404`. Mac falls back to `AppModel.folders`; iPhone falls back to `NewSessionDraft.recentFolders(sessions)` and `GET /api/workspaces` `quick_paths`.
 
-2. **`GET /api/workspaces/starters?path=<abs_path>`** (who may call: every paired phone and this Mac, `Depends(require_auth)`).
+2. **Things to begin with in a project.** `GET /api/workspaces/starters?path=<abs_path>`, for every paired phone and this Mac. Work without a project has its own four, which the apps know themselves.
    On a paired phone, allow only (a) existing session project roots (`copy_of or workspace_path`, `realpath`-matched) or (b) `realpath`-verified folders under the non-TCC dev roots up to depth 2 (rejecting symlinks resolving outside them or into `Desktop`, `Documents`, `Downloads`, or `/Volumes/*`). Everything else on a paired phone (`$HOME`, TCC folders not in a session, `~/.ssh`, paths outside `$HOME`) returns `403` (`words.NO_KNOWN_PROJECT`). On this Mac, never walk `$HOME` itself (return generic starters if `path == $HOME`). Inspects top-level and depth-2 filenames (`follow_symlinks=False`), live `git status --porcelain` (with 150 ms timeout and `kill()`/`wait()` cleanup), and check scripts (never executing commands, 200 ms cap). Always returns 3 starters from `server/hypergravity_server/words.py`.
    ```json
    {
@@ -204,79 +256,28 @@ Each system prompt is preceded by half a sentence right next to the control that
      ]
    }
    ```
-   Fields: `path: str`, `has_git: bool`, `open_files: int`, `has_checks: bool`, `kind: "web" | "code" | "docs" | "empty" | "other"`, `starters: list[{id: str, label: str (<=46 chars), prompt: str, mode: "ask" | "agent"}]`.
+   Fields: `path: str`, `has_git: bool`, `open_files: int`, `has_checks: bool`, `kind: "web" | "code" | "docs" | "empty" | "other"`, `starters: list[{id: str, label: str (<=46 chars), prompt: str, mode: "ask" | "agent"}]`. The apps leave `mode` alone since the stop is never changed by a starting point. It is still sent for older ones.
    Older helper: returns `404`. Both apps render 3 deterministic fallback starters from `shared/Models/FirstStart.swift`.
 
-3. **Helper TCC silence and locked deferred Bonjour** (`main.py`, `devices.py`, `localmodels/find.py`; no route change).
-   - `localmodels/find.py`: skip Spotlight hits under `~/Desktop`, `~/Documents`, `~/Downloads`, and `/Volumes/*` unless the file lies inside an explicit user-added `Place`.
-   - `main.py` `_build_quick_paths`: remove `~/Desktop` and `~/Documents` probes (keep `default_workspace`, `~/Developer`, `~`).
-   - `main.py` + `devices.py`: replace local `mdns_proc` with an `asyncio.Lock`-guarded `MdnsController` on `app.state.mdns`, torn down in `lifespan`'s `finally` block. Start `dns-sd -R` only when `devices.summary()`, `before.kept`, or `devices.has_invitations` (covering terminal QR in `cli.py`) is truthy at startup, or when `POST /api/pairing` runs.
+3. **Work without a project.** `POST /api/sessions` with `workspace_path: "hypergravity://work"` and `first_words` makes the folder and its name. The session then carries `without_project: true` and its real path. `GET /api/status` says `work_without_project: true`, and an app only offers it then.
+   `POST /api/sessions/{id}/project` makes it a project and returns the session. `404` when it is none of these.
+   `GET /api/files/folder?session=<id>` lists what was made, each with `size` and `changed_at` (seconds since 1970). `404` as long as nothing was made.
 
-## 6. Words
+4. **Signing in.** `POST /api/agents/{id}/sign-in` starts the program's own login and `DELETE` stops it, as before. `sign_in_asks` on an agent says that its login asks something. For those `POST /api/agents/{id}/sign-in/terminal`, on this Mac only, opens that login in a terminal and returns its id.
 
-All drafts follow [voice.md](../voice.md): US English, sentence case, curly quotes and apostrophes, no periods on headings, status lines, or buttons, periods on notes and errors, no banned terms, no slashes. App strings live in `shared/Design/Copy.swift` (`Copy.FirstStart`), starter labels and prompts in `server/hypergravity_server/words.py`, and the `hyg` line in `server/hypergravity_server/hyg/words.py`.
+5. **Silence at launch.** Spotlight finds under Desktop, Documents, Downloads and other drives are left out unless somebody added that folder. The quick folders never look into Desktop and Documents. Bonjour (`app.state.mdns`) starts with a paired phone, an open invitation or `POST /api/pairing`.
 
-| Place | Draft | Max |
-| --- | --- | --- |
-| `StartView` / `HomeScreen` section 1 heading | `Who should work for you?` | 30 |
-| `StartView` / `HomeScreen` section 2 heading | `Where?` | 12 |
-| `StartView` / `HomeScreen` starters heading | `Try starting with` | 24 |
-| `StartView` / `HomeScreen` empty box prompt | `What should be done?` | 28 |
-| Empty Mac free-model row subtitle | `Free model on this Mac, <size>, about <min> to <max> min` | 60 |
-| Empty Mac free-model row subtitle (under 1 min) | `Free model on this Mac, <size>, under 1 min` | 50 |
-| Empty Mac quiet link beside suggested model | `More models` | 16 |
-| Box button while selected model downloads | `Start when ready` | 20 |
-| Queued start status line above box (running) | `Starts once <model> finishes downloading` | 56 |
-| Queued start status line above box (paused/offline) | `Waiting for <model> download to resume` | 56 |
-| Queued start cancelled after download failure | `Session not started because <model> didn’t finish downloading.` | 90 |
-| Folder row subtitle (Git with uncommitted files) | `<short_path>, 1 uncommitted change` / `<short_path>, <N> uncommitted changes` | 60 |
-| Folder row while discovering | `Looking for folders` | 24 |
-| Starter: uncommitted changes (`open_files > 0`) | `Continue with my 1 uncommitted change` / `Continue with my <N> uncommitted changes` | 46 |
-| Starter: website (`kind == "web"`) | `Change the colors on the main page` / `Make this page work better on a phone` / `Explain how this site is put together` | 46 |
-| Starter: project with checks (`has_checks`) | `Explain why a check fails` / `Add tests for the newest changes` / `Explain how this project works` | 46 |
-| Starter: empty folder (`kind == "empty"`) | `Create a small website here` / `Start a Python script in this folder` / `Set up a new project here` | 46 |
-| Starter: general / docs / fallback | `Summarize the files in this folder` / `Clean up and organize these files` / `Explain how this project works` | 46 |
-| Pre-prompt: macOS folders (`Choose a folder` note) | `macOS may ask for access so Hypergravity can read and edit files there.` | 80 |
-| Pre-prompt: macOS drives (`MacView` `Model folders` `Add folder` note) | `macOS may ask for drive access so Hypergravity can read projects or models there.` | 90 |
-| Pre-prompt: macOS local network (`PairView` note) | `macOS may ask for local network access so your iPhone can connect on Wi-Fi.` | 86 |
-| Pre-prompt: iOS camera (`PairScreen` note) | `Your camera is only used to scan the code.` | 50 |
-| Pre-prompt: iOS local network (`PairScreen` / `ScanScreen`) | `iOS may ask for local network access to reach your Mac on Wi-Fi.` | 74 |
-| `PairScreen` Mac requirement line | `Open Hypergravity on your Mac and choose Pair a phone to show a code.` | 80 |
-| `This Mac` (`MacView` / `MacScreen`) agents heading | `Agents` | 14 |
-| `This Mac` empty agents note (older helper) | `Update Hypergravity on your Mac to manage agents here.` | 64 |
-| `Sidebar` `This Mac` subtitle without loaded model | `No agent or model` / `<Agent> ready` / `<N> agents ready` | 30 |
-| `PairView` ready-agents row (replaces LM Studio line) | `Ready to work` (`1 agent ready` / `<N> agents ready`, `1 model ready` / `<N> models ready`) or `No agent or model ready` (`Sign in or get a model on your Mac.`) | 60 |
-| `hyg` no-worker error (`hyg/words.py`) | `No agent or model is ready on this Mac. Run hyg agents to sign in, or hyg get to download a model.` | 110 |
+## 10. What is left out on purpose
 
-## 7. Pieces to build
+- **A tour, a welcome window, a question about what somebody does for a living.** The box is the tour.
+- **A simple mode.** Two apps to learn instead of one, and nobody knows when to change over.
+- **Starting by itself after a click on a starting point.** Whoever tries one out wants to see first what will be sent.
+- **A folder in Documents.** It would be easier to find, and macOS would ask for access before the first word was answered.
+- **Reading Desktop, Documents, Downloads or other drives at launch.** The same question from macOS, and nobody would know why.
+- **A starting point that changes the stop.** The page would become stricter or freer without anybody having said so.
 
-Each piece stays at or under 600 lines including tests. Every piece's tests exercise code changed by that piece and fail without it. Wave 1 (P1, P2, P3) runs in parallel; Wave 2 (P4, P6) runs in parallel after P2; Wave 3 (P5 after P4, P7 after P6) runs in parallel with disjoint files.
+## 11. What is not certain
 
-| Piece | Done when | Files it may change | Tests and verification | After |
-| --- | --- | --- | --- | --- |
-| **P1: Helper suggestions, starters, TCC silence, and locked Bonjour** | `GET /api/workspaces/suggested` scans dev roots (`follow_symlinks=False`, silent-drive guard, top-3 `git status` cap with timeout kill, `looking: true` on 300 ms cutoff); `GET /api/workspaces/starters` enforces phone allowlist (session roots + realpath-verified depth-2 dev folders, 403 elsewhere); `find.py` and `_build_quick_paths` skip unadded TCC paths; locked `app.state.mdns` starts on paired devices, `devices.has_invitations`, or `POST /api/pairing` | `server/hypergravity_server/first_start.py` (new), `server/hypergravity_server/main.py`, `server/hypergravity_server/devices.py`, `server/hypergravity_server/localmodels/find.py`, `server/hypergravity_server/words.py`, `server/tests/test_first_start.py` (new) | `pytest server/tests/test_first_start.py`: folder kinds, 200-cap + `looking: true`, top-3 `git status` + subprocess kill, symlink escape + silent drive, phone starter 200 (0-session dev folder) vs 403 (`~/Desktop`, `~/.ssh`, `$HOME`, symlink, outside `$HOME`), Spotlight + `_build_quick_paths` TCC exclusion, concurrent pairing + `has_invitations` mDNS lifecycle | none |
-| **P2: Shared first-start model, `.phone` model filtering, calls, and copy** | `FirstStartState` (initial-load gate, unified `suggestedWorker` rejecting `"download:<id>"` and non-ready models, `409`/empty/`room_line`/`gated` rows), `DownloadEstimate` (decimal GB), `QueuedStart` (full draft, `KeyWatch` and Bypass confirmation, pause/edit disarm, arrived-`modelID`), `MacReadySummary`, `PermissionHint`, 404 fallbacks, `Copy.FirstStart`, and `.phone` filtering on `ModelsWork`/`GetModelRow` (no `.openAccessSetting`) | `shared/Models/FirstStart.swift` (new), `shared/Networking/FirstStartCalls.swift` (new), `shared/Design/Copy.swift`, `shared/Models/ModelsWork.swift`, `shared/Design/ModelParts.swift`, `mac/Hypergravity.xcodeproj/project.pbxproj`, `ios/Hypergravity.xcodeproj/project.pbxproj`, `tests/Tests/SharedTests/FirstStartTests.swift` (new) | `cd tests && swift test` (`FirstStartTests`: load gate, worker priority rejecting downloading/incomplete/driveMissing, `409`/empty/`room_line`/`gated` offers, decimal GB + time range, `QueuedStart` full lifecycle, `MacReadySummary`, 404 fallbacks, `.phone` `ModelsWork`/`GetModelRow` offer filtering) | none |
-| **P3: `hyg` unified worker default and empty-Mac guidance** | `choose_worker` uses the unified priority order (ignoring downloading/unusable models); on an empty Mac with no ready agent or eligible model, prints `FIRST_START_NO_WORKER` naming `hyg agents` and `hyg get` and exits 1 | `server/hypergravity_server/hyg/commands.py`, `server/hypergravity_server/hyg/words.py`, `server/tests/test_hyg.py` | `pytest server/tests/test_hyg.py`: empty Mac prints guidance and exits 1; 0 sessions with ready Claude/Codex picks agent; skips unusable local models; loaded local model still wins | none |
-| **P4: Mac first start, `PairView`, and retiring `WelcomeView` launch** | Launches straight into `StartView`; extracts `LaunchPolicy` into `mac/Hypergravity/Model/` dropping `openWelcome()` and the `isWelcomed` guard on `onOldPhone`; `StartView` gates on `hasSessions`, runs `watchAgents()` + `ModelsWork.watch()`, shows inline `Who`/`Where`/starters + `QueuedStart`; `Commands.swift` handles `Return` arming; `Choices.swift` shows up to 200 folders; `AppModel` uses `FirstStartState.suggestedWorker`; `PairView` counts ready agents + `.loaded`/`.ready` models + local-network note; `ReachHint` only when paired | `mac/Hypergravity/Views/StartView.swift`, `mac/Hypergravity/Views/PairView.swift`, `mac/Hypergravity/Views/PhoneHints.swift`, `mac/Hypergravity/Views/Choices.swift`, `mac/Hypergravity/App/Main.swift`, `mac/Hypergravity/App/Desk.swift`, `mac/Hypergravity/App/Commands.swift`, `mac/Hypergravity/Model/AppModel.swift`, `mac/Hypergravity/Model/WindowModel.swift`, `mac/Hypergravity/Model/Preferences.swift`, `mac/Tests/ModelTests.swift` | `xcodebuild test -project mac/Hypergravity.xcodeproj -scheme HypergravityTests` (`ModelTests.swift` verifies `LaunchPolicy` no-welcome + `onOldPhone` without `isWelcomed`, updated `isWelcomed` expectations, `AppModel`/`WindowModel` `QueuedStart` + eligible worker) and `xcodebuild build -project mac/Hypergravity.xcodeproj -scheme Hypergravity` | P2 |
-| **P6: iPhone first start and `AppState.modelsWork`** | `AppState` owns `modelsWork: ModelsWork?` and removes `"muse-glimmer-1.5-30b-mlx"` (`suggestedWorker: Worker?`); `PairScreen`/`ScanScreen` add Mac requirement + camera/Wi-Fi notes; `HomeScreen` gates on `serverStatus != nil`, runs `watchAgents()` + `ModelsWork.watch()`, renders inline `Who`/`Where`/starters + `Start when ready`, and on `Start` seeds `ChatModel`, calls `chat.open()`, pushes `.chat(chat)`, and calls `chat.send()` so send failures keep draft; `NewSessionScreen` uses suggested folders | `ios/Hypergravity/Views/PairScreens.swift`, `ios/Hypergravity/Views/ScanScreen.swift`, `ios/Hypergravity/Views/HomeScreen.swift`, `ios/Hypergravity/Views/NewSessionScreens.swift`, `ios/Hypergravity/App/AppState.swift` | `xcodebuild build -project ios/Hypergravity.xcodeproj -scheme Hypergravity -destination 'generic/platform=iOS Simulator'` (all view-independent `.phone` decisions are tested via `cd tests && swift test` in P2; `ios/project.yml` defines no unit test target) | P2 |
-| **P5: Mac `This Mac` keeps Agents, `Model folders`, and `MacSentence`** | `MacView` displays `Agents` above `Models on this Mac` and replaces the dead `Folders` Settings button with an inline `Model folders` footer/sheet (`Add folder` with macOS drives pre-prompt -> `ModelsWork.addPlace`, `Forget`); `SettingsView` drops duplicate `AgentsPage`; `MacSentence` moves into `mac/Hypergravity/Model/Standing.swift` delegating to `MacReadySummary` | `mac/Hypergravity/Views/MacView.swift`, `mac/Hypergravity/Views/SettingsView.swift`, `mac/Hypergravity/Views/Sidebar.swift`, `mac/Hypergravity/Model/Standing.swift`, `mac/Tests/ModelTests.swift` | `xcodebuild test -project mac/Hypergravity.xcodeproj -scheme HypergravityTests` (`ModelTests.swift` tests `MacSentence` for empty Mac, ready agents, loaded model, and helper errors) and `xcodebuild build -project mac/Hypergravity.xcodeproj -scheme Hypergravity` | P4 |
-| **P7: iPhone `Your Mac` keeps Agents and `GetModelScreen`** | `MacScreen` adds `Agents` section (`watchAgents()`) and `Get a model` entry to `GetModelScreen`, reusing `appState.modelsWork` (P6) and `.phone` mode (P2) with no `Show in Finder` or `Open the setting` | `ios/Hypergravity/Views/MacScreen.swift`, `ios/Hypergravity/Views/GetModelScreen.swift` (new), `ios/Hypergravity/App/Navigator.swift`, `ios/Hypergravity/App/HypergravityApp.swift`, `ios/Hypergravity.xcodeproj/project.pbxproj` | `xcodebuild build -project ios/Hypergravity.xcodeproj -scheme Hypergravity -destination 'generic/platform=iOS Simulator'` (`.phone` row and offer logic tested via `cd tests && swift test` in P2) | P6 |
-
-## 8. What is left out on purpose, and what is not certain
-
-Left out on purpose:
-- **Separate `WelcomeView` launch window**: conflicts with "No tour and no settings"; login item and menu bar controls stay in `PairView` and `SettingsView`.
-- **Auto-sending a clicked starter sentence**: conflicts with "Nothing is started, removed or sent without the person"; filling and focusing the box keeps the person in control.
-- **Starting without a folder (auto-creating a scratch folder)**: adds hidden disk state on minute one; `Choose a folder` already allows creating a folder explicitly, so scratch projects wait for a later step.
-- **Scanning `Desktop`, `Documents`, `Downloads`, or external drives on launch**: would trigger unsolicited macOS permission prompts before the person acts; both Spotlight discovery (`find.py`) and `_build_quick_paths` (`main.py`) explicitly skip them unless user-added.
-- **Changing `ModelRowWords.sizeText`'s GiB unit**: existing `GetModelTests` and `ModelPageTests` assert binary GiB (`1_073_741_824`); `DownloadEstimate` uses decimal Finder GB (`1e9`) to match `localmodels/words.py` without changing existing tests.
-- **Historical per-project success stats on `This Mac`**: belongs to Step 5; Step 2 `This Mac` keeps agent readiness, plan, `found_in`, usage limits, setup actions, local models, and model folders.
-- **Auto-installing Claude Code, Codex, or Antigravity**: makers require their own apps or installers, so Hypergravity opens `install.page` or copies `command`.
-- **Bandwidth probe before downloading**: adds delay and unsolicited network traffic; a transparent 10 to 50 MB a second estimate switches to live measured speed once downloading begins.
-- **New iOS XCTest target**: `ios/project.yml` currently has no unit test target, so all view-independent iPhone logic stays in `shared/` tested by `cd tests && swift test`.
-
-Not certain:
-- **Commercial sign-in terms for Codex and Claude Code**: still requires owner confirmation before paid release (Section 7 of `README.md`).
-- **macOS Local Network prompt on inbound `Door` socket**: deferring `dns-sd` avoids mDNS prompts at launch, but whether macOS 26 triggers a prompt on `Door` binding `0.0.0.0` before a phone connects must be verified on a fresh macOS install during P1.
-- **Retiring `WelcomeView.swift` file**: P4 stops launching it automatically; confirm with the owner whether to delete the file completely or keep it unreachable.
-- **Pre-download estimate bounds (10 to 50 MB a second)**: conservative for broadband, slow on metered links; adjust once live `bytes_per_second` telemetry from users is observed.
+- **Whether Anthropic allows another app to start the login of Claude Code.** The code said no until now. Hypergravity runs that program's own unchanged login and keeps nothing of it. That has to be read up in the terms before the first release, and the same goes for Codex and Antigravity.
+- **The real logins** were only tested with stand-ins. Nobody was signed in or out for this.
+- **macOS and the local network.** Whether a version of macOS asks about it as soon as the helper listens for the iPhone still has to be seen on a fresh account.

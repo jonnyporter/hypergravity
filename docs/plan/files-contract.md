@@ -72,9 +72,27 @@ A session without any message can have changes too. Its `work` is the state of i
 
 - `GET /api/files/names?query=&limit=`: `{"files": [{"path", "at": [2, 3, 9], "is_changed", "kind"}], "more"}`. `at` are the letters that matched. Without words: the ones that were opened or changed last. The first question in a while makes the list, after that it answers within 50 ms in a project of 50,000 files.
 - `GET /api/files/words?query=&case=&regex=&whole=&limit=`: `{"places": [{"path", "line", "text", "at": [from, count]}], "more"}`, one place for each line. Of a very long line only what stands around it. Never looks into files with keys.
-- `GET /api/files/folder?path=`: `{"entries": [{"name", "path", "is_folder", "is_ignored", "state": "new", "changed" or null}]}`. A folder is `changed` when something in it is new or changed.
+- `GET /api/files/folder?path=`: `{"entries": [{"name", "path", "is_folder", "is_ignored", "state": "new", "changed" or null, "size", "changed_at" (seconds since 1970)}]}`. A folder is `changed` when something in it is new or changed. It has no size, and what a broken link points to has neither.
 
 None of the three looks through a home folder, also not when a session works in it: 403.
+
+## A file that goes along with a message
+
+A contract, a table, a letter: the agent gets a copy that it can open, in every mode and without a question. What the person picked is not touched. `takes_files` in `/api/status` says that the helper knows this. Without it an app offers no files. All four calls need full rights and a safe way.
+
+1. `POST /api/given` `{"name", "size"}` begins: `{"id", "name", "size", "has", "hides_values"}`. 413 with a sentence when this Mac has no room for it. There is no other limit.
+2. `PUT /api/given/{id}?at=` with the bytes from there, 8 MB at most in one call. The apps begin with 256 KB and go on with as much as gets through in a second. The answer is the same as above. `has` is how much has arrived, and the app goes on there. The same part may come again, and one that leaves a gap changes nothing. After a lost connection `GET /api/given/{id}` says where to go on.
+3. The message names it: `attachments: [{"kind": "file", "id", "title"}]`, up to 20, also in a message that waits, and in the `file_message` of the outbox. When one is missing or not whole, the message isn't taken, and the session hears `error` with a sentence. The app keeps the message then. The same message again finds its file.
+4. `DELETE /api/given/{id}` takes back what was not sent. What is never sent goes after seven days.
+
+In the message it is `{"kind": "file", "title", "source", "size", "id"}` from then on. With the same `id` it can be sent again when the message is taken back. `source` is where the agent finds it: the name alone when the session has a folder of its own, because it lies in there. Otherwise a path beside the copies, outside of the project, so it is in no list of changes and no commit. A name that is taken gets a number.
+
+- A file with keys, by its name or by what a text says, never gets to the agent. It gets a copy with the names only, `(secrets hidden)` in its own name, and `hides_values` says so before the message is sent.
+- The copies go when the session is gone for good. As long as it can be brought back they stay. In a folder of its own only the ones go that nobody has changed since, and none after it became a project.
+- In `/api/files/folder` of a session without a project, `is_given` marks what came along and is unchanged, so that nobody takes it for something the agent made.
+- A session that goes on from another one has copies of its own.
+
+In the apps a document stands at the end of the draft's text (`shared/Models/GivenFile.swift`), so whatever keeps a draft keeps it too: a page that closes, a message that waits, one that could not be sent. `shared/Networking/GivenFiles.swift` has a copy of the file until its message has arrived, so the original can be moved or thrown away. The upload begins when the file is chosen. Send waits for it, and when the connection goes meanwhile, the message is one of those that wait and goes out from there. What lies in the folder where the agent works is only named, because the agent has it already.
 
 ## `.env`
 

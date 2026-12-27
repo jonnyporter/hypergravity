@@ -601,11 +601,18 @@ enum AgentMode: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
+    /// How it is typed, as in "/mode confirm". The wire keeps the older word, and so may whoever types it.
+    var word: String { self == .agent ? "confirm" : rawValue }
+
+    static func typed(_ word: String) -> Self? {
+        allCases.first { $0.word == word.lowercased() } ?? Self(rawValue: word.lowercased())
+    }
+
     var label: String {
         switch self {
         case .ask: return Copy.Screen.labelAsk
         case .plan: return Copy.Screen.labelPlan
-        case .agent: return Copy.Screen.labelAgent
+        case .agent: return Copy.Freely.confirmLabel
         case .auto: return Copy.Screen.labelAuto
         case .bypass: return Copy.Freely.bypassLabel
         }
@@ -868,6 +875,8 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let content: String
     var canChange = false
+    /// A Stop came before it was sent. Only a person sends it now.
+    var paused = false
     let mode: SteerMode
     var imageDataURLs: [String]
     var audioClips: [AudioClip] = []
@@ -882,6 +891,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         case content
         case worker
         case canChange = "can_change"
+        case paused
         case mode
         case imageDataURLs = "image_data_urls"
         case audioClips = "audio_clips"
@@ -912,6 +922,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         worker = c.kindly(.worker)
         canChange = try c.decodeIfPresent(Bool.self, forKey: .canChange) ?? false
         let rawMode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "queue"
+        paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
         mode = SteerMode(rawValue: rawMode) ?? .queue
         imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []
         audioClips = c.kindly(all: .audioClips)
@@ -1072,6 +1083,8 @@ struct ServerStatus: Codable, Equatable, Sendable {
     let bypassModes: Bool
     /// Work without a project gets a folder of its own there. An older helper only answers questions.
     let workWithoutProject: Bool
+    /// Documents can go along with a message. An older helper takes only pictures.
+    let takesFiles: Bool
     let serverID: String?
     let hostname: String
     let lanURL: String?
@@ -1118,6 +1131,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         case lastModel = "last_model"
         case bypassModes = "bypass_modes"
         case workWithoutProject = "work_without_project"
+        case takesFiles = "takes_files"
         case pushReady = "push_ready"
         case pushDevices = "push_devices"
     }
@@ -1145,6 +1159,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         lastModel = c.kindly(.lastModel)
         bypassModes = c.kindly(.bypassModes) ?? false
         workWithoutProject = c.kindly(.workWithoutProject) ?? false
+        takesFiles = c.kindly(.takesFiles) ?? false
         pushReady = c.kindly(.pushReady) ?? false
         pushDevices = max(0, c.kindly(.pushDevices) ?? 0)
     }
@@ -1794,7 +1809,7 @@ struct CreateSessionRequest: Codable, Sendable {
         self.fast = fast
         self.workspacePath = workspacePath
         // The helper takes no more than it needs for a name.
-        self.firstWords = workspacePath == WithoutProject.folder ? firstWords.map { String($0.prefix(400)) } : nil
+        self.firstWords = workspacePath == WithoutProject.folder ? firstWords.map { String(PastedDraft.name(of: $0).prefix(400)) } : nil
         self.agentID = agentID
         self.ownCopy = ownCopy
         self.repos = repos
@@ -2282,6 +2297,8 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
     var questionID: String?
     var parentCallID: String?
     var helperName: String?
+    /// The text a file had before this step emptied it is kept, and can be put back.
+    var kept: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -2296,6 +2313,7 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
         case questionID = "question_id"
         case parentCallID = "parent_call_id"
         case helperName = "helper_name"
+        case kept
     }
 
     init(
@@ -2339,6 +2357,7 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
         parentCallID = (rawParent?.isEmpty == false) ? rawParent : nil
         let rawHelper = (c.kindly(.helperName) as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)
         helperName = (rawHelper?.isEmpty == false) ? rawHelper : nil
+        kept = c.kindly(.kept)
     }
 
     var parsedArguments: [String: Any] {

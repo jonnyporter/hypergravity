@@ -1320,7 +1320,7 @@ final class ModelTests: XCTestCase {
             readySummary: MacReadySummary(agents: [], models: [])
         )
         XCTAssertEqual(portTaken.title, "Not running")
-        XCTAssertEqual(portTaken.note, "Port 8765 is in use.")
+        XCTAssertEqual(portTaken.note, "Another program is using Hypergravity’s connection.")
 
         let damaged = MacSentence(
             supervisorState: .damagedSettings,
@@ -2005,7 +2005,7 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(ProjectMergePolicy.queueMark(for: item2), .ready)
         XCTAssertEqual(ProjectMergePolicy.queueMark(for: item3), .waiting)
         XCTAssertEqual(ProjectMergePolicy.queueLine(for: item2, in: [item1, item2, item3]), "Waiting for Rate limits")
-        XCTAssertEqual(ProjectMergePolicy.queueLine(for: item3, in: [item1, item2, item3]), "Resolving clash, round 1 of 2")
+        XCTAssertEqual(ProjectMergePolicy.queueLine(for: item3, in: [item1, item2, item3]), "Resolving clash")
         XCTAssertEqual(
             ProjectMergePolicy.stackParentLabel(parentBranch: "hyg/rate-limits", eligible: eligible, items: [item1, item2], sessions: [parentSession]),
             "Stacked on Rate limits"
@@ -2329,7 +2329,7 @@ final class ModelTests: XCTestCase {
 
         XCTAssertTrue(PullRequestPanelPolicy.showsFallbackOnly(isUnsupported: true, fallbackURL: URL(string: "https://github.com/a/b/pull/1")))
         XCTAssertFalse(PullRequestPanelPolicy.showsFallbackOnly(isUnsupported: false, fallbackURL: URL(string: "https://github.com/a/b/pull/1")))
-        XCTAssertTrue(PullRequestPanelPolicy.shouldOfferPushUpdate(detail: PullRequestDetail(watchRounds: 3), hasUnpushed: false))
+        XCTAssertTrue(PullRequestPanelPolicy.shouldOfferPushUpdate(detail: PullRequestDetail(watchStopped: true), hasUnpushed: false))
         XCTAssertEqual(
             PullRequestPanelPolicy.threadHeader(PullRequestThread(id: "t1", path: "router.ts", line: 42, author: "sam")),
             "sam: router.ts:42"

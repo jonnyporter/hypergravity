@@ -46,6 +46,8 @@ final class AppModel {
     }
 
     private(set) var status: ServerStatus?
+    /// Where documents go before their message, once the helper takes them.
+    var takesDocuments: APIClient? { status?.takesFiles == true ? client : nil }
     private(set) var models: [ModelInfo] = []
     private var modelLoadedContexts: [String: Int] = [:]
     private var statusLoadedContext: LoadedContext?
@@ -298,6 +300,8 @@ final class AppModel {
     }
 
     func setStatusForTesting(_ status: ServerStatus?) { self.status = status }
+
+    func setFilesForTesting(_ files: OpenFiles?) { self.files = files }
 
     func setClientForTesting(_ client: APIClient?) {
         self.client = client
@@ -2574,6 +2578,16 @@ final class AppModel {
                 saving[id] = nil
             }
             showSessions()
+        }
+    }
+
+    /// The folder of its own becomes a project, and the conversation stays in it.
+    func makeProject(of id: String) async {
+        let deletions = deleteGenerations[id, default: 0]
+        await attempt { client in
+            _ = self.applySessionSaveReply(try await client.makeProject(of: id), without: nil, deleteGeneration: deletions)
+            self.showSessions()
+            await self.loadProjects()
         }
     }
 

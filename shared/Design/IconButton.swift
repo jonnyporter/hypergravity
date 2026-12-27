@@ -175,6 +175,43 @@ struct MoreMenu<Content: View>: View {
     }
 }
 
+/// The system draws menus and takes only pictures for them, so the app's own signs go in as such.
+enum MenuIcon {
+    @MainActor static func image(_ icon: Icon, size: CGFloat = Sized.icon, color: Color = HG.ink) -> Image? {
+        #if os(macOS)
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        return IconBody.image(icon, size: size, scale: scale, color: RGB(color)).map {
+            Image(nsImage: NSImage(cgImage: $0, size: NSSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale)))
+        }
+        #else
+        let scale = UITraitCollection.current.displayScale
+        return IconBody.image(icon, size: size, scale: scale, color: RGB(color)).map {
+            Image(uiImage: UIImage(cgImage: $0, scale: scale, orientation: .up).withRenderingMode(.alwaysOriginal))
+        }
+        #endif
+    }
+}
+
+/// A line of a menu: its sign, then its word.
+struct MenuLine: View {
+    let title: String
+    let icon: Icon
+    var color = HG.ink
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Label { Text(title) } icon: { MenuIcon.image(icon, color: isEnabled ? color : HG.dim) }
+            .labelStyle(.titleAndIcon)
+    }
+}
+
+extension Button where Label == MenuLine {
+    /// A line of a menu.
+    init(_ title: String, sign: Icon, role: ButtonRole? = nil, action: @escaping () -> Void) {
+        self.init(role: role, action: action) { MenuLine(title: title, icon: sign, color: role == .destructive ? HG.bad : HG.ink) }
+    }
+}
+
 extension View {
     /// Icons in here have the colour of the words around them and are pressed together with them.
     /// On a filled button they are set into it.

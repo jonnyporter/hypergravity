@@ -44,6 +44,57 @@ struct OutboxTests {
         #expect(box.messages.first?.worker?.blocked == "Sign in.")
     }
 
+    /// The document goes first. Its message names it, and an older helper is never given the words without it.
+    @Test func aDocumentGoesWithItsMessage() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = GivenFile(name: "Contract.pdf", size: 12), box = Outbox(folder: folder)
+        let named = MessageAttachment(given: "ab", name: file.name, size: file.size)
+        #expect(box.enqueue(PastedDraft.add([file], to: "Read this"), in: "s", title: "Work", address: address, lastID: nil))
+        #expect(box.enqueue("Only words", in: "other", title: "Other", address: address, lastID: nil))
+        #expect(PastedDraft(try #require(Outbox(folder: folder).messages.first).text).given == [file])
+
+        struct Away: Error {}
+        var went: [String] = []
+        // Without a connection it waits, and the words of another conversation don't wait for it.
+        await box.deliver(on: address.serverID, bring: { _ in throw Away() }) { sid, _ in
+            went.append(sid)
+            return .init(state: .sent)
+        }
+        #expect(went == ["other", "other"] || went == ["other"])
+        #expect(box.messages.map(\.state) == [.waiting])
+
+        await box.deliver(on: address.serverID, bring: { files in
+            #expect(files == [file])
+            return [named]
+        }) { _, request in
+            #expect(request.content == nil && request.pictureMessage == nil && request.workerMessage == nil)
+            // An older helper sees two probes.
+            return .init(state: .ready)
+        }
+        let held = try #require(box.messages.first)
+        #expect(held.state == .blocked)
+        #expect(box.approve(held, address: address, lastID: nil))
+
+        var last: WaitingMessage.FileMessage?
+        await box.deliver(on: address.serverID, bring: { _ in [named] }) { _, request in
+            last = request.fileMessage
+            return .init(state: request.fileMessage == nil ? .ready : .sent)
+        }
+        #expect(last?.content == "Read this" && last?.files.map(\.id) == ["ab"] && last?.files.map(\.title) == ["Contract.pdf"])
+        #expect(box.messages.isEmpty)
+    }
+
+    @Test func aDocumentThatNeverArrivesHoldsItsMessage() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let box = Outbox(folder: folder)
+        #expect(box.enqueue(PastedDraft.add([GivenFile(name: "a.pdf", size: 1)], to: ""), in: "s", title: "", address: address, lastID: nil))
+        await box.deliver(on: address.serverID, bring: { _ in throw GivenFiles.Problem(words: "No room") }) { _, _ in
+            Issue.record("Sent without its document")
+            return .init(state: .sent)
+        }
+        #expect(box.messages.map(\.state) == [.blocked])
+    }
+
     @Test func restartEditWithdrawAndStayOnOneMac() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let box = Outbox(folder: folder)

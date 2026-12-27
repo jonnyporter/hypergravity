@@ -33,6 +33,26 @@ struct WaysToStart<Model: View>: View {
     }
 }
 
+/// What a row says and what can be done about it: beside each other, or the buttons below, in the largest type each in a line
+/// of its own.
+private struct WordsAndButtons<Words: View, Buttons: View>: View {
+    @ViewBuilder var words: Words
+    @ViewBuilder var buttons: Buttons
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                words.frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 12) { buttons }.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                words
+                Flow(spacing: 12, lineSpacing: 8, isTrailing: true) { buttons }.frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+    }
+}
+
 /// "ChatGPT", what is missing, and the one button that helps.
 struct WayRow: View {
     let plan: StartPage.Plan
@@ -61,16 +81,7 @@ struct WayRow: View {
                 Text(verbatim: plan.name).type(Sized.strong).foregroundStyle(HG.ink)
                 AgentSetup(agent: plan.agent, client: client, isFilled: isFilled, signIn: signIn, stop: stop, lookAgain: lookAgain)
             } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 16) {
-                        words.frame(maxWidth: .infinity, alignment: .leading)
-                        action
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        words
-                        action.frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                }
+                WordsAndButtons { words } buttons: { buttons }
                 if let problem {
                     Text(verbatim: problem)
                         .type(Sized.note)
@@ -107,35 +118,29 @@ struct WayRow: View {
     }
 
     @ViewBuilder
-    private var action: some View {
+    private var buttons: some View {
         if install.isRunning {
-            HStack(spacing: 12) {
-                detailsButton
-                ProgressView().controlSize(.small)
-            }
-            .fixedSize()
+            detailsButton
+            ProgressView().controlSize(.small)
         } else {
-            HStack(spacing: 12) {
-                if install.hasFailed { detailsButton }
-                switch plan.agent.state {
-                case .missing where client != nil && plan.agent.install != nil:
-                    button(install.hasFailed ? Copy.Agents.tryAgain : Copy.Install.install, about: plan.agent.name) {
-                        guard let client else { return nil }
-                        await install.start(plan.id, client, then: lookAgain)
-                        return nil
-                    }
-                case .signedOut where plan.agent.help() == .signIn:
-                    button(Copy.Agents.signIn, about: plan.name, signIn)
-                case .signedOut where plan.agent.help() == .answer && client != nil && !isAnswering:
-                    button(Copy.Agents.signIn, about: plan.name) {
-                        isAnswering = true
-                        return nil
-                    }
-                default:
-                    EmptyView()
+            if install.hasFailed { detailsButton }
+            switch plan.agent.state {
+            case .missing where client != nil && plan.agent.install != nil:
+                button(install.hasFailed ? Copy.Agents.tryAgain : Copy.Install.install, about: plan.agent.name) {
+                    guard let client else { return nil }
+                    await install.start(plan.id, client, then: lookAgain)
+                    return nil
                 }
+            case .signedOut where plan.agent.help() == .signIn:
+                button(Copy.Agents.signIn, about: plan.name, signIn)
+            case .signedOut where plan.agent.help() == .answer && client != nil && !isAnswering:
+                button(Copy.Agents.signIn, about: plan.name) {
+                    isAnswering = true
+                    return nil
+                }
+            default:
+                EmptyView()
             }
-            .fixedSize()
         }
     }
 
@@ -233,16 +238,7 @@ struct FreeModel: View {
 
     private func offer(_ name: String?, _ note: String, _ action: OfferAction?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 16) {
-                    words(name, note).frame(maxWidth: .infinity, alignment: .leading)
-                    buttons(name, action)
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    words(name, note)
-                    buttons(name, action).frame(maxWidth: .infinity, alignment: .trailing)
-                }
-            }
+            WordsAndButtons { words(name, note) } buttons: { buttons(name, action) }
             if case let .get(repo, variant) = action, let problem = work.problem(forOffer: repo, variant: variant), !problem.isEmpty {
                 line(problem) { work.dismissOfferProblem(for: repo, variant: variant) }
             }
@@ -273,24 +269,22 @@ struct FreeModel: View {
         .accessibilityElement(children: .combine)
     }
 
+    @ViewBuilder
     private func buttons(_ name: String?, _ action: OfferAction?) -> some View {
-        HStack(spacing: 12) {
-            if work.supportsLocalModels || !work.hasLoaded {
-                Button(Copy.FirstStart.moreModels, action: more).plainButton()
-            }
-            if let action {
-                Button(action.title) {
-                    switch action {
-                    case let .openPage(page): openPage(page)
-                    case let .get(repo, variant): Task { await get(repo, variant) }
-                    }
-                }
-                .mainButton(isFilled: isFilled, size: .small)
-                .disabled(isStarting(action))
-                .accessibilityLabel(Copy.Phrase.modelAction(action.title, name ?? ""))
-            }
+        if work.supportsLocalModels || !work.hasLoaded {
+            Button(Copy.FirstStart.moreModels, action: more).plainButton()
         }
-        .fixedSize()
+        if let action {
+            Button(action.title) {
+                switch action {
+                case let .openPage(page): openPage(page)
+                case let .get(repo, variant): Task { await get(repo, variant) }
+                }
+            }
+            .mainButton(isFilled: isFilled, size: .small)
+            .disabled(isStarting(action))
+            .accessibilityLabel(Copy.Phrase.modelAction(action.title, name ?? ""))
+        }
     }
 
     private func isStarting(_ action: OfferAction) -> Bool {
@@ -315,5 +309,19 @@ struct FreeModel: View {
             onDismissProblem: { work.dismissProblem(for: model.id) }
         )
         .padding(.vertical, 3)
+    }
+}
+
+/// What helps to begin leaves once somebody writes. Its place stays, so nothing jumps.
+struct StepsBack: ViewModifier {
+    let isBack: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isBack ? 0 : 1)
+            .disabled(isBack)
+            .accessibilityHidden(isBack)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isBack)
     }
 }

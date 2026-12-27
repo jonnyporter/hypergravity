@@ -533,6 +533,8 @@ struct FirstStartTests {
             try Made.model("m-loading", state: "loading"),
         ]
         let empty = MacReadySummary(agents: [signedOutClaude], models: ineligible)
+        // Nothing is said to be missing before that is certain.
+        #expect(empty.line(isCertain: false) == nil && empty.line(isCertain: true) == Copy.FirstStart.noAgentOrModel)
         #expect(!empty.isReady)
         #expect(empty.sidebarSubtitle == "Not set up yet")
         #expect(empty.pairRow == .init(
@@ -542,6 +544,7 @@ struct FirstStartTests {
         ))
 
         let oneAgent = MacReadySummary(agents: [signedOutClaude, codex], models: ineligible)
+        #expect(oneAgent.line(isCertain: false) == Copy.FirstStart.agentReady(codex.name))
         #expect(oneAgent.sidebarSubtitle == "Codex ready")
         #expect(oneAgent.pairRow == .init(title: "Ready to work", note: "1 agent ready", isReady: true))
 
@@ -562,7 +565,7 @@ struct FirstStartTests {
         #expect(PermissionHint.macFolders.text == "macOS may ask for access so Hypergravity can read and edit files there.")
         #expect(PermissionHint.macDrives.text == "macOS may ask for drive access so Hypergravity can read projects or models there.")
         #expect(PermissionHint.macLocalNetwork.text == "macOS may ask for local network access so your iPhone can connect on Wi-Fi.")
-        #expect(PermissionHint.iosCamera.text == "Your camera is only used to scan the code.")
+        #expect(PermissionHint.iosCamera.text == "Your camera is only used to scan the QR code.")
         #expect(PermissionHint.iosLocalNetwork.text == "iOS may ask for local network access to reach your Mac on Wi-Fi.")
     }
 

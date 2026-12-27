@@ -32,7 +32,7 @@ extension WindowModel {
         let task = Self.isTonight(text) ? String(prompt.dropFirst(Copy.Night.slashCommand.count)) : prompt
         let voice = conversation?.voice ?? startVoice
         guard !voice.isBusy, voice.state.attachedClip == nil,
-              (conversation?.pictures ?? new.pictures).isEmpty, conversation?.pins.isEmpty != false,
+              (conversation?.pictures ?? new.pictures).isEmpty, conversation?.pins.isEmpty != false, PastedDraft(text).given.isEmpty,
               !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             nightNotice = Copy.Screen.labelEnterATextTaskWithoutAttachments // words: draft
             return
@@ -179,7 +179,7 @@ struct NightShiftView: View {
 
     private var settingsForm: some View {
         VStack(alignment: .leading) {
-            Stepper(settings.morningTargetLabel, value: $settings.morningHour, in: 4...11)
+            Stepper(settings.morningTargetLabel, value: $settings.morningHour, in: NightLimits.morningHourRange)
             Stepper(Copy.Screen.labelKeepGbFree("\(settings.diskFloorGB.formatted(.number.locale(AppLanguage.locale)))"), value: $settings.diskFloorGB, in: 1...100) // words: draft
             Toggle(Copy.Screen.labelOnlyWhenIdle, isOn: $settings.onlyWhenIdle) // words: draft
             Button(Copy.Night.save) {
@@ -197,7 +197,7 @@ struct NightShiftView: View {
             Text(item.title).lineLimit(2).help(item.title)
             Text([item.projectName, item.agentName, item.fitLabel(), item.reason ?? ""]
                 .filter { !$0.isEmpty }.joined(separator: " · ")).type(.macNote)
-            Text("\(item.agentMode.rawValue) · \(item.sandboxPolicy.rawValue)").type(.macMonoSmall)
+            Text("\(item.agentMode.label) · \(item.sandboxPolicy.label)").type(.macNote)
             if item.autoApprove {
                 Text(Copy.Screen.labelWorkspaceEditsAreAllowedUnapprovedCommandsWait).type(.macNote) // words: draft
             }

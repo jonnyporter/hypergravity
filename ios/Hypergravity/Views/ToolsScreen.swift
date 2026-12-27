@@ -898,7 +898,7 @@ struct ToolServerDetailScreen: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Stepper(value: $editedTimeout, in: 5...120, step: 5) {
+                Stepper(value: $editedTimeout, in: 5...3600, step: 5) {
                     Text(Copy.Screen.labelTimeoutS("\(CountWords.number(editedTimeout))")) // words: draft
                         .type(.small)
                         .foregroundStyle(HG.ink)

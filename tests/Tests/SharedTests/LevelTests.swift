@@ -32,20 +32,16 @@ struct LevelTests {
         #expect(fit.pageWidth == 372)
         #expect(fit.gap == 40)
         #expect(fit.above == nil && fit.below == nil)
-        #expect(fit.readingHeight(available: 648) == nil)
         fit.largeText = true
         #expect(fit.sidebar == nil)
         #expect(fit.pageWidth == 372)
-        // And like a laptop: reading above, writing below, or both above the keyboard.
+        // And like a laptop.
         fit = WindowFit(size: CGSize(width: 669, height: 835), fold: CGRect(x: 0, y: 373, width: 669, height: 40))
         #expect(fit.across)
         #expect(fit.sidebar == nil && fit.pageWidth == nil)
         #expect(fit.above == 373)
         #expect(fit.below == 422)
         #expect(fit.gap == 40)
-        #expect(fit.readingHeight(available: 835) == 373)
-        #expect(fit.readingHeight(available: 535) == 373)
-        #expect(fit.readingHeight(available: 480) == nil)
     }
 
     @Test func onlyOfferedModelsShowFast() throws {

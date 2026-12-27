@@ -51,7 +51,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Also ready"
+            "value": "Also finished"
           }
         }
       }
@@ -953,7 +953,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When off, hides code, commands, file names, and titles on locked screens."
+            "value": "When off, a locked phone shows no titles, file names, or previews."
           }
         }
       }

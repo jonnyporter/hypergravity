@@ -68,7 +68,7 @@ from .config import (
     normalize_wormhole_url,
     resolve_effective_wormhole_url,
 )
-from .db import Database, utc_now
+from .db import Database, drop_old_kept_before, utc_now
 from .devices import Devices
 from .docs.tools import attach_doc_diffs
 from .door import Door
@@ -276,7 +276,12 @@ async def _remove_session_files(
 
 
 async def _let_folder_go(agent: AgentRunner, session: SessionSummary) -> str | None:
-    """After a session without a project. Its folder goes when it is empty, and nobody's files ever do."""
+    """After a session. What came along with its messages goes, and without a project its folder when it is empty.
+    Nobody's files ever do."""
+    try:
+        await agent.given.sweep()
+    except OSError:
+        pass  # The next start looks again.
     if no_project.is_question(agent.db.db_path, session.workspace_path):
         no_project.leave_nothing(session.workspace_path)
     elif session.without_project and (folder := await agent.own_folders.let_go(session.workspace_path)):
@@ -1110,6 +1115,8 @@ def create_app(
         )
         # Reconcile stale pending approvals/questions from any prior crashed process (H03).
         await agent.reconcile_startup()
+        sweep = asyncio.create_task(asyncio.to_thread(drop_old_kept_before, database.db_path.parent))
+        await agent.given.sweep()
         await agent.own_folders.start()
         await agent.agents.load(database)
         agent.guard_settings_provider = lambda: cfg.workers.get("guards")
@@ -1769,6 +1776,7 @@ def create_app(
             "hostname": get_hostname(),
             "bypass_modes": True,
             "work_without_project": True,
+            "takes_files": True,
             "server_id": cfg.server_id,
             "lan_url": lan_url,
             "tailscale_url": tailscale_url,
@@ -2048,6 +2056,15 @@ def create_app(
             raise HTTPException(status_code=409, detail="Could not change the queued message.")  # words: draft
         return {"changed": True}
 
+    @app.post("/api/sessions/{session_id}/steps/{call_id}/put-back", dependencies=all_guards)
+    async def put_back(session_id: str, call_id: str, request: Request) -> dict[str, bool]:
+        agent: AgentRunner = request.app.state.agent
+        if await request.app.state.db.get_session(session_id) is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if why := await agent.put_back(session_id, call_id):
+            raise HTTPException(status_code=409, detail=why)
+        return {"put_back": True}
+
     @app.patch("/api/sessions/{session_id}", dependencies=all_guards)
     async def update_session(
         session_id: str,
@@ -2202,6 +2219,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="Session not found")
         if session.without_project:
             await request.app.state.agent.own_folders.make_project(session.workspace_path)
+            await request.app.state.agent.given.keep(session_id)
             session = await database.get_session(session_id) or session
             request.app.state.work.tell(session_id)
         return _as_it_is_now(session, request)

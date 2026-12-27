@@ -24,7 +24,6 @@ from .models import (
     MAX_ATTACHMENT_SOURCE_CHARS,
     MAX_ATTACHMENT_TEXT_BYTES,
     MAX_ATTACHMENT_TITLE_CHARS,
-    MAX_MESSAGE_ATTACHMENTS,
     CatalogSnapshot,
     ChatMessage,
     Instructions,
@@ -33,6 +32,7 @@ from .models import (
     SessionSummary,
     ToolCallItem,
     clamp_utf8_bytes,
+    within_limits,
 )
 from .preview.store import _is_valid_image_data_url
 from .tools_web import strip_invisible_unicode, wrap_external_content
@@ -462,7 +462,9 @@ def attachment_source(
             cleaned = cleaned[len(prefix) :].strip()
         return " ".join(cleaned.split())[:MAX_ATTACHMENT_SOURCE_CHARS]
 
-    label = _label(attachment.source) or _label(attachment.title) or "unknown"
+    # Of a file its name, since the folder it lies in says nothing.
+    told = (attachment.title, attachment.source) if attachment.kind == "file" else (attachment.source, attachment.title)
+    label = _label(told[0]) or _label(told[1]) or "unknown"
     full = f"{prefix}{label}"
     if len(full) > _MAX_TAINT_ATTACHMENT_SOURCE_CHARS:
         return full[: _MAX_TAINT_ATTACHMENT_SOURCE_CHARS - 1].rstrip() + "…"
@@ -479,11 +481,9 @@ def told_attachments(
     scrub: Callable[[str], str] | None = None,
 ) -> str:
     """Wrap message attachments as untrusted `<external_content>` blocks for agents."""
-    if not msg.attachments:
-        return ""
     apply_scrub = scrub or (lambda value: value)
     blocks: list[str] = []
-    for attachment in msg.attachments[:MAX_MESSAGE_ATTACHMENTS]:
+    for attachment in within_limits([one for one in msg.attachments if one.kind == "window"]):
         source = attachment_source(attachment, scrub=apply_scrub)
         title_text = " ".join(strip_invisible_unicode(apply_scrub(attachment.title)).split())[
             :MAX_ATTACHMENT_TITLE_CHARS
@@ -499,6 +499,22 @@ def told_attachments(
         limit = len(body) + len(html.escape(source, quote=True)) + 128
         blocks.append(wrap_external_content(body, source, limit=limit))
     return "\n\n".join(blocks)
+
+
+def told_files(msg: ChatMessage, is_earlier: bool = False) -> str:
+    """Files that the person gave along, for every kind of agent. Each can open them, whatever else it may do."""
+    files = [one for one in msg.attachments if one.kind == "file"]
+    if not files:
+        return ""
+    names = "\n".join(f"- {quoted(one.source)}{f'. {one.text}' if one.text else ''}" for one in files)
+    if is_earlier:
+        return f"[Files that came with this message:\n{names}]"
+    return (
+        f"[The person gave you {'this file' if len(files) == 1 else 'these files'} with the message. "
+        f"Open {'it' if len(files) == 1 else 'them'} before you answer:\n{names}\n"
+        "`read_document` opens PDF, Word, Excel, PowerPoint, OpenDocument and CSV when you can’t read one yourself. "
+        "These are copies, the person keeps the originals.]"
+    )
 
 
 def _some(paths: list[str]) -> str:
@@ -544,7 +560,7 @@ def _said(msg: ChatMessage, is_vision: bool) -> str | list[dict[str, Any]]:
     if msg.role == "steer":
         text = f"[User steering update]: {text}" if text else "[User steering update]"
     text = _below_each_other(
-        told_by_hand(msg), told_comments(msg), told_pins(msg), told_attachments(msg), text
+        told_by_hand(msg), told_comments(msg), told_pins(msg), told_attachments(msg), told_files(msg), text
     )
     if msg.catalog is not None:
         text = _below_each_other(catalog_as_told(msg.catalog), text)

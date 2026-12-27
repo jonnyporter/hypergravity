@@ -112,6 +112,25 @@ enum StartPage {
         /// Where something stands already, and why it is worth a look.
         var note: String?
         let does: Does
+
+        /// The sign in front of it.
+        var icon: Icon {
+            switch id {
+            case "open": .talk
+            case "document", "summarize": .document
+            case "table": .table
+            case "tidy", "organize", "empty_project": .folder
+            case "plan": .plan
+            case "uncommitted": .changes
+            case "checks", "tests": .checks
+            case "overview": .ask
+            case "web_colors", "web_overview", "empty_web": .browser
+            case "web_mobile": .phone
+            case "empty_python": .terminal
+            // Whatever a newer helper offers is something to write.
+            default: .edit
+            }
+        }
     }
 
     static func points(in folder: String, starters: [FolderStarter], sessions: [SessionSummary]) -> [Point] {
@@ -120,6 +139,33 @@ enum StartPage {
             Point(id: "open", label: Copy.StartPage.goBack(to: $0.title), note: $0.work?.line.withoutMarks, does: .open($0.id))
         }
         return [open].compactMap { $0 } + starters.map { Point(id: $0.id, label: $0.label, does: .write($0.prompt)) }
+    }
+
+    /// What a project is about. An empty folder is about nothing yet, so it offers what anybody can make before a website.
+    static func starters(_ found: FolderStartersResponse) -> [FolderStarter] {
+        guard found.kind == .empty else { return found.starters }
+        return forEverybody.compactMap { point in
+            guard case let .write(words) = point.does else { return nil }
+            return FolderStarter(id: point.id, label: point.label, prompt: words, mode: .agent)
+        } + found.starters.prefix(1)
+    }
+
+    /// For a conversation in which nothing was said yet. Its folder stands already, so nothing here asks for another one.
+    static func points(for session: SessionSummary, starters: [FolderStarter]) -> [Point] {
+        points(in: session.hasNoProject ? WithoutProject.folder : session.workspacePath, starters: starters, sessions: []).filter {
+            if case .write = $0.does { return true }
+            return false
+        }
+    }
+
+    /// Fills an empty box, or one that was filled from here. Nobody's own words are taken away for it.
+    static func mayFill(_ text: String, with points: [Point]) -> Bool {
+        text.isEmpty || points.contains { point in
+            switch point.does {
+            case let .write(words), let .writeInFolder(words): words == text
+            case .open: false
+            }
+        }
     }
 
     /// What is highest in the list of this project and waits for the person.

@@ -275,8 +275,8 @@ def test_help_and_argument_validation() -> None:
         ["night", "reorder"],
         ["night", "reorder", "nt-1", "nt-1"],
         ["night", "reorder", "a/b"],
-        ["night", "settings", "--morning", "3"],
-        ["night", "settings", "--morning", "12"],
+        ["night", "settings", "--morning", "24"],
+        ["night", "settings", "--morning", "-1"],
         ["night", "settings", "--disk-floor", "0.5"],
         ["night", "settings", "--disk-floor", "101"],
         ["night", "settings", "--disk-floor", "nan"],
@@ -354,7 +354,7 @@ def test_night_status_plan_add_rm_reorder_settings(tmp_path: Path) -> None:
     assert code == 0
     assert hyg_words.NIGHT_PLAN_HEADING in out
     assert "Fix CSV header wrap" in out
-    assert "agent/workspace/auto-approve" in out
+    assert "confirm/workspace/auto-approve" in out
     assert "Won’t touch:" in out and "Merges into main" in out
 
     # Missing agent_name still resolves known agent IDs via _agent_label.
@@ -542,7 +542,7 @@ def test_night_start_tty_confirm_and_gates() -> None:
     assert code == 1 and out == ""
     assert hyg_words.NIGHT_NOTHING_CHANGED in err
     assert "Won’t touch:" in err
-    assert "agent/workspace/auto-approve" in err
+    assert "confirm/workspace/auto-approve" in err
     assert all(path != "/api/night/start" for _, path, _ in sent)
 
     # EOF during confirmation also cancels with exit 1 and no POST.

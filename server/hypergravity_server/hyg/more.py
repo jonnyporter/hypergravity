@@ -202,7 +202,7 @@ _CHOICES = {
     "run_with": ("own", "lmstudio"), "protocol": ("openai", "anthropic"),
     "scope": ("global", "project"), "transport": ("http", "stdio"),
     "visibility": ("private", "public"), "state": ("open", "closed"), "action": ("accept", "dismiss"),
-    "side": ("new", "old", "context"), "agent_mode": ("ask", "plan", "agent", "auto"),
+    "side": ("new", "old", "context"),
     "sandbox_policy": ("workspace", "read_only", "unrestricted"),
 }
 _PROJECT = {"requests open", "publish", "actions add", "dictionary project"}
@@ -247,6 +247,8 @@ def _parser(route: Route) -> _Parser:
         options: dict[str, Any] = {"required": field in route.required.split()}
         if field in _CHOICES:
             options.update(choices=_CHOICES[field])
+        elif field == "agent_mode":
+            options.update(action=words.ModeChoice, bypass=False)
         elif field == "target" and route.name == "rules propose":
             options.update(choices=("agents_md", "claude_md", "rule"))
         elif field == "kind" and route.name == "session draft":

@@ -20,10 +20,10 @@ enum RuleLimits {
     static let maxBatchEvents = 50
     static let githubIntervalRange = 60...3600
     static let defaultGitHubInterval = 300
-    static let maxMinutesRange = 1...120
-    static let defaultMaxMinutes = 15
-    static let maxTokensRange = 1_000...500_000
-    static let defaultMaxTokens = 100_000
+    static let maxMinutesRange = 1...1440
+    static let defaultMaxMinutes = 60
+    static let maxTokensRange = 1_000...10_000_000
+    static let defaultMaxTokens = 500_000
     static let maxRunsPerDayRange = 1...48
     static let defaultMaxRunsPerDay = 6
     static let maxConsecutiveFailuresRange = 1...3
@@ -524,7 +524,7 @@ struct RuleStep: Codable, Equatable, Hashable, Identifiable, Sendable {
         action: String? = nil,
         when: RuleStepWhen = .always,
         retries: Int = 0,
-        timeoutSeconds: Int = 180,
+        timeoutSeconds: Int = 1800,
         retryFromCheckpoint: Bool = false
     ) {
         self.id = id
@@ -553,7 +553,7 @@ struct RuleStep: Codable, Equatable, Hashable, Identifiable, Sendable {
         action = c.kindly(.action)
         when = (c.kindly(.when) as String?).flatMap { RuleStepWhen(rawValue: $0) ?? .unknown } ?? .always
         retries = c.kindly(.retries) ?? 0
-        timeoutSeconds = c.kindly(.timeoutSeconds) ?? 180
+        timeoutSeconds = c.kindly(.timeoutSeconds) ?? 1800
         retryFromCheckpoint = c.kindly(.retryFromCheckpoint) ?? false
     }
 }

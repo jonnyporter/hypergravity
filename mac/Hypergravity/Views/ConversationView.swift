@@ -22,11 +22,14 @@ struct ConversationView: View {
     @State private var resetCareProblem: String?
     @State private var quoting: ChatMessage?
     @State private var showsStartRace = false
+    @State private var made = MadeFiles()
     private var voice: VoiceControlsModel { conversation.voice }
     @State private var answerProviderToken: UUID?
     @State private var speechError: String?
 
     static let column: CGFloat = 720
+    /// Something the person wrote, at the right.
+    static let ownWidth: CGFloat = 480
     static let defaultVisibleStepCount = 7
 
     private var isWorking: Bool { socket.agentState.isActive }
@@ -42,7 +45,7 @@ struct ConversationView: View {
         VStack(spacing: 0) {
             header(now)
             TerminalSetup(terminal: window.terminal, session: session).id(session.id + "TerminalSetup")
-            if let work = now.work, let notice = ToolsText.outsideReadNotice(for: work) {
+            if let work = now.work, let notice = ToolsText.outsideReadNotice(for: work, mode: session.agentMode) {
                 TaintBanner(
                     notice: notice,
                     externalNote: session.worker.isLocal ? nil : ToolsText.outsideReadExternalNote,
@@ -75,6 +78,7 @@ struct ConversationView: View {
                     .overlay(alignment: .bottom) { Rule() }
             }
             transcript(now)
+                .modifier(LooksForMadeFiles(session: session, service: app.files?.service, messages: socket.messages.count, isWorking: isWorking, made: $made))
             GuestReplies(socket: socket, sessionID: session.id)
             if let move = session.move, move.moveState.locksWrites || move.moveState == .committed {
                 Text(Copy.Places.moved).type(.macNote).padding()
@@ -178,7 +182,7 @@ struct ConversationView: View {
         .sheet(isPresented: $showsStartRace) {
             StartRaceSheet(
                 projectPath: session.effectiveProjectPath,
-                initialPrompt: conversation.draft,
+                initialPrompt: PastedDraft(conversation.draft).said,
                 current: session.worker,
                 isGitRepo: conversation.changes?.isGitRepo ?? conversation.git.state?.isRepo ?? false
             ) { race in
@@ -297,14 +301,17 @@ struct ConversationView: View {
     private func pages(hasFacts: Bool) -> some View {
         // Once the panel shows one of them, it has the same names at its own top.
         let isShut = window.side == nil || window.openApproval != nil
+        let hasChanges = WindowModel.Side.hasChanges(conversation.changes, in: session)
         let terminal = IconButton(.terminal, Copy.Terminal.title, keys: AppCommand.terminal.keys, isActive: window.terminal.visible) { window.terminal.toggle() }
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 18) {
                 if isShut {
                     let changes = WindowModel.Side.changes, files = WindowModel.Side.files
-                    // The facts have the numbers already.
-                    Button { window.toggle(.changes) } label: { ChangesName(totals: hasFacts ? nil : conversation.changeTotals) }
-                        .tip(changes.title(), changes.keys)
+                    if hasChanges {
+                        // The facts have the numbers already.
+                        Button { window.toggle(.changes) } label: { ChangesName(totals: hasFacts ? nil : conversation.changeTotals) }
+                            .tip(changes.title(), changes.keys)
+                    }
                     Button { window.toggle(.files) } label: { IconLabel(icon: files.icon, title: files.title()) }
                         .tip(files.title(), files.keys)
                 }
@@ -313,7 +320,7 @@ struct ConversationView: View {
             .buttonStyle(.macQuiet())
             .fixedSize()
             HStack(spacing: 4) {
-                ForEach(isShut ? [WindowModel.Side.changes, .files] : [], id: \.self) { side in
+                ForEach(isShut ? (hasChanges ? [WindowModel.Side.changes, .files] : [.files]) : [], id: \.self) { side in
                     IconButton(side.icon, side.title(), keys: side.keys) { window.toggle(side) }
                 }
                 terminal
@@ -526,6 +533,9 @@ struct ConversationView: View {
                             if !done.isEmpty { ComputerStepLines(steps: done, socket: socket) }
                         }
                     }
+                    if let first = socket.saidFirst { SentMessage(message: first, maxWidth: Self.ownWidth) }
+                    // While it works they would only be on the move.
+                    if !made.shown.isEmpty, !isWorking, let files = app.files { WhatWasMade(made: made, session: session, files: files) }
                     WaitingMessages(socket: socket)
                     // The buttons for both stand in the row above the message box.
                     if let approval = now.approval, window.openApproval != approval.id, let question = ComputerQuestion(approval) {
@@ -567,8 +577,10 @@ struct ConversationView: View {
                         QueuedMessage(
                             text: steer.content,
                             pictureCount: steer.imageDataURLs.count,
+                            attachments: steer.attachments,
                             audio: steer.audioClips,
-                            place: index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
+                            place: steer.paused ? Copy.Screen.labelPausedMessage
+                                : index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
                             isBusy: socket.cancellingSteerIDs.contains(steer.id),
                             canChange: steer.canChange && steer.mode == .queue,
                             onChange: { original, content in
@@ -577,7 +589,9 @@ struct ConversationView: View {
                             onRecover: { conversation.draft = QueueEdit.keeping($0, in: conversation.draft) },
                             // Taking it back keeps the words: they return to the box if it is free.
                             onRemove: { Task {
-                                if await socket.cancelSteer(steerID: steer.id), conversation.draft.isEmpty { conversation.draft = steer.content }
+                                if await socket.cancelSteer(steerID: steer.id), conversation.draft.isEmpty {
+                                    conversation.draft = await socket.again(steer)
+                                }
                             } }
                         )
                     }
@@ -592,6 +606,7 @@ struct ConversationView: View {
             .keeps(end)
             .environment(\.inlineImageLoader, app.files.map { WorkspaceImages.loader($0.service, sessionID: session.id) })
             .environment(\.mcpAppHost, appHost)
+            .environment(\.putBackStep) { [socket] id in Task { await socket.putBack(id) } }
             .onChange(of: items.count, initial: true) { _, count in earlier.changed(count: count, isAtEnd: end.isAtEnd) }
             .onChange(of: socket.messages.count) { old, new in
                 if Self.shouldJumpToEndOnMessagesChange(
@@ -628,14 +643,14 @@ struct ConversationView: View {
                 }
             }
             .overlay {
-                if isBlank { BlankSession(session: session) } else if items.isEmpty, !socket.hasHistory {
+                if isBlank { BlankSession(session: session, conversation: conversation) } else if items.isEmpty, !socket.hasHistory {
                     if let error = socket.connectionError {
                         VStack(spacing: 12) {
                             Text(error.localizedDescription).type(.macBody).foregroundStyle(HG.muted)
                             Button(Copy.Screen.labelTryAgain) { socket.reconnectNow() }
                                 .buttonStyle(.macQuiet(HG.accentText))
                         }.padding(24)
-                    } else {
+                    } else if socket.saidFirst == nil {
                         OpeningSession(step: socket.connectionState.isConnected ? .history : .connecting)
                     }
                 }
@@ -731,7 +746,7 @@ struct ConversationView: View {
     /// Nothing was said in it yet. Before the Mac has answered, only its count of messages tells.
     private var isBlank: Bool {
         guard socket.messages.isEmpty, socket.queuedSteers.isEmpty, socket.forks?.isEmpty != false,
-              socket.waiting.isEmpty, !isWorking else { return false }
+              socket.waiting.isEmpty, socket.firstWords == nil, !isWorking else { return false }
         return socket.hasHistory
     }
 
@@ -788,12 +803,12 @@ struct ConversationView: View {
             if let client = app.client {
                 ComposerReferences(client: client, session: session, draft: Bindable(conversation).draft, socket: socket,
                                    commands: ["/model", "/diff", "/read", "/stop", "/term", "/side"]
-                                    + AgentMode.offered(bypass: app.status?.bypassModes == true && session.isWritableHere).map { "/mode " + $0.rawValue })
+                                    + AgentMode.offered(bypass: app.status?.bypassModes == true && session.isWritableHere).map { "/mode " + $0.word })
                     .id(session.id)
             }
             QuoteLinks(text: conversation.draft, socket: socket) { window.setTargetMessage($0) }
             box(now)
-                .modifier(SnippetMenu(client: app.client, text: conversation.draft))
+                .modifier(SnippetMenu(client: app.client, text: PastedDraft(conversation.draft).said))
                 .looksForKeys(in: conversation.draft, window.keys)
                 .task(id: isWorking) { app.files?.runChanged(in: .session(session.id), isWorking: isWorking) }
             if isSteering {
@@ -859,9 +874,10 @@ struct ConversationView: View {
                               busy: isWorking || now.approval != nil || now.question != nil) : nil
         return MessageBox(
             prompt: ChoiceWords.prompt(isWorking: isWorking, isWaiting: now.approval != nil || now.question != nil),
-            text: $conversation.draft,
-            pictures: $conversation.pictures,
+            text: socket.firstWords.inBox($conversation.draft),
+            pictures: socket.firstWords.inBox($conversation.pictures),
             folder: session.workspacePath,
+            copyOf: session.copyOf,
             seesPictures: session.worker.seesPictures(models: app.models),
             recall: conversation.recall,
             suggestion: hint, dismissSuggestion: { ignoredPrompt = last?.id },
@@ -871,6 +887,7 @@ struct ConversationView: View {
             voiceSource: dictationSource,
             acceptsAudio: acceptsAudio,
             isImportedPhoneSession: session.isImportedPhone,
+            documents: app.takesDocuments,
             onSend: { send(now: false) }
         ) {
             ModeChoice(
@@ -900,7 +917,7 @@ struct ConversationView: View {
                         showsStartRace = true
                     } : nil
                 ) { change(SessionChanges(worker: $0)) }
-                SessionFolder(session: session) { change(SessionChanges(folder: $0)) }
+                SessionFolder(session: session) { Task { await app.makeProject(of: session.id) } } onChange: { change(SessionChanges(folder: $0)) }
                     .layoutPriority(-1)
             }
         } actions: {
@@ -919,7 +936,7 @@ struct ConversationView: View {
             }
             .contextMenu {
                 if app.night != nil, button == .send {
-                    Button(Copy.Night.queueForTonight) { window.queueTonight(app) }.disabled(!canSendNow)
+                    Button(Copy.Night.queueForTonight, sign: .moon) { window.queueTonight(app) }.disabled(!canSendNow)
                 }
             }
             .disabled(button == .stop ? !now.isInReach || now.sending != nil : !canSendNow)
@@ -1474,22 +1491,43 @@ private struct NextStep: View {
 /// terminal.
 private struct BlankSession: View {
     let session: SessionSummary
+    let conversation: Conversation
+    @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var starters: [FolderStarter] = []
 
     var body: some View {
         ViewThatFits(in: .vertical) {
             VStack(spacing: 14) {
                 BlackHoleView(state: .idle, size: 230, framing: .open, touch: .turnAndRipple)
                 words
+                points.padding(.top, 10)
             }
+            VStack(spacing: 24) { words; points }
             words
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: starters)
+        .task {
+            guard !session.hasNoProject else { return }
+            starters = StartPage.starters(await app.loadFolderStarters(for: SuggestedFolder(path: session.workspacePath, source: .recent)))
+        }
+    }
+
+    private var points: some View {
+        StartPoints(points: StartPage.points(for: session, starters: starters), text: PastedDraft(conversation.draft).prompt) { point in
+            guard case let .write(words) = point.does else { return }
+            conversation.draft = PastedDraft(conversation.draft).saying(words)
+            window.focus()
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var words: some View {
         VStack(spacing: 6) {
-            Text(Copy.Screen.labelWhatSTheTask)
+            Text(Copy.FirstStart.prompt)
                 .type(.macTitle)
                 .foregroundStyle(HG.ink)
                 .accessibilityAddTraits(.isHeader)
@@ -1578,9 +1616,9 @@ private struct TranscriptItemView: View {
                 if isLastAnswer { AnswerVoice(text: message.content, sessionID: sessionID) }
             }
                 .contextMenu {
-                    Button(Copy.Screen.quote) { quote(message) }
-                    Button(Copy.Screen.labelCopyAnswer) { Clipboard.copy(message.content) }
-                    Button(Copy.Speaking.readAloud) {
+                    Button(Copy.Screen.quote, sign: .quote) { quote(message) }
+                    Button(Copy.Screen.labelCopyAnswer, sign: .copy) { Clipboard.copy(message.content) }
+                    Button(Copy.Speaking.readAloud, sign: .speak) {
                         _ = MacSpeechPlayback.shared.toggleAnswer(message.content, sessionID: sessionID)
                     }
                     branchMenu(message)
@@ -1600,11 +1638,11 @@ private struct TranscriptItemView: View {
                 SentMessage(
                     message: message,
                     note: message.role == .steer ? Copy.Screen.labelSentWhileWorking2 : nil,
-                    maxWidth: 480
+                    maxWidth: ConversationView.ownWidth
                 )
                 .contextMenu {
-                    Button(Copy.Screen.labelCopyMessage) { Clipboard.copy(message.content) }
-                    Button(Copy.Screen.labelRestoreFilesToBeforeThis2) { window.ask = .restore(sessionID, before: message.id) }
+                    Button(Copy.Screen.labelCopyMessage, sign: .copy) { Clipboard.copy(message.content) }
+                    Button(Copy.Screen.labelRestoreFilesToBeforeThis2, sign: .undo) { window.ask = .restore(sessionID, before: message.id) }
                     branchMenu(message)
                 }
             }
@@ -1619,13 +1657,58 @@ private struct TranscriptItemView: View {
     }
 }
 
+/// A file as it can be taken anywhere else, such as into a mail.
+private struct FileInHand: ViewModifier {
+    let path: String
+
+    func body(content: Content) -> some View {
+        content.contextMenu { FileActions(path: path) }.draggable(URL(fileURLWithPath: path))
+    }
+}
+
+/// The files of a conversation without a project, below its last answer.
+private struct WhatWasMade: View {
+    @Environment(WindowModel.self) private var window
+    let made: MadeFiles
+    let session: SessionSummary
+    let files: OpenFiles
+
+    var body: some View {
+        MadeFilesList(made: made, hold: { FileInHand(path: path($0)) }) { file in
+            if file.isFolder { show(file) } else { window.openFile(file.path) }
+        } showAll: {
+            window.open(.files)
+        } head: {
+            Button(Copy.Files.showInFinder) { Outside.showInFinder(made.shown.count == 1 ? path(made.shown[0]) : session.workspacePath) }
+                .plainButton()
+        } action: { file in
+            if !file.isFolder {
+                Button(Copy.Made.open) { Outside.openInEditor(path(file)) }
+                    .plainButton(HG.accentText)
+                    .help(Copy.Files.openOutside)
+                    .accessibilityLabel(Copy.Files.open(file.name))
+            }
+        }
+    }
+
+    private func path(_ file: FolderFile) -> String { (session.workspacePath as NSString).appendingPathComponent(file.path) }
+
+    private func show(_ folder: FolderFile) {
+        window.open(.files)
+        Task { await files.tree(.session(session.id)).reveal(folder.path + "/.") }
+    }
+}
+
 /// The folder of a session: where it is, and what can be done there.
 private struct SessionFolder: View {
     let session: SessionSummary
+    let onProject: () -> Void
     let onChange: (String) -> Void
 
     var body: some View {
         ChoiceButton(choice: .folder, title: session.workspaceName + (session.isInCopy ? Copy.Screen.labelCopy2 : ""), short: session.workspaceName, label: Copy.Screen.labelFolder, width: 280) { close in
+            // The folder of work without a project comes with its first file.
+            let isThere = !session.withoutProject || FileManager.default.fileExists(atPath: session.workspacePath)
             VStack(alignment: .leading, spacing: 4) {
                 MacLabel(session.isInCopy ? Copy.Screen.labelSessionCopyOnThisMac : Copy.Screen.labelFolderOnThisMac)
                 Text(verbatim: PathWords.short(session.workspacePath))
@@ -1633,15 +1716,26 @@ private struct SessionFolder: View {
                     .foregroundStyle(HG.ink)
                     .textSelection(.enabled)
                     .padding(.vertical, 6)
+                if !isThere {
+                    Text(Copy.Made.notYet).type(.macNote).foregroundStyle(HG.muted).padding(.bottom, 6)
+                }
                 Rule()
                 VStack(alignment: .leading, spacing: 0) {
-                    Button(Copy.Screen.labelShowInFinder) {
-                        close()
-                        Outside.showInFinder(session.workspacePath)
+                    if isThere {
+                        Button(Copy.Screen.labelShowInFinder) {
+                            close()
+                            Outside.showInFinder(session.workspacePath)
+                        }
+                        Button(Copy.Screen.labelOpenTerminalHere) {
+                            close()
+                            Outside.openTerminal(in: session.workspacePath)
+                        }
                     }
-                    Button(Copy.Screen.labelOpenTerminalHere) {
-                        close()
-                        Outside.openTerminal(in: session.workspacePath)
+                    if session.withoutProject {
+                        Button(Copy.Made.makeProject) {
+                            close()
+                            onProject()
+                        }
                     }
                     // A copy belongs to its session, so that one stays where it is.
                     if session.copyOf == nil {
@@ -1686,7 +1780,7 @@ enum SlashCommand {
                 fallbackMessages: conversation.socket.messages
             )
         case "/mode" where parts.count == 2:
-            guard let mode = AgentMode(rawValue: parts[1]), mode != .bypass || app.status?.bypassModes == true && session.isWritableHere else {
+            guard let mode = AgentMode.typed(parts[1]), mode != .bypass || app.status?.bypassModes == true && session.isWritableHere else {
                 app.problem = Copy.Freely.unknown(String(parts[1]), bypass: app.status?.bypassModes == true && session.isWritableHere)
                 return true
             }

@@ -65,6 +65,7 @@ struct SidePanel: View {
             open: open,
             hasPlan: !Standing.plan(session, socket).isEmpty || now.work?.group != nil,
             hasChecks: now.work?.checks != nil || now.work?.proof?.hasProof == true,
+            hasChanges: WindowModel.Side.hasChanges(conversation.changes, in: session),
             hasRequest: requestNumber != nil,
             hasRace: now.work?.race != nil, hasPreview: true,
             hasWorkList: socket.computer.workList != nil
@@ -751,30 +752,30 @@ struct ChangesPage: View {
                         }
                         MoreMenu(label: Copy.Places.moreActions) {
                             if count > 0 {
-                                Button(readsSummary ? Copy.Speaking.stopReading : Copy.Speaking.readSummary) { readSummary(changes) }
+                                Button(readsSummary ? Copy.Speaking.stopReading : Copy.Speaking.readSummary, sign: readsSummary ? .stop : .speak) { readSummary(changes) }
                             }
                             if changes.isGitRepo {
                                 if count > 0 {
-                                    Button(Copy.Multi.askAboutChanges) { ask() }
-                                    Button(Copy.Screen.labelCopyChanges) { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
+                                    Button(Copy.Multi.askAboutChanges, sign: .ask) { ask() }
+                                    Button(Copy.Screen.labelCopyChanges, sign: .copy) { Clipboard.copy(changes.files.map(\.diff).joined(separator: "\n")) }
                                 }
                             }
                             if showsSpaceToggle {
-                                Button(conversation.ignoreSpace ? Copy.Changes.showSpaces : Copy.Changes.hideSpaces) {
+                                Button(conversation.ignoreSpace ? Copy.Changes.showSpaces : Copy.Changes.hideSpaces, sign: conversation.ignoreSpace ? .eye : .eyeOff) {
                                     Task { await conversation.toggleIgnoreSpace() }
                                 }
                                 .disabled(!app.isConnected || conversation.isLoadingChanges)
                             }
                             if changes.isGitRepo, count > 0, widest >= Self.splitWidth {
                                 let shows = isSplit && width >= Self.splitWidth
-                                Button(shows ? Copy.Screen.labelSingleColumn : Copy.Screen.labelSideBySide) {
+                                Button(shows ? Copy.Screen.labelSingleColumn : Copy.Screen.labelSideBySide, sign: .panel) {
                                     isSplit = !shows
                                     if !shows, width < Self.splitWidth { onWidth(Self.splitWidth) }
                                 }
                             }
                             if changes.isGitRepo {
                                 Divider()
-                                Button(Copy.Screen.labelRestore) { window.ask = .restore(session.id, before: nil) }
+                                Button(Copy.Screen.labelRestore, sign: .undo) { window.ask = .restore(session.id, before: nil) }
                                     .help(Copy.Screen.labelRestoreFilesToHowTheyWereBefore)
                             }
                         }
@@ -1434,7 +1435,7 @@ struct ChangedFile: View {
             Button(Copy.Files.openOutside) { Outside.openInEditor(path) }
             Button(Copy.Screen.labelShowInFinder) { Outside.showInFinder(path) }
         }
-        if !diff.isEmpty { Button(Copy.Screen.labelCopyChanges) { Clipboard.copy(file.diff) } }
+        if !diff.isEmpty { Button(Copy.Screen.labelCopyChanges, sign: .copy) { Clipboard.copy(file.diff) } }
     }
 
     private func preferredWhyLine(_ diff: FileDiff) -> Int? {
@@ -1478,7 +1479,7 @@ private struct PlanPage: View {
                             PlanRow(step: step, isWorking: isWorking)
                                 .contextMenu {
                                     if app.night != nil, !isWorking, isGitRepo, step.status == .pending {
-                                        Button(Copy.Night.queueForTonight) {
+                                        Button(Copy.Night.queueForTonight, sign: .moon) {
                                             window.queuePoint(step.title, session: session, index: index, app: app)
                                         }
                                     }

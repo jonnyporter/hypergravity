@@ -452,6 +452,11 @@ actor APIClient {
         try await send(method: "PATCH", path: "/api/sessions/\(id)", body: request, timeout: 15)
     }
 
+    /// The folder of work without a project becomes one, where it is.
+    func makeProject(of id: String) async throws -> SessionSummary {
+        try await send(method: "POST", path: "/api/sessions/\(id)/project", timeout: 15)
+    }
+
     func changeSteer(sessionID: String, id: String, original: String, content: String?) async throws {
         struct Change: Encodable {
             let original: String
@@ -461,6 +466,13 @@ actor APIClient {
         let body = Change(original: original, content: content, interrupt: content == nil)
         let _: [String: Bool] = try await send(
             method: "PATCH", path: "/api/sessions/\(sessionID)/steers/\(id)", body: body, timeout: 15
+        )
+    }
+
+    /// Gives a file that a step emptied its text from before.
+    func putBack(sessionID: String, callID: String) async throws {
+        let _: [String: Bool] = try await send(
+            method: "POST", path: "/api/sessions/\(sessionID)/steps/\(callID)/put-back", timeout: 30
         )
     }
 
@@ -550,7 +562,18 @@ actor APIClient {
         queryItems: [URLQueryItem] = [],
         timeout: TimeInterval = 30
     ) async throws -> Response {
-        try await sendRaw(method: method, path: path, queryItems: queryItems, bodyData: nil, timeout: timeout)
+        try await send(method: method, path: path, queryItems: queryItems, bytes: nil, timeout: timeout)
+    }
+
+    /// `bytes` go as they are, such as a part of a document.
+    func send<Response: Decodable>(
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        bytes: Data?,
+        timeout: TimeInterval
+    ) async throws -> Response {
+        try await sendRaw(method: method, path: path, queryItems: queryItems, bodyData: bytes, timeout: timeout)
     }
 
     func send<Body: Encodable, Response: Decodable>(

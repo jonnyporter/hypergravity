@@ -11,8 +11,6 @@ struct ChangesScreen: View {
     @EnvironmentObject private var navigator: Navigator
     @EnvironmentObject private var tipJar: TipJarManager
     @Environment(\.windowFit) private var fit
-    @State private var height: CGFloat = 0
-    @State private var listTop: CGFloat = 0
     @State private var whyTarget: WhyLineTarget?
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -48,12 +46,8 @@ struct ChangesScreen: View {
     private var answer: WorkspaceChangesResponse? { chat.changesResponse }
     private var supportsStep3: Bool { chat.supportsStep3Changes }
     private var currentReview: ChangeReview? { chat.currentReview }
-    private var reading: CGFloat? {
-        fit.readingHeight(available: height).map { max(0, $0 - listTop) }
-    }
-
     private var isBottomInPage: Bool {
-        typeSize.isAccessibilitySize || (heightClass == .compact && reading == nil)
+        typeSize.isAccessibilitySize || heightClass == .compact
     }
 
     private var trimmedFind: String {
@@ -98,6 +92,12 @@ struct ChangesScreen: View {
             }
             .frame(maxWidth: fit.pageWidth)
             .frame(maxWidth: .infinity, alignment: .trailing)
+            .overlay(alignment: .leading) {
+                // Half open, the head stands over the page alone, so the list beside it gets its own.
+                if fit.fold != nil, let width = fit.sidebar, !showsMultiRepo, !filteredFiles.isEmpty {
+                    ListHead(title: Copy.Files.title).frame(width: width)
+                }
+            }
 
             ChangeRange(session: chat.session, client: chat.client) {
                 if showsMultiRepo {
@@ -162,9 +162,6 @@ struct ChangesScreen: View {
                                 .scrollBounceBehavior(.basedOnSize)
                                 .scrollDismissesKeyboard(.interactively)
                                 .pullForNews { await load() }
-                                .frame(maxHeight: reading)
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("changes")).minY } action: { listTop = $0 }
-                                if reading != nil { Spacer(minLength: fit.gap) }
 
                                 if !isBottomInPage {
                                     bottomActions
@@ -190,10 +187,7 @@ struct ChangesScreen: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             .id(chat.session.id)
         }
-        .frame(maxHeight: showsMultiRepo ? fit.above : nil)
-        .coordinateSpace(.named("changes"))
         .screen()
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .environment(\.isMacInReach, chat.isInReach)
         .task {
             async let agents: () = appState.lookForAgents()
@@ -837,25 +831,40 @@ struct ChangesScreen: View {
         }
     }
 
+    /// The changed files at a glance, beside the one that is open.
     private func changeIndex(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(filteredFiles.enumerated()), id: \.offset) { _, file in
-                    let selected = file.path == openPath
-                    Button {
-                        openFile(file.path, expanded: false, proxy: proxy)
-                    } label: {
-                        Text(verbatim: file.path)
-                            .type(.body)
-                            .foregroundStyle(HG.ink)
-                            .lineLimit(3)
-                            .truncationMode(.middle)
-                            .padding(14)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .background(selected ? HG.raised : HG.background)
+                    let isOpen = file.path == openPath
+                    let diff = FileDiff.cached(file.diff)
+                    let folder = (file.path as NSString).deletingLastPathComponent
+                    Button { openFile(file.path, expanded: false, proxy: proxy) } label: {
+                        HStack(spacing: 14) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(verbatim: file.fileName)
+                                    .type(.mono)
+                                    .foregroundStyle(HG.ink)
+                                    .truncationMode(.middle)
+                                if !folder.isEmpty {
+                                    Text(verbatim: folder)
+                                        .type(.label)
+                                        .foregroundStyle(HG.muted)
+                                        .truncationMode(.head)
+                                }
+                            }
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            ChangeCounts(added: diff.added, removed: diff.removed)
+                        }
+                        .frame(minHeight: 58)
+                        .padding(.horizontal, Space.side)
+                        .background { if isOpen { HG.raised } }
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .buttonStyle(.row)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
                 }
             }
         }
@@ -1331,10 +1340,13 @@ private struct TakeBackPartSheet: View {
         BottomSheet(title: title) {
             SheetText(note)
             if !item.header.isEmpty, case .confirm = phase {
-                Text(verbatim: item.header)
-                    .type(.monoSmall)
-                    .foregroundStyle(HG.muted)
-                    .padding(.top, 10)
+                let spot = PartSpot(item.header)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let line = spot.line { Text(Copy.Review.noteOnLine(line)).type(Sized.note) }
+                    if !spot.inside.isEmpty { Text(verbatim: spot.inside).type(.monoSmall).lineLimit(2) }
+                }
+                .foregroundStyle(HG.muted)
+                .padding(.top, 10)
             }
             actions
                 .padding(.top, 26)

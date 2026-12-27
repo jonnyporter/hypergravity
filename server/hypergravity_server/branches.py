@@ -108,7 +108,7 @@ def _inactive(request: Request, session: SessionSummary) -> None:
     record, live = keeper.record_of(sid), keeper.live(sid)
     if reason := keeper.move_lock_reason(sid):
         raise HTTPException(409, reason)
-    if (agent.is_running(sid) or agent._rt(sid).stopping_run_id or agent.get_queued_steers(sid)
+    if (agent.is_running(sid) or agent._rt(sid).stopping_run_id or any(not s.paused for s in agent.get_queued_steers(sid))
             or sid in state.db.disk_paused or session.has_pending_approval or session.has_pending_question
             or live.pending_send or live.landing or live.asking or keeper.is_paused(sid)
             or sid in keeper.multi.tasks or (record and record.landing_pending)
@@ -171,6 +171,7 @@ async def split(request: Request, sid: str, body: Point) -> dict[str, Any]:
             )
         except branch_store.Changed:
             raise HTTPException(409, words.PARTIAL_REWIND if plan.files else words.THREAD_CHANGED) from None
+        await state.agent.given.follow(sid, child)
         keeper.forked(child, title, fork)
         keeper.tell(sid)
         await state.agent.broadcaster.broadcast(sid, {"type": "conversation_changed"})

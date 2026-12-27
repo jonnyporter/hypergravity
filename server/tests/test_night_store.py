@@ -176,7 +176,7 @@ async def test_queue_settings_reorder_remove_and_policy_guards(tmp_path: Path) -
     assert draft["disk_floor_gb"] == 5.0
     assert draft["only_when_idle"] is False
 
-    for bad_hour in (3, 12, True, 7.5):
+    for bad_hour in (24, -1, True, 7.5):
         with pytest.raises(NightValidationError):
             await store.update_settings(morning_hour=bad_hour)  # type: ignore[arg-type]
     for bad_floor in (0.5, 101.0, float("nan"), float("inf"), True):
@@ -652,7 +652,11 @@ def test_morning_target_local_offset_dst_and_bounds(monkeypatch: pytest.MonkeyPa
     _, next_day = compute_morning_target(7, now=exact, tz=LOCAL_TZ)
     assert next_day.isoformat(timespec="seconds") == "2026-12-28T07:00:00-07:00"
 
-    for bad_hour in (3, 12, True):
+    # Somebody who works at night may want it done by six in the evening.
+    _, by_six = compute_morning_target(18, now=evening, tz=LOCAL_TZ)
+    assert by_six.hour == 18 and by_six > evening.astimezone(LOCAL_TZ)
+
+    for bad_hour in (24, -1, True):
         with pytest.raises(ValueError):
             compute_morning_target(bad_hour, now=evening, tz=LOCAL_TZ)  # type: ignore[arg-type]
 

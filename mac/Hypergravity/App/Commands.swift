@@ -461,9 +461,11 @@ extension WindowModel {
             guard !session.isImportedPhone else { return }
             let audio = conversation.voice.state.attachedClip
             if Self.isTonight(conversation.draft) { queueTonight(app); return }
-            if SlashCommand.run(conversation.draft, session: session, window: self, app: app) {
-                conversation.draft = ""
-            } else if terminal.pick(conversation.draft) {
+            let draft = PastedDraft(conversation.draft)
+            if SlashCommand.run(draft.said, session: session, window: self, app: app) {
+                // Documents stay in the box, as pictures do.
+                conversation.draft = draft.saying("")
+            } else if terminal.pick(draft.said) {
                 return
             } else if keys.maySend(conversation.draft) {
                 if audio != nil, conversation.voice.sendRefusalMessage(

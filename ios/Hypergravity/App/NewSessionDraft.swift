@@ -4,11 +4,13 @@ import SwiftUI
 @MainActor
 final class NewSessionDraft: ObservableObject, Hashable {
     private var changing = false
+    /// The words go along to another folder.
+    private var isMoving = false
     private let epoch = MessageDrafts.shared.generation
     @Published var prompt = "" { didSet { save() } }
     @Published var pictures: [String] = [] { didSet { save() } }
 
-    init(mode: AgentMode = .auto) {
+    init(mode: AgentMode? = nil) {
         self.mode = mode
         let saved = MessageDrafts.shared[MessageDrafts.project(nil)]
         prompt = saved?.text ?? ""
@@ -23,7 +25,7 @@ final class NewSessionDraft: ObservableObject, Hashable {
     @Published var projectWarning: String?
     @Published var folder: String? {
         didSet {
-            guard folder != oldValue else { return }
+            guard folder != oldValue, !isMoving else { return }
             if oldValue == nil && (!prompt.isEmpty || !pictures.isEmpty) {
                 MessageDrafts.shared.put(MessageDrafts.project(nil), "")
                 save()
@@ -37,7 +39,8 @@ final class NewSessionDraft: ObservableObject, Hashable {
         }
     }
     lazy var voice = VoiceControlsModel()
-    @Published var mode: AgentMode
+    /// `nil` follows what is set for new sessions.
+    @Published var mode: AgentMode?
     /// `nil` follows whatever is ready.
     @Published var worker: Worker? {
         // Another one starts at the usual speed, since the faster one costs more.
@@ -51,6 +54,26 @@ final class NewSessionDraft: ObservableObject, Hashable {
     @Published var effort: ReasoningEffort = .medium
     @Published var context = 0
     @Published var approvesEverything = false
+
+    /// The folder for what stands in the box. The words go along, and the ones that waited there change places with them.
+    func work(in path: String) {
+        let old = folder
+        guard path != old else { return }
+        guard !(prompt.isEmpty && pictures.isEmpty) else { return folder = path }
+        let there = MessageDrafts.shared[MessageDrafts.project(path)]
+        isMoving = true
+        folder = path
+        isMoving = false
+        MessageDrafts.shared.put(MessageDrafts.project(old), there?.text ?? "", there?.pictures ?? [])
+        save()
+    }
+
+    /// The message has arrived. What was written since then stays.
+    func letGo(of message: QueuedStart.Draft) {
+        if prompt == message.text { prompt = "" }
+        if pictures == message.pictures { pictures = [] }
+        (source, projectWarning) = (nil, nil)
+    }
 
     nonisolated static func == (lhs: NewSessionDraft, rhs: NewSessionDraft) -> Bool { lhs === rhs }
     nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }

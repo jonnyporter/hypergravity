@@ -6,10 +6,10 @@ struct ProjectMoveMenu: View {
 
     var body: some View {
         if project.canOrganize {
-            Button(project.pinned ? Copy.List.unpin : Copy.List.pin) {
+            Button(project.pinned ? Copy.List.unpin : Copy.List.pin, sign: .pin) {
                 Task { await move(.pin(!project.pinned)) }
             }
-            Button(project.archived ? Copy.List.unarchive : Copy.List.archive) {
+            Button(project.archived ? Copy.List.unarchive : Copy.List.archive, sign: .archive) {
                 Task { await move(.archive(!project.archived)) }
             }
         }

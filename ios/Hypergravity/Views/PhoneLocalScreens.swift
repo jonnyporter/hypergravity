@@ -233,7 +233,7 @@ private struct PhoneLocalListScreen: View {
         }
         .buttonStyle(.row)
         .contextMenu {
-            Button(PhoneLocalExtraCopy.delete, role: .destructive) { toDelete = session }
+            Button(PhoneLocalExtraCopy.delete, sign: .trash, role: .destructive) { toDelete = session }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -1004,7 +1004,7 @@ struct PhoneEndpointsScreen: View {
         }
         .buttonStyle(.row)
         .contextMenu {
-            Button(PhoneLocalExtraCopy.delete, role: .destructive) { endpointToDelete = endpoint }
+            Button(PhoneLocalExtraCopy.delete, sign: .trash, role: .destructive) { endpointToDelete = endpoint }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)

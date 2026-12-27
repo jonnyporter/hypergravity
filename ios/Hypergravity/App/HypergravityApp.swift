@@ -8,6 +8,7 @@ struct HypergravityApp: App {
     @StateObject private var tipJar = TipJarManager()
     @StateObject private var navigator = Navigator()
     @StateObject private var pairing = PairingModel()
+    @StateObject private var first = FirstMessages()
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -20,6 +21,7 @@ struct HypergravityApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(pushDelegate: pushDelegate, openNotification: openNotification)
+                .modifier(StartsWhatWaits(first: first))
                 .modifier(WindowReader())
                 .safeAreaInset(edge: .top, spacing: 0) { DiskSpaceBanner(client: appState.apiClient) }
                 .environment(AppLanguage.shared)
@@ -31,6 +33,7 @@ struct HypergravityApp: App {
                 .environmentObject(tipJar)
                 .environmentObject(navigator)
                 .environmentObject(pairing)
+                .environmentObject(first)
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
                     guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
                           let url = SpotlightIndex.sessionURL(for: id),
@@ -134,8 +137,9 @@ struct HypergravityApp: App {
             navigator.open(.project(path))
         case let .newPrompt(project, prompt, from):
             let prepared = PreparedPrompt(project: project, prompt: prompt, from: from, paths: knownPaths)
-            if let existing = openDraft, !existing.prompt.isEmpty || existing.folder != nil || existing.worker != nil
-                || existing.voice.isBusy || existing.voice.state.attachedClip != nil {
+            // What was begun is never lost to a link without a question.
+            let existing = first.next
+            if !existing.prompt.isEmpty || !existing.pictures.isEmpty || existing.voice.isBusy || existing.voice.state.attachedClip != nil {
                 existing.voice.cancelAll()
                 replacement = prepared
             } else {
@@ -172,6 +176,7 @@ struct HypergravityApp: App {
         draft.prompt = prompt.text
         draft.source = prompt.source
         draft.projectWarning = prompt.warning
+        first.take(draft)
         if let existing = openDraft {
             navigator.back(to: { $0 == .newSession(existing) })
             navigator.replaceTop(with: .newSession(draft))
@@ -303,9 +308,8 @@ private struct RootView: View {
     var body: some View {
         NavigationStack(path: $navigator.path) {
             Group {
-                if appState.isPaired { HomeScreen() } else { PairScreen() }
+                if appState.isPaired { HomeColumns() } else { PairScreen().modifier(FoldPage()) }
             }
-            .modifier(FoldPage())
             .background(SwipeBack().frame(width: 0, height: 0).accessibilityHidden(true))
             // A screen that takes the place of another of its kind starts anew. Without this it
             // would keep what the other had, and a session would never be opened.
@@ -330,6 +334,36 @@ private struct RootView: View {
     }
 }
 
+/// The first screen. Where there is room for two columns, the box to write in stands open beside the list.
+private struct HomeColumns: View {
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var navigator: Navigator
+    @EnvironmentObject private var first: FirstMessages
+    @Environment(\.windowFit) private var fit
+
+    /// Before there is a session, the box is the whole page.
+    private var hasList: Bool {
+        !appState.sessions.isEmpty || (appState.archivedCount ?? 0) > 0 || appState.launchList?.rows.isEmpty == false
+    }
+
+    var body: some View {
+        let width = hasList ? fit.sidebar : nil
+        // The list keeps its place in the view tree through every resize.
+        HStack(spacing: 0) {
+            HomeScreen().frame(width: width)
+            if width != nil {
+                (fit.fold == nil ? HG.rule : Color.clear)
+                    .frame(width: fit.gap)
+                    .ignoresSafeArea(.container, edges: .vertical)
+                FirstMessage(draft: first.next, isOnTop: navigator.path.isEmpty, typesAtOnce: false, hasHole: false) { EmptyView() }
+                    .id(ObjectIdentifier(first.next))
+            }
+        }
+        .screen()
+        .modifier(FoldPage(columns: hasList))
+    }
+}
+
 /// The screen for each place in the app.
 struct RouteScreen: View {
     let route: Route
@@ -350,9 +384,7 @@ struct RouteScreen: View {
 
     private var fold: FoldPage {
         switch route {
-        case .chat, .chatChanges: FoldPage(columns: true, splitVertically: true)
-        case .chatFile: FoldPage(columns: true, readsAbove: true)
-        case .tableText: FoldPage(readsAbove: true)
+        case .chat, .chatChanges, .chatFile: FoldPage(columns: true)
         default: FoldPage()
         }
     }
@@ -390,8 +422,8 @@ struct RouteScreen: View {
             NewRuleScreen(editingID: editingID, prefilledSentence: prefilledSentence, projectPath: projectPath)
         case let .newSession(draft): NewSessionScreen(draft: draft)
         case let .folder(draft):
-            FolderScreen(start: draft.folder) { folder in
-                draft.folder = folder
+            FolderScreen(start: WithoutProject.covers(draft.folder) ? nil : draft.folder) { folder in
+                draft.work(in: folder)
                 navigator.back()
             }
         case let .approval(sessionID, approval): HomeApprovalScreen(sessionID: sessionID, approval: approval)
@@ -411,7 +443,7 @@ struct RouteScreen: View {
         case let .tableText(chat, path): FileScreen(chat: chat, path: path, isTableText: true)
         case let .chatFile(chat, path, line, word, isAsText):
             ReadingColumns {
-                FilesScreen(chat: chat, search: $fileSearch, besideFile: true)
+                FilesScreen(chat: chat, search: $fileSearch, besideFile: path)
             } detail: {
                 FileScreen(chat: chat, path: path, target: line == nil && word == nil ? nil : FileTarget(line: line, word: word), isAsText: isAsText)
             }
@@ -421,7 +453,8 @@ struct RouteScreen: View {
         case let .chatCommit(chat, forRequest): CommitScreen(chat: chat, isForRequest: forRequest)
         case let .chatRestore(chat): RestoreScreen(chat: chat)
         case let .chatFolder(chat):
-            FolderScreen(start: chat.session.workspacePath) { folder in
+            // The folder of work without a project is only there once it holds a file.
+            FolderScreen(start: chat.session.withoutProject ? nil : chat.session.workspacePath) { folder in
                 chat.choose(SessionChanges(folder: folder))
                 navigator.back()
             }

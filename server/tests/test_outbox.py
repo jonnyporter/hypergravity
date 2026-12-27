@@ -188,6 +188,22 @@ def test_one_worker_picture_receipt_fork_and_rewind(client: TestClient, ready: s
     assert history(client, ready) == []
 
 
+def test_files_come_with_a_message_that_waited(client: TestClient, ready: str) -> None:
+    begun = client.post("/api/given", json={"name": "Contract.txt", "size": 9}).json()
+    body = prepare(client, ready, "What do I sign?")
+    body["file_message"] = {"content": body.pop("content"), "files": [{"id": begun["id"], "title": "Contract.txt"}]}
+    # An older helper reads this as a question about where it stands, and so does this one before the files are there.
+    assert send(client, ready, {k: v for k, v in body.items() if k != "file_message"})["state"] == "ready"
+    assert send(client, ready, body)["state"] == "blocked" and history(client, ready) == []
+    client.put(f"/api/given/{begun['id']}", content=b"3 months\n")
+    sent = send(client, ready, body)
+    assert sent["state"] == "sent" and send(client, ready, body) == sent
+    [message] = client.get(ready).json()["messages"]
+    assert message["content"] == "What do I sign?"
+    assert [(file["title"], file["size"]) for file in message["attachments"]] == [("Contract.txt", 9)]
+    assert Path(message["attachments"][0]["source"]).read_text() == "3 months\n"
+
+
 def test_picture_and_caption_share_one_receipt(client: TestClient, ready: str) -> None:
     picture = "data:image/png;base64,iVBORw0KGgo="
     body = prepare(client, ready, "check")

@@ -20,7 +20,7 @@ from . import words as hyg_words
 from .commands import DONE, FAILED, Desk, reviews
 from .mac import HygProblem
 from .screen import Screen
-from .words import count, moment, one_line, plain, uses_24_hour_clock, when
+from .words import MODE_NAMES, count, moment, one_line, plain, uses_24_hour_clock, when
 
 _OLD_HELPER = "Update Hypergravity on your Mac to use this command."
 _TIMED_OUT = "Hypergravity timed out."
@@ -391,7 +391,8 @@ def _format_who(who_data: Any) -> str:
 def _format_may_do(may_do_data: Any) -> str:
     if not isinstance(may_do_data, dict):
         return i18n.t("hyg.rules._format_may_do", "Not set")
-    parts = [_single_line(may_do_data.get("mode") or "agent")]
+    mode = may_do_data.get("mode") or "agent"
+    parts = [MODE_NAMES.get(mode) or _single_line(mode)]
     commands = may_do_data.get("commands")
     if isinstance(commands, list) and commands:
         parts.append(i18n.t("hyg.rules._format_may_do.1", "commands: {value1}", value1=', '.join((_single_line(cmd) for cmd in commands))))

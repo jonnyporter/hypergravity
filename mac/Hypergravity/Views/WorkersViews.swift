@@ -1404,6 +1404,13 @@ struct PlanGroupSection: View {
             if !group.line.isEmpty {
                 Text(group.line).type(.macNote).foregroundStyle(HG.muted)
             }
+            if group.waitingForMemory > 0 {
+                Button(Copy.Workers.startAnyway) {
+                    Task { await start(group) }
+                }
+                .buttonStyle(.macQuiet())
+                .disabled(isWorking || !app.isConnected)
+            }
             ForEach(Array(group.parts.enumerated()), id: \.element.id) { index, part in
                 HStack(alignment: .top, spacing: 10) {
                     StatusMark(kind: SplitPlanPolicy.partMark(for: part.stage), size: 12)

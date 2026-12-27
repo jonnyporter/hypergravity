@@ -703,7 +703,7 @@ async def introduce(desk: Desk, session: dict[str, Any]) -> None:
         desk.screen.say(desk.screen.bad(f"{short_id(session)}  {place_of(session)}. {worker}. {hyg_words.BYPASS_ON}"))
         return
     mode = session["agent_mode"]
-    desk.screen.say(desk.screen.dim(f"{short_id(session)}  {place_of(session)}. {worker}. {mode.capitalize()}: {hyg_words.MODES[mode]}."))
+    desk.screen.say(desk.screen.dim(f"{short_id(session)}  {place_of(session)}. {worker}. {hyg_words.MODE_NAMES[mode].capitalize()}: {hyg_words.MODES[mode]}."))
 
 
 async def follow(

@@ -1,41 +1,5 @@
 import SwiftUI
 
-struct SessionIndex: View {
-    @ObservedObject var chat: ChatModel
-    @EnvironmentObject private var app: AppState
-    @EnvironmentObject private var navigator: Navigator
-    @EnvironmentObject private var tips: TipJarManager
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(app.sessions.filter { !$0.isArchived }) { session in
-                        let selected = session.id == chat.session.id
-                        Button {
-                            if !selected { navigator.openSession(id: session.id, in: app, tipJar: tips) }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(session.workspaceName).type(.label).foregroundStyle(HG.muted).lineLimit(1)
-                                Text(session.title).type(.body).foregroundStyle(HG.ink).lineLimit(3)
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(selected ? HG.raised : HG.background)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .id(session.id)
-                    }
-                }
-            }
-            .onAppear { proxy.scrollTo(chat.session.id, anchor: .center) }
-        }
-        .background(HG.background)
-    }
-}
-
 /// One session: what was said, what it did, and the field to answer in.
 struct ChatScreen: View {
     @ObservedObject var chat: ChatModel
@@ -159,11 +123,8 @@ struct ChatScreen: View {
 
     var body: some View {
         let look = WorkSteps.Look(chat.work, isHere: isOnTop && scenePhase == .active && !showsReach && !showsTip)
-        let reading = fit.readingHeight(available: height)
         VStack(spacing: 0) {
             readingPane
-                .frame(maxHeight: reading)
-            if reading != nil { Spacer(minLength: fit.gap) }
             controls
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
@@ -528,7 +489,7 @@ struct ChatScreen: View {
                     workersContextStrip
                 }
             }
-            Conversation(chat: chat, onResetCare: { Task { await resetCare() } })
+            Conversation(chat: chat, write: { isTyping = true }, onResetCare: { Task { await resetCare() } })
         }
     }
 
@@ -622,7 +583,7 @@ struct ChatScreen: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rule() }
             }
-            if !isTight, let work = chat.work, let notice = ToolsText.outsideReadNotice(for: work) {
+            if !isTight, let work = chat.work, let notice = ToolsText.outsideReadNotice(for: work, mode: chat.session.agentMode) {
                 OutsideReadBanner(
                     notice: notice,
                     showsExternalNote: !chat.session.worker.isLocal,
@@ -651,8 +612,8 @@ struct ChatScreen: View {
 
     private var sessionMenu: some View {
         MoreMenu(label: Copy.Places.sessionActionsLabel) {
-            Toggle(Copy.Screen.quietSteps, isOn: $quietSteps)
-            Button(Copy.Screen.retitle) {
+            Toggle(isOn: $quietSteps) { MenuLine(title: Copy.Screen.quietSteps, icon: .eye) }
+            Button(Copy.Screen.retitle, sign: .refresh) {
                 let session = chat.session
                 Task {
                     do {
@@ -662,30 +623,30 @@ struct ChatScreen: View {
                     } catch { chat.socket.lastError = error.localizedDescription }
                 }
             }
-            Button(Copy.Screen.sideQuestion) { chat.sideQuestion = SideQuestion() }
+            Button(Copy.Screen.sideQuestion, sign: .ask) { chat.sideQuestion = SideQuestion() }
             if offersGoal {
-                Button(Copy.Agreed.goal) {
+                Button(Copy.Agreed.goal, sign: .plan) {
                     chat.voice.cancelAll()
                     editsGoal = true
                 }
                 .disabled(!chat.isInReach)
             }
             if offersPreview || chat.work?.proof?.hasProof == true {
-                Button(Copy.Preview.title) { navigator.open(.chatPreview(chat)) }
+                Button(Copy.Preview.title, sign: .preview) { navigator.open(.chatPreview(chat)) }
             }
             if appState.terminalSupport.showsEntry {
-                Button(Copy.Terminal.title) {
+                Button(Copy.Terminal.title, sign: .terminal) {
                     navigator.openTerminal(for: chat)
                 }
             }
             if showsShareAction {
-                Button(Copy.Places.share) { showsShareSheet = true }
+                Button(Copy.Places.share, sign: .share) { showsShareSheet = true }
             }
             if showsMoveAction {
-                Button(Copy.Places.moveToPlace) { showsMoveSheet = true }
+                Button(Copy.Places.moveToPlace, sign: .mac) { showsMoveSheet = true }
             }
             if showsForkAction {
-                Button(Copy.Places.forkHere) { Task { await forkSessionHere() } }
+                Button(Copy.Places.forkHere, sign: .branch) { Task { await forkSessionHere() } }
             }
         }
         .atEdge(.trailing)
@@ -1262,6 +1223,8 @@ private struct OutsideReadBanner: View {
 
 private struct Conversation: View {
     @ObservedObject var chat: ChatModel
+    /// Puts the cursor into the box.
+    let write: () -> Void
     let onResetCare: () -> Void
 
     @EnvironmentObject private var appState: AppState
@@ -1275,6 +1238,8 @@ private struct Conversation: View {
     @State private var expandedActivityIDs: Set<String> = []
     @State private var quoting: ChatMessage?
     @State private var restoring: ChatMessage?
+    @State private var made = MadeFiles()
+    @State private var shareProblem: String?
 
     private struct JumpKey: Equatable {
         let messageID: String?
@@ -1287,11 +1252,30 @@ private struct Conversation: View {
 
     private var isEmpty: Bool {
         chat.items.isEmpty && chat.need?.approval == nil && chat.socket.queuedSteers.isEmpty
-            && chat.socket.forks?.isEmpty != false && chat.socket.waiting.isEmpty
+            && chat.socket.forks?.isEmpty != false && chat.socket.waiting.isEmpty && chat.socket.firstWords == nil
     }
 
     private var mayBranch: Bool {
         appState.deviceRights == .all && chat.session.isWritableHere
+    }
+
+    /// The files of a conversation without a project, below its last answer.
+    private var whatWasMade: some View {
+        let service = PhoneFiles.of(chat.client).service
+        return VStack(alignment: .leading, spacing: 8) {
+            MadeFilesList(made: made, hold: { _ in EmptyModifier() }) { file in
+                navigator.open(file.isFolder ? .chatFiles(chat) : .chatFile(chat, path: file.path))
+            } showAll: {
+                navigator.open(.chatFiles(chat))
+            } head: {
+                EmptyView()
+            } action: { file in
+                if !file.isFolder {
+                    ShareFileButton(file: FileKey(place: .session(chat.session.id), path: file.path), size: file.size, service: service, problem: $shareProblem)
+                }
+            }
+            if let shareProblem { ProblemText(shareProblem) }
+        }
     }
 
     private func openFork(_ id: String, _ point: String?) {
@@ -1310,7 +1294,7 @@ private struct Conversation: View {
     var body: some View {
         if isEmpty {
             if chat.isBlank {
-                BlankConversation(chat: chat)
+                BlankConversation(chat: chat, write: write)
             } else if chat.socket.hasHistory {
                 // The first words are on their way to the screen.
                 Color.clear
@@ -1342,6 +1326,8 @@ private struct Conversation: View {
                                 .id(item.id)
                             ForkLinks(links: links[item.id], open: openFork)
                         }
+                        if let first = chat.socket.saidFirst { SentMessage(message: first) }
+                        if !made.shown.isEmpty, !chat.isWorking { whatWasMade }
                         WaitingMessages(socket: chat.socket)
                         ending
                     }
@@ -1357,6 +1343,7 @@ private struct Conversation: View {
                 .keeps(end)
                 .environment(\.inlineImageLoader, WorkspaceImages.loader(PhoneFiles.of(chat.client).service, sessionID: chat.session.id))
                 .environment(\.mcpAppHost, appHost)
+                .environment(\.putBackStep) { [socket = chat.socket] id in Task { await socket.putBack(id) } }
                 .scrollDismissesKeyboard(.interactively)
                 .pullForNews { await chat.socket.refreshNow() }
                 .overlay(alignment: .bottomTrailing) {
@@ -1373,6 +1360,10 @@ private struct Conversation: View {
                 .task(id: jumpKey) {
                     await jumpToTargetMessage(in: items, proxy: proxy)
                 }
+                .modifier(LooksForMadeFiles(
+                    session: chat.session, service: PhoneFiles.of(chat.client).service, messages: chat.socket.messages.count,
+                    isWorking: chat.isWorking, made: $made
+                ))
                 .sheet(item: $quoting) { message in
                     QuoteSheet(message: message) { quote in
                         guard message.sessionID == chat.session.id else { return }
@@ -1465,10 +1456,10 @@ private struct Conversation: View {
                     }
                 }
                 .contextMenu {
-                    Button(Copy.Screen.quote) { quoting = message }
+                    Button(Copy.Screen.quote, sign: .quote) { quoting = message }
                     if lastAnswer != message.id {
-                        Button(Copy.Speaking.readAloud) { chat.readAnswer(message.content) }
-                        Button(Copy.Screen.labelCopy) { UIPasteboard.general.string = message.content }
+                        Button(Copy.Speaking.readAloud, sign: .speak) { chat.readAnswer(message.content) }
+                        Button(Copy.Screen.labelCopy, sign: .copy) { UIPasteboard.general.string = message.content }
                     }
                     branchMenu(message)
                 }
@@ -1487,8 +1478,8 @@ private struct Conversation: View {
                     note: message.role == .steer ? Copy.Screen.labelSentWhileWorking("\(TimestampFormatter.short(message.createdAt))") : nil
                 )
                 .contextMenu {
-                    Button(Copy.Screen.labelCopy) { UIPasteboard.general.string = message.content }
-                    Button(Copy.Screen.labelRestoreFilesToBeforeThis) {
+                    Button(Copy.Screen.labelCopy, sign: .copy) { UIPasteboard.general.string = message.content }
+                    Button(Copy.Screen.labelRestoreFilesToBeforeThis, sign: .undo) {
                         chat.voice.cancelAll()
                         restoring = message
                     }
@@ -1553,8 +1544,10 @@ private struct Conversation: View {
             QueuedMessage(
                 text: queued.content,
                 pictureCount: queued.imageDataURLs.count,
+                attachments: queued.attachments,
                 audio: queued.audioClips,
-                place: index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
+                place: queued.paused ? Copy.Screen.labelPausedMessage
+                    : index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
                 isBusy: chat.socket.cancellingSteerIDs.contains(queued.id),
                 canChange: queued.canChange && queued.mode == .queue,
                 onChange: { original, content in
@@ -1563,7 +1556,7 @@ private struct Conversation: View {
                 onRecover: { chat.draft = QueueEdit.keeping($0, in: chat.draft) },
                 // Taking it back keeps the words: they return to the box if it is free.
                 onRemove: { Task {
-                    if await chat.socket.cancelSteer(steerID: queued.id), chat.draft.isEmpty { chat.draft = queued.content }
+                    if await chat.socket.cancelSteer(steerID: queued.id), chat.draft.isEmpty { chat.draft = await chat.socket.again(queued) }
                 } }
             )
         }
@@ -1590,10 +1583,15 @@ private struct Opening: View {
     }
 }
 
-/// A session in which nothing has been said yet.
+/// A session in which nothing has been said yet, such as one that was begun in the terminal.
 private struct BlankConversation: View {
     @ObservedObject var chat: ChatModel
+    /// Puts the cursor into the box.
+    let write: () -> Void
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var starters: [FolderStarter] = []
 
     var body: some View {
         GeometryReader { proxy in
@@ -1605,7 +1603,7 @@ private struct BlankConversation: View {
                         state: .idle, size: size, framing: .open, touch: .turnAndRipple,
                         isCovered: navigator.path.last != .chat(chat)
                     )
-                    Text(Copy.Screen.labelWhatSTheTask)
+                    Text(Copy.FirstStart.prompt)
                         .type(.title)
                         .foregroundStyle(HG.ink)
                         .padding(.top, 14)
@@ -1617,15 +1615,13 @@ private struct BlankConversation: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                         .padding(.bottom, 20)
-                    VStack(spacing: 0) {
-                        ForEach([(Copy.Transcript.labelExploreThisProject, "Explore this project"), (Copy.Transcript.labelReviewTheLatestChanges, "Review the latest changes"), (Copy.Transcript.labelFindBugsAndIssues, "Find bugs and issues")], id: \.1) { words, prompt in
-                            Button { chat.start(with: prompt) } label: {
-                                LinkRowLabel(title: words, minHeight: 48)
-                            }
-                            .buttonStyle(.row)
-                            .disabled(chat.session.isImportedPhone || !chat.draft.isEmpty || chat.voice.isBusy
-                                || chat.voice.state.attachedClip != nil || !chat.pictures.isEmpty || !chat.pins.isEmpty)
+                    if !chat.session.isImportedPhone {
+                        StartPoints(points: StartPage.points(for: chat.session, starters: starters), text: PastedDraft(chat.draft).prompt) { point in
+                            guard case let .write(words) = point.does else { return }
+                            chat.draft = PastedDraft(chat.draft).saying(words)
+                            write()
                         }
+                        .disabled(chat.voice.isBusy)
                     }
                     Spacer(minLength: 12)
                 }
@@ -1636,6 +1632,14 @@ private struct BlankConversation: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: starters)
+        .task {
+            guard !chat.session.hasNoProject, !chat.session.isImportedPhone, let client = appState.apiClient else { return }
+            let folder = chat.session.workspacePath
+            starters = StartPage.starters(
+                (try? await client.loadFolderStarters(for: folder))?.response ?? FirstStartState.fallbackStarters(for: folder)
+            )
         }
     }
 }
@@ -1666,28 +1670,40 @@ struct ReachSheet: View {
                 sandbox: Binding(get: { session.sandboxPolicy }, set: { chat.choose(SessionChanges(sandbox: $0)) })
             )
             .padding(.top, 16)
-            if ComputerSwitch(about: chat.socket.computer.about, state: chat.socket.computer.state) != .hidden {
-                Button {
-                    dismiss()
-                    navigator.open(.otherApps(chat))
-                } label: {
-                    LinkRowLabel(
-                        title: Copy.Computer.switchName,
-                        note: chat.socket.computer.state?.isOn == true ? Copy.Computer.switchOn : Copy.Computer.switchOff
-                    )
+            VStack(spacing: 0) {
+                if ComputerSwitch(about: chat.socket.computer.about, state: chat.socket.computer.state) != .hidden {
+                    Button {
+                        dismiss()
+                        navigator.open(.otherApps(chat))
+                    } label: {
+                        LinkRowLabel(
+                            title: Copy.Computer.switchName,
+                            note: chat.socket.computer.state?.isOn == true ? Copy.Computer.switchOn : Copy.Computer.switchOff
+                        )
+                    }
+                    .buttonStyle(.row)
                 }
-                .buttonStyle(.row)
-            }
-            // A copy belongs to its session, so that one stays where it is.
-            if session.copyOf == nil {
-                Button {
-                    dismiss()
-                    navigator.open(.chatFolder(chat))
-                } label: {
-                    LinkRowLabel(title: Copy.Screen.labelFolder, note: PathWords.short(session.workspacePath))
+                if session.withoutProject {
+                    Button {
+                        chat.makeProject()
+                        dismiss()
+                    } label: {
+                        LinkRowLabel(title: Copy.Made.makeProject, note: Copy.Made.makeProjectNote, hasArrow: false)
+                    }
+                    .buttonStyle(.row)
                 }
-                .buttonStyle(.row)
+                // A copy belongs to its session, so that one stays where it is.
+                if session.copyOf == nil {
+                    Button {
+                        dismiss()
+                        navigator.open(.chatFolder(chat))
+                    } label: {
+                        LinkRowLabel(title: Copy.Screen.labelFolder, note: PathWords.short(session.workspacePath))
+                    }
+                    .buttonStyle(.row)
+                }
             }
+            .padding(.top, 14)
             Button(Copy.Screen.labelDone) { dismiss() }
                 .buttonStyle(.pill(.outlined))
                 .padding(.top, 16)

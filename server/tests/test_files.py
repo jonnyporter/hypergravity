@@ -224,6 +224,7 @@ def test_names_words_and_folders(mac: Mac) -> None:
     (mac.repo / "build" / "billing.js").write_text("key\n")
     (mac.repo / ".gitignore").write_text("build/\n.env\n")
     (mac.repo / ".env").write_text("KEY=key\n")
+    (mac.repo / "elsewhere.txt").symlink_to(mac.repo.parent / "nothing there.txt")
     mac.open("src/date_test.py")
     names = mac.get("names", query="bill")["files"]
     assert names == [{"path": "src/billing.ts", "at": [4, 5, 6, 7], "is_changed": True, "kind": "text"}]
@@ -243,9 +244,14 @@ def test_names_words_and_folders(mac: Mac) -> None:
     assert mac.get("words", query="ke", whole=True)["places"] == []
 
     entries = {one["name"]: one for one in mac.get("folder")["entries"]}
+    # When it was changed last, for whoever wants the newest first. Only a file has a size worth telling.
+    changed = entries["src"].pop("changed_at")
+    assert abs(changed - time.time()) < 3600
     assert ".git" not in entries and entries["src"] == {
-        "name": "src", "path": "src", "is_folder": True, "is_ignored": False, "state": "changed",
+        "name": "src", "path": "src", "is_folder": True, "is_ignored": False, "state": "changed", "size": None,
     }  # fmt: skip
+    assert entries["a.txt"]["size"] == (mac.repo / "a.txt").stat().st_size
+    assert entries["elsewhere.txt"]["size"] is None
     assert entries["build"]["is_ignored"] and entries[".env"]["is_ignored"] and entries["a.txt"]["state"] is None
     assert entries[".gitignore"]["state"] == "changed"
     inside = {one["path"]: one["state"] for one in mac.get("folder", path="src")["entries"]}

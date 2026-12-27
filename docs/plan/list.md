@@ -116,7 +116,7 @@ On iPhone, the first actionable row on screen holds the one filled accent button
 
 | Part | Shows | Value source (route and field) | `shared/Design` part |
 |---|---|---|---|
-| Header | `Hypergravity`, `NewButton`/`PlusButton`, iPhone `Search` | Static (`MacWords.kind` when empty on iPhone) | `TypeStyle.brand`, `PlusButton`, `QuietButtonStyle` |
+| Header | `Hypergravity`, `NewButton` on the Mac (the iPhone has its box at the foot of the list), iPhone `Search` | Static (`MacWords.kind` when empty on iPhone) | `TypeStyle.brand`, `QuietButtonStyle` |
 | This Mac | Memory ring, loaded model, free memory | `GET /api/status` (`memory_*`, `loaded_models`, `model`), `GET /api/models/loading` | `MemoryHole`/`LoadingHole`/`QuietHole` (`MemoryRing.swift`), `TypeStyle.macBar`/`.name` |
 | Order toggle | `By state` / `By project` | Local `Preferences.listOrder` / `UserDefaults` | `SegmentRow` (`Rows.swift`), compact variant on Mac |
 | Order paused line | `N updates, Reorder` (only when frozen and order differs) | `ListFreeze.pendingCount` | `MacQuietStyle` / `QuietButtonStyle` |

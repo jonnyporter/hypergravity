@@ -377,7 +377,7 @@ final class ChatModel: ObservableObject, Hashable {
     /// Nothing was said in it yet. Before the Mac has answered, only its count of messages
     /// tells.
     var isBlank: Bool {
-        guard socket.messages.isEmpty, !isWorking else { return false }
+        guard socket.messages.isEmpty, socket.firstWords == nil, !isWorking else { return false }
         return socket.hasHistory || session.messageCount == 0
     }
 
@@ -1097,13 +1097,6 @@ final class ChatModel: ObservableObject, Hashable {
         )
     }
 
-    func start(with words: String) {
-        guard !isWorking, !session.isImportedPhone, !voice.isBusy, !sendingDraft,
-              draft.isEmpty, pictures.isEmpty, pins.isEmpty, voice.state.attachedClip == nil else { return }
-        draft = words
-        send()
-    }
-
     /// Clear only the parts that arrived and have not changed.
     func send(_ steer: SteerMode? = nil) {
         guard canSend else { return }
@@ -1116,12 +1109,27 @@ final class ChatModel: ObservableObject, Hashable {
         resetTargetRefresh()
         targetMessageID = nil
         sentCount += 1
+        socket.says(words, pictures: sentPictures, audio: audio)
+        // Somebody sends it and puts the phone away, while a document is still on its way.
+        let time = PastedDraft(words).given.isEmpty ? nil : BackgroundAssertion(name: "net.oovra.hypergravity.document")
         Task {
-            defer { sendingDraft = false }
+            var arrived = false
+            defer {
+                socket.hasSaid(arrived)
+                sendingDraft = false
+                time?.end()
+            }
             guard !session.isImportedPhone, audio == nil || acceptsAudio, socket.turnWorker == worker else { return }
-            let arrived: Bool
+            var steer = steer, isComplete = true
+            if time != nil {
+                // They can take a while, and what the agent does by then says how the message goes.
+                isComplete = await socket.bringDocuments(of: words)
+                steer = socket.agentState.canSteer ? steer ?? .queue : nil
+            }
             if let kept = await socket.keepIfOffline(words, images: sentPictures, hasExtras: !sentPins.isEmpty || audio != nil, interrupt: steer == .interrupt) {
                 arrived = kept
+            } else if !isComplete {
+                return
             } else if !(await socket.checkWorker(worker)) {
                 return
             } else if let steer {
@@ -1164,6 +1172,17 @@ final class ChatModel: ObservableObject, Hashable {
 
     /// The one that is chosen goes on with a summary instead of the whole conversation.
     func cleanHandOver(to worker: Worker) async { await steps.run(.cleanSwitch, work: work, agent: worker.agentID) }
+
+    /// The folder of its own becomes a project, and the conversation stays in it.
+    func makeProject() {
+        Task {
+            do {
+                take(try await appState.makeProject(of: session.id))
+            } catch {
+                socket.lastError = appState.message(for: error)
+            }
+        }
+    }
 
     @discardableResult
     private func save(_ change: SessionChanges) -> Task<Bool, Never> {

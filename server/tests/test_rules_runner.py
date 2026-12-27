@@ -359,8 +359,31 @@ async def _check_hard_gates(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     await rig.desk.runner.resolve_approval(others_apr["id"], "reject")
     assert await others_task is False
 
-    # Rule session blocks auto, auto_approve, and always_allow bypasses in turn.may().
+    # A rule on Auto is on Auto: the same review of each step, and no more questions than that.
     rule_turn = AgentTurn(rig.desk.runner, rule_session, "rule_run")
+    for sid, name, given, command in (
+        ("free_cmd", "run_command", {"command": "echo ok"}, "echo ok"),
+        ("free_edit", "edit_file", {"path": "README.md"}, None),
+    ):
+        await rule_turn.step(sid, name, given)
+        async with asyncio.timeout(5):
+            assert await rule_turn.may(sid, command=command) is True
+
+    # What the review holds for everybody it holds here too, and what guides rules is never theirs to change.
+    for sid, name, given, command in (
+        ("held_push", "run_command", {"command": "git push --force origin main"}, "git push --force origin main"),
+        ("held_rm", "run_command", {"command": "rm -rf ~/Documents"}, "rm -rf ~/Documents"),
+        ("held_toml", "edit_file", {"path": ".hypergravity/rules/my-rule.toml"}, None),
+        ("held_agents", "write_file", {"path": "src/ok.py", "others": ["AGENTS.md"]}, None),
+    ):
+        await rule_turn.step(sid, name, given)
+        task = asyncio.create_task(rule_turn.may(sid, command=command))
+        approval = await _next_approval(rig, seen)
+        await rig.desk.runner.resolve_approval(approval["id"], "reject")
+        assert await task is False, sid
+
+    # Once outside text has reached it, it asks as before, and nothing allows more than one step.
+    await rig.keeper.taint(rule_session.id, "GitHub issue #1")
     await rule_turn.step("r_cmd", "run_command", {"command": "echo ok"})
     cmd_task = asyncio.create_task(rule_turn.may("r_cmd", command="echo ok"))
     cmd_apr = await _next_approval(rig, seen)
@@ -428,6 +451,18 @@ async def _check_hard_gates(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     assert captured[0]["is_alone"] is True
     assert captured[0]["sandbox_policy"] == "workspace"
     assert clean_apr.id != runner_apr["id"]
+
+    # The agent loop, too, asks a rule nothing that Auto wouldn't, and its walls stay.
+    free_session = await rig.session(agent_id="local", agent_mode="auto", sandbox_policy="unrestricted")
+    rig.desk.runner.mark_rule_session(free_session.id)
+    tc = _tool_call("run_command", {"command": "echo ok"})
+    msg = await _assistant_message(rig.desk.runner, free_session, tc)
+    async with asyncio.timeout(5):
+        await rig.desk.runner._execute_single_tool_call(
+            session_id=free_session.id, run_id="rr2", assistant_msg=msg, tc=tc
+        )
+    assert tc.status == "completed" and tc.approval_id is None
+    assert captured[-1]["is_rule_run"] is True and captured[-1]["sandbox_policy"] == "workspace"
 
 
 def test_sandbox_profile_and_fail_closed_for_rule_runs(

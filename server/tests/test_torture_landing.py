@@ -322,6 +322,12 @@ class Story:
             self.fate[mark] = "forgotten" if mark in forgot else by
         for mark in now:
             self.fate.pop(mark, None)
+        # Once main has the exact change, a later edit back to the original
+        # value is no longer an omission by the merge that first left it out.
+        for piece in self.landed:
+            for unit in list(piece.left_out):
+                if files.get(unit) == piece.files[unit]:
+                    del piece.left_out[unit]
         old_main = self.main
         self.main, self.tip = files, await do(self.repo, "rev-parse", "main")
         self.told.append(f"{what} ({self.tip[:8]})")
@@ -366,7 +372,10 @@ class Story:
                 new[unit] = (
                     *(line for line in theirs if line not in base or line in mine), *(line for line in mine if line not in base)
                 )  # fmt: skip
-            elif choice == "both" and theirs and mine and {theirs.mode, mine.mode} == {_TEXT} if unit[0] == "file" else False:
+            elif (
+                choice == "both" and unit[0] == "file" and theirs and mine
+                and theirs.mode == mine.mode == _TEXT and b"\0" not in theirs.data and b"\0" not in mine.data
+            ):
                 new[unit] = File(_TEXT, theirs.data.rstrip(b"\n") + b"\n" + mine.data)
             elif choice != "mine":
                 new[unit] = theirs
@@ -997,3 +1006,30 @@ async def test_revert_keeps_later_files_and_counts_a_shared_mode(tmp_path: Path)
     assert not story.problems
     assert (story.repo / "lib/new").read_bytes() == b"keep"
     assert second.may_lack
+
+
+async def test_repaired_mode_is_no_longer_left_out(tmp_path: Path) -> None:
+    story = Story(tmp_path, 3, None, Counter())
+    await story.begin()
+    unit = ("mode", "cart")
+    before = story.main
+    wanted = before | {unit: _PROGRAM}
+    piece = Piece(story.repo, before, wanted, story.tip, story.tip)
+    story.pieces.append(piece)
+    story.has_landed(piece, before, is_merge=True)
+    assert piece.left_out == {unit: _TEXT}
+    for files in (wanted, before):
+        story.write(story.repo, story.main, files)
+        await do(story.repo, "commit", "-qam", "Change permissions")
+        await story.is_now(files, "changed", "a person changes permissions")
+    assert not story.problems
+    assert not piece.left_out
+
+
+def test_both_keeps_a_binary_file_whole(tmp_path: Path) -> None:
+    story = Story(tmp_path, 3, None, Counter())
+    unit = ("file", "icon")
+    story.main = {unit: File(_TEXT, b"qabcdefghijq\0")}
+    piece = Piece(tmp_path, {}, {unit: File(_TEXT, b"other\n")}, "", "")
+    # Appending text would destroy the binary even though its mark survives.
+    assert story.joined(piece, lambda: "both") == (story.main, set())

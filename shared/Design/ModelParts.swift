@@ -503,7 +503,7 @@ struct ModelPageButtons: Equatable, Sendable {
                 main: Choice(
                     title: Copy.Models.unload,
                     offer: .unload(modelID: model.id),
-                    isFilled: true
+                    isFilled: false
                 ),
                 secondary: nil,
                 showsTrash: showsTrash
@@ -1622,6 +1622,14 @@ struct ModelListRow: View {
                 }
             }
             #else
+            if offers.count == 1, !typeSize.isAccessibilitySize {
+                // One row: the size goes under the name, the one thing to do stands beside them.
+                HStack(spacing: 14) {
+                    openButton(subtitle: [model.sizeText, subtitle].filter { !$0.isEmpty }.joined(separator: ", "),
+                               includesSize: false, isBeside: true)
+                    offerButton(offers[0])
+                }
+            } else {
             openButton(subtitle: subtitle, includesSize: !typeSize.isAccessibilitySize)
             if !offers.isEmpty || (typeSize.isAccessibilitySize && !model.sizeText.isEmpty) {
                 ViewThatFits(in: .horizontal) {
@@ -1634,6 +1642,7 @@ struct ModelListRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.bottom, 6)
+            }
             }
             #endif
             if let problem, !problem.isEmpty {
@@ -1685,7 +1694,7 @@ struct ModelListRow: View {
     }
     #endif
 
-    private func openButton(subtitle: String, includesSize: Bool) -> some View {
+    private func openButton(subtitle: String, includesSize: Bool, isBeside: Bool = false) -> some View {
         Button(action: onOpen) {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -1706,8 +1715,8 @@ struct ModelListRow: View {
                 .frame(minHeight: Self.minRowHeight)
                 #else
                 .padding(.top, 8)
-                .padding(.bottom, offers.isEmpty ? 8 : 2)
-                .frame(minHeight: offers.isEmpty ? Self.minRowHeight : 48)
+                .padding(.bottom, offers.isEmpty || isBeside ? 8 : 2)
+                .frame(minHeight: offers.isEmpty || isBeside ? Self.minRowHeight : 48)
                 #endif
 
                 #if os(macOS)
@@ -1733,7 +1742,7 @@ struct ModelListRow: View {
         }
         .buttonStyle(.row)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(model.sizeText)
+        .accessibilityValue(isBeside ? "" : model.sizeText)
     }
 
     private func offerButton(_ offer: ModelsWork.Offer) -> some View {
@@ -1746,9 +1755,7 @@ struct ModelListRow: View {
             .accessibilityLabel(Copy.Phrase.modelAction("\(title)", "\(model.displayName)"))
         #else
         return Button(title, ModelRowWords.offerIcon(offer)) { onOffer(offer) }
-            .plainButton(HG.accentText)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .buttonStyle(.quiet(HG.accentText, .small, alignment: .trailing))
             .disabled(disabledOffers.contains(offer))
             .fixedSize()
             .accessibilityLabel(Copy.Phrase.modelAction("\(title)", "\(model.displayName)"))

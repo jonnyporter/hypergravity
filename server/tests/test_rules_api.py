@@ -33,7 +33,7 @@ from hypergravity_server.files import keeping
 from hypergravity_server.lmstudio import LMStudioClient
 from hypergravity_server.rights import route_scopes
 from hypergravity_server.rules_api import record_agent_suggestion
-from hypergravity_server.rules_file import format_rule_toml, rule_from_dict
+from hypergravity_server.rules_file import DEFAULT_MAX_MINUTES, format_rule_toml, rule_from_dict
 from hypergravity_server.rules_runner import canonical_payload_sha256
 from hypergravity_server.tools import (
     ALL_TOOLS,
@@ -378,7 +378,7 @@ def test_preview_create_enable_widening_and_phone_restrictions(tmp_path: Path) -
                         _schedule_spec("cmd-rule", commands=["pytest"]),
                         _schedule_spec("path-rule", paths=["src/"]),
                         _schedule_spec("rel-rule", project_rel="sub"),
-                        _schedule_spec("bud-rule", max_minutes=30),
+                        _schedule_spec("bud-rule", max_minutes=DEFAULT_MAX_MINUTES + 1),
                         _webhook_spec("hook-rule"),
                     ):
                         res = await phone_all.request(

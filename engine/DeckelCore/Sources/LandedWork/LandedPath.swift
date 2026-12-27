@@ -110,9 +110,21 @@ extension LandedRun {
             route.members.formUnion(parents.keys)
             var current = end
             while current != start {
-                guard let all = parents[current], let index = all.firstIndex(where: route.members.contains) else {
+                guard let all = parents[current], var index = all.firstIndex(where: route.members.contains) else {
                     isThere = false
                     break
+                }
+                // A fast-forward can put the previous target on the second side.
+                // Follow its edits when both parents knew the work.
+                if all.dropFirst(index + 1).contains(where: route.members.contains) {
+                    if previousTarget == nil {
+                        let log = try await git.run(["rev-list", "--walk-reflogs", "--max-count=1000", targetName, "--"])
+                        let tips = log.stdoutString.split(separator: "\n").map(String.init)
+                        previousTarget = Dictionary(zip(tips, tips.dropFirst()), uniquingKeysWith: { newest, _ in newest })
+                    }
+                    if let prior = previousTarget?[current], route.members.contains(prior), let recorded = all.firstIndex(of: prior) {
+                        index = recorded
+                    }
                 }
                 var others = all
                 others.remove(at: index)
@@ -514,7 +526,8 @@ extension LandedRun {
                 let lines = Array(old.lines[match.other])
                 guard lines.contains(where: { $0.isSignificant && taken[$0.number] != nil }) else { continue }
                 if match.own.count == 1, lines.count == 1 {
-                    if let text = taken[lines[0].number], text != item.line.text, item.oldTexts.contains(text) { continue }
+                    // A spacing edit belongs to both sides only if both wrote that spelling.
+                    if !item.oldTexts.isEmpty, taken[lines[0].number] != item.line.text { continue }
                     guard Self.isSamePlace(new, range.lowerBound, old, match.other.lowerBound) else { continue }
                 }
                 result.numbers = lines.map(\.number)
@@ -752,7 +765,16 @@ extension LandedRun {
             if change.oldMode != change.newMode, isSame || entry != nil && entry?.mode != change.newMode {
                 pending += try await whole(.mode, Item(kind: .mode, path: change.path, value: change.newMode), change, of: segment)
             }
-            if change.isRenamed, let old = change.oldPath, targetTree[old] != nil { pending += try await whole(.rename, Item(kind: .absence, path: old), change, of: segment) }
+            // When both sides renamed the file, absence of the old name
+            // alone does not mean the target took this copy's name.
+            if let old = change.oldPath, let held = segment.heldBy,
+               try await !rawChanges(base, held).contains(where: { $0.oldPath == old && $0.path == change.path }) {
+                if !isSame { texts.append(change) }
+                continue
+            }
+            if let old = change.oldPath, targetTree[old] != nil {
+                pending += try await whole(.rename, Item(kind: .absence, path: old), change, of: segment)
+            }
             if entry?.oid == change.newOID, start == segment.tip { pending.append(Self.found(change)); continue }
             if isSame {
                 let presence = Item(kind: .presence, path: change.path)
@@ -823,7 +845,10 @@ extension LandedRun {
                         missed = LineCount(added: group.added.count, removed: group.removed.count)
                     }
                     uncounted[change.path, default: LineCount()] += missed
-                    uncounted[change.path]! += LineCount(added: changedAgain, removed: changedAgain)
+                    // In overlapping ranges a moved addition can be counted twice,
+                    // but it cannot cancel a deletion from a different group.
+                    let removedAgain = segment.heldBy == nil ? changedAgain : min(changedAgain, group.removed.count - missed.removed)
+                    uncounted[change.path]! += LineCount(added: changedAgain, removed: removedAgain)
                     if segment.heldBy != nil, !items.isEmpty { heldPaths.insert(change.path) }
                     block.groups.append((group, items))
                 }

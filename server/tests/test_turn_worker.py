@@ -122,7 +122,7 @@ async def test_stopping_one_message_cannot_switch_session(desk: Desk) -> None:
     await runner.handle_steer(session.id, "never", worker=CLAUDE)
     await runner.stop(session.id)
     assert await desk.done(session) == "stopped"
-    assert not runner.get_queued_steers(session.id)
+    assert [(s.content, s.paused) for s in runner.get_queued_steers(session.id)] == [("never", True)]
     assert await desk.says(session, "again") == "completed"
     assert desk.notes("prompt")[-1].endswith("again")
     assert "never" not in [m.content for m in await desk.messages(session)]

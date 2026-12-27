@@ -15,7 +15,7 @@ final class AskedCheckTests: XCTestCase {
 
     func testTheOneLineSaysWhatIsOpen() throws {
         let shown = try XCTUnwrap(AskedShown(AskedAnswer(asked: check("missing", open: ["1"]))))
-        XCTAssertEqual(shown.line, "1 of 2 points are missing")
+        XCTAssertEqual(shown.line, "1 of 2 points missing")
         XCTAssertTrue(shown.needsALook)
         XCTAssertTrue(shown.canFinish)
         XCTAssertFalse(shown.canCheck)
@@ -23,7 +23,7 @@ final class AskedCheckTests: XCTestCase {
 
     func testAllThereHasNothingToFinish() throws {
         let shown = try XCTUnwrap(AskedShown(AskedAnswer(asked: check("all_there"))))
-        XCTAssertEqual(shown.line, "Everything you asked for is there")
+        XCTAssertEqual(shown.line, "Everything you asked for is done")
         XCTAssertFalse(shown.canFinish)
     }
 
@@ -33,7 +33,7 @@ final class AskedCheckTests: XCTestCase {
         XCTAssertTrue(shown.isStale)
         XCTAssertTrue(shown.canCheck)
         XCTAssertFalse(shown.canFinish)
-        XCTAssertEqual(shown.reader, "Reads with Claude Code, Haiku")
+        XCTAssertEqual(shown.reader, "Checks with Claude Code, Haiku")
     }
 
     func testBeforeTheFirstCheckItSaysWhoWouldRead() throws {
@@ -41,7 +41,7 @@ final class AskedCheckTests: XCTestCase {
         XCTAssertNil(AskedShown(AskedAnswer()))
         let shown = try XCTUnwrap(AskedShown(AskedAnswer(with: AskedReader(name: "Codex, Mini", free: false))))
         XCTAssertEqual(shown.checkTitle, "Check it")
-        XCTAssertEqual(shown.reader, "Reads with Codex, Mini")
+        XCTAssertEqual(shown.reader, "Checks with Codex, Mini")
     }
 
     func testTheMessageHasExactlyTheOpenPoints() {
@@ -52,7 +52,7 @@ final class AskedCheckTests: XCTestCase {
 
     func testAPlaceReadsAsFileAndLine() {
         XCTAssertEqual(check("missing").points[1].placeLabel, "app.py:3")
-        XCTAssertEqual(AskedPoint(id: "x", quote: "q", place: "reply").placeLabel, "In the answer")
+        XCTAssertEqual(AskedPoint(id: "x", quote: "q", place: "reply").placeLabel, "In the reply")
     }
 
     func testWhatAnOlderHelperLeavesOutIsNoError() throws {

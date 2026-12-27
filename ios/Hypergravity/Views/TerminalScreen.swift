@@ -14,9 +14,6 @@ struct TerminalScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    @Environment(\.windowFit) private var fit
-    @State private var height: CGFloat = 0
-    @State private var headerHeight: CGFloat = 0
     @State private var screen = TerminalScreenState()
     @State private var buffer = TerminalOutputBuffer()
     @State private var keyBarModel = TerminalKeyBarModel()
@@ -37,13 +34,11 @@ struct TerminalScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             Rule()
             content
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .screen()
-        .modifier(FoldPage(splitVertically: true))
+        .modifier(FoldPage())
         .task(id: "\(appState.pairingGeneration)-\(appState.networkGeneration)") {
             await loadTerminals()
         }
@@ -80,9 +75,7 @@ struct TerminalScreen: View {
                     HStack(spacing: 8) {
                         BackButton { closeScreen() }
                         titleText
-                        askButton
-                        newTabButton
-                        closeButton
+                        tools
                     }
                     .padding(.leading, 8)
                     .padding(.trailing, Space.side)
@@ -93,9 +86,7 @@ struct TerminalScreen: View {
                     BackButton { closeScreen() }
                     titleText
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    askButton
-                    newTabButton
-                    closeButton
+                    tools
                 }
                 .padding(.leading, 8)
                 .padding(.trailing, Space.side)
@@ -115,30 +106,20 @@ struct TerminalScreen: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private var askButton: some View {
-        Button {
-            Task { await askAboutThis() }
-        } label: {
-            Text(screen.isPreparingExcerpt ? Copy.Terminal.preparingExcerpt : Copy.Terminal.askShort)
-                .type(.label)
-                .foregroundStyle(screen.canAskAbout ? HG.muted : HG.dim)
-                .padding(.horizontal, 6)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+    /// Only while there is something to use them on.
+    @ViewBuilder
+    private var tools: some View {
+        if screen.phase == .ready {
+            IconButton(.ask, screen.isPreparingExcerpt ? Copy.Terminal.preparingExcerpt : Copy.Terminal.askAbout) {
+                Task { await askAboutThis() }
+            }
+            .disabled(!screen.canAskAbout)
         }
-        .buttonStyle(.row)
-        .disabled(!screen.canAskAbout)
-        .fixedSize()
-        .accessibilityLabel(screen.isPreparingExcerpt ? Copy.Terminal.preparingExcerpt : Copy.Terminal.askAbout)
-    }
-
-    private var newTabButton: some View {
-        IconButton(.new, Copy.Terminal.newTab) { Task { await createNewTab() } }
-            .disabled(!screen.canCreateTab)
-    }
-
-    private var closeButton: some View {
-        IconButton(.close, Copy.Terminal.close) { closeScreen() }.atEdge(.trailing)
+        if screen.phase == .ready || screen.phase == .empty {
+            IconButton(.new, Copy.Terminal.newTab) { Task { await createNewTab() } }
+                .atEdge(.trailing)
+                .disabled(!screen.canCreateTab)
+        }
     }
 
     // MARK: - Body states
@@ -148,8 +129,9 @@ struct TerminalScreen: View {
         switch screen.phase {
         case .unsupported:
             messageState(text: Copy.Terminal.updateMac)
-        case let .phoneNotAllowed(reason):
-            messageState(text: reason)
+        case .phoneNotAllowed:
+            // The Mac only says that it isn't allowed, this also says where to allow it.
+            messageState(text: Copy.Terminal.phoneOff)
         case .offlineUncached:
             if let issue = offlineIssue ?? appState.connectionIssue {
                 OutOfReach(issue: issue)
@@ -169,18 +151,13 @@ struct TerminalScreen: View {
 
     private func messageState(text: String) -> some View {
         ScreenPage {
-            VStack(spacing: 12) {
-                Text(text)
-                    .type(.body)
-                    .foregroundStyle(HG.muted)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, Space.side)
-            .padding(.top, 48)
-        } bottom: {
-            Button(Copy.Terminal.close) { closeScreen() }
-                .buttonStyle(.pill(.outlined))
+            Text(text)
+                .type(.body)
+                .foregroundStyle(HG.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, Space.side)
+                .padding(.top, 48)
         }
     }
 
@@ -217,15 +194,10 @@ struct TerminalScreen: View {
 
     private var readyState: some View {
         VStack(spacing: 0) {
-            let reading = fit.readingHeight(available: height)
-            VStack(spacing: 0) {
-                tabBar
-                Rule()
-                statusBanners
-                canvas
-            }
-            .frame(maxHeight: reading.map { max(0, $0 - headerHeight - 1) })
-            if reading != nil { Spacer(minLength: fit.gap) }
+            tabBar
+            Rule()
+            statusBanners
+            canvas
             if screen.showsKeyBar {
                 TerminalKeyBar(
                     model: $keyBarModel,

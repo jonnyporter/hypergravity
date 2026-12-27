@@ -30,8 +30,16 @@ private struct LossyOptionalDouble: Decodable {
 }
 
 enum NightLimits {
-    static let morningHourRange = 4...11
+    /// Any hour, also for somebody who works at night.
+    static let morningHourRange = 0...23
     static let defaultMorningHour = 7
+    /// Only an end in these hours is called tonight and morning.
+    static let nightHours = 4...11
+    /// The end last heard from the Mac, for the words on buttons that don't come with it.
+    static var chosenHour: Int {
+        get { UserDefaults.standard.object(forKey: "night.morningHour") as? Int ?? defaultMorningHour }
+        set { UserDefaults.standard.set(newValue, forKey: "night.morningHour") }
+    }
     static let diskFloorGBRange = 1.0...100.0
     static let defaultDiskFloorGB = 5.0
     static let visibleRowCap = 20
@@ -1500,7 +1508,7 @@ struct NightQueueState: Equatable, Sendable {
         } else if taskCount == 0 {
             statusLine = Copy.Night.emptyQueue
         } else {
-            statusLine = Copy.Night.tonightSummary(tasks: taskCount, target: targetLabel)
+            statusLine = Copy.Night.tonightSummary(tasks: taskCount, target: targetLabel, hour: overview.settings.morningHour)
         }
 
         let homeUnread = report?.homeUnreadLine ?? overview.lastReport?.homeUnreadLine

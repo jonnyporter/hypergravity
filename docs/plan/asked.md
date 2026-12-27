@@ -4,7 +4,7 @@ A finished piece of work shows what changed and which checks passed. This holds 
 
 ## What one sees
 
-One quiet line under the work, on the Mac and the iPhone: "Everything you asked for is there" or "2 of 5 points are missing". It opens the list in place: each point in the person's own words with its mark, one sentence and the place. What is missing stands on top. "Finish what's missing" writes one message with exactly these points into the message field. The person reads it, may change it, and sends it. A point can be set aside with "Fine like this", and that stays for this work. After the files change, or after the person writes again, the line says it is from before and offers to look again. In the terminal it is `hyg asked`, with `--run`, `--finish` and `--fine N`.
+One quiet line under the work, on the Mac and the iPhone: "Everything you asked for is done" or "2 of 5 points missing". It opens the list in place: each point in the person's own words with its mark, one sentence and the place. What is missing stands on top. "Finish what's missing" writes one message with exactly these points into the message field. The person reads it, may change it, and sends it. A point can be set aside with "Fine like this", and that stays for this work. After the files change, or after the person writes again, the line says it is from before and offers to look again. In the terminal it is `hyg asked`, with `--run`, `--finish` and `--fine N`.
 
 ## How it works
 

@@ -10,7 +10,7 @@ from uuid import UUID
 import aiosqlite
 from pydantic import BaseModel, Field, FiniteFloat
 
-from .models import MAX_MESSAGE_PICTURES, WorkerChoice
+from .models import MAX_GIVEN_FILES, MAX_MESSAGE_PICTURES, GivenFile, WorkerChoice
 
 
 async def stamp(conn: aiosqlite.Connection, sid: str) -> str | None:
@@ -36,9 +36,19 @@ class WorkerMessage(BaseModel):
     images: list[str] = Field(default_factory=list, max_length=MAX_MESSAGE_PICTURES)
 
 
+class FileMessage(BaseModel):
+    """Its files have come before it, and it names them. An older helper sees no content and sends nothing without them."""
+
+    content: str = Field(default="", max_length=1_000_000)
+    images: list[str] = Field(default_factory=list, max_length=MAX_MESSAGE_PICTURES)
+    worker: WorkerChoice | None = None
+    files: list[GivenFile] = Field(min_length=1, max_length=MAX_GIVEN_FILES)
+
+
 class Delivery(BaseModel):
     # Older helpers see no ordinary content and cannot send it to the default agent.
     worker_message: WorkerMessage | None = None
+    file_message: FileMessage | None = None
     id: UUID
     server_id: str
     stamp: str

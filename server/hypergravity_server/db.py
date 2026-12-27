@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import time
+import shutil
 import json
 import os
 import re
@@ -28,10 +30,8 @@ from .files import text as texts
 from .files.hiding import Values, looks_secret, without_secrets
 from .files.where import LARGEST, files_with_keys
 from .models import (
-    MAX_ATTACHMENT_SOURCE_CHARS,
     MAX_ATTACHMENT_TEXT_BYTES,
     MAX_ATTACHMENT_TITLE_CHARS,
-    MAX_MESSAGE_ATTACHMENTS,
     Asked,
     AgentMode,
     ApprovalRequest,
@@ -52,6 +52,7 @@ from .models import (
     ToolCallItem,
     UserQuestion,
     clamp_utf8_bytes,
+    within_limits,
 )
 from .preview.store import decode_pins, encode_pins, merge_pins_json
 
@@ -139,6 +140,13 @@ CREATE TABLE IF NOT EXISTS message_edits (
     written TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_message_edits ON message_edits(message);
+
+-- Messages that a Stop left unsent. A recording is kept in memory only.
+CREATE TABLE IF NOT EXISTS held_messages (
+    session_id TEXT PRIMARY KEY,
+    messages TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+);
 
 CREATE TABLE IF NOT EXISTS line_comments (
     id TEXT PRIMARY KEY,
@@ -1047,7 +1055,7 @@ def _catalog(stored: str | None) -> CatalogSnapshot | None:
     return CatalogSnapshot.model_validate_json(stored) if stored else None
 
 
-_ATTACHMENT_SCHEMA_KEYS = frozenset({"kind", "title", "source", "text"})
+_ATTACHMENT_SCHEMA_KEYS = frozenset({"kind", "title", "source", "text", "size", "id"})
 
 
 def _scrub_attachment_node(value: Any, scrub: Callable[[str], str]) -> Any:
@@ -1072,8 +1080,9 @@ def _scrub_attachment_entry(item: MessageAttachment, scrub: Callable[[str], str]
     return {
         "kind": item.kind,
         "title": scrub(item.title)[:MAX_ATTACHMENT_TITLE_CHARS] if item.title else "",
-        "source": scrub(item.source)[:MAX_ATTACHMENT_SOURCE_CHARS] if item.source else "",
+        "source": scrub(item.source)[:item.longest_source] if item.source else "",
         "text": clamp_utf8_bytes(scrub(item.text), MAX_ATTACHMENT_TEXT_BYTES) if item.text else "",
+        **({"size": item.size, "id": item.id} if item.kind == "file" else {}),
     }
 
 
@@ -1086,7 +1095,7 @@ def _encode_attachments(
         return None
     cleaned = [
         _scrub_attachment_entry(item, scrub)
-        for item in attachments[:MAX_MESSAGE_ATTACHMENTS]
+        for item in within_limits(attachments)
     ]
     return json.dumps(cleaned)
 
@@ -1114,14 +1123,12 @@ def _decode_attachments(raw: str | None) -> list[MessageAttachment]:
             item.model_copy(
                 update={
                     "title": item.title[:MAX_ATTACHMENT_TITLE_CHARS],
-                    "source": item.source[:MAX_ATTACHMENT_SOURCE_CHARS],
+                    "source": item.source[:item.longest_source],
                     "text": clamp_utf8_bytes(item.text, MAX_ATTACHMENT_TEXT_BYTES),
                 }
             )
         )
-        if len(out) >= MAX_MESSAGE_ATTACHMENTS:
-            break
-    return out
+    return within_limits(out)
 
 
 def _merge_attachments_json(
@@ -1132,7 +1139,7 @@ def _merge_attachments_json(
 ) -> str | None:
     new_dicts = [
         _scrub_attachment_entry(item, scrub)
-        for item in attachments[:MAX_MESSAGE_ATTACHMENTS]
+        for item in within_limits(attachments)
     ]
     if not existing_raw:
         return json.dumps(new_dicts) if new_dicts else None
@@ -1415,6 +1422,32 @@ class _PendingMessage:
     insert: bool = False
     attach_comments: bool = False
     scrub: Callable[[str], str] | None = None
+
+
+# How long the text a file had before it was emptied stays beside the database.
+KEPT_BEFORE_DAYS = 30
+
+
+def drop_kept_before(data_folder: Path, session_id: str) -> None:
+    """Takes away the copies of emptied files that belong to one session."""
+    if Path(session_id).name == session_id and session_id not in ("", ".."):
+        shutil.rmtree(data_folder / "kept_before" / session_id, ignore_errors=True)
+
+
+def drop_old_kept_before(data_folder: Path, now: float | None = None) -> None:
+    """Takes away the copies older than `KEPT_BEFORE_DAYS`, and the folders left empty."""
+    oldest = (time.time() if now is None else now) - KEPT_BEFORE_DAYS * 24 * 3600
+    for folder in (data_folder / "kept_before").glob("*"):
+        try:
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            for copy in folder.iterdir():
+                if copy.lstat().st_mtime < oldest:
+                    copy.unlink()
+            if not any(folder.iterdir()):
+                folder.rmdir()
+        except OSError:
+            continue  # Looked at again at the next start.
 
 
 class Database:
@@ -2284,6 +2317,26 @@ class Database:
             async with conn.execute("SELECT 1 FROM sessions WHERE workspace_path = ? LIMIT 1", (folder,)) as cur:
                 return await cur.fetchone() is not None
 
+    async def needs_given(self, session_id: str) -> bool:
+        """Whether the files that came along with messages of this session are needed still: by itself, or by one that went
+        on from it and names them."""
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?) OR EXISTS("
+                "SELECT 1 FROM messages WHERE attachments_json IS NOT NULL AND instr(attachments_json, ?) > 0)",
+                (session_id, f"/given/{session_id}/"),
+            ) as cur:
+                row = await cur.fetchone()
+        return bool(row and row[0])
+
+    async def given_moved(self, session_id: str, other: str) -> None:
+        """The messages of the other session name its own copies."""
+        await self._save_pair(
+            "UPDATE messages SET attachments_json = replace(attachments_json, ?, ?) WHERE session_id = ? AND attachments_json IS NOT NULL",
+            (f"/given/{session_id}/", f"/given/{other}/", other),
+        )
+
     async def load_typed(self) -> dict[str, bytes]:
         async with self._connect() as conn:
             await self._configure_conn(conn)
@@ -2587,6 +2640,7 @@ class Database:
                         )
                     await conn.execute("COMMIT")
                     if removed:
+                        await asyncio.to_thread(drop_kept_before, self.db_path.parent, session_id)
                         self.disk_paused.discard(session_id)
                         for mid, item in list(self._unsaved.items()):
                             if item.message.session_id == session_id:
@@ -2876,6 +2930,28 @@ class Database:
             return comment
 
         return await self._run_write(_op)
+
+    async def save_held(self, session_id: str, messages: list[dict[str, Any]]) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                if messages:
+                    await conn.execute(
+                        "INSERT OR REPLACE INTO held_messages (session_id, messages) VALUES (?, ?)",
+                        (session_id, json.dumps(messages)),
+                    )
+                else:
+                    await conn.execute("DELETE FROM held_messages WHERE session_id = ?", (session_id,))
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def all_held(self) -> dict[str, list[dict[str, Any]]]:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT session_id, messages FROM held_messages") as cur:
+                rows = await cur.fetchall()
+        return {str(row[0]): json.loads(row[1]) for row in rows}
 
     async def list_line_comments(
         self, session_id: str, *, pending_only: bool = True

@@ -505,7 +505,7 @@ enum StartModeEnum: String, AppEnum {
     static var caseDisplayRepresentations: [StartModeEnum: DisplayRepresentation] = [
         .ask: "Ask", // words: draft
         .plan: "Plan", // words: draft
-        .agent: "Agent", // words: draft
+        .agent: "Confirm", // words: draft
     ]
 
     var agentMode: AgentMode {
@@ -712,7 +712,7 @@ struct StartSessionIntent: AppIntent {
             resolvedPrompt = existing
         } else {
             resolvedPrompt = try await $prompt.requestValue(
-                IntentDialog(stringLiteral: GlanceCopy.whatShouldTheAgentDo) // words: draft
+                IntentDialog(stringLiteral: GlanceCopy.whatToWorkOn)
             )
         }
 

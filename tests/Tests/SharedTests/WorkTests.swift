@@ -299,6 +299,9 @@ struct WorkFactTests {
         #expect(wide.size == CGSize(width: 272, height: 24))
         let narrow = Flow.places(sizes, in: 170, spacing: 16, lineSpacing: 2)
         #expect(narrow.points == [CGPoint(x: 0, y: 0), CGPoint(x: 76, y: 0), CGPoint(x: 0, y: 22)])
+        // Beside a message of one's own every line ends at the right edge.
+        let right = Flow.places(sizes, in: 170, spacing: 16, lineSpacing: 2, isTrailing: true)
+        #expect(right.points == [CGPoint(x: 0, y: 0), CGPoint(x: 76, y: 0), CGPoint(x: 56, y: 22)] && right.size == narrow.size)
         // One that is wider than all of it still gets its own line.
         #expect(Flow.places([sizes[0], CGSize(width: 300, height: 20)], in: 170, spacing: 16, lineSpacing: 0).points.last == CGPoint(x: 0, y: 20))
     }

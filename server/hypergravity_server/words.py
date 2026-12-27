@@ -424,7 +424,7 @@ TEST_REVIEW = _i.Word("tests.review", "Review the changed tests before merging."
 
 
 def more_tests(n: int) -> str:
-    return _i.t("tests.more", "{n} more test changes", n=n)  # words: draft
+    return _i.t("tests.more", "{n} more changed", n=n)  # words: draft
 
 
 def tests_bent(checks: int, paths: list[str], kinds: set[str] | None = None) -> Line:
@@ -524,6 +524,18 @@ def file_now_empty(file: str, undo: bool, kept: str) -> Sentence:
     if kept:
         said = _i.t("file_now_empty.3", "{said} The text from before is kept in {kept}.", said=said, kept=kept)  # words: draft
     return said
+
+
+def file_put_back(file: str) -> Sentence:
+    return _i.t("file_put_back", "{name} is back as it was.", name=Path(file).name or file)  # words: draft
+
+
+def nothing_kept() -> Sentence:
+    return _i.t("nothing_kept", "The text from before is no longer kept.")  # words: draft
+
+
+def changed_since(kept: str) -> Sentence:
+    return _i.t("changed_since", "The file has changed since. The text from before is still in {kept}.", kept=kept)  # words: draft
 
 
 # Stopped because disk space fell below the guard floor or dropped too fast.
@@ -1522,7 +1534,7 @@ NO_ENGINE: Sentence = _i.Word("NO_ENGINE", "Hypergravity can’t read Git. A req
 ENGINE_KEEPS_ENDING: Sentence = _i.Word("ENGINE_KEEPS_ENDING", "Hypergravity’s Git component stopped repeatedly. Retrying in a minute.")
 
 # Somebody asked about a project whose folder is not there.
-NO_SUCH_FOLDER: Sentence = _i.Word("NO_SUCH_FOLDER", "This folder wasn’t found.")
+NO_SUCH_FOLDER: Sentence = _i.Word("NO_SUCH_FOLDER", "This folder wasn’t found. If it is on a drive, connect the drive and try again.")  # words: draft
 
 # It ended before it could answer.
 ENGINE_ENDED: Sentence = _i.Word("ENGINE_ENDED", "Hypergravity’s Git component stopped unexpectedly.")
@@ -1574,6 +1586,29 @@ FILE_IN_GIT: Sentence = _i.Word("FILE_IN_GIT", "This belongs to Git. Hypergravit
 # The person has no right to read or change it, or it is locked in Finder.
 # words: draft
 FILE_NOT_ALLOWED: Sentence = _i.Word("FILE_NOT_ALLOWED", "macOS denied access to this file. Nothing was changed.")
+
+# A file that goes along with a message isn't there when the message arrives. The app still has it.
+def given_gone(name: str) -> Sentence:
+    if not name:
+        return _i.t("given_gone", "A file didn’t arrive. Send the message again.")  # words: draft
+    return _i.t("given_gone.2", "{name} didn’t arrive. Send the message again.", name=name)  # words: draft
+
+
+# The only limit there is. {size} and {room} are such as "3.4 GB".
+def given_no_room(name: str, size: int, room: int) -> Sentence:
+    return _i.t(
+        "given_no_room", "{name} is {size}, and your Mac has room for {room}. Free some space there, then try again.",  # words: draft
+        name=name, size=file_size(size), room=file_size(room),
+    )
+
+
+def file_size(size: int) -> str:
+    """As the Finder writes it, with a thousand of each."""
+    for step, unit in ((10**9, "GB"), (10**6, "MB"), (10**3, "KB")):
+        if size >= step:
+            return f"{_i.number(size / step, '.1f', trim=True)} {unit}"
+    return f"{size} B"
+
 
 # words: draft
 DISK_IS_FULL: Sentence = _i.Word("DISK_IS_FULL", "Not saved, the disk is full. The file is unchanged.")
@@ -2186,7 +2221,6 @@ def host_missing_field(what: str) -> Sentence:
 def pr_watch_message(
     number: int,
     round_number: int,
-    of_rounds: int,
     *,
     failures: str = "",
     threads: list[str] | None = None,
@@ -2205,15 +2239,15 @@ def pr_watch_message(
     sections.append(
         "Find the cause and fix it locally, then run the project checks. "
         "Do not push, force-push, post replies or comments, merge, or close the pull request.\n\n"
-        f"Watch round {round_number} of {of_rounds}."
+        f"Watch round {round_number}."
     )
     return "\n\n".join(sections)
 
 
 # Queue row while an agent resolves a clash during a batch merge.
 # words: draft
-def resolving_clash(number: int, of: int) -> Line:
-    return _i.t("resolving_clash", "Resolving clash, round {number} of {of}", number=number, of=of)
+def resolving_clash(number: int) -> Line:
+    return _i.t("resolving_clash", "Resolving clash, round {number}", number=number)
 
 
 # Shown when a batch merge stops because a landed session lost lines in the target branch.
@@ -2408,12 +2442,6 @@ def uses_on(tool: str | None, server: str | None) -> Line:
 # words: draft
 def loads_skill(skill: str | None) -> Line:
     return _i.t("loads_skill", "Loading skill {skill}", skill=skill) if skill else _i.t("loads_skill.2", "Loading skill")
-
-
-# Session taint banner naming the external source that triggered extra approval checks.
-# words: draft
-def read_outside_text(source: str) -> Sentence:
-    return _i.t("read_outside_text", "Read outside text from {source}. Commands and sends ask first, even in Auto.", source=source)
 
 
 # Note shown on external agents after taint.
@@ -2644,7 +2672,7 @@ NIGHT_FIT_UNKNOWN: Part = _i.Word("NIGHT_FIT_UNKNOWN", "Fits, limit unknown")
 NIGHT_WAIT_LIMIT: Part = _i.Word("NIGHT_WAIT_LIMIT", "Waiting, near limit")
 
 # words: draft
-NIGHT_WAIT_NO_AGENT: Part = _i.Word("NIGHT_WAIT_NO_AGENT", "No agent available before morning")
+NIGHT_WAIT_NO_AGENT: Part = _i.Word("NIGHT_WAIT_NO_AGENT", "No agent available in time")
 
 
 # words: draft
@@ -2708,7 +2736,7 @@ NIGHT_NEEDS_REVIEW: Sentence = _i.Word("NIGHT_NEEDS_REVIEW", "Review this task�
 NIGHT_RESTRICTED_SANDBOX: Sentence = _i.Word("NIGHT_RESTRICTED_SANDBOX", "Night shift doesn’t allow unrestricted access.")
 
 # words: draft
-NIGHT_NO_TASKS: Sentence = _i.Word("NIGHT_NO_TASKS", "No tasks queued for tonight.")
+NIGHT_NO_TASKS: Sentence = _i.Word("NIGHT_NO_TASKS", "No tasks queued.")
 
 # words: draft
 NIGHT_ALREADY_RUNNING: Sentence = _i.Word("NIGHT_ALREADY_RUNNING", "Night shift is already running.")
@@ -2717,10 +2745,10 @@ NIGHT_ALREADY_RUNNING: Sentence = _i.Word("NIGHT_ALREADY_RUNNING", "Night shift 
 NIGHT_NO_ACTIVE_SHIFT: Sentence = _i.Word("NIGHT_NO_ACTIVE_SHIFT", "Night shift isn’t running.")
 
 # words: draft
-NIGHT_PLAN_CHANGED: Sentence = _i.Word("NIGHT_PLAN_CHANGED", "Tonight’s plan changed. Review it before starting.")
+NIGHT_PLAN_CHANGED: Sentence = _i.Word("NIGHT_PLAN_CHANGED", "The plan changed. Review it before starting.")
 
 # words: draft
-NIGHT_NO_REPORT: Sentence = _i.Word("NIGHT_NO_REPORT", "No morning report yet.")
+NIGHT_NO_REPORT: Sentence = _i.Word("NIGHT_NO_REPORT", "No report yet.")
 
 # words: draft
 NIGHT_TASK_NOT_FOUND: Sentence = _i.Word("NIGHT_TASK_NOT_FOUND", "Night task not found.")
@@ -2916,6 +2944,11 @@ def group_part_waiting(target: str) -> Line:
 # words: draft
 def group_working_count(working: int) -> Part:
     return _i.t("group_working_count", "{working} working", working=working)
+
+
+# words: draft
+def group_waiting_for_memory(waiting: int) -> Part:
+    return _i.t("group_waiting_for_memory", "{waiting} waiting for memory", waiting=waiting)
 
 
 # words: draft
@@ -4584,7 +4617,7 @@ SURE_UNDO = {
     "enable": _i.Word("sure.undo.enable", "You can pause the rule. Steps already taken will remain."),  # words: draft
     "bypass": _i.Word("sure.undo.bypass", "You can turn Bypass off again at any time."),  # words: draft
     "rights": _i.Word("sure.undo.rights", "You can change access again in Settings."),  # words: draft
-    "pair": _i.Word("sure.undo.pair", "You can remove the device in Settings."),  # words: draft
+    "pair": _i.Word("sure.undo.pair", "You can unpair the device in Settings."),  # words: draft
     "always": _i.Word("sure.undo.always", "You can remove this permission in the project."),  # words: draft
     "night": _i.Word("sure.undo.night", "You can stop Night shift. Finished work will remain."),  # words: draft
     "copy": _i.Word("sure.undo.copy", "The conversation won’t be deleted. The copy can’t be restored here."),  # words: draft

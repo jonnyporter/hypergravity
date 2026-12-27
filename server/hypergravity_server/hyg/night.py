@@ -17,14 +17,13 @@ from . import words as hyg_words
 from .commands import DONE, FAILED, Desk, reviews, agent_choice
 from .mac import HygProblem
 from .screen import Screen
-from .words import count, moment, one_line, plain, span, uses_24_hour_clock, when
+from .words import MODE_NAMES, ModeChoice, count, moment, one_line, plain, span, uses_24_hour_clock, when
 
 _OLD_HELPER = "Update Hypergravity on your Mac to use this command."
-_MIN_MORNING_HOUR = 4
-_MAX_MORNING_HOUR = 11
+_MIN_MORNING_HOUR = 0
+_MAX_MORNING_HOUR = 23
 _MIN_DISK_FLOOR_GB = 1.0
 _MAX_DISK_FLOOR_GB = 100.0
-_MODES = ("ask", "plan", "agent", "auto")
 _SOURCES = ("composer", "issue", "open_point")
 _RECOVERABLE_STATES = frozenset({"session_created", "dispatching", "running", "checking"})
 _SUBCOMMANDS = frozenset(
@@ -65,7 +64,7 @@ def add_parser(
     parser.add_argument("-C", "--folder")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("-a", "--agent", type=agent_choice)
-    parser.add_argument("--mode", choices=_MODES)
+    parser.add_argument("--mode", action=ModeChoice, bypass=False)
     parser.add_argument("--source", choices=_SOURCES)
     parser.add_argument("--ref")
     parser.add_argument("--title")
@@ -265,7 +264,7 @@ def _permission_label(item: dict[str, Any]) -> str:
     parts: list[str] = []
     raw_mode = item.get("agent_mode")
     if isinstance(raw_mode, str) and raw_mode.strip():
-        parts.append(_single_line(raw_mode))
+        parts.append(MODE_NAMES.get(raw_mode) or _single_line(raw_mode))
     raw_policy = item.get("sandbox_policy")
     if isinstance(raw_policy, str) and raw_policy.strip():
         parts.append(_single_line(raw_policy))
@@ -363,7 +362,7 @@ def _render_status(screen: Screen, payload: dict[str, Any]) -> None:
     if queued_count:
         summary_parts.append(i18n.t("hyg.night._render_status", "{value1} queued", value1=count(queued_count, 'task')))
     if morning_hour:
-        summary_parts.append(i18n.t("hyg.night._render_status.1", "morning target {value1}", value1=_format_hour(morning_hour)))
+        summary_parts.append(i18n.t("hyg.night._render_status.1", "done by {value1}", value1=_format_hour(morning_hour)))
     header = screen.bold(hyg_words.NIGHT_TITLE)
     if summary_parts:
         header = f"{header}  {screen.dim(', '.join(summary_parts))}"

@@ -832,9 +832,7 @@ import XCTest
                 var layout = fit
                 layout.largeText = large
                 return duo ? AnyView(PhoneSample(page: page, title: name, sessions: sessions)
-                        .modifier(FoldPage(columns: ["answer", "changes", "file"].contains(name),
-                                           splitVertically: ["answer", "terminal", "changes"].contains(name),
-                                           readsAbove: name == "file"))
+                        .modifier(FoldPage(columns: ["answer", "changes", "file"].contains(name)))
                         .environment(\.windowFit, layout)) : page
             }
             for (group, pages) in groups {

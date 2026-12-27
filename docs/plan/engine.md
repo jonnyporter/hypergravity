@@ -272,7 +272,7 @@ If main moved between 2 and 5, it starts again at 2, three times at most. What s
 
 `fix` sends a message that the person can read in the conversation. For checks: which failed, the first failure, and that tests may not be removed or skipped to get there. For a clash: main is taken into the copy first, so that the worker sees both sides in the files, then what the other work is for in one sentence, and that both goals have to hold. What is open is committed first, and the merge stays open while the worker writes. When no file has both sides in it any more, the merge is committed by itself. Marks that somebody commits still count as a clash. After the run the checks run again. That is one round, and it starts when a person asks.
 
-*Step 3:* up to three rounds by themselves.
+*Step 3:* by themselves, for as long as each try comes closer.
 
 ## Safety
 

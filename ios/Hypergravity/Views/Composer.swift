@@ -1,6 +1,4 @@
-import PhotosUI
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The commands that can be typed instead of a message.
 enum ChatCommand: String, CaseIterable, Identifiable {
@@ -119,12 +117,11 @@ struct ComposerBar: View {
     @Environment(\.bottomSpace) private var bottomSpace
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    @State private var picksPictures = false
     @State private var showsWho = false
+    /// So little of a name is enough before the buttons go below.
+    @ScaledMetric(relativeTo: .subheadline) private var leastName: CGFloat = 84
     /// Looks for keys in the message that is being written.
     @State private var keys = KeyWatch()
-    @State private var picked: [PhotosPickerItem] = []
-    @State private var adding: Task<Void, Never>?
     @State private var slashSkills: [ToolSkill] = []
     @State private var didLoadSkills = false
     @State private var isLoadingSkills = false
@@ -150,7 +147,7 @@ struct ComposerBar: View {
     }
 
     private var isCommand: Bool {
-        chat.voice.state.attachedClip == nil && chat.pictures.isEmpty && chat.pins.isEmpty
+        chat.voice.state.attachedClip == nil && chat.pictures.isEmpty && chat.pins.isEmpty && PastedDraft(chat.draft).given.isEmpty
             && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
     }
 
@@ -212,20 +209,19 @@ struct ComposerBar: View {
                 VStack(alignment: .leading, spacing: 0) {
                     VoiceStatusStrip(voice: chat.voice, draft: $chat.draft, acceptsAudio: chat.acceptsAudio,
                                      source: source, imported: chat.session.isImportedPhone)
-                    if !chat.pictures.isEmpty || chat.isAddingPictures { pictures }
+                    if !chat.socket.firstWords.inBox($chat.pictures).wrappedValue.isEmpty || chat.isAddingPictures { pictures }
                     if !chat.pins.isEmpty {
                         PinLines(pins: chat.pins) { pin in chat.pins.removeAll { $0.id == pin.id } }
                             .padding(.bottom, 8)
                     }
-                    PasteFiles(draft: $chat.draft)
+                    PasteFiles(draft: chat.socket.firstWords.inBox($chat.draft))
                     if !isTight, let offered {
                         SuggestionLine(text: offered) { chat.draft = offered; isTyping.wrappedValue = true }
                             .padding(.bottom, 4)
                     }
                     HStack(alignment: .top, spacing: 8) {
                         field
-                        // Its touch area reaches out of the line.
-                        addPicture.padding(.vertical, -11).padding(.trailing, -11)
+                        attach
                     }
                     buttons(isFilled).padding(.top, 8)
                 }
@@ -243,9 +239,9 @@ struct ComposerBar: View {
                     .padding(.top, 8)
             }
         }
-        .modifier(SnippetMenu(client: chat.client, text: chat.draft))
+        .modifier(SnippetMenu(client: chat.client, text: PastedDraft(chat.draft).said))
         .looksForKeys(in: chat.draft, keys)
-        .onChange(of: picksPictures || pendingTrustAction != nil) { _, covered in
+        .onChange(of: pendingTrustAction != nil) { _, covered in
             if covered { chat.voice.cancelAll() }
         }
         .task(id: chat.socket.agentState.isActive) {
@@ -259,16 +255,6 @@ struct ComposerBar: View {
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) { Rule() }
         .background(HG.background)
-        .photosPicker(
-            isPresented: $picksPictures, selection: $picked,
-            maxSelectionCount: max(1, ChatModel.mostPictures - chat.pictures.count), matching: .images
-        )
-        .onChange(of: picked) { _, items in
-            guard !items.isEmpty else { return }
-            picked = []
-            adding?.cancel()
-            adding = Task { await add(items) }
-        }
         .onChange(of: chat.wantsTyping) { _, wants in
             guard wants else { return }
             chat.wantsTyping = false
@@ -577,7 +563,7 @@ struct ComposerBar: View {
 
     private var field: some View {
         TextField(
-            "", text: PastedDraft.field($chat.draft),
+            "", text: PastedDraft.field(chat.socket.firstWords.inBox($chat.draft)),
             prompt: Text(ChoiceWords.prompt(isWorking: chat.isWorking, isWaiting: chat.need != nil)).foregroundStyle(HG.dim),
             axis: .vertical
         )
@@ -618,8 +604,7 @@ struct ComposerBar: View {
             HStack(spacing: 8) {
                 reach
                 Group { if isSteering { Color.clear.frame(height: 1) } else { who.padding(.leading, 6) } }
-                    // So little of a name is enough before the buttons go below.
-                    .frame(idealWidth: isSteering ? 4 : 84, maxWidth: .infinity, alignment: .leading)
+                    .frame(idealWidth: isSteering ? 4 : leastName, maxWidth: .infinity, alignment: .leading)
                 mic
                 if isSteering { steerButton }
                 sendButton(isFilled)
@@ -641,7 +626,7 @@ struct ComposerBar: View {
                 if isSteering {
                     steerButton.frame(maxWidth: .infinity, alignment: .trailing)
                 } else {
-                    who.frame(idealWidth: 84, maxWidth: .infinity, alignment: .leading)
+                    who.frame(idealWidth: leastName, maxWidth: .infinity, alignment: .leading)
                 }
                 HStack(spacing: 8) {
                     reach
@@ -691,9 +676,9 @@ struct ComposerBar: View {
         .accessibilityLabel(Copy.Phrase.workerName("\(Copy.Box.worker)", "\(appState.name(worker))"))
     }
 
-    private var addPicture: some View {
-        IconButton(.picture, Copy.Box.addPicture) { picksPictures = true }
-            .disabled(chat.isAddingPictures)
+    private var attach: some View {
+        AttachButton(documents: appState.takesDocuments, draft: $chat.draft, pictures: $chat.pictures,
+                     isAddingPictures: $chat.isAddingPictures, opens: { chat.voice.cancelAll() }) { chat.socket.lastError = $0 }
     }
 
     private var steerButton: some View {
@@ -733,7 +718,8 @@ struct ComposerBar: View {
             return
         }
         // Keep attachments in the composer. A side question must never become a normal turn.
-        if isCommand || SideQuestion.command(chat.draft) != nil, run(chat.draft) { return }
+        let words = PastedDraft(chat.draft).said
+        if isCommand || SideQuestion.command(words) != nil, run(words) { return }
         // A key belongs into a file and not into a conversation, so a message with one waits.
         guard chat.canSend, keys.maySend(chat.draft) else { return }
         isTyping.wrappedValue = false
@@ -745,7 +731,7 @@ struct ComposerBar: View {
         let parts = typed.split(whereSeparator: \.isWhitespace).map(String.init)
         guard let first = parts.first?.lowercased() else { return false }
         if let command = ChatCommand.allCases.first(where: { $0.word == first }) {
-            chat.draft = ""
+            chat.draft = PastedDraft(chat.draft).saying("")
             isTyping.wrappedValue = false
             switch command {
             case .side: chat.sideQuestion = SideQuestion.command(typed)
@@ -770,7 +756,7 @@ struct ComposerBar: View {
                 }
                 let word = parts.dropFirst().joined(separator: " ")
                 let bypass = appState.offersBypass && chat.session.isWritableHere
-                guard let mode = AgentMode(rawValue: word.lowercased()), mode != .bypass || bypass else {
+                guard let mode = AgentMode.typed(word), mode != .bypass || bypass else {
                     chat.socket.lastError = Copy.Freely.unknown(word, bypass: bypass)
                     return true
                 }
@@ -865,39 +851,5 @@ struct ComposerBar: View {
             chat.socket.lastError = message
             return false
         }
-    }
-
-    private func add(_ items: [PhotosPickerItem]) async {
-        chat.isAddingPictures = true
-        defer { chat.isAddingPictures = false }
-        var failed = 0, skipped = 0
-        for item in items {
-            if Task.isCancelled { return }
-            var data = try? await item.loadTransferable(type: Data.self)
-            if data == nil { data = try? await item.loadTransferable(type: PickedPicture.self)?.data }
-            guard let data, let encoded = await ImageEncodingHelper.encodeJPEGDataURLOffMain(from: data) else {
-                failed += 1
-                continue
-            }
-            if Task.isCancelled { return }
-            guard chat.pictures.count < ChatModel.mostPictures else {
-                skipped += 1
-                continue
-            }
-            if !chat.pictures.contains(encoded) { chat.pictures.append(encoded) }
-        }
-        if failed > 0 {
-            chat.socket.lastError = failed == 1 ? Copy.Screen.labelCouldnTReadImage : Copy.Screen.labelCouldnTReadImages("\(failed)")
-        } else if skipped > 0 {
-            chat.socket.lastError = Copy.Screen.labelAMessageCanIncludeAtMostImages("\(ChatModel.mostPictures)")
-        }
-    }
-}
-
-private struct PickedPicture: Transferable {
-    let data: Data
-
-    static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(importedContentType: .image) { PickedPicture(data: $0) }
     }
 }

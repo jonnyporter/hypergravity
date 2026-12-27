@@ -11,7 +11,7 @@ enum NotificationCopy {
     static var title: String { tr("NotificationCopy.title", "Notifications") } // words: draft
     static var alertMe: String { tr("NotificationCopy.alertMe", "Alert me") } // words: draft
     static var needsYou: String { tr("NotificationCopy.needsYou", "Needs you") } // words: draft
-    static var alsoReady: String { tr("NotificationCopy.alsoReady", "Also ready") } // words: draft
+    static var alsoReady: String { tr("NotificationCopy.alsoReady", "Also finished") } // words: draft
     static var off: String { tr("NotificationCopy.off", "Off") } // words: draft
 
     // Notes under the three-stop choice

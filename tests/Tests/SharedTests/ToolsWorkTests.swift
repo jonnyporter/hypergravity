@@ -187,19 +187,24 @@ struct ToolsWorkTests {
     @Test func workDecodesOutsideReadKindlyAndBuildsNotice() throws {
         let clean = try Made.work("ready", "checked", "34 checks passed")
         #expect(clean.outsideRead.isEmpty)
-        #expect(ToolsText.outsideReadNotice(for: clean) == nil)
+        #expect(ToolsText.outsideReadNotice(for: clean, mode: .agent) == nil)
 
         let tainted = try Made.work("needs_you", "approval", "Waiting", [
             "outside_read": ["https://docs.rs/tokio", "", "  ", 42, NSNull(), "github.com/org/repo#12"],
         ])
         #expect(tainted.outsideRead == ["https://docs.rs/tokio", "github.com/org/repo#12"])
-        #expect(ToolsText.outsideReadNotice(for: tainted) == "Read outside text from docs.rs and 1 more. Commands and sends ask first, even in Auto.")
+        #expect(ToolsText.outsideReadNotice(for: tainted, mode: .agent) == "Read outside text from docs.rs and 1 more. Every command asks first again.")
+        // It changes nothing there, so nothing is said.
+        for mode in [AgentMode.ask, .plan, .auto, .bypass] { #expect(ToolsText.outsideReadNotice(for: tainted, mode: mode) == nil) }
         #expect(try JSONDecoder().decode(Work.self, from: JSONEncoder().encode(tainted)) == tainted)
 
         let duplicateHost = try Made.work("needs_you", "approval", "Waiting", [
             "outside_read": ["https://docs.rs/tokio", "https://DOCS.RS/serde"],
         ])
-        #expect(ToolsText.outsideReadNotice(for: duplicateHost) == "Read outside text from docs.rs. Commands and sends ask first, even in Auto.")
+        #expect(ToolsText.outsideReadNotice(for: duplicateHost, mode: .agent) == "Read outside text from docs.rs. Every command asks first again.")
+
+        let document = try Made.work("needs_you", "approval", "Waiting", ["outside_read": ["file:Lease 2027.pdf"]])
+        #expect(ToolsText.outsideReadNotice(for: document, mode: .agent) == "Read outside text from Lease 2027.pdf. Every command asks first again.")
     }
 
     // MARK: - Filtering, sorting, and capping at 8

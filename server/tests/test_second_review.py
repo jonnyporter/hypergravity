@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
@@ -853,6 +854,19 @@ async def test_review_with_fake_agents_enforces_read_only_mode(
     finally:
         desk.runner.agents.driver = orig_driver_fn  # type: ignore[method-assign]
         await keeper.close()
+
+
+async def test_a_review_has_an_answer_for_everything_that_an_agent_asks(tmp_path: Path) -> None:
+    """The agents work with the usual turn and with this one. What only the usual one has would end every review."""
+    agents = Path(work_review.__file__).parent / "agents"
+    code = "\n".join(path.read_text() for path in agents.glob("*.py") if path.name != "turn.py")
+    asked = set(re.findall(r"self\._turn\.(\w+)", code)) - {"process", "preview_ready"}  # One is set, the other asked of the usual turn only.
+    assert {"may", "is_given"} <= asked
+    db = Database(tmp_path / "sample.db")
+    await db.init()
+    turn = _ReviewTurn(await db.create_session(title="Review", workspace_path=str(tmp_path), model_id="m"))
+    assert [name for name in sorted(asked) if not hasattr(turn, name)] == []
+    assert [name for name in re.findall(r"_turn\._runner\.(\w+)", code) if not hasattr(turn._runner, name)] == []
 
 
 async def test_review_turn_denies_all_interactive_actions(tmp_path: Path) -> None:
