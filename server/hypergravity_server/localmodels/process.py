@@ -143,7 +143,7 @@ class Child:
                 with suppress(OSError):
                     folder.mkdir(mode=0o700, exist_ok=True)
         # This variable of macOS moves both folders of the user for the program, also for what macOS
-        # itself does there on its behalf.
+        # itself does there on its behalf. A program of a signed app has to do it itself, see its start.py.
         moved = {"DIRHELPER_USER_DIR_SUFFIX": self._user_folders} if self._user_folders else {}
         self._process = await asyncio.create_subprocess_exec(
             sandbox.SANDBOX_EXEC, "-p", rules, str(self.program), *self._arguments(self.own),
