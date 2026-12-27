@@ -363,6 +363,11 @@ class WorkAsked:
         except Exception as exc:
             logger.warning("Checking finished work failed for %s (%s)", session.id, type(exc).__name__)
             problem = words.ASKED_FAILED
+        if found is None and shown.by_itself:
+            # Nobody asked for this look, so nothing is said when it does not work out.
+            self._runs.pop(session.id, None)
+            await self._tell(session.id, record.asked)
+            return
         if found is None:
             done = shown.model_copy(update={"state": "failed", "problem": str(problem)})
             review = None

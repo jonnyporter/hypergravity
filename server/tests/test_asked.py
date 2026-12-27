@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from pathlib import Path
@@ -179,6 +180,22 @@ def test_no_model_in_memory_means_nothing_happens_by_itself(tmp_path: Path) -> N
             return await asked.start(session, by_itself=True)
 
         assert client.portal.call(by_itself) is None
+        assert client.get(f"/api/sessions/{sid}/asked").json()["asked"] is None
+
+
+def test_a_look_nobody_asked_for_fails_quietly(tmp_path: Path) -> None:
+    garbage = [[StreamEvent(kind="content_delta", text="Looks great!")]]
+    for client in _make_client(tmp_path, lmstudio=MockLMStudioClient(loaded_models=[_MODEL], scripted_turns=garbage)):
+        sid = _session(client, tmp_path / "repo", "Add sign out")
+        asked = client.app.state.asked_work
+        session = client.portal.call(client.app.state.db.get_session, sid)
+
+        async def by_itself() -> Any:
+            await asked.start(session, by_itself=True)
+            while sid in asked._runs:
+                await asyncio.sleep(0.02)
+
+        client.portal.call(by_itself)
         assert client.get(f"/api/sessions/{sid}/asked").json()["asked"] is None
 
 
