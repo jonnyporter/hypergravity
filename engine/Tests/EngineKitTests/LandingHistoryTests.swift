@@ -137,3 +137,29 @@ extension LandingHistoryTests {
         #expect(facts.landed.missing.whole == 0)
     }
 }
+
+extension LandingHistoryTests {
+    @Test("Moving additions while taking in main keeps the separate deletion")
+    func movedAdditions() async throws {
+        let talk = try Talk("""
+        print -l prefix '    return route(total)' 'return total(cache)' '    return page(route)' '        user.index(page)' suffix > numbers.txt; commit Start
+        copy first; copy other
+        print -l prefix '    return route(total)' '        price' '    return total(cache)' '    return page(route)' article suffix > numbers.txt; commit Main
+        (cd ../first
+         print -l prefix '        cache.price(token)' '    return route(total)' else: 'return total(cache)' '    return cache(limit)' '        user.index(page)' suffix > numbers.txt
+         commit Mine
+         git merge -q --no-edit main || {
+           print -l prefix '    return route(total)' '        price' '    return total(cache)' article '        cache.price(token)' else: '    return cache(limit)' suffix > numbers.txt
+           commit Combine
+         })
+        git merge -q --ff-only first
+        (cd ../other; print more >> hello.txt; commit Other)
+        git merge -q --no-ff --no-commit other
+        git checkout other -- numbers.txt; commit Merge
+        """)
+        let start = try talk.run("git rev-parse other^")
+        let facts = await talk.ask("facts", ["path": talk.path("first"), "target": "main", "from": start]).ok
+        #expect(facts.added.whole == 3)
+        #expect(facts.removed.whole == 1)
+    }
+}

@@ -833,7 +833,10 @@ extension LandedRun {
                         missed = LineCount(added: group.added.count, removed: group.removed.count)
                     }
                     uncounted[change.path, default: LineCount()] += missed
-                    uncounted[change.path]! += LineCount(added: changedAgain, removed: changedAgain)
+                    // In overlapping ranges a moved addition can be counted twice,
+                    // but it cannot cancel a deletion from a different group.
+                    let removedAgain = segment.heldBy == nil ? changedAgain : min(changedAgain, group.removed.count - missed.removed)
+                    uncounted[change.path]! += LineCount(added: changedAgain, removed: removedAgain)
                     if segment.heldBy != nil, !items.isEmpty { heldPaths.insert(change.path) }
                     block.groups.append((group, items))
                 }
