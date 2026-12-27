@@ -244,7 +244,7 @@ struct TerminalScreen: View {
         let hiddenCount = screen.tabs.hiddenHistoryCount(showAllHistory: showAllHistory)
         let canCollapse = showAllHistory && screen.tabs.tabs.count > TerminalTabs.foldThreshold
 
-        return ScrollView(.horizontal) {
+        return TerminalTabScroll(selected: screen.tabs.selectedID) {
             LazyHStack(spacing: 6) {
                 ForEach(visible) { tab in
                     tabChip(tab)
@@ -265,7 +265,6 @@ struct TerminalScreen: View {
             }
             .padding(.horizontal, Space.side)
         }
-        .scrollIndicators(.hidden)
         .frame(minHeight: 46)
     }
 

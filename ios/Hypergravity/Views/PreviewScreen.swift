@@ -111,7 +111,7 @@ struct PreviewScreen: View {
                         Button(Copy.Preview.consoleTitle + " (\(model.console.count))") { showsErrors = true }
                             .foregroundStyle(HG.bad).frame(minHeight: 44)
                     }
-                    IconButton(.refresh, Copy.Preview.reload) { model.reload() }
+                    IconButton(.refresh, Copy.Preview.reload) { Task { await model.look(reload: true) } }
                     Menu(model.size.label) {
                         ForEach([PreviewSize.fit, .phone, .desktop]) { size in
                             Button(size.label) { model.size = size }
@@ -247,19 +247,30 @@ final class PreviewScreenModel: ObservableObject {
         bridge.onPointed = { [weak self] body in self?.pointed(body) }
     }
 
-    func look() async {
+    private var revision = 0
+
+    func look(reload: Bool = false) async {
+        revision += 1
+        let started = revision
         do {
             let answer = try await chat.client.fetchPreviewStatus(sessionID: chat.session.id)
+            guard started == revision, !Task.isCancelled else { return }
             state = .after(.success(answer))
         } catch {
-            if error.isCancellation { return }
+            guard started == revision, !Task.isCancelled, !error.isCancellation else { return }
             state = .after(.failure(error))
         }
-        if case let .running(ports) = state {
-            bridge.allowedPorts = ports
-            if port.map(ports.contains) != true { port = ports.first }
+        bridge.allowedPorts = state.ports
+        let next = state.selection(keeping: port)
+        if next != port {
+            bridge.close()
+            if let next { open(next) } else { port = nil }
+        } else if reload, next != nil {
+            line = nil
+            webView?.reload()
         }
         let found = try? await chat.client.fetchSimulatorsStatus()
+        guard started == revision, !Task.isCancelled else { return }
         if let found, found.isSupported {
             let choices = (found.value ?? []).filter { $0.available(to: chat.session.id) }
             simulators = choices
@@ -290,11 +301,6 @@ final class PreviewScreenModel: ObservableObject {
         if let url = PreviewAddress.root(port: next) { webView?.load(URLRequest(url: url)) }
     }
 
-    func reload() {
-        line = nil
-        webView?.reload()
-    }
-
     func find() {
         webView?.findInteraction?.presentFindNavigator(showingReplace: false)
     }
@@ -305,6 +311,7 @@ final class PreviewScreenModel: ObservableObject {
     }
 
     func close() {
+        revision += 1
         bridge.close()
     }
 

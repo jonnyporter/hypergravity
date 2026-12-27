@@ -93,7 +93,6 @@ struct TerminalDrawer: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showAllHistory = false
-    @State private var pendingCloseTab: TerminalTab?
     @GestureState private var isDraggingResize = false
     @State private var dragStartHeight: CGFloat?
 
@@ -148,34 +147,6 @@ struct TerminalDrawer: View {
             canvas
         }
         .background(HG.background)
-        .confirmationDialog(
-            Copy.Terminal.endShellAsk,
-            isPresented: Binding(
-                get: { pendingCloseTab != nil },
-                set: { if !$0 { pendingCloseTab = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingCloseTab
-        ) { tab in
-            Button(Copy.Terminal.endShell, role: .destructive) {
-                pendingCloseTab = nil
-                guard state.canConfirmClose(tabID: tab.id) else { return }
-                onCloseTab(tab.id)
-            }
-            Button(Copy.Files.cancel, role: .cancel) {
-                pendingCloseTab = nil
-            }
-        }
-        .onChange(of: state.isDisconnected) { _, isDisconnected in
-            if isDisconnected {
-                pendingCloseTab = nil
-            }
-        }
-        .onChange(of: state.tabs.tabs) { _, _ in
-            if let pending = pendingCloseTab, !state.canConfirmClose(tabID: pending.id) {
-                pendingCloseTab = nil
-            }
-        }
         .onChange(of: isDraggingResize) { _, isActive in
             if !isActive {
                 dragStartHeight = nil
@@ -241,7 +212,7 @@ struct TerminalDrawer: View {
     private var header: some View {
         let content = Group {
             if typeSize.isAccessibilitySize {
-                ScrollView(.horizontal) {
+                TerminalTabScroll(selected: state.tabs.selectedID) {
                     HStack(spacing: 12) {
                         headerTitle
                         tabStrip
@@ -251,17 +222,15 @@ struct TerminalDrawer: View {
                     }
                     .padding(.horizontal, Sized.side)
                 }
-                .scrollIndicators(.hidden)
             } else {
                 HStack(spacing: 12) {
-                    ScrollView(.horizontal) {
+                    TerminalTabScroll(selected: state.tabs.selectedID) {
                         HStack(spacing: 10) {
                             headerTitle
                             tabStrip
                             newTabButton
                         }
                     }
-                    .scrollIndicators(.hidden)
                     Spacer(minLength: 8)
                     HStack(spacing: 12) {
                         askButton
@@ -340,11 +309,8 @@ struct TerminalDrawer: View {
             .accessibilityHint(tab.cwd.isEmpty ? "" : PathWords.short(tab.cwd))
 
             IconButton(.close, isClosing ? Copy.Terminal.closing : Copy.Terminal.closeTab, size: Sized.iconTiny, color: HG.dim) {
-                if state.tabs.needsCloseConfirmation(id: tab.id) {
-                    pendingCloseTab = tab
-                } else {
-                    onCloseTab(tab.id)
-                }
+                // The delete request asks once, including with an older helper.
+                onCloseTab(tab.id)
             }
             .disabled(isClosing || state.isDisconnected)
             .accessibilityValue(label)
@@ -479,5 +445,20 @@ struct TerminalDrawer: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct TerminalTabScroll<Content: View>: View {
+    let selected: String?
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) { content() }
+                .scrollIndicators(.hidden)
+                .onChange(of: selected, initial: true) { _, tab in
+                    if let tab { proxy.scrollTo(tab) }
+                }
+        }
     }
 }

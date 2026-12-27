@@ -99,7 +99,9 @@ final class MacTerminal {
             try await api.closeTerminal(id: id)
             if drawer.tabs.selectedID == id { detach() }
             drawer.tabs.remove(id: id)
-        } catch { drawer.problem = error.localizedDescription }
+        } catch {
+            if !error.isCancellation { drawer.problem = error.localizedDescription }
+        }
     }
 
     func select(_ id: String) {
@@ -114,6 +116,7 @@ final class MacTerminal {
         writer?.finish()
         writer = nil
         socket = nil
+        drawer.isLoadingSaved = false
         selection = nil
         drawer.isReadOnly = true
         drawer.output = Data()

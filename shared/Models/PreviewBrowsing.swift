@@ -131,6 +131,16 @@ enum PreviewPhoneState: Equatable {
         }
     }
 
+    var ports: [Int] {
+        if case let .running(ports) = self { return ports }
+        return []
+    }
+
+    func selection(keeping port: Int?) -> Int? {
+        if let port, ports.contains(port) { return port }
+        return ports.first
+    }
+
     /// The one line that says why nothing is shown.
     var line: String? {
         switch self {
