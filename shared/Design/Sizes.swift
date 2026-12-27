@@ -104,6 +104,8 @@ enum Sized {
     static let row = TypeStyle.macRow
     static let strong = TypeStyle.macRowStrong
     static let note = TypeStyle.macNote
+    /// What stands below a row and belongs to it.
+    static let aside = TypeStyle.macNote
     static let mono = TypeStyle.macMono
     static let rowHeight: CGFloat = 32
     static let side: CGFloat = 20
@@ -125,6 +127,8 @@ enum Sized {
     static let row = TypeStyle.small
     static let strong = TypeStyle.smallStrong
     static let note = TypeStyle.label
+    /// What stands below a row and belongs to it.
+    static let aside = TypeStyle.body
     static let mono = TypeStyle.monoInline
     static let rowHeight: CGFloat = 44
     static let fieldPadding: CGFloat = 11

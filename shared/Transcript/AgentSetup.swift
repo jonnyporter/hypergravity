@@ -27,7 +27,7 @@ struct AgentSetup: View {
         let words = refusal ?? agent.signInWords() ?? agent.setupProblem ?? ""
         VStack(alignment: .leading, spacing: 12) {
             Text.marked(words, code: Sized.mono)
-                .type(Sized.text)
+                .type(Sized.aside)
                 .foregroundStyle(HG.ink)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -223,7 +223,7 @@ struct AgentProgramButton: View {
                 Task { await run() }
             }
             if openRow != nil || (updating && latest == nil) {
-                button.buttonStyle(.quiet(HG.accentText, Sized.text, alignment: .leading)).fixedSize()
+                button.buttonStyle(.quiet(HG.accentText, Sized.aside, alignment: .leading)).fixedSize()
             } else {
                 button.mainButton(isFilled: isFilled && !updating, size: .small)
             }
@@ -234,7 +234,7 @@ struct AgentProgramButton: View {
 
     private func note(_ text: String) -> some View {
         Text(verbatim: text)
-            .type(Sized.text)
+            .type(Sized.aside)
             .foregroundStyle(HG.muted)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)

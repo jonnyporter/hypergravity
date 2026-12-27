@@ -1097,13 +1097,16 @@ struct WindowSpace: Equatable {
     let widestSide: CGFloat
     /// There is no room for both, so the panel stands where the conversation was.
     let sideCovers: Bool
+    /// As long as the panel is open there is no room for the list, whether somebody wants it or not.
+    let givesUpList: Bool
 
     /// - Parameter wanted: the panel's width as it was dragged.
     init(width: CGFloat, showsSidebar: Bool, hasSide: Bool, wanted: CGFloat) {
         let list = showsSidebar ? Self.sidebar(in: width) : 0
         let pair = Self.smallestMiddle + Self.smallestSide
         // Leave the saved list preference alone so closing the panel restores it.
-        sidebar = hasSide && width >= pair && width < list + pair ? 0 : list
+        givesUpList = hasSide && width >= pair && width < Self.sidebar(in: width) + pair
+        sidebar = givesUpList ? 0 : list
         let rest = width - sidebar
         guard hasSide else {
             side = 0

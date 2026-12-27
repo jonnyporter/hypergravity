@@ -11,6 +11,13 @@ struct RulesView: View {
     @State private var problem: String?
     @State private var cancelling = false
 
+    private func tab(_ title: String, _ tab: WindowModel.RulesTab) -> some View {
+        let isHere = window.rulesTab == tab
+        return Button(title) { window.rulesTab = tab }
+            .buttonStyle(.macQuiet(isHere ? HG.ink : HG.dim, .macRowStrong))
+            .accessibilityAddTraits(isHere ? .isSelected : [])
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let problem {
@@ -18,15 +25,11 @@ struct RulesView: View {
             }
             if editor == nil && detail == nil {
                 TopBar(hasRule: true) {
-                    Button(Copy.Rules.title) { window.rulesTab = .active }
-                    if app.night != nil || window.rulesTab == .night {
-                        Button(Copy.Night.title) { window.rulesTab = .night }
-                    }
-                    if app.supportsWeek {
-                        Button(Copy.Week.title) { window.rulesTab = .week }
-                    }
+                    tab(Copy.Rules.title, .active)
+                    if app.night != nil || window.rulesTab == .night { tab(Copy.Night.title, .night) }
+                    if app.supportsWeek { tab(Copy.Week.title, .week) }
                     Spacer()
-                }.buttonStyle(.macQuiet())
+                }
             }
             if let editor {
                 if !editor.isEditing {
