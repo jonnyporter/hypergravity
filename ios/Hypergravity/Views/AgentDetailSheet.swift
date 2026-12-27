@@ -135,16 +135,13 @@ struct AgentDetailSheet: View {
                     .padding(.top, 18)
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                if let footer {
-                    Text(footer)
-                }
-                Text(Copy.Agents.manageOnMac)
+            if let footer {
+                Text(footer)
+                    .type(.label)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 18)
             }
-            .type(.label)
-            .foregroundStyle(HG.dim)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 18)
 
             Button(Copy.Screen.labelDone) { dismiss() }
                 .buttonStyle(.pill(.outlined))

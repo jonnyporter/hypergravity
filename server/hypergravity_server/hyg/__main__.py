@@ -60,12 +60,13 @@ hyg, Hypergravity in Terminal
   hyg retitle [SESSION]           name the session from recent messages
   hyg snip [NAME] [--save TEXT]  list, read or save text
                        /snip NAME adds it to the next message
+                       /quote TEXT quotes an answer in a session,
+                       /unquote clears quotes
   hyg side "why this change?"     ask without adding to the session
   hyg ask "why is it slow?"       ask a question without changing files
   hyg plan "split the importer"   make a plan without changing files
   hyg                             start an interactive session
   hyg go "now the docs too"       continue the last session in this folder
-  /quote TEXT          quote words from an answer, /unquote clears quotes
 {go_extra}
   git diff | hyg "review this"    include piped input with your message
 

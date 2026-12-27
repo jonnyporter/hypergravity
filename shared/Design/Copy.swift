@@ -1092,6 +1092,10 @@ enum Copy {
         // words: draft
         /// Where: button and sheet heading for adding a second account. Longest: 24.
         static var addAccount: String { tr("Agents.addAccount", "Add account") }
+        static var addAnAgent: String { tr("Agents.addAnAgent", "Add an agent") } // words: draft
+        static var shown: String { tr("Agents.shown", "Shown") } // words: draft
+        static var hidden: String { tr("Agents.hidden", "Hidden") } // words: draft
+        static func signInTo(_ name: String) -> String { tr("Agents.signInTo", "Sign in to {1}", "\(name)") } // words: draft
         // words: draft
         static var addAccountHeading: String { tr("Agents.addAccountHeading", "Add another account") }
         // words: draft
@@ -4485,6 +4489,7 @@ enum Copy {
         static var addPlace: String { tr("Places.addPlace", "Add place") }
         // words: draft
         static var computersHeading: String { tr("Places.computersHeading", "Computers") }
+        static var otherComputers: String { tr("Places.otherComputers", "Other computers") } // words: draft
         // words: draft
         static var pairedDevicesHeading: String { tr("Places.pairedDevicesHeading", "Paired devices") }
         // words: draft
@@ -4644,7 +4649,7 @@ enum Copy {
         // words: draft
         static var showFewer: String { tr("Places.showFewer", "Show fewer") }
         // words: draft
-        static var waitingForDevice: String { tr("Places.waitingForDevice", "Waiting for device") }
+        static var waitingForDevice: String { tr("Places.waitingForDevice", "Waiting for the other Mac") }
         // words: draft
         static var pairingExpired: String { tr("Places.pairingExpired", "Pairing code expired. Make a new one.") }
         // words: draft

@@ -197,7 +197,7 @@ struct NightShiftView: View {
             Text(item.title).lineLimit(2).help(item.title)
             Text([item.projectName, item.agentName, item.fitLabel(), item.reason ?? ""]
                 .filter { !$0.isEmpty }.joined(separator: " · ")).type(.macNote)
-            Text("\(item.agentMode.rawValue) · \(item.sandboxPolicy.rawValue)").type(.macMonoSmall)
+            Text("\(item.agentMode.label) · \(item.sandboxPolicy.label)").type(.macNote)
             if item.autoApprove {
                 Text(Copy.Screen.labelWorkspaceEditsAreAllowedUnapprovedCommandsWait).type(.macNote) // words: draft
             }

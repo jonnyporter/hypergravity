@@ -14,8 +14,9 @@ struct ComputersSection: View {
     @State private var isExpanded = false
 
     private var orderedPlaces: [PlaceInfo] {
+        // This page is about the Mac it is paired with; only the others stand here.
         PlacesScreenState.orderedPlaces(
-            appState.places,
+            appState.places.filter { $0.id != PlaceInfo.localID },
             localModelName: appState.loadedModelDisplayName
         )
     }
@@ -33,8 +34,9 @@ struct ComputersSection: View {
         let model = picker
         let localModelName = appState.loadedModelDisplayName
 
+        if !model.isEmpty || !search.isEmpty || (!isOfflineReadOnly && appState.placesProblem != nil && appState.placesSupport != .unsupported) {
         VStack(alignment: .leading, spacing: 0) {
-            SectionLabel(Copy.Places.computersHeading)
+            SectionLabel(Copy.Places.otherComputers)
                 .padding(.bottom, 8)
 
             if isOfflineReadOnly {
@@ -85,26 +87,7 @@ struct ComputersSection: View {
                         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
                 }
             }
-
-            if !isOfflineReadOnly,
-               appState.isLoadingPlaces,
-               appState.places.isEmpty,
-               appState.placesSupport == .unknown {
-                HStack(spacing: 10) {
-                    OrbitRing(size: 14, dotSize: 4, lineWidth: 1.4)
-                    Text(Copy.Places.loadingPlaces)
-                        .type(.label)
-                        .foregroundStyle(HG.muted)
-                }
-                .padding(.top, 10)
-            } else if !isOfflineReadOnly,
-                      PlacesScreenState.showsEmptyComputers(support: appState.placesSupport, places: appState.places) {
-                Text(Copy.Places.emptyComputers)
-                    .type(.label)
-                    .foregroundStyle(HG.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
-            }
+        }
         }
     }
 
@@ -201,7 +184,7 @@ struct ThisDeviceSection: View {
                     .padding(.top, 10)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(Copy.Phrase.changeRights("\(identity.rights.note)", "\(Copy.Places.changeRightsOnMac)"))
+                    Text(identity.rights.note)
                         .type(.label)
                         .foregroundStyle(HG.dim)
                         .fixedSize(horizontal: false, vertical: true)
@@ -245,11 +228,6 @@ struct ThisDeviceSection: View {
                     .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                     .overlay(alignment: .top) { Rule() }
                     .overlay(alignment: .bottom) { Rule() }
-                Text(Copy.Places.changeRightsOnMac)
-                    .type(.label)
-                    .foregroundStyle(HG.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
             }
         }
     }

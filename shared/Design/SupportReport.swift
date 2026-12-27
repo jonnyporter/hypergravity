@@ -66,15 +66,27 @@ private struct ReportFile: FileDocument, Identifiable {
 
 struct SupportReportButton: View {
     let client: APIClient
+    /// Where it stands at the end of a page and should not catch the eye.
+    var isQuiet = false
     @State private var file: ReportFile?
     @State private var loading = false
     @State private var exporting = false
     @State private var failed = false
 
-    var body: some View {
+    private var openButton: some View {
         Button(Copy.List.reportTitle) {
             failed = false
             loading = true
+        }
+    }
+
+    var body: some View {
+        Group {
+            if isQuiet {
+                openButton.buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+            } else {
+                openButton
+            }
         }
         .disabled(loading)
         .task(id: loading) {

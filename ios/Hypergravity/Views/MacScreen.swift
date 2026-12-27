@@ -19,6 +19,7 @@ struct MacScreen: View {
     @State private var agentsWatchToken = 0
     @State private var presentedAgentFallback: PresentedAgent?
     @State private var presentedPlaceFallback: PresentedPlace?
+    @State private var showsAddable = false
     @State private var toolsSnapshot: ToolsSnapshot?
     @State private var isToolsSupported = false
     @State private var toolsGeneration: UInt64 = 0
@@ -42,7 +43,10 @@ struct MacScreen: View {
     private var displayedAgents: [AgentInfo] { appState.agents }
 
     private var planLimits: PlanLimits {
-        PlanLimits(agents: appState.agents, workers: workersResponse?.agents ?? [])
+        PlanLimits(agents: appState.agents, workers: workersResponse?.agents ?? []).leavingOutUnknown()
+    }
+    private var usageEntries: [WorkerEntry] {
+        planLimits.usage.filter { WorkersScreenState.hasRecordedUsage($0) || ($0.record?.sessions ?? 0) > 0 }
     }
     private var effectiveAgentsState: AgentsLoadState {
         if appState.agentsUnsupported && displayedAgents.isEmpty { return .unsupported }
@@ -72,7 +76,7 @@ struct MacScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: Copy.Places.title) {
+            ScreenHead(title: macName) {
                 Button { navigator.open(.connection) } label: {
                     HStack(spacing: 8) {
                         Text(place)
@@ -230,6 +234,11 @@ struct MacScreen: View {
         )
     }
 
+    private var macName: String {
+        let name = appState.connectionConfig?.macName ?? ""
+        return name.isEmpty ? MacWords.kind(name) : name
+    }
+
     private var place: String {
         guard appState.isConnected || appState.connectionIssue == nil else { return Copy.Screen.labelNotConnected }
         return (appState.connectionConfig?.activeRoute ?? .lan).place
@@ -269,6 +278,18 @@ struct MacScreen: View {
                     .padding(.horizontal, Space.side)
                     .padding(.top, 24)
                 }
+                modelsSection
+                    .padding(.horizontal, Space.side)
+                    .padding(.top, 26)
+                agentsSection
+                    .padding(.horizontal, Space.side)
+                    .padding(.top, 26)
+                ComputersSection(onSelectPlace: openPlace)
+                    .padding(.horizontal, Space.side)
+                    .padding(.top, 26)
+                ThisDeviceSection()
+                    .padding(.horizontal, Space.side)
+                    .padding(.top, 26)
                 MorningLink(active: watchesLive, unreadOnly: false)
                     .id(appState.pairingGeneration)
                     .padding(.horizontal, Space.side)
@@ -280,28 +301,22 @@ struct MacScreen: View {
                     }.padding(.horizontal, Space.side)
                     if let error = report.error { WorkProblem(text: error.message) }
                 }
-                ComputersSection(onSelectPlace: openPlace)
-                    .padding(.horizontal, Space.side)
-                    .padding(.top, 24)
-                if let client = appState.apiClient {
-                    SupportReportButton(client: client).padding(.top, 20)
+                if !usageEntries.isEmpty {
+                    usageSection
+                        .padding(.horizontal, Space.side)
+                        .padding(.top, 26)
                 }
-                ThisDeviceSection()
-                    .padding(.horizontal, Space.side)
-                    .padding(.top, 26)
+                toolsSection
                 if PlacesScreenState.showsGuestLinksSection(links: appState.guestLinks, support: appState.guestsSupport) {
                     GuestLinksSection()
                         .padding(.horizontal, Space.side)
                         .padding(.top, 26)
                 }
-                modelsSection
-                    .padding(.horizontal, Space.side)
-                    .padding(.top, 26)
-                agentsSection
-                    .padding(.horizontal, Space.side)
-                    .padding(.top, 26)
-                workersExtraSections
-                toolsSection
+                if let client = appState.apiClient {
+                    SupportReportButton(client: client, isQuiet: true)
+                        .padding(.horizontal, Space.side)
+                        .padding(.top, 26)
+                }
             }
         }
         .pullForNews {
@@ -354,53 +369,19 @@ struct MacScreen: View {
         }
     }
 
-    @ViewBuilder
-    private var workersExtraSections: some View {
-        let supportFlag: Bool? = workersSupport.map { $0 == .supported }
-        if WorkersScreenState.showsUsageSection(support: supportFlag, isLoading: isLoadingWorkers) {
-            VStack(alignment: .leading, spacing: 26) {
-                usageSection
-                if workersSupport == .supported {
-                    routingDefaultsSection
-                }
-            }
-            .padding(.horizontal, Space.side)
-            .padding(.top, 26)
-        }
-    }
-
     private var usageSection: some View {
-        let entries = planLimits.usage
-        let state = WorkersScreenState.costSectionState(isLoading: isLoadingWorkers, agents: entries)
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             SectionLabel(Copy.Workers.usageHeading)
                 .padding(.bottom, 8)
             if let workersProblem {
                 NoticeLine(text: workersProblem, isProblem: true) { self.workersProblem = nil }
                     .padding(.bottom, 8)
             }
-            Group {
-                switch state {
-                case .loading:
-                    HStack(spacing: 12) {
-                        StatusMark(kind: .working, size: 14)
-                        Text(Copy.Workers.loadingUsage)
-                            .type(.small)
-                            .foregroundStyle(HG.muted)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-                    .overlay(alignment: .top) { Rule() }
-                    .overlay(alignment: .bottom) { Rule() }
-                case .empty:
-                    agentsNotice(Copy.Workers.noUsageRecorded)
-                case .rows:
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                            usageRow(entry, hasRule: index > 0)
-                        }
-                        Rule()
-                    }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(usageEntries.enumerated()), id: \.element.id) { index, entry in
+                    usageRow(entry, hasRule: index > 0)
                 }
+                Rule()
             }
             .opacity(workersProblem != nil ? 0.6 : 1)
         }
@@ -434,36 +415,6 @@ struct MacScreen: View {
         } else {
             LinkRowLabel(title: name, note: costLine, minHeight: 58, hasRule: hasRule, hasArrow: false)
                 .accessibilityElement(children: .combine)
-        }
-    }
-
-    private var routingDefaultsSection: some View {
-        let settings = workersResponse?.settings ?? WorkerSettings()
-        return VStack(alignment: .leading, spacing: 0) {
-            WorkersReadOnlySwitchRow(
-                title: Copy.Workers.autoHandOver,
-                isOn: settings.handOverAuto,
-                hasRule: false
-            )
-            WorkersReadOnlySwitchRow(
-                title: Copy.Workers.suggestLocal,
-                isOn: settings.suggestLocalWhenLow,
-                hasRule: true
-            )
-            LinkRowLabel(
-                title: Copy.Workers.stopGuards,
-                note: settings.guards.summaryLine,
-                minHeight: 56,
-                hasRule: true,
-                hasArrow: false
-            )
-            .accessibilityElement(children: .combine)
-            Rule()
-            Text(Copy.Workers.changeDefaultsOnMac)
-                .type(.label)
-                .foregroundStyle(HG.dim)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 10)
         }
     }
 
@@ -555,34 +506,40 @@ struct MacScreen: View {
     }
 
     private var agentsSection: some View {
-        let heading = workersSupport == .supported ? Copy.Workers.heading : Copy.FirstStart.agentsHeading
+        let present = MacPageAgents.present(displayedAgents)
+        let addable = MacPageAgents.addable(displayedAgents)
         return VStack(alignment: .leading, spacing: 0) {
-            SectionLabel(heading)
+            SectionLabel(Copy.FirstStart.agentsHeading)
                 .padding(.bottom, 8)
 
             if case .unsupported = effectiveAgentsState {
                 agentsNotice(Copy.FirstStart.updateMacForAgents)
             } else if !displayedAgents.isEmpty {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(displayedAgents) { agent in
-                        Button {
-                            presentedAgentFallback = PresentedAgent(id: agent.id, initial: agent)
-                            navigator.openAgent(agent.id)
-                        } label: {
-                            agentRow(agent)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(present) { agent in
+                        agentRow(agent)
+                    }
+                    if !addable.isEmpty {
+                        Button { showsAddable.toggle() } label: {
+                            HStack(spacing: 12) {
+                                Text(Copy.Agents.addAnAgent).type(.row).foregroundStyle(HG.muted)
+                                Spacer(minLength: 8)
+                                Chevron().foregroundStyle(HG.dim).rotationEffect(.degrees(showsAddable ? 90 : 0))
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.row)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityHint(Copy.Agents.detailHint)
+                        .overlay(alignment: .top) { Rule() }
+                        .accessibilityValue(showsAddable ? Copy.Agents.shown : Copy.Agents.hidden)
+                        if showsAddable {
+                            ForEach(addable) { agent in
+                                addableRow(agent)
+                            }
+                        }
                     }
+                    Rule()
                 }
-                Rule()
-                Text(Copy.Agents.manageOnMac)
-                    .type(.label)
-                    .foregroundStyle(HG.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 12)
             } else {
                 switch effectiveAgentsState {
                 case .checking:
@@ -597,11 +554,6 @@ struct MacScreen: View {
                     .overlay(alignment: .bottom) { Rule() }
                 case .loaded:
                     agentsNotice(Copy.FirstStart.noAgentsFound)
-                    Text(Copy.Agents.manageOnMac)
-                        .type(.label)
-                        .foregroundStyle(HG.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 12)
                 case let .failed(message):
                     ProblemText(message)
                         .padding(.vertical, 14)
@@ -625,96 +577,87 @@ struct MacScreen: View {
             .overlay(alignment: .bottom) { Rule() }
     }
 
+    private func openAgent(_ agent: AgentInfo) {
+        presentedAgentFallback = PresentedAgent(id: agent.id, initial: agent)
+        navigator.openAgent(agent.id)
+    }
+
     private func agentRow(_ agent: AgentInfo) -> some View {
-        let note = Copy.Agents.rowNote(for: agent, on: .phone)
-        let entry = workersSupport == .supported ? workersResponse?.agents.first { $0.id == agent.id } : nil
-        let suggestLocal = workersResponse?.settings.suggestLocalWhenLow ?? true
-        return HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                agentHeader(agent)
-                if agent.state == .ready || (agent.state == .checking && entry != nil) {
-                    if agent.state == .ready, let note {
-                        Text(note)
-                            .type(.label)
-                            .foregroundStyle(HG.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let entry {
-                        workerEntryDetails(
-                            entry,
-                            agent: agent,
-                            suggestLocal: suggestLocal,
-                            isAgentChecking: agent.state == .checking
-                        )
-                    } else if !usageRows(agent).isEmpty || !agent.notes.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(Array(usageRows(agent).enumerated()), id: \.offset) { _, usage in
-                                Text(usage.words())
-                            }
-                            ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, item in
-                                Text.marked(item, code: Sized.mono, HG.muted)
-                            }
+        let advice = workersSupport == .supported
+            ? workersResponse?.agents.first { $0.id == agent.id }.flatMap {
+                WorkersScreenState.adviceLine(for: $0, advice: workersResponse?.advice,
+                                              suggestLocalWhenLow: workersResponse?.settings.suggestLocalWhenLow ?? true)
+            }
+            : nil
+        let inTable = planLimits.rows.contains { $0.id == agent.id }
+        let line = MacPageAgents.line(for: agent, advice: advice, isInPlanTable: inTable)
+        let signsIn = MacPageAgents.offersSignIn(agent, on: .phone)
+        return HStack(spacing: 12) {
+            Button { openAgent(agent) } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        agentHeader(agent)
+                        if let line {
+                            Text(line)
+                                .type(.label)
+                                .foregroundStyle(HG.muted)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .type(.label)
-                        .foregroundStyle(HG.muted)
-                        .fixedSize(horizontal: false, vertical: true)
                     }
-                } else if let note {
-                    Text.marked(note, code: Sized.mono, HG.muted)
-                        .type(.label)
-                        .foregroundStyle(HG.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if !signsIn { Chevron().foregroundStyle(HG.dim) }
                 }
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Chevron().foregroundStyle(HG.dim)
+            .buttonStyle(.row)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(Copy.Agents.detailHint)
+            if signsIn {
+                Button(Copy.Agents.signIn) {
+                    Task {
+                        // The page of the agent shows the code, the link and anything that went wrong.
+                        if await appState.signIn(to: agent.id) == nil { agentsChangeGeneration &+= 1 }
+                        openAgent(agent)
+                        agentsWatchToken &+= 1
+                    }
+                }
+                .buttonStyle(.quiet(HG.accentText, .small, alignment: .trailing))
+                .accessibilityLabel(Copy.Agents.signInTo(agent.displayName))
+                .fixedSize()
+            }
         }
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
         .overlay(alignment: .top) { Rule() }
-        .contentShape(Rectangle())
     }
 
-    /// What the row itself still says about the limits: nothing when the table above says it.
-    private func usageRows(_ agent: AgentInfo) -> [AgentInfo.Usage] {
-        planLimits.rows.contains { $0.id == agent.id } ? [] : agent.usage
-    }
-
-    private func workerEntryDetails(_ entry: WorkerEntry, agent: AgentInfo, suggestLocal: Bool, isAgentChecking: Bool = false) -> some View {
-        let isChecking = isAgentChecking || entry.state == .checking
-        let isInTable = planLimits.rows.contains { $0.id == agent.id }
-        let lines = isInTable ? [] : entry.usageLines()
-        let advice = WorkersScreenState.adviceLine(
-            for: entry,
-            advice: workersResponse?.advice,
-            suggestLocalWhenLow: suggestLocal
-        )
-        let recordLine = entry.record?.line(projectName: nil) ?? Copy.Workers.noFinishedSessions
-        return VStack(alignment: .leading, spacing: 4) {
-            if isChecking {
-                Text(Copy.Workers.checkingStatus)
-                    .foregroundStyle(HG.muted)
+    @ViewBuilder
+    private func addableRow(_ agent: AgentInfo) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        layout {
+            Button { openAgent(agent) } label: {
+                Text(agent.displayName)
+                    .type(.rowStrong)
+                    .foregroundStyle(HG.ink)
+                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                Text(line)
-                    .opacity(isChecking ? 0.6 : 1)
-            }
-            if let outlook = entry.outlook {
-                Text(outlook.paceLine())
-                    .opacity(isChecking ? 0.6 : 1)
-            }
-            if let advice {
-                Text(advice)
-            }
-            Text(recordLine)
-                .foregroundStyle(HG.dim)
-            ForEach(Array(agent.notes.enumerated()), id: \.offset) { _, item in
-                Text.marked(item, code: Sized.mono, HG.muted)
+            .buttonStyle(.row)
+            if agent.kind == .builtin, agent.install != nil, let client = appState.apiClient {
+                AgentProgramButton(agent: agent, client: client, isFilled: false) {
+                    await appState.lookForAgents(again: true)
+                    agentsChangeGeneration &+= 1
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Chevron().foregroundStyle(HG.dim)
             }
         }
-        .type(.label)
-        .foregroundStyle(HG.muted)
-        .fixedSize(horizontal: false, vertical: true)
+        .overlay(alignment: .top) { Rule() }
     }
 
     @ViewBuilder
