@@ -277,3 +277,23 @@ extension LandingHistoryTests {
         #expect(detail.lost.items.map(\.path.words) == (isTheirs ? ["same"] : []))
     }
 }
+
+extension LandingHistoryTests {
+    @Test("A line is not lost when the target takes back the same words that somebody else wrote elsewhere")
+    func sameWordsTwice() async throws {
+        let talk = try Talk("""
+        seq 1 30 > code; commit Base
+        copy first; copy second
+        (cd ../first; sed -i '' '4s/.*/import os/' code; commit Mine)
+        (cd ../second; sed -i '' '20s/.*/import os/' code; commit Theirs)
+        git merge -q --no-ff --no-edit second
+        (cd ../first; git merge -q --no-edit main)
+        git merge -q --no-ff --no-edit first
+        git revert --no-edit -m 1 HEAD~1
+        """)
+        let start = try talk.run("git rev-parse first^1^")
+        let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("first"))", "target": "main", "from": start]).ok
+        #expect(detail.state.words == "arrived")
+        #expect(detail.lost.items.map(\.path.words) == [])
+    }
+}

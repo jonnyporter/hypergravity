@@ -713,11 +713,13 @@ extension LandedRun {
     }
 
     private func standing(of item: Item, in segment: Segment) async throws -> Standing {
+        var kept: Item?
         if let last = segment.last {
             switch try await follow(item, from: segment.tip, to: last) {
             case .there(var item):
                 (item.written, item.altered) = (item.letters, nil)
                 if segment.start == last { return .at(item, last) }
+                kept = item
             case .gone(let gone):
                 // The folder can also have taken in that somebody else had dropped it.
                 if try await isOwnDoing(gone, of: segment) { return .changedAgain }
@@ -725,7 +727,17 @@ extension LandedRun {
             }
         }
         guard let held = segment.heldBy else { return .at(item, segment.tip) }
-        return try await trace(item, from: segment.tip, backTo: held).map { .at($0, held) } ?? .notHeld
+        guard let before = try await trace(item, from: segment.tip, backTo: held) else { return .notHeld }
+        if let kept, let last = segment.last, try await areTwo(before, kept, held: held, last: last) { return .notHeld }
+        return .at(before, held)
+    }
+
+    /// Whether the target wrote the same words in another place, and the folder kept both: then its own line got there with the folder.
+    private func areTwo(_ theirs: Item, _ own: Item, held: String, last: String) async throws -> Bool {
+        guard own.kind == .line, theirs.path == own.path else { return false }
+        let map = LineMap(try await hunks(from: held, to: last, path: own.path))
+        let places = theirs.numbers.compactMap(map.place)
+        return places.count == theirs.numbers.count && Set(places).isDisjoint(with: own.numbers)
     }
 
     /// Whether the work itself took something out later. A merge only carries on what one of its sides had done before.
