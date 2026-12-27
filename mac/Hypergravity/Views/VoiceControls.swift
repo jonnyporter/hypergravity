@@ -9,7 +9,12 @@ struct ReadAloudButton: View {
 
     var body: some View {
         let active = isReading || isPreparing
-        IconButton(.speak, active ? Copy.Speaking.stopReading : title, isActive: active, action: action)
+        HStack(spacing: 4) {
+            IconButton(.speak, active ? Copy.Speaking.stopReading : title, isActive: active, action: action)
+            if active, MacVoices.shared.isOffering {
+                Button(Copy.Voices.better) { Desk.shared.openSettings(.voice) }.buttonStyle(.macQuiet())
+            }
+        }
     }
 }
 

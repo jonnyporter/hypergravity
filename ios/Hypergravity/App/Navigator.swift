@@ -13,6 +13,7 @@ enum Route: Hashable {
     case phoneLocal
     case phoneEndpoints
     case colors
+    case voice
     case language
     case trackers
     case imports

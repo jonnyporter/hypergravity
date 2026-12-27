@@ -4210,6 +4210,55 @@ enum Copy {
         }
     }
 
+    // MARK: - The voice that reads aloud
+
+    enum Voices {
+        // words: draft
+        /// Where: name of the settings page and of the row that leads there. Longest: 16.
+        static var title: String { tr("Voices.title", "Voice") }
+        // words: draft
+        /// Where: one quiet line on top of the page. Longest: 60.
+        static var note: String { tr("Voices.note", "Reads answers aloud on your Mac and iPhone.") }
+        // words: draft
+        /// Where: above the two groups of voices. Longest: 14 each.
+        static var women: String { tr("Voices.women", "Women") }
+        // words: draft
+        static var men: String { tr("Voices.men", "Men") }
+        // words: draft
+        /// Where: small note below the name of a voice. All others are American. Longest: 14.
+        static var british: String { tr("Voices.british", "British") }
+        // words: draft
+        /// Where: last choice of the list, the voice that comes with the iPhone or the Mac. Longest: 24.
+        static var system: String { tr("Voices.system", "System voice") }
+        // words: draft
+        /// Where: above four choices from 0.8 to 1.5 times as fast. Longest: 14.
+        static var speed: String { tr("Voices.speed", "Speed") }
+        // words: draft
+        /// Where: one of the four choices. {1} is a number such as 1.2.
+        static func times(_ number: String) -> String { tr("Voices.times", "{1}×", number) }
+        // words: draft
+        /// Where: the filled button at the foot of the page while the voices are not on the Mac yet. Longest: 22.
+        static var download: String { tr("Voices.download", "Download voices") }
+        // words: draft
+        /// Where: below that button. {1} is a size such as 331 MB. Longest: 78.
+        static func downloadNote(_ size: String) -> String {
+            tr("Voices.downloadNote", "{1}, once. They stay on your Mac and need no internet.", size)
+        }
+        // words: draft
+        /// Where: quiet button at the foot of the page once they are there, then the question and its button.
+        static var remove: String { tr("Voices.remove", "Remove voices") }
+        // words: draft
+        static var removeQuestion: String { tr("Voices.removeQuestion", "Remove these voices from your Mac?") }
+        // words: draft
+        static var removeNote: String { tr("Voices.removeNote", "You can download them again at any time.") }
+        // words: draft
+        /// Where: quiet link beside the speaker while the system voice reads and better ones could be had. Longest: 18.
+        static var better: String { tr("Voices.better", "Better voices") }
+        // words: draft
+        /// Where: spoken by VoiceOver on a voice. Longest: 48.
+        static var hint: String { tr("Voices.hint", "Chooses this voice and plays a sample") }
+    }
+
     // MARK: - Speaking and listening
 
     enum Speaking {

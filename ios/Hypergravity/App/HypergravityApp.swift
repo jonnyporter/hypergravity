@@ -403,6 +403,7 @@ struct RouteScreen: View {
         case .phoneLocal: PhoneLocalScreen()
         case .phoneEndpoints: PhoneEndpointsScreen()
         case .colors: ColorsScreen()
+        case .voice: VoiceScreen()
         case .language: LanguageScreen()
         case .trackers: TrackersScreen()
         case .imports: ImportScreen()

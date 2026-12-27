@@ -604,6 +604,8 @@ final class AppModel {
             modelsWork = work
         }
         connected = running
+        MacVoices.shared.isReachable = { [weak self] in self?.connected != nil }
+        MacVoices.shared.connect(client)
         isOldHelper = false
         modelSettingsUnsupported = false
         needsModelSettingsRefresh = true

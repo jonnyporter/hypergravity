@@ -84,7 +84,9 @@ final class AppState: ObservableObject {
     @Published private(set) var trackersSupport = MovingInPhoneEntry.TrackersSupportState()
     var trackersSnapshot: HostsSnapshot? { trackersSupport.snapshot }
     var supportsTrackers: Bool { trackersSupport.isSupported }
-    @Published private(set) var isConnected: Bool = false
+    @Published private(set) var isConnected: Bool = false {
+        didSet { if isConnected, !oldValue { Task { await MacVoices.shared.look() } } }
+    }
     @Published private(set) var isRefreshing: Bool = false
     @Published private(set) var isSwitchingModel: Bool = false
     /// What the sessions that wait are waiting for, by session.
@@ -145,7 +147,9 @@ final class AppState: ObservableObject {
     let liveActivity = LiveActivityController()
     #endif
 
-    @Published private(set) var apiClient: APIClient?
+    @Published private(set) var apiClient: APIClient? {
+        didSet { MacVoices.shared.connect(apiClient) }
+    }
     /// Where documents go before their message, once the helper takes them.
     var takesDocuments: APIClient? { serverStatus?.takesFiles == true ? apiClient : nil }
     private var projectWorks: [String: ProjectWork] = [:]
@@ -280,6 +284,8 @@ final class AppState: ObservableObject {
         Task { [weak self] in
             await self?.reloadPhoneLocal()
         }
+        MacVoices.shared.isReachable = { [weak self] in self?.isConnected == true }
+        MacVoices.shared.connect(apiClient)
     }
 
     deinit {

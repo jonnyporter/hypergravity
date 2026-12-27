@@ -3,14 +3,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, thisMac, models, agents, colors, connection, language, keyboard, computer, trackers
+    case general, thisMac, models, agents, voice, colors, connection, language, keyboard, computer, trackers
 
     static var allCases: [Self] {
         pages(for: .shared)
     }
 
     static func pages(for language: AppLanguage) -> [Self] {
-        var pages: [Self] = [.general, .thisMac, .models, .agents, .colors, .connection]
+        var pages: [Self] = [.general, .thisMac, .models, .agents, .voice, .colors, .connection]
         if language.available.count > 1 { pages.append(.language) }
         return pages + [.keyboard, .computer, .trackers]
     }
@@ -23,6 +23,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .thisMac: return Copy.List.thisMac
         case .models: return Copy.Models.settingsName
         case .agents: return Copy.Agents.name
+        case .voice: return Copy.Voices.title
         case .colors: return Copy.Screen.labelColors
         case .connection: return Copy.Screen.labelConnection
         case .language: return Copy.Language.title
@@ -58,6 +59,7 @@ struct SettingsView: View {
                 case .thisMac: ThisMacPage()
                 case .models: ModelSettingsView()
                 case .agents: AgentsPage()
+                case .voice: VoiceSettingsPage()
                 case .colors: ColorsPage()
                 case .connection: ConnectionPage()
                 case .language:
@@ -105,6 +107,19 @@ struct PageScroll<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+// MARK: - Voice
+
+private struct VoiceSettingsPage: View {
+    private let voices = MacVoices.shared
+
+    var body: some View {
+        PageScroll {
+            VoicesPage(voices: voices)
+            VoicesFoot(voices: voices).padding(.top, 26)
+        }
     }
 }
 

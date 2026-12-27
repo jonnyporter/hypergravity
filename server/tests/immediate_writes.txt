@@ -48,6 +48,11 @@ POST tools/servers/{}/sign-in tools/skill-folders tools/skills/{}/reveal
 # Local models. Unloading has a local question when in use.
 POST lmstudio/start models/downloads models/helper models/load models/places models/reveal models/unload
 
+# Voices for reading aloud. Removing them has a local question, and they can be fetched again.
+DELETE voices voices/download
+POST voices/download voices/speak
+PUT voices/choice
+
 # Read a preview, offer a suggestion, or carry out part of a transfer approved at its origin.
 POST places/move/abort places/move/finalize places/move/receive project/checkpoints/{}/preview
 POST requests/open rules/preview rules/suggestions sure tools/mcp-app/call

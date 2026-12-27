@@ -252,6 +252,13 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "POST /api/models/helper": "all",
     "POST /api/models/downloads/{id}": "all",
     "POST /api/models/trash": "all",
+    "GET /api/voices": "look",
+    "PUT /api/voices/choice": "all",
+    "POST /api/voices/download": "all",
+    "DELETE /api/voices/download": "all",
+    "DELETE /api/voices": "all",
+    "GET /api/voices/{voice}/sample": "look",
+    "POST /api/voices/speak": "look",
     "POST /api/models/reveal": "mac_only",
     # places/api.py
     "GET /api/places": "look",
