@@ -37,6 +37,7 @@ struct PairView: View {
         .clipped()
         .ignoresSafeArea()
         .background { PairingReader(work: work) }
+        .onExitCommand(perform: close)
         .windowLife()
         .macLook()
         .onChange(of: app.isConnected) { _, isConnected in if !isConnected { work.lost() } }
@@ -198,7 +199,7 @@ struct PairView: View {
                     note: isFar ? Copy.Screen.labelOnTheSameWiFiOrVia : Copy.Screen.labelOnTheSameWiFi
                 )
                 // macOS asks once, with the first device.
-                if app.phones.isEmpty {
+                if work.kind == .phone && app.phones.isEmpty {
                     Text(PermissionHint.macLocalNetwork.text)
                         .type(.macNote)
                         .foregroundStyle(HG.dim)
