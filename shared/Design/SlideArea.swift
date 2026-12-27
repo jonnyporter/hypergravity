@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// Says that a finger holds a slider, so that what is around it can stay where it is until then.
+@MainActor
+final class SlideHold: ObservableObject {
+    @Published var isHeld = false
+}
+
+private struct SlideHoldKey: EnvironmentKey {
+    static let defaultValue: SlideHold? = nil
+}
+
+extension EnvironmentValues {
+    var slideHold: SlideHold? {
+        get { self[SlideHoldKey.self] }
+        set { self[SlideHoldKey.self] = newValue }
+    }
+}
+
 /// Turns a finger or the pointer into a place along a line, 0...1.
 ///
 /// On the phone it is a control like the system's slider: a page that scrolls, a sheet that can
@@ -67,9 +84,13 @@ extension SlideArea: UIViewRepresentable {
         if !control.isTracking { control.grip = grip }
         control.onMove = onMove
         control.onEnd = onEnd
+        control.hold = context.environment.slideHold
     }
 
+    static func dismantleUIView(_ control: SlideControl, coordinator: ()) { control.hold?.isHeld = false }
+
     final class SlideControl: UIControl {
+        weak var hold: SlideHold?
         var inset: CGFloat = 0
         var grip = Grip.line
         var onMove: ((Double) -> Void)?
@@ -80,6 +101,7 @@ extension SlideArea: UIViewRepresentable {
         }
 
         override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            hold?.isHeld = true
             move(touch)
             return true
         }
@@ -92,9 +114,13 @@ extension SlideArea: UIViewRepresentable {
         override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
             if let touch { move(touch) }
             onEnd?(touch != nil)
+            hold?.isHeld = false
         }
 
-        override func cancelTracking(with event: UIEvent?) { onEnd?(false) }
+        override func cancelTracking(with event: UIEvent?) {
+            onEnd?(false)
+            hold?.isHeld = false
+        }
 
         /// Asked for every gesture around it, too: a page that wants to scroll, a sheet that is pulled.
         override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {

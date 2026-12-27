@@ -1,11 +1,14 @@
 import SwiftUI
 
-/// A question or a short choice that slides up from the bottom, as high as what it says.
+/// A question or a short choice that slides up from the bottom, as high as what it says. While a finger holds a
+/// slider in it, it keeps its height, so the slider stays under the finger.
 struct BottomSheet<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
 
     @State private var height: CGFloat = 340
+    @State private var needed: CGFloat = 340
+    @StateObject private var hold = SlideHold()
 
     var body: some View {
         ScrollView {
@@ -21,7 +24,14 @@ struct BottomSheet<Content: View>: View {
             .padding(.horizontal, Space.side)
             .padding(.top, 30)
             .padding(.bottom, 12)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                needed = $0
+                if !hold.isHeld { height = $0 }
+            }
+            .environment(\.slideHold, hold)
+        }
+        .onChange(of: hold.isHeld) { _, isHeld in
+            if !isHeld { height = needed }
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(HG.raised.ignoresSafeArea())
