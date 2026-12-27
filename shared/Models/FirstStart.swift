@@ -383,7 +383,6 @@ struct QueuedStart: Equatable, Sendable {
     enum ArmResult: Equatable, Sendable {
         case armed(QueuedStart)
         case needsKeyReview
-        case needsAutoConfirmation
         case emptyDraft
         case unavailableDownload
     }
@@ -441,13 +440,12 @@ struct QueuedStart: Equatable, Sendable {
         self.status = status
     }
 
-    /// Runs the key check before Auto confirmation so secrets are never approved silently.
+    /// Every mode checks the draft for keys before queuing it.
     @MainActor
     static func arm(
         download: ModelDownload,
         draft: Draft,
-        keys: KeyWatch,
-        autoConfirmed: Bool = false
+        keys: KeyWatch
     ) -> ArmResult {
         guard draft.hasContent, !draft.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .emptyDraft
@@ -458,16 +456,6 @@ struct QueuedStart: Equatable, Sendable {
             return .unavailableDownload
         }
         let initialStatus: Status = (download.state == .paused || download.state == .offline) ? .paused : .waiting
-        if draft.mode == .auto && !autoConfirmed {
-            // Read without calling `maySend` so a key already allowed via `leave` stays allowed
-            // until Auto is confirmed and `maySend` consumes it on the final arm call.
-            keys.read(draft.text)
-            if keys.found != nil {
-                _ = keys.maySend(draft.text)
-                return .needsKeyReview
-            }
-            return .needsAutoConfirmation
-        }
         guard keys.maySend(draft.text) else {
             return .needsKeyReview
         }

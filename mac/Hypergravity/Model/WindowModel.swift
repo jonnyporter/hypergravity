@@ -791,20 +791,12 @@ final class WindowModel {
         guard let draft = makeQueuedDraft(fallbackFolder: app.suggestedFolder) else {
             return .emptyDraft
         }
-        let result = QueuedStart.arm(
-            download: download,
-            draft: draft,
-            keys: keys,
-            autoConfirmed: true
-        )
-        switch result {
-        case let .armed(queued):
+        let result = QueuedStart.arm(download: download, draft: draft, keys: keys)
+        if case let .armed(queued) = result {
             app.problem = nil
             lastSelectedDownloadName = download.displayName
             queuedStart = queued
             syncQueuedStartWatch(with: app.modelsWork)
-        case .needsAutoConfirmation, .needsKeyReview, .emptyDraft, .unavailableDownload:
-            break
         }
         return result
     }

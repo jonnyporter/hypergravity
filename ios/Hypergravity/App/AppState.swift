@@ -486,6 +486,10 @@ final class AppState: ObservableObject {
         PlacesScreenState.remotePlaces(from: places)
     }
 
+    var offersBypass: Bool {
+        serverStatus?.bypassModes == true && deviceRights == .all
+    }
+
     var deviceRights: DeviceRights {
         PlacesScreenState.effectiveRights(deviceIdentity)
     }

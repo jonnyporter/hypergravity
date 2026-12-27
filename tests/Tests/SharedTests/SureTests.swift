@@ -84,6 +84,34 @@ struct SureTests {
                          urlSessionConfiguration: session, presenter: review)
     }
 
+    @Test func bypassWaitsForConsentAndAutoNeedsNoPreview() async throws {
+        let api = client { prompt in
+            #expect(prompt.facts.action == Copy.Sure.bypass)
+            await prompt.load()
+            #expect(prompt.ready)
+            throw CancellationError()
+        }
+        for mode in [AgentMode.auto, .bypass] {
+            let request = CreateSessionRequest(title: nil, workspacePath: "/project", modelID: "local",
+                                               reasoningEffort: .medium, agentMode: mode, contextLength: 0, autoApprove: false)
+            for create in [true, false] {
+                QuestionTransport.clear()
+                do {
+                    if create { _ = try await api.createSession(request) }
+                    else { _ = try await api.updateSession(id: "one", request: .init(agentMode: mode)) }
+                    Issue.record("The stand-in never accepts a write")
+                } catch is CancellationError {
+                    #expect(mode == .bypass)
+                } catch APIError.forbidden {
+                    #expect(mode == .auto)
+                }
+                let sent = QuestionTransport.sent.filter { $0.httpMethod != "GET" }
+                let target = create ? "/api/sessions" : "/api/sessions/one"
+                #expect(sent.compactMap { $0.url?.path } == [mode == .auto ? target : "/api/sure"])
+            }
+        }
+    }
+
     @Test func everySeriousWriteWaitsForTheSheet() async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

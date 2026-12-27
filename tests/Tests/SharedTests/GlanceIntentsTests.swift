@@ -41,6 +41,7 @@ struct GlanceIntentsTests {
     @Test func startModeAndActionPoliciesExcludeAutoAndAlwaysAllow() {
         #expect(IntentPolicy.StartMode.allCases == [.ask, .plan, .agent])
         #expect(IntentPolicy.startMode(from: "auto") == nil)
+        #expect(IntentPolicy.validateStart(project: "/work/app", prompt: "Fix test", mode: "bypass") == .failure(.disallowedMode("bypass")))
         #expect(IntentPolicy.validateStart(project: "/work/app", prompt: "Fix test", mode: "auto") == .failure(.disallowedMode("auto")))
         #expect(IntentPolicy.validateStart(project: "/work/app", prompt: "Fix test", mode: "agent") == .success(.init(project: "/work/app", prompt: "Fix test", mode: .agent)))
 

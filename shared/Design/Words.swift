@@ -177,14 +177,6 @@ extension SandboxPolicy {
         }
     }
 
-    /// What still holds when it works without asking.
-    var autoNotice: String {
-        switch self {
-        case .workspace: return tr("SandboxPolicy.autoNotice", "In Auto mode, the agent edits files and runs commands on your Mac without asking. Shell commands can only write in this folder, temporary folders, and build caches:")
-        case .readOnly: return tr("SandboxPolicy.autoNotice.2", "In Auto mode, the agent edits files and runs commands on your Mac without asking. Shell commands still can’t write anywhere. The agent works in this folder:")
-        case .unrestricted: return tr("SandboxPolicy.autoNotice.3", "In Auto mode, the agent edits files and runs commands on your Mac without asking. Shell commands can write anywhere on your Mac, not just in this folder:")
-        }
-    }
 }
 
 extension ReasoningEffort {

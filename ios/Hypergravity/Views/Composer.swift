@@ -634,11 +634,7 @@ struct ComposerBar: View {
             isTyping.wrappedValue = false
             showsReach = true
         } label: {
-            HStack(spacing: 6) {
-                Text(chat.session.agentMode.label)
-                Chevron(direction: .down, width: 7, lineWidth: 1.5)
-            }
-            .fixedSize()
+            PhoneModeLabel(mode: chat.session.agentMode)
         }
         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
         .accessibilityLabel(Copy.Screen.labelAgentMode("\(chat.session.agentMode.label)"))
@@ -740,14 +736,12 @@ struct ComposerBar: View {
                     return true
                 }
                 let word = parts.dropFirst().joined(separator: " ")
-                guard let mode = AgentMode(rawValue: word.lowercased()) else {
-                    chat.socket.lastError = Copy.Screen.labelUnknownModeUseAskPlanAgentOr("\(word)")
+                let bypass = appState.offersBypass && chat.session.isWritableHere
+                guard let mode = AgentMode(rawValue: word.lowercased()), mode != .bypass || bypass else {
+                    chat.socket.lastError = Copy.Freely.unknown(word, bypass: bypass)
                     return true
                 }
-                if mode == .auto {
-                    // The sheet asks first.
-                    showsReach = true
-                } else if mode != chat.session.agentMode {
+                if mode != chat.session.agentMode {
                     chat.choose(SessionChanges(mode: mode))
                 }
             }

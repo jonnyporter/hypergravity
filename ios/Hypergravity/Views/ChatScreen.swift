@@ -581,7 +581,7 @@ struct ChatScreen: View {
             HStack(alignment: .top, spacing: 8) {
                 BackButton { navigator.back() }
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(chat.session.title)
+                    SessionHeading(title: chat.session.title, mode: chat.session.agentMode)
                         .type(.bar)
                         .foregroundStyle(HG.ink)
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
@@ -1648,59 +1648,53 @@ private struct BlankConversation: View {
 
 /// How freely it works, for an open session.
 struct ReachSheet: View {
+    @EnvironmentObject private var appState: AppState
     @ObservedObject var chat: ChatModel
 
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.dismiss) private var dismiss
-    @State private var asksForAuto = false
 
     var body: some View {
-        if asksForAuto {
-            AutoSheet(sandbox: chat.session.sandboxPolicy, folder: chat.session.workspacePath) {
-                chat.choose(SessionChanges(mode: .auto))
-            } onCancel: {
-                asksForAuto = false
+        BottomSheet(title: Copy.Screen.labelModeAndAccess) {
+            let session = chat.session
+            ReachPicker(mode: session.agentMode, bypassModes: appState.offersBypass && session.isWritableHere,
+                        asksForFiles: !session.autoApprove) { mode in
+                guard mode != session.agentMode else { return }
+                chat.choose(SessionChanges(mode: mode))
             }
-        } else {
-            BottomSheet(title: Copy.Screen.labelModeAndAccess) {
-                let session = chat.session
-                ReachPicker(mode: session.agentMode, asksForFiles: !session.autoApprove) { mode in
-                    guard mode != session.agentMode else { return }
-                    if mode == .auto { asksForAuto = true } else { chat.choose(SessionChanges(mode: mode)) }
+            .padding(.top, 20)
+            FreelyChoices(
+                mode: session.agentMode,
+                agent: appState.agents.first { $0.id == session.worker.agentID },
+                approvesFiles: Binding(get: { session.autoApprove }, set: { chat.choose(SessionChanges(approvesEverything: $0)) }),
+                sandbox: Binding(get: { session.sandboxPolicy }, set: { chat.choose(SessionChanges(sandbox: $0)) })
+            )
+            .padding(.top, 16)
+            if ComputerSwitch(about: chat.socket.computer.about, state: chat.socket.computer.state) != .hidden {
+                Button {
+                    dismiss()
+                    navigator.open(.otherApps(chat))
+                } label: {
+                    LinkRowLabel(
+                        title: Copy.Computer.switchName,
+                        note: chat.socket.computer.state?.isOn == true ? Copy.Computer.switchOn : Copy.Computer.switchOff
+                    )
                 }
-                .padding(.top, 20)
-                FreelyChoices(
-                    mode: session.agentMode,
-                    approvesFiles: Binding(get: { session.autoApprove }, set: { chat.choose(SessionChanges(approvesEverything: $0)) }),
-                    sandbox: Binding(get: { session.sandboxPolicy }, set: { chat.choose(SessionChanges(sandbox: $0)) })
-                )
+                .buttonStyle(.row)
+            }
+            // A copy belongs to its session, so that one stays where it is.
+            if session.copyOf == nil {
+                Button {
+                    dismiss()
+                    navigator.open(.chatFolder(chat))
+                } label: {
+                    LinkRowLabel(title: Copy.Screen.labelFolder, note: PathWords.short(session.workspacePath))
+                }
+                .buttonStyle(.row)
+            }
+            Button(Copy.Screen.labelDone) { dismiss() }
+                .buttonStyle(.pill(.outlined))
                 .padding(.top, 16)
-                if ComputerSwitch(about: chat.socket.computer.about, state: chat.socket.computer.state) != .hidden {
-                    Button {
-                        dismiss()
-                        navigator.open(.otherApps(chat))
-                    } label: {
-                        LinkRowLabel(
-                            title: Copy.Computer.switchName,
-                            note: chat.socket.computer.state?.isOn == true ? Copy.Computer.switchOn : Copy.Computer.switchOff
-                        )
-                    }
-                    .buttonStyle(.row)
-                }
-                // A copy belongs to its session, so that one stays where it is.
-                if session.copyOf == nil {
-                    Button {
-                        dismiss()
-                        navigator.open(.chatFolder(chat))
-                    } label: {
-                        LinkRowLabel(title: Copy.Screen.labelFolder, note: PathWords.short(session.workspacePath))
-                    }
-                    .buttonStyle(.row)
-                }
-                Button(Copy.Screen.labelDone) { dismiss() }
-                    .buttonStyle(.pill(.outlined))
-                    .padding(.top, 16)
-            }
         }
     }
 }
@@ -1709,6 +1703,7 @@ struct ReachSheet: View {
 /// The same for a new session and an open one.
 struct FreelyChoices: View {
     let mode: AgentMode
+    let agent: AgentInfo?
     @Binding var approvesFiles: Bool
     @Binding var sandbox: SandboxPolicy
 
@@ -1722,13 +1717,18 @@ struct FreelyChoices: View {
             .padding(.vertical, 8)
             .frame(minHeight: 62)
             .overlay(alignment: .top) { Rule() }
-            SectionLabel(Copy.Screen.labelWhereCommandsCanWrite)
-                .padding(.top, 18)
-                .padding(.bottom, 8)
-                .overlay(alignment: .top) { Rule() }
-            ForEach(SandboxPolicy.allCases) { policy in
-                ChoiceRow(title: policy.title, note: policy.note, isOn: sandbox == policy, minHeight: 62, hasRule: policy != SandboxPolicy.allCases.first) {
-                    sandbox = policy
+            if let note = mode.reviewNote(for: agent) {
+                SheetText(note)
+            }
+            if mode.showsSandbox(for: agent) {
+                SectionLabel(Copy.Screen.labelWhereCommandsCanWrite)
+                    .padding(.top, 18)
+                    .padding(.bottom, 8)
+                    .overlay(alignment: .top) { Rule() }
+                ForEach(SandboxPolicy.allCases) { policy in
+                    ChoiceRow(title: policy.title, note: policy.note, isOn: sandbox == policy, minHeight: 62, hasRule: policy != SandboxPolicy.allCases.first) {
+                        sandbox = policy
+                    }
                 }
             }
         }
