@@ -9,6 +9,8 @@ struct ConversationView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     let conversation: Conversation
+    @AppStorage(NextPrompt.key) private var suggests = true
+    @State private var ignoredPrompt: String?
     @ObservedObject var socket: SessionSocket
     let session: SessionSummary
 
@@ -813,6 +815,11 @@ struct ConversationView: View {
             agentID: session.agentID,
             acceptsAudio: acceptsAudio
         )
+        let last = socket.messages.last
+        let hint = suggests && conversation.draft.isEmpty && ignoredPrompt != last?.id &&
+            conversation.pictures.isEmpty && conversation.pins.isEmpty && voice.state.attachedClip == nil
+            ? NextPrompt.make(message: last, work: now.work, plan: Standing.plan(session, socket),
+                              busy: isWorking || now.approval != nil || now.question != nil) : nil
         return MessageBox(
             prompt: ChoiceWords.prompt(isWorking: isWorking, isWaiting: now.approval != nil || now.question != nil),
             text: $conversation.draft,
@@ -820,6 +827,7 @@ struct ConversationView: View {
             folder: session.workspacePath,
             seesPictures: session.worker.seesPictures(models: app.models),
             recall: conversation.recall,
+            suggestion: hint, dismissSuggestion: { ignoredPrompt = last?.id },
             focusRequest: window.focusRequest,
             pins: $conversation.pins,
             voice: voice,

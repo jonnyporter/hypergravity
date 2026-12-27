@@ -10048,6 +10048,11 @@ extension Copy {
     }
 
     enum Screen {
+        static var nextPrompt: String { tr("Screen.nextPrompt", "Suggest the next message") } // words: draft
+        static var fixFailedPrompt: String { tr("Screen.fixFailedPrompt", "Fix the failed check") } // words: draft
+        static var planPrompt: String { tr("Screen.planPrompt", "Continue with") } // words: draft
+        static var commitPrompt: String { tr("Screen.commitPrompt", "Review the changes and commit them.") } // words: draft
+        static var questionPrompt: String { tr("Screen.questionPrompt", "Please clarify this question") } // words: draft
         static var snippet: String { tr("Screen.snippet", "Snippet") } // words: draft
         static var saveSnippet: String { tr("Screen.saveSnippet", "Save as snippet") } // words: draft
         static var snippetName: String { tr("Screen.snippetName", "Name without spaces") } // words: draft

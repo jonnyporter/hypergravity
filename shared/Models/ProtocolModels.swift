@@ -2055,6 +2055,7 @@ enum ClientEventValidationError: Error, Equatable, Sendable {
 }
 
 struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
+    var promptSuggestion: String? = nil
     let id: String
     let sessionID: String
     let role: MessageRole
@@ -2095,6 +2096,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         case imageDataURLs = "image_data_urls"
         case toolCalls = "tool_calls"
         case createdAt = "created_at"
+        case promptSuggestion = "prompt_suggestion"
         case thinkingSeconds = "thinking_seconds"
     }
 
@@ -2142,6 +2144,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []
         toolCalls = try c.decodeIfPresent([ToolCallItem].self, forKey: .toolCalls) ?? []
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        promptSuggestion = c.kindly(.promptSuggestion)
         thinkingSeconds = try c.decodeIfPresent(Double.self, forKey: .thinkingSeconds)
         asked = try? c.decodeIfPresent(Asked.self, forKey: .asked)
         byHand = (c.kindly(all: .byHand) as [String]).filter { !$0.isEmpty }

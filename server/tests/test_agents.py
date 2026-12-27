@@ -873,3 +873,17 @@ async def test_failed_secret_scan_stops_handover_before_storage(desk: Desk, monk
     assert not desk.runner.is_running(session.id)
     assert not desk.notes("prompt")
     assert desk.event("message_created") is None
+
+
+async def test_claude_suggestion():
+    from hypergravity_server.agents.claude_code import ClaudeCode, AgentTurn
+
+    driver = object.__new__(ClaudeCode)
+    turn = object.__new__(AgentTurn)
+    turn.scrub_text = lambda text: text.replace("private", "[hidden]")
+    driver._turn = turn
+    for text in ("private", "/send", "x" * 241):
+        await driver._take({"type": "prompt_suggestion", "suggestion": text})
+        assert turn._suggestion is None
+    await driver._take({"type": "prompt_suggestion", "suggestion": "Check it"})
+    assert turn._suggestion == "Check it"

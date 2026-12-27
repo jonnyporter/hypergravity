@@ -198,3 +198,31 @@ struct SnippetMenu: ViewModifier {
         .alert(issue ?? "", isPresented: Binding(get: { issue != nil }, set: { _ in issue = nil })) {}
     }
 }
+
+enum NextPrompt {
+    static let key = "composer.suggestNext"
+
+    static func make(message: ChatMessage?, work: Work?, plan: [PlanStep], busy: Bool) -> String? {
+        guard !busy, work?.state != .working, work?.reason != .stopped, work?.reason != .failed,
+              let message, message.role == .assistant else { return nil }
+        func safe(_ raw: String?) -> String? {
+            guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !value.isEmpty, value.count <= 240, !value.hasPrefix("/"),
+                  !value.contains("\n"), KeyFinder.keys(in: value).isEmpty else { return nil }
+            return value
+        }
+        if let supplied = safe(message.promptSuggestion) { return supplied }
+        if work?.checks?.state == .failed {
+            let failure = safe(work?.checks?.firstFailure) ?? safe(work?.checks?.name)
+            return failure.map { Copy.Screen.fixFailedPrompt + ": " + $0 } ?? Copy.Screen.fixFailedPrompt
+        }
+        if let question = safe(message.content.split(separator: "\n").last.map(String.init)),
+           question.hasSuffix("?"), !question.contains("```") {
+            return Copy.Screen.questionPrompt + ": " + question
+        }
+        if let step = plan.first(where: { $0.status == .inProgress }) ?? plan.first(where: { $0.status == .pending }),
+           let title = safe(step.title) { return Copy.Screen.planPrompt + ": " + title }
+        if work?.next?.action == .commit { return Copy.Screen.commitPrompt }
+        return nil
+    }
+}

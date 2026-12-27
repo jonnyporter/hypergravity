@@ -43,3 +43,20 @@ import Testing
     #expect(query.inserting(item, into: "/rev") == "a\nb")
     #expect(query.inserting(item, into: "other") == "other")
 }
+
+@Test func nextMessage() throws {
+    var answer = ChatMessage(id: "a", sessionID: "s", role: .assistant, content: "Ready")
+    let plan = [PlanStep(title: "Check the build")]
+    #expect(NextPrompt.make(message: answer, work: nil, plan: [], busy: false) == nil)
+    #expect(NextPrompt.make(message: answer, work: nil, plan: plan, busy: false)?.hasSuffix("Check the build") == true)
+    let failed = try Made.work("needs_you", "checks_failed", "Failed", [
+        "checks": ["state": "failed", "name": "ShippingTests"]])
+    #expect(NextPrompt.make(message: answer, work: failed, plan: plan, busy: false)?.hasSuffix("ShippingTests") == true)
+    let ready = try Made.work("ready", "checked", "Passed", ["next": ["do": "commit", "title": "Commit"]])
+    #expect(NextPrompt.make(message: answer, work: ready, plan: [], busy: false) == Copy.Screen.commitPrompt)
+    let question = ChatMessage(id: "b", sessionID: "s", role: .assistant, content: "Which timezone?")
+    #expect(NextPrompt.make(message: question, work: nil, plan: [], busy: false)?.hasSuffix("Which timezone?") == true)
+    answer.promptSuggestion = "Run tests"
+    #expect(NextPrompt.make(message: answer, work: nil, plan: plan, busy: false) == "Run tests")
+    #expect(NextPrompt.make(message: answer, work: nil, plan: plan, busy: true) == nil)
+}

@@ -1028,15 +1028,24 @@ class AgentTurn:
         await self._tell({"type": "message_created", "message": message.model_dump()})
         return message
 
+    _suggestion: str | None = None
+
+    def suggest(self, text: str) -> None:
+        value = text.strip()
+        if value and len(value) <= 240 and not value.startswith("/") and self.scrub_text(value) == value:
+            self._suggestion = value
+
     async def end_message(self, outcome: RunOutcome = "completed") -> None:
         message, self._message = self._message, None
         if message is None:
             return
         self._end_thought(message)
         await self._runner.db.update_message(message)
-        await self._tell(
-            {"type": "turn_completed", "message": message.model_dump(), "outcome": outcome}
-        )
+        payload = message.model_dump()
+        if outcome == "completed" and self._suggestion:
+            payload["prompt_suggestion"] = self._suggestion
+        self._suggestion = None
+        await self._tell({"type": "turn_completed", "message": payload, "outcome": outcome})
 
     def _end_thought(self, message: ChatMessage) -> None:
         if self._thought_since is not None:

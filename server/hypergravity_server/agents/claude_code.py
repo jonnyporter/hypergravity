@@ -301,6 +301,10 @@ class ClaudeCode:
         kind = message.get("type")
         raw_parent = message.get("parent_tool_use_id")
         parent_id = str(raw_parent) if raw_parent else None
+        if parent_id is None and kind in ("result", "assistant", "prompt_suggestion"):
+            candidate = message.get("prompt_suggestion") or message.get("suggestion")
+            if isinstance(candidate, str) and isinstance(self._turn, AgentTurn):
+                self._turn.suggest(candidate)
         if kind == "system":
             if parent_id is None:
                 await self._take_system(message)

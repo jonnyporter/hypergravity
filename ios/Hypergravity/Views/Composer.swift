@@ -108,6 +108,8 @@ enum ChatCommand: String, CaseIterable, Identifiable {
 struct ComposerBar: View {
     @ObservedObject var chat: ChatModel
     @Binding var showsReach: Bool
+    @AppStorage(NextPrompt.key) private var suggests = true
+    @State private var ignoredPrompt: String?
     let isTyping: FocusState<Bool>.Binding
     /// The keyboard leaves little room. What is not needed to write goes until it closes.
     let isTight: Bool
@@ -544,9 +546,15 @@ struct ComposerBar: View {
     @State private var editor = PromptEditor()
 
     private var field: some View {
-        TextField(
+        let last = chat.socket.messages.last
+        let hint = suggests && chat.draft.isEmpty && ignoredPrompt != last?.id &&
+            chat.pictures.isEmpty && chat.pins.isEmpty && chat.voice.state.attachedClip == nil
+            ? NextPrompt.make(message: last, work: chat.work,
+                              plan: chat.socket.planSteps.isEmpty ? chat.session.planSteps : chat.socket.planSteps,
+                              busy: chat.isWorking || chat.need != nil) : nil
+        return TextField(
             "", text: PastedDraft.field($chat.draft),
-            prompt: Text(ChoiceWords.prompt(isWorking: chat.isWorking, isWaiting: chat.need != nil)).foregroundStyle(HG.dim),
+            prompt: Text(hint == nil ? ChoiceWords.prompt(isWorking: chat.isWorking, isWaiting: chat.need != nil) : "").foregroundStyle(HG.dim),
             axis: .vertical
         )
         .type(isCommand ? .mono : .body)
@@ -555,6 +563,16 @@ struct ComposerBar: View {
         .lineLimit(1...(typeSize.isAccessibilitySize || isTight ? 2 : 7))
         .fixedSize(horizontal: false, vertical: true)
         .focused(isTyping)
+        .overlay(alignment: .leading) {
+            if let hint {
+                Button { chat.draft = hint; isTyping.wrappedValue = true } label: {
+                    Text(hint).type(.body).foregroundStyle(HG.dim).lineLimit(1)
+                }.buttonStyle(.plain)
+            }
+        }
+        .onChange(of: chat.draft) { _, draft in
+            if !draft.isEmpty { ignoredPrompt = last?.id }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) {
             editor.input = $0.object as? UITextView
         }

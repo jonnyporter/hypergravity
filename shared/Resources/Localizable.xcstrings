@@ -1,6 +1,61 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Screen.nextPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggest the next message"
+          }
+        }
+      }
+    },
+    "Screen.fixFailedPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix the failed check"
+          }
+        }
+      }
+    },
+    "Screen.planPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue with"
+          }
+        }
+      }
+    },
+    "Screen.commitPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review the changes and commit them."
+          }
+        }
+      }
+    },
+    "Screen.questionPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please clarify this question"
+          }
+        }
+      }
+    },
     "Screen.snippet": {
       "extractionState": "manual",
       "localizations": {
