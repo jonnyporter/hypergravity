@@ -71,6 +71,23 @@ enum BlackHoleFraming: Sendable {
     fileprivate var stars: Double { self == .open ? 0.6 : 0.25 }
 }
 
+/// The stars around a free standing hole, which it slowly draws in. They reach over the page behind the hole and take no
+/// room there.
+enum HoleSky {
+    /// How far they reach, as a part of the hole's own size. Less upwards and downwards, where words stand.
+    static let width = 3.2, height = 2.3
+    /// The pattern is the same again after so many seconds.
+    static let period = 384.0
+    static let brightness = 1.15
+    /// What a still picture shows.
+    static let stillTime = 151.0
+
+    /// So many of all its stars are there. Around a small hole there is room for fewer.
+    static func share(around hole: CGFloat) -> Double { 0.2 + 0.4 * min(max((hole - 130) / 210, 0), 1) }
+    static func size(around hole: CGFloat) -> CGSize { CGSize(width: hole * width, height: hole * height) }
+    static func isShape(of size: CGSize) -> Bool { size.height > 0 && abs(size.width / size.height - width / height) < 0.005 }
+}
+
 /// What a finger, or the pointer, does to it.
 enum BlackHoleTouch: Equatable, Sendable {
     case none
@@ -189,6 +206,8 @@ private final class BlackHoleDynamics {
         var body = SIMD4<Float>.zero, orbit = SIMD4<Float>.zero
         /// So much of the small body's way stays lit, in radians.
         var lit = 0.0
+        /// How long the stars have been falling, in seconds.
+        var drift = HoleSky.stillTime
     }
 
     /// The wave has left the view by then.
@@ -199,6 +218,7 @@ private final class BlackHoleDynamics {
     private var kelvin = Palette.warmest
     private var phase = Double.random(in: 0..<BlackHoleWorld.phasePeriod)
     private var clock = 0.0
+    private var drift = Double.random(in: 0..<HoleSky.period)
     /// What a finger or a refresh adds to the speed. It comes quickly and dies away slowly.
     private var push = 0.0
     /// The small body, and how far it is on its way round, 0..<1. It starts where a still
@@ -224,6 +244,7 @@ private final class BlackHoleDynamics {
         if !staysInPlace {
             turn = (HoleCompanion.stillTurn + seconds / HoleCompanion.period).truncatingRemainder(dividingBy: 1)
             phase = (BlackHoleWorld.stillPhase + seconds * speed).truncatingRemainder(dividingBy: BlackHoleWorld.phasePeriod)
+            drift = (HoleSky.stillTime + seconds).truncatingRemainder(dividingBy: HoleSky.period)
         }
         self.orbit = orbit
         orbitVelocity = .zero
@@ -273,6 +294,8 @@ private final class BlackHoleDynamics {
 
         phase = (phase + dt * (current + push)).truncatingRemainder(dividingBy: BlackHoleWorld.phasePeriod)
         clock = (clock + dt).truncatingRemainder(dividingBy: 3600)
+        // What turns the disk faster also pulls at the stars.
+        drift = (drift + dt * (pace + push / 5)).truncatingRemainder(dividingBy: HoleSky.period)
         stepOrbit(toward: orbitTarget, isDragging: isDragging, dt: dt)
 
         var shockAge = -1.0
@@ -317,6 +340,7 @@ private final class BlackHoleDynamics {
             ),
             effects: SIMD4(Float(BlackHoleLook.glare), Float(shockAge), Float(framing.stars), 0)
         )
+        frame.drift = drift
         if let companion {
             let to = companion.directions(turn: companion.done ?? turn, elevation: elevation, azimuth: orbit.x)
             frame.lit = 2 * .pi * (companion.done ?? 0)
@@ -342,6 +366,8 @@ struct BlackHoleView: View {
     /// Where a free standing disk has faded out, as a part of half the view. Less where words
     /// stand beside it. The small body goes round out there all the same.
     var edge = 1.0
+    /// Stars around it that it slowly draws in, behind what stands next to it.
+    var hasSky = false
     /// Stops the ray tracing while a sheet lies over it.
     var isCovered = false
     /// For a hole that also leads somewhere.
@@ -531,16 +557,37 @@ struct BlackHoleView: View {
         Rectangle()
             .fill(.black)
             .colorEffect(shader(for: frame, quality: quality))
+            .background {
+                if hasSky, framing == .open {
+                    let around = HoleSky.size(around: size)
+                    Rectangle()
+                        .fill(.black)
+                        .colorEffect(sky(for: frame))
+                        .frame(width: around.width, height: around.height)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+
+    private var library: ShaderLibrary {
+        #if HG_TESTING
+        Self.bookLibrary ?? Depth.library
+        #else
+        ShaderLibrary.default
+        #endif
+    }
+
+    private func sky(for frame: BlackHoleDynamics.Frame) -> Shader {
+        library.hypergravityHoleSky(
+            .boundingRect,
+            .float4(framing.extent * HoleSky.width, framing.extent * HoleSky.height, frame.drift, HoleSky.brightness * light),
+            .float3(Double(frame.camera.z), framing.extent / (size / 2) * (size < 200 ? 0.8 : 1), HoleSky.share(around: size))
+        )
     }
 
     private func shader(for frame: BlackHoleDynamics.Frame, quality: BlackHoleQuality) -> Shader {
         var effects = frame.effects
         effects.w = Float(framing.fadeStart(edge))
-        #if HG_TESTING
-        let library = Self.bookLibrary ?? Depth.library
-        #else
-        let library = ShaderLibrary.default
-        #endif
         return library.hypergravityBlackHole(
             .boundingRect,
             .vector(frame.camera),

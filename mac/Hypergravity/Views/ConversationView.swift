@@ -1503,7 +1503,7 @@ private struct BlankSession: View {
     var body: some View {
         ViewThatFits(in: .vertical) {
             VStack(spacing: 14) {
-                BlackHoleView(state: .idle, size: 230, framing: .open, touch: .turnAndRipple)
+                BlackHoleView(state: .idle, size: 230, framing: .open, touch: .turnAndRipple, hasSky: true)
                 words
                 points.padding(.top, 10)
             }

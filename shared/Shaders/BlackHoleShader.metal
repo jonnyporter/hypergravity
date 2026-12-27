@@ -186,6 +186,51 @@ static inline float3 starsAt(float3 sky, float3 outward, float3 around, float2 f
     return glowing(3400.0 + 9000.0 * h.z * h.z) * (brightness * exp(-apart));
 }
 
+// MARK: Stars on their way in
+
+/// How fast something falls that began far away: `kFall / sqrt(r)` a second. So the way in from a
+/// distance takes a time that is known, and the other way round.
+constant float kFall = 1.6;
+static inline float timeFrom(float r) { return r * sqrt(r) / (1.5 * kFall); }
+static inline float distanceAt(float time) { return pow(1.5 * kFall * time, 2.0 / 3.0); }
+/// It goes round by this much of what it falls, the way the gas turns: a spiral of one steepness.
+constant float kWhirl = 1.1;
+
+/// One swarm of stars that the hole draws in. Each keeps its own time of arrival and its own
+/// spiral, and those two are the cells, so a pixel has to look at one star only.
+///
+///  - drift:  the time, in seconds. It starts again after `rings * every`
+///  - every:  so many seconds lie between two rings of cells, and `spokes` cells in each ring
+///  - point:  the size of a point on the display
+///  - share:  so many of the cells have a star
+static inline float3 drawnIn(
+    float2 p, float r, float drift, float point, float share, float every, int rings, int spokes, float size
+) {
+    float spiral = (atan2(p.y, p.x) - kWhirl * log(r)) / (2.0 * M_PI_F) * float(spokes);
+    float2 cell = floor(float2((timeFrom(r) + drift) / every, spiral));
+    int ring = int(cell.x) % rings, spoke = int(cell.y) % spokes;
+    float4 h = hash3(int3(ring, spoke < 0 ? spoke + spokes : spoke, 7919 + spokes));
+    if (h.w > share) { return float3(0.0); }
+    float left = (cell.x + 0.22 + 0.56 * h.x) * every - drift;
+    if (left < 0.4) { return float3(0.0); }
+    float far = distanceAt(left);
+    float angle = (cell.y + 0.2 + 0.6 * h.y) / float(spokes) * 2.0 * M_PI_F + kWhirl * log(far);
+    float2 outward = float2(cos(angle), sin(angle));
+    float2 ahead = (float2(-outward.y, outward.x) * kWhirl - outward) / sqrt(1.0 + kWhirl * kWhirl);
+    // Its last moment is drawn, too. The hole pulls at the near side more than at the far one, so
+    // it gets longer on its way.
+    float trail = kFall / sqrt(far) * (0.16 + 9.0 / (far * far));
+    float2 away = p - far * outward;
+    float along = clamp(dot(away, ahead), -trail, 0.0);
+    float2 aside = (away - along * ahead) / (point * size);
+    float apart = dot(aside, aside);
+    if (apart > 9.0) { return float3(0.0); }
+    // Many faint ones for each bright one.
+    float brightness = 0.07 + 0.93 * pow(h.w / share, 7.0);
+    float3 light = glowing(mix(3200.0, 3600.0 + 8400.0 * h.z * h.z, smoothstep(4.0, 11.0, far)));
+    return light * (brightness * (1.0 + along / trail * 0.8) * exp(-apart));
+}
+
 // MARK: The small body
 
 /// What a ray meets besides the disk: at which angle, its light, and how much it hides.
@@ -545,4 +590,31 @@ static inline void meetBody(
     color = max(color + dither(position * quality.w) * saturate(60.0 * alpha) * max(outside, hidden), float3(0.0));
     alpha = min(max(alpha, max(color.r, max(color.g, color.b))), 1.0);
     return half4(half3(color), half(alpha));
+}
+
+// MARK: - The sky around it
+
+/// Stars that a free standing hole slowly draws in, over a wider part of the page than the hole
+/// itself. They get lost towards the outside, so it ends nowhere. Everything between them is clear,
+/// and costs next to nothing.
+///
+///  - sky: half the width and half the height in r_s, the time in seconds, how bright they are
+///  - view: the roll of the camera, the size of a point in r_s, and how many of the stars there are
+[[ stitchable ]] half4 hypergravityHoleSky(float2 position, half4 currentColor, float4 bounds, float4 sky, float3 view) {
+    using namespace hg;
+
+    float2 at = (position - bounds.xy) / max(bounds.zw, float2(1.0)) * 2.0 - 1.0;
+    float rim = length(at);
+    if (rim >= 1.0) { return half4(0.0h); }
+    float2 p = float2(at.x, -at.y) * sky.xy;
+    float r = length(p);
+    if (r < 3.0) { return half4(0.0h); }
+    float sr = sin(view.x), cr = cos(view.x);
+    p = float2(cr * p.x + sr * p.y, -sr * p.x + cr * p.y);
+
+    float3 light = drawnIn(p, r, sky.z, view.y, view.z, 6.0, 64, 11, 1.0)
+        + 0.5 * drawnIn(p, r, sky.z, view.y, view.z, 3.0, 128, 23, 0.72);
+    light *= sky.w * smoothstep(3.0, 5.4, r) * (1.0 - smoothstep(0.30, 1.0, rim));
+    float3 color = pow(saturate(light / (light + 0.62)), float3(1.0 / 2.2));
+    return half4(half3(color), half(max(color.r, max(color.g, color.b))));
 }

@@ -379,7 +379,7 @@ private struct StartHole: View {
     }
 
     var body: some View {
-        BlackHoleView(state: .opening, size: size, framing: .open, touch: .turnAndRipple)
+        BlackHoleView(state: .opening, size: size, framing: .open, touch: .turnAndRipple, hasSky: true)
             .accessibilityHidden(true)
             .scaleEffect(opened || isStill ? 1 : 0.86)
             .onAppear {

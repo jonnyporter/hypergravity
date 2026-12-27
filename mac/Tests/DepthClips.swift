@@ -6,6 +6,18 @@ import XCTest
 @MainActor final class DepthClips: XCTestCase {
     private func clip(named name: String) throws -> Clip {
         switch name {
+        case "stars-mac", "stars-phone":
+            // As on the page of a new session, with the words that stand below it.
+            let isPhone = name == "stars-phone", hole: CGFloat = isPhone ? 148 : 340
+            return Clip(width: isPhone ? 393 : 1100, height: isPhone ? 430 : 720, duration: 12, stills: [0, 1, 6]) { seconds in
+                VStack(spacing: 14) {
+                    BlackHoleView(state: .opening, size: hole, framing: .open, hasSky: true)
+                        .environment(\.depthTime, Date(timeIntervalSinceReferenceDate: seconds))
+                    Text(Copy.FirstStart.prompt).type(.title).foregroundStyle(HG.ink)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { HG.background }
+            }
         case "depth-1":
             return Clip(width: 280, height: 280, duration: 2) { _ in
                 BlackHoleView(state: .running, size: 280)

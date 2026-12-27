@@ -108,7 +108,7 @@ struct FirstMessage<More: View>: View {
                 if isBoxFirst { box.padding(.top, said == nil ? 0 : 24).padding(.bottom, 24) }
                 if said == nil {
                     if !typesAtOnce, hasHole, hasRoom, waiting == nil, !typeSize.isAccessibilitySize {
-                        BlackHoleView(state: .opening, size: 148, framing: .open, touch: .turnAndRipple)
+                        BlackHoleView(state: .opening, size: 148, framing: .open, touch: .turnAndRipple, hasSky: true)
                             .frame(maxWidth: .infinity)
                             .padding(.bottom, 12)
                             .accessibilityHidden(true)
