@@ -166,6 +166,9 @@ def register_worker_routes(
                 {
                     "id": info.id,
                     "name": info.name,
+                    "kind": info.kind,
+                    "parent_id": info.parent_id,
+                    "label": info.label,
                     "state": info.state,
                     "plan": info.plan,
                     "usage": [entry.model_dump() for entry in info.usage],

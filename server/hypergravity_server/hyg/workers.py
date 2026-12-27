@@ -7,12 +7,13 @@ import json
 import math
 import unicodedata
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from .. import i18n
-from . import words as hyg_words
+from . import limits, words as hyg_words
 from .commands import (
     DONE,
     FAILED,
@@ -403,8 +404,14 @@ async def usage(desk: Desk) -> int:
     elif args.folder is not None:
         params["path"] = str(desk.folder)
     found = await _request(desk.mac.get("/api/workers", params=params))
+    agents = found.get("agents", [])
+    # The workers reply already has the account facts. Keep older and offline records too.
+    plans = limits.rows([a for a in agents if a.get("name") and a.get("state")], agents, datetime.now().timestamp())
+    names = {plan["id"]: plan["name"] for plan in plans}
+    workers = {agent["id"]: agent for agent in agents}
     rows = []
-    for agent in found.get("agents", []):
+    for key in dict.fromkeys([*names, *workers]):
+        agent = workers[key]
         for day in (agent.get("cost") or {}).get("by_day", []):
             parts = (day.get("by_model") or [day]) if args.by == "model" else [day]
             for part in parts:
@@ -418,9 +425,10 @@ async def usage(desk: Desk) -> int:
     else:
         for item in rows:
             model = plain(str(item.get("model_id") or ""), strict=True)
-            agent_id = plain(item["agent_id"], strict=True)
+            agent_id = item["agent_id"]
+            name = plain(names.get(agent_id, agent_id), strict=True)
             line = _cost_line(agent_id, item) or hyg_words.WORKERS_NO_COST
-            desk.screen.tell(f"{plain(item['day'])}  {agent_id}  {model}  {line}")
+            desk.screen.tell(f"{plain(item['day'])}  {name}  {model}  {line}")
     return DONE
 
 

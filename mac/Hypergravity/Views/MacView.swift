@@ -183,7 +183,7 @@ private struct MacOverview: View {
                     if app.workersSupported {
                         WorkersSwitchesSection()
                             .padding(.bottom, 28)
-                        WorkersUsageSection(currentProjectPath: currentProjectPath) { agentID, title in
+                        WorkersUsageSection(limits: planLimits, currentProjectPath: currentProjectPath) { agentID, title in
                             runsTarget = RunsTarget(agentID: agentID, title: title)
                         }
                         .padding(.bottom, 28)

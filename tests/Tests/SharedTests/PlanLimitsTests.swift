@@ -31,6 +31,28 @@ struct PlanLimitsTests {
         #expect(limits.rows[2].main.amount == .noNumbers)
     }
 
+    @Test func usageKeepsAccountNamesAndHistoryWithoutAPlan() throws {
+        let cost = try Made.decode(WorkerCost.self, ["by_day": [
+            ["day": "2026-12-01", "by_model": [
+                ["model_id": "small", "tokens_in": 10, "tokens_cached": 2, "tokens_out": 4],
+            ]],
+        ]])
+        let limits = PlanLimits(agents: [
+            AgentInfo(id: "work", name: "Claude", kind: .account, parentID: "claude", label: "Work"),
+            AgentInfo(id: "codex", name: "Codex"),
+            AgentInfo(id: "other", name: "Other", state: .signedOut),
+        ], workers: [
+            WorkerEntry(id: "local", name: "Local"),
+            WorkerEntry(id: "codex", name: "Codex"),
+            WorkerEntry(id: "other", name: "Other", cost: cost),
+            WorkerEntry(id: "work", name: "Claude", cost: cost),
+        ])
+        #expect(limits.rows.map(\.id) == ["work", "codex"])
+        #expect(limits.usage.map(\.name) == ["Claude, Work", "Codex", "Local", "Other"])
+        #expect(limits.usage.first?.cost?.byDay.first?.models.first?.id == "small")
+        #expect(limits.usage.last?.cost == cost)
+    }
+
     @Test func noPlanNoTable() {
         #expect(PlanLimits(agents: [AgentInfo(id: "mine", name: "Endpoint", kind: .api)], now: now).isEmpty)
     }

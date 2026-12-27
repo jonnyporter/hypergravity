@@ -370,7 +370,7 @@ struct MacScreen: View {
     }
 
     private var usageSection: some View {
-        let entries = workersResponse?.agents ?? []
+        let entries = planLimits.usage
         let state = WorkersScreenState.costSectionState(isLoading: isLoadingWorkers, agents: entries)
         return VStack(alignment: .leading, spacing: 0) {
             SectionLabel(Copy.Workers.usageHeading)
@@ -411,7 +411,18 @@ struct MacScreen: View {
         let costLine = entry.cost?.line(isLocal: entry.isLocal) ?? Copy.Workers.noCostReported
         let name = entry.isLocal ? Copy.Places.local(on: .phone) : entry.name
         let hasHistory = WorkersScreenState.hasRecordedUsage(entry) || (entry.record?.sessions ?? 0) > 0
-        if hasHistory {
+        if let days = entry.cost?.byDay, !days.isEmpty {
+            DisclosureGroup {
+                ForEach(days) { day in UsageDay(day: day, local: entry.isLocal) }
+                Button(Copy.Screen.labelShowSessions) {
+                    runsTarget = .workerRuns(agentID: entry.id, agentName: name, path: nil)
+                }
+                .plainButton()
+            } label: {
+                LinkRowLabel(title: name, note: costLine, minHeight: 58, hasRule: hasRule, hasArrow: false)
+            }
+            .type(.small)
+        } else if hasHistory {
             Button {
                 runsTarget = .workerRuns(agentID: entry.id, agentName: name, path: nil)
             } label: {
@@ -420,13 +431,6 @@ struct MacScreen: View {
             .buttonStyle(.row)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            if let days = entry.cost?.byDay, !days.isEmpty {
-                DisclosureGroup(Copy.Workers.usageHeading) {
-                    ForEach(days) { day in UsageDay(day: day, local: entry.isLocal) }
-                }
-                .type(.small)
-                .padding(.bottom, 10)
-            }
         } else {
             LinkRowLabel(title: name, note: costLine, minHeight: 58, hasRule: hasRule, hasArrow: false)
                 .accessibilityElement(children: .combine)

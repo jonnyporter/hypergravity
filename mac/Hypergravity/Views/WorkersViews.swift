@@ -614,13 +614,14 @@ struct WorkersUsageSection: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    let limits: PlanLimits
     let currentProjectPath: String?
     let onOpenRuns: (String?, String) -> Void
 
     @State private var expandedAgents: Set<String> = []
 
     private var entries: [WorkerEntry] {
-        (app.workers?.agents ?? []).filter { $0.cost != nil }
+        limits.usage.filter { $0.cost != nil }
     }
 
     private var hasAnyUsage: Bool {

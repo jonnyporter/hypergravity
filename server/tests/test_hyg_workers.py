@@ -1323,6 +1323,23 @@ def test_ls_keeps_groups_whole_at_cap_and_handles_multiple_blockers() -> None:
     assert scode == 0 and "2 waiting for Parse input" in sout
 
 
+def test_usage_follows_plan_accounts_and_keeps_local_history() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/workers"
+        cost = {"by_day": [{"day": "2026-12-10", "tokens_in": 7}]}
+        return httpx.Response(200, json={"agents": [
+            {"id": "local", "cost": cost},
+            {"id": "personal", "state": "signed_out", "name": "Claude", "cost": cost},
+            {"id": "team", "name": "Claude", "label": "Work", "kind": "account",
+             "state": "ready", "parent_id": "claude", "cost": cost},
+        ]})
+
+    code, out, _ = _run_cli(handler, ["usage", "--by", "model"])
+    assert code == 0 and out.index("Claude, Work") < out.index("local") < out.index("personal")
+    _, out, _ = _run_cli(handler, ["usage", "--json"])
+    assert [row["agent_id"] for row in json.loads(out)["usage"]] == ["team", "local", "personal"]
+
+
 def test_usage_by_model() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/workers" and request.url.params["days"] == "7"

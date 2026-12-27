@@ -98,15 +98,18 @@ struct PlanLimits: Equatable, Sendable {
     }
 
     var rows: [Row]
+    /// Usage follows the account names and order above. Keep history even without a live plan.
+    let usage: [WorkerEntry]
 
     var isEmpty: Bool { rows.isEmpty }
 
     init(agents: [AgentInfo], workers: [WorkerEntry] = [], now: Date = .now) {
         let time = now.timeIntervalSince1970
+        var byID = Dictionary(workers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         rows = agents.compactMap { agent in
             guard agent.kind == .builtin || agent.kind == .account,
                   agent.id != Worker.local, agent.id != Worker.phone, agent.placeID == nil || agent.placeID == PlaceInfo.localID else { return nil }
-            let entry = workers.first { $0.id == agent.id }
+            let entry = byID[agent.id]
             let usage = agent.usage.isEmpty ? entry?.usage ?? [] : agent.usage
             // While one that was ready is looked at again, its row stays.
             guard agent.state == .ready || (agent.state == .checking && !usage.isEmpty) else { return nil }
@@ -144,6 +147,12 @@ struct PlanLimits: Equatable, Sendable {
             }
             return row
         }
+        let planned = rows.compactMap { row -> WorkerEntry? in
+            guard var entry = byID.removeValue(forKey: row.id) else { return nil }
+            entry.name = row.name
+            return entry
+        }
+        usage = planned + workers.compactMap { byID.removeValue(forKey: $0.id) }
     }
 
     private static func span(_ usage: AgentInfo.Usage, now: Double) -> Span {
