@@ -1541,6 +1541,7 @@ private struct WebSheetItem: Identifiable {
 
 /// Manages web access, shared MCP tool servers, and discovered SKILL.md skills under This Mac.
 struct ToolsView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -1614,17 +1615,15 @@ struct ToolsView: View {
                 }
             }
         }
-        .onAppear {
+        .onAppear { isListFocused = true }
+        .task(id: scenePhase == .active && app.isConnected) {
+            guard scenePhase == .active else { return }
             store.startWatching()
-            isListFocused = true
-        }
-        .onDisappear {
-            store.stopWatching()
-        }
-        .task(id: app.isConnected) {
+            defer { store.stopWatching() }
             store.attach(helper: app.client, isConnected: app.isConnected, connectionGeneration: app.connectionGeneration)
             if app.isConnected {
                 await store.loadSnapshot()
+                await waitForCancellation()
             }
         }
         .sheet(item: $webSheetItem) { item in

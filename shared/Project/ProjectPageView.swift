@@ -15,6 +15,7 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
     @ViewBuilder var projectSections: () -> Sections
     @ViewBuilder var projectExtras: () -> Extras
 
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var filterText = ""
     @State private var foldState = ProjectGraph.GroupState()
@@ -64,10 +65,10 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
         }
         .task(id: PollKey(
             path: work.path,
-            isLooking: work.picture?.isLooking == true,
+            isLooking: scenePhase == .active && work.picture?.isLooking == true,
             hasError: work.problem != nil || work.connectionError != nil
         )) {
-            await work.pollIfLooking()
+            if scenePhase == .active { await work.pollIfLooking() }
         }
         .onChange(of: sessions, initial: true) { _, updated in
             if isHelperUnavailable {

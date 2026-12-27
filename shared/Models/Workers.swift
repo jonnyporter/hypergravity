@@ -1230,6 +1230,7 @@ struct GroupPatchRequest: Encodable, Equatable, Sendable {
 // MARK: - Global /ws/events payloads
 
 enum GlobalEvent: Decodable, Equatable, Sendable {
+    case sessionsChanged
     case sessionPurged(SessionPurged)
     case groupUpdated(GroupSummary)
     case raceUpdated(RaceComparison)
@@ -1247,6 +1248,8 @@ enum GlobalEvent: Decodable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let type = try c.decode(String.self, forKey: .type)
         switch type {
+        case "sessions_changed":
+            self = .sessionsChanged
         case "session_purged":
             self = .sessionPurged(try SessionPurged(from: decoder))
         case "group_updated":

@@ -325,6 +325,7 @@ private struct ProjectScreenBody: View {
 }
 
 private struct ProjectHostSections: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var work: ProjectWork
     let client: APIClient
     let connected: Bool
@@ -368,7 +369,8 @@ private struct ProjectHostSections: View {
         .task(id: connected) {
             if connected { await model.loadAll() }
         }
-        .task(id: connected && !model.queueItems.isEmpty) {
+        .task(id: scenePhase == .active && connected && !model.queueItems.isEmpty) {
+            guard scenePhase == .active else { return }
             while connected && !model.queueItems.isEmpty && !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 await model.loadMerge()

@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The code a phone scans, drawn by the app itself.
 struct PairView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppModel.self) private var app
 
     @State private var work: PairingWork
@@ -53,7 +54,8 @@ struct PairView: View {
             Task { await app.forgetPairingCodes() }
         }
         .onDisappear { if !work.isElsewhere { Task { await app.forgetPairingCodes() } } }
-        .task {
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
             while !Task.isCancelled {
                 await app.lookForPhones()
                 try? await Task.sleep(for: .seconds(2))

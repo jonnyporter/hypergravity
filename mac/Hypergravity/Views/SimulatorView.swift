@@ -2,6 +2,7 @@ import SwiftUI
 
 /// A frame from one selected device. Only a direct tap can ask for input access.
 struct SimulatorView: View {
+    @Environment(\.scenePhase) private var scenePhase
     let api: APIClient
     @Bindable var controller: PreviewController
     @State private var devices: [SimulatorInfo] = []
@@ -89,12 +90,14 @@ struct SimulatorView: View {
         }
         .padding(10)
         .task { await refresh() }
-        .task(id: "\(selected ?? ""):\(screenAccess):\(restart)") {
-            controller.simulatorImage = nil
-            controller.simulatorDeviceID = device?.udid
+        .onChange(of: selected) {
             lastPoint = nil
             text = ""
-            guard let device else { return }
+        }
+        .task(id: "\(selected ?? ""):\(screenAccess):\(restart):\(scenePhase == .active || controller.isRecording)") {
+            controller.simulatorImage = nil
+            controller.simulatorDeviceID = device?.udid
+            guard scenePhase == .active || controller.isRecording, let device else { return }
             await watch(device)
         }
         .confirmationDialog(Copy.Screen.labelBootSimulator, isPresented: Binding( // words: draft

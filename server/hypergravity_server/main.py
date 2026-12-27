@@ -418,6 +418,7 @@ class _EventSubscriber:
         self.ws = ws
         self.on_dead = on_dead
         self.is_remote = is_remote
+        self.watches_sessions = False
         self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=maxsize)
         self.closed = False
         self._task = asyncio.create_task(self._pump(), name="hg-ws-events")
@@ -459,6 +460,7 @@ class EventHub:
 
     def __init__(self) -> None:
         self._subscribers: dict[WebSocket, _EventSubscriber] = {}
+        self._notice: asyncio.TimerHandle | None = None
         self.known_projects: Callable[[], Awaitable[set[str]]] | None = None
 
     def connect(self, ws: WebSocket, *, is_remote: bool = False) -> None:
@@ -471,6 +473,24 @@ class EventHub:
         sub = self._subscribers.pop(ws, None)
         if sub is not None:
             sub.stop()
+
+    def watch_sessions(self, ws: WebSocket) -> None:
+        sub = self._subscribers.get(ws)
+        if sub and not sub.is_remote:
+            sub.watches_sessions = True
+            # Also catches changes between the last read and the subscription.
+            sub.enqueue({"type": "sessions_changed"})
+
+    def changed(self) -> None:
+        if self._notice is None and any(sub.watches_sessions for sub in self._subscribers.values()):
+            self._notice = asyncio.get_running_loop().call_later(1, self._notify)
+
+    def _notify(self) -> None:
+        self._notice = None
+        for sub in tuple(self._subscribers.values()):
+            if sub.watches_sessions and not sub.enqueue({"type": "sessions_changed"}):
+                self.disconnect(sub.ws)
+                asyncio.create_task(sub.ws.close(code=1013))
 
     async def send_pong(self, ws: WebSocket) -> None:
         sub = self._subscribers.get(ws)
@@ -538,6 +558,9 @@ class EventHub:
         await self.broadcast({"type": "night_updated", "shift": public_shift(shift)})
 
     def close_all(self) -> None:
+        if self._notice:
+            self._notice.cancel()
+            self._notice = None
         for sub in list(self._subscribers.values()):
             sub.stop()
         self._subscribers.clear()
@@ -1053,6 +1076,7 @@ def create_app(
         steps = WorkSteps(agent, work, lambda agent_id: default_model_of(agent_id, app))
         await steps.start()
         events = EventHub()
+        database.on_change = events.changed
         prior_work_for = work.work_for
         prior_tell = work.tell
         races = Races(
@@ -1072,6 +1096,7 @@ def create_app(
         def _tell_with_race(session_id: str) -> None:
             prior_tell(session_id)
             races.hear_work(session_id)
+            events.changed()
 
         work.work_for = _work_for_with_race  # type: ignore[method-assign]
         work.tell = _tell_with_race  # type: ignore[method-assign]
@@ -1418,6 +1443,7 @@ def create_app(
             await agent.shutdown()
             await computer.close()
             await races.close()
+            database.on_change = None
             events.close_all()
             await asked.close()
             await work.close()
@@ -2369,6 +2395,8 @@ def create_app(
                 payload = await websocket.receive_json()
                 if isinstance(payload, dict) and payload.get("type") == "ping":
                     await events.send_pong(websocket)
+                    if payload.get("watch_sessions") is True:
+                        events.watch_sessions(websocket)
         except (WebSocketDisconnect, WebSocketDisconnected, asyncio.CancelledError):
             pass
         finally:

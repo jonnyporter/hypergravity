@@ -316,6 +316,7 @@ final class ModelsWork {
     @ObservationIgnored private var lastSearchFailed = false
 
     @ObservationIgnored private var hasLoadedDownloads = false
+    @ObservationIgnored private var inBackground = false
     @ObservationIgnored private var watchers = 0
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var pollGeneration: UInt64 = 0
@@ -1173,8 +1174,15 @@ final class ModelsWork {
         updatePolling()
     }
 
+    func setInBackground(_ value: Bool) {
+        guard inBackground != value else { return }
+        inBackground = value
+        updateLooking()
+        updatePolling()
+    }
+
     private func updateLooking() {
-        guard isLooking else {
+        guard !inBackground, isLooking else {
             lookingGeneration &+= 1
             lookingTask?.cancel()
             lookingTask = nil
@@ -1487,7 +1495,7 @@ final class ModelsWork {
     }
 
     private func updatePolling() {
-        guard watchers > 0, hasUnfinishedDownloads else {
+        guard !inBackground, watchers > 0, hasUnfinishedDownloads else {
             pollGeneration &+= 1
             pollTask?.cancel()
             pollTask = nil

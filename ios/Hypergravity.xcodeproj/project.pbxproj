@@ -311,6 +311,7 @@
 		CEEC92E512069511B131355F /* ClashView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3552AFFC80F44912F34549BD /* ClashView.swift */; };
 		D055DE9482E6C5F4ECCCB7C1 /* NotificationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2E752035A92B96A0D830CE /* NotificationPolicy.swift */; };
 		D05EE45EE64CFC312546768A /* PushModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 407FEAECADF1DFA219875E60 /* PushModels.swift */; };
+		D11CC71F2FD02B35E461FD5E /* WhileVisible.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36CCB8274468B9A131148D8C /* WhileVisible.swift */; };
 		D1420393CDD8EB10D6976493 /* ChatScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34024C0433A2D4E8E3317683 /* ChatScreen.swift */; };
 		D1574F19A1B7CE0244A9D58E /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB6F2B78F68B5D86A97A58E8 /* Composer.swift */; };
 		D1691FCC17D6588EA3FC2F66 /* ColorsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98930AA047D69969B981FD0A /* ColorsScreen.swift */; };
@@ -481,6 +482,7 @@
 		35E6D26707E2FB9AD1F74488 /* Words.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Words.swift; sourceTree = "<group>"; };
 		366C25F18B878CEE4BF2E424 /* PhoneLocalModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLocalModels.swift; sourceTree = "<group>"; };
 		36AEB35312901328C922F2D6 /* WorkSteps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkSteps.swift; sourceTree = "<group>"; };
+		36CCB8274468B9A131148D8C /* WhileVisible.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhileVisible.swift; sourceTree = "<group>"; };
 		3758A8A66772CBFD8C2E25A5 /* DecisionCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionCards.swift; sourceTree = "<group>"; };
 		387448CC8326AC32ABD9357E /* Marks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Marks.swift; sourceTree = "<group>"; };
 		38D1DFD634E064643BF93490 /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
@@ -967,6 +969,7 @@
 				96D2920B75FE44D64E5B9312 /* ToolsWork.swift */,
 				79E14430B064B44AEE87A5B7 /* TrackerWork.swift */,
 				F2CE4C71ECF29F58DA5E9233 /* WeekReport.swift */,
+				36CCB8274468B9A131148D8C /* WhileVisible.swift */,
 				5B362303B56E0CFCCFDCC454 /* Work.swift */,
 				BCDAAEE570DC634B13DDA6F7 /* Workers.swift */,
 				048D07A70F114F0A1E94BC34 /* WorkFacts.swift */,
@@ -1848,6 +1851,7 @@
 				206BF4AFF93E604F69569843 /* WaitingMessages.swift in Sources */,
 				BBFA8E3AF4C23541BF8E8CAB /* WeekReport.swift in Sources */,
 				82452082C4B2B12690A9C49D /* WeekScreen.swift in Sources */,
+				D11CC71F2FD02B35E461FD5E /* WhileVisible.swift in Sources */,
 				98A16460F498A55ACCA19082 /* WhyLineSheet.swift in Sources */,
 				AA125FF6044E0F9C0DBEF3B2 /* WidgetClient.swift in Sources */,
 				796C9FBE402D076C5EAD9AA6 /* WidgetConnectionStore.swift in Sources */,

@@ -97,7 +97,9 @@ struct ConnectionScreen: View {
             }
         }
         .screen()
-        .task(id: "\(route.rawValue) \(appState.isConnected) \(appState.networkGeneration)") { await measure() }
+        .task(id: "\(route.rawValue) \(appState.isConnected) \(appState.networkGeneration) \(scenePhase == .active)") {
+            if scenePhase == .active { await measure() }
+        }
         .task { await appState.loadPhoneLocalIfNeeded() }
         .task {
             showTitlesLocked = GlanceSnapshotStore().showTitlesLocked

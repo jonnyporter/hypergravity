@@ -91,6 +91,7 @@ struct MainWindow: View {
                     .padding().background(HG.background)
             }
         }
+        .background { if !window.isSingle { RulesWatcher() } }
         .windowLife()
         .macLook()
         .opensFiles(window.door)
@@ -100,9 +101,6 @@ struct MainWindow: View {
                 .accessibilityHidden(true)
         }
         .environment(window)
-        .task(id: app.isConnected ? app.connectionGeneration : -1) {
-            if app.isConnected && !window.isSingle { await app.watchRules() }
-        }
 
         .environment(KeymapStore.shared)
         // A session that was deleted, here or on the phone. Cached archived sessions stay open across refreshes.
@@ -326,5 +324,17 @@ private struct WindowResponderObserver: NSViewRepresentable {
                 }
             }
         }
+    }
+}
+
+private struct RulesWatcher: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Color.clear
+            .task(id: scenePhase == .active && app.isConnected ? app.connectionGeneration : -1) {
+                if scenePhase == .active && app.isConnected { await app.watchRules() }
+            }
     }
 }

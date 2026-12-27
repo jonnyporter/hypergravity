@@ -381,6 +381,11 @@ final class SessionSocket: ObservableObject {
 
     func handleBackground() {
         backgroundedAt = Date()
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        awaitingPongSince = nil
     }
 
     func handleForegroundResume() async {
@@ -415,6 +420,7 @@ final class SessionSocket: ObservableObject {
             connectTask = task
             await task.value
         } else {
+            if heartbeatTask == nil { startHeartbeat(generation: connectionGeneration) }
             await refreshHistoryNow()
         }
     }
@@ -1278,6 +1284,7 @@ final class SessionSocket: ObservableObject {
     }
 
     private func startHeartbeat(generation: Int) {
+        guard backgroundedAt == nil else { return }
         heartbeatTask?.cancel()
         heartbeatTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -1352,6 +1359,7 @@ final class SessionSocket: ObservableObject {
     }
 
     private func scheduleReconnect(generation: Int) {
+        guard backgroundedAt == nil else { return }
         guard shouldStayConnected, generation == connectionGeneration else { return }
         reconnectTask?.cancel()
         reconnectAttempt += 1
@@ -2445,7 +2453,16 @@ final class EventsSocket: ObservableObject {
 
     static let eventsPath = "/ws/events"
 
-    @Published private(set) var mode: Mode = .disconnected
+    private(set) var watchesSessions = false
+    var onSessionsChanged: (() -> Void)?
+    @Published private(set) var mode: Mode = .disconnected {
+        didSet {
+            if mode != .socket && watchesSessions {
+                watchesSessions = false
+                onSessionsChanged?()
+            }
+        }
+    }
     @Published private(set) var groups: [GroupSummary] = []
     @Published private(set) var races: [String: RaceComparison] = [:]
     @Published private(set) var isUnsupported = false
@@ -2519,6 +2536,7 @@ final class EventsSocket: ObservableObject {
     }
 
     func clearCallbacks() {
+        onSessionsChanged = nil
         onNightChange = nil
         onGroupUpdated = nil
         onRaceUpdated = nil
@@ -2567,6 +2585,9 @@ final class EventsSocket: ObservableObject {
     func handleEventData(_ data: Data) {
         guard let event = try? decoder.decode(GlobalEvent.self, from: data) else { return }
         switch event {
+        case .sessionsChanged:
+            watchesSessions = true
+            onSessionsChanged?()
         case let .groupUpdated(update):
             let merged: GroupSummary
             if let idx = groups.firstIndex(where: { $0.id == update.id }) {
@@ -2684,10 +2705,8 @@ final class EventsSocket: ObservableObject {
                 webSocketTask = task
                 task.resume()
                 do {
-                    let ping = try encoder.encode(ClientEvent.ping)
-                    if let text = String(data: ping, encoding: .utf8) {
-                        try await task.send(.string(text))
-                    }
+                    let ping = onSessionsChanged == nil ? #"{"type":"ping"}"# : #"{"type":"ping","watch_sessions":true}"#
+                    try await task.send(.string(ping))
                     guard shouldRun, current == generation, webSocketTask === task else {
                         task.cancel(with: .goingAway, reason: nil)
                         return

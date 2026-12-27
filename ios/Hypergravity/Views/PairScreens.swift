@@ -3,6 +3,7 @@ import UIKit
 
 /// The first screen of a phone that has no Mac yet.
 struct PairScreen: View {
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -29,7 +30,9 @@ struct PairScreen: View {
             .scrollClipDisabled()
         }
         .screen()
-        .task { await appState.callMacBefore() }
+        .task(id: scenePhase == .active && navigator.path.isEmpty) {
+            if scenePhase == .active, navigator.path.isEmpty { await appState.callMacBefore() }
+        }
     }
 
     /// What the app is, or why a phone that was paired has to scan the code once more.

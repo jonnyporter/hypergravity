@@ -20,7 +20,10 @@ final class AppState: ObservableObject {
     @Published private(set) var modelRunWith: ModelSettings.RunWith?
     @Published private(set) var hasLoadedModels = false
     @Published private(set) var isLookingForModels = false
-    @Published private(set) var modelsWork: ModelsWork?
+    @Published private(set) var modelsWork: ModelsWork? {
+        didSet { modelsWork?.setInBackground(wasInBackground) }
+    }
+    private let progressReaders = ProgressReaders()
     @Published private var loadedContexts = LoadedContextTracker()
     /// Agents reported by the Mac, whether they can work or not.
     @Published private(set) var agents: [AgentInfo] = []
@@ -289,7 +292,7 @@ final class AppState: ObservableObject {
         let previous = network
         network = snapshot
         // The first report describes the network the app launched on; nothing has changed yet.
-        guard let previous, previous != snapshot else { return }
+        guard !wasInBackground, let previous, previous != snapshot else { return }
         reconnect()
     }
 
@@ -302,6 +305,8 @@ final class AppState: ObservableObject {
         }
         #endif
         wasInBackground = true
+        progressReaders.paused = true
+        modelsWork?.setInBackground(true)
         isAppActive = false
         presenceLoopTask?.cancel()
         presenceLoopTask = nil
@@ -330,6 +335,8 @@ final class AppState: ObservableObject {
         startPresenceLoop()
         if wasInBackground {
             wasInBackground = false
+            progressReaders.paused = false
+            modelsWork?.setInBackground(false)
             reconnect()
         } else {
             reportPresence(active: true, sessionID: activeSessionID, force: true)
@@ -2235,6 +2242,7 @@ final class AppState: ObservableObject {
     private func watchLoading(_ client: APIClient) async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(700))
+            await progressReaders.wait()
             guard !Task.isCancelled, load?.phase == .running else { return }
             do {
                 let current: APIClient.Loading.Model? = try await client.fetchLoading()
@@ -2430,6 +2438,7 @@ final class AppState: ObservableObject {
                 modelLoadWatchTask = Task { [weak self, weak work] in
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .milliseconds(700))
+                        await self?.progressReaders.wait()
                         guard !Task.isCancelled,
                               let self, let work,
                               self.pairingGeneration == expectedGeneration,

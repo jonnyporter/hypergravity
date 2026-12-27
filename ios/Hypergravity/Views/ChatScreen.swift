@@ -220,7 +220,9 @@ struct ChatScreen: View {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .background: cameFromBackground = true
+            case .background:
+                cameFromBackground = true
+                chat.socket.handleBackground()
             case .active:
                 // From the background the whole app connects anew, and this session with it.
                 if cameFromBackground { cameFromBackground = false } else { Task { await chat.socket.handleForegroundResume() } }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PlacesView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppModel.self) private var app
     @State private var places: [PlaceInfo] = []
     @State private var devices: [PlaceDevice] = []
@@ -108,7 +109,8 @@ struct PlacesView: View {
         .type(.macRow)
         .buttonStyle(.macQuiet(HG.muted, .macNote, height: 22))
         .disabled(busy || !app.isConnected)
-        .task(id: app.isConnected) {
+        .task(id: app.isConnected && scenePhase == .active) {
+            guard scenePhase == .active else { return }
             while !Task.isCancelled, app.isConnected {
                 if !busy && problem == nil { await reload() }
                 try? await Task.sleep(for: .seconds(8))

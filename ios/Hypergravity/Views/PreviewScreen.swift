@@ -341,9 +341,7 @@ final class PreviewScreenModel: ObservableObject {
         }
         socket.start()
         defer { socket.close() }
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(30))
-        }
+        await waitForCancellation()
     }
 
     func tapped(_ point: CGPoint, in space: CGSize) {

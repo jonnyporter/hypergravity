@@ -239,7 +239,7 @@ final class AppModel {
     /// How a session stood when it was opened. It keeps its place in the list while it is read.
     @ObservationIgnored private var kept: [String: Work] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
-    @ObservationIgnored private var pause: Task<Void, Never>?
+    @ObservationIgnored private var wake: AsyncStream<Void>.Continuation?
     @ObservationIgnored private var overviewAt: ContinuousClock.Instant?
     @ObservationIgnored private var rawApprovals: [ApprovalRequest] = []
     @ObservationIgnored private var deciding: Set<String> = []
@@ -407,10 +407,19 @@ final class AppModel {
         }
         loop = Task { [weak self] in
             while !Task.isCancelled {
-                guard let seconds = await self?.lookAndPlan() else { return }
-                let pause = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
-                self?.pause = pause
-                await pause.value
+                // Arm before reading. A change during the read must wake the next pass too.
+                let (stream, signal) = AsyncStream<Void>.makeStream()
+                guard self != nil else { return }
+                self?.wake = signal
+                let seconds = await self?.lookAndPlan()
+                let timer = seconds.map { delay in
+                    Task {
+                        try await Task.sleep(for: .seconds(delay))
+                        signal.finish()
+                    }
+                }
+                for await _ in stream {}
+                timer?.cancel()
             }
         }
     }
@@ -418,7 +427,7 @@ final class AppModel {
     func stop() async {
         activityTask?.cancel()
         loop?.cancel()
-        pause?.cancel()
+        wake?.finish()
         undoExpiryTask?.cancel()
         undoExpiryTask = nil
         keepAwake.update(false)
@@ -445,16 +454,22 @@ final class AppModel {
             projectsNextAt = nil
             needsModelSettingsRefresh = true
         }
-        pause?.cancel()
+        wake?.finish()
     }
 
-    private func lookAndPlan() async -> Double {
+    private func lookAndPlan() async -> Double? {
         await look()
         guard supervisor.running != nil, isConnected else { return 0.3 }
-        if loading != nil { return 0.4 }
+        if visibleWindows > 0, loading != nil { return 0.4 }
         let isWorking = sessions.contains { $0.isActive || $0.isWaiting }
-        if visibleWindows > 0 { return isWorking ? 1.5 : 3 }
-        return isWorking ? 3 : 8
+        return Self.nextRead(visible: visibleWindows > 0, working: isWorking,
+                             watching: events?.watchesSessions == true, oldPhones: hadPhonesBefore)
+    }
+
+    static func nextRead(visible: Bool, working: Bool, watching: Bool, oldPhones: Bool) -> Double? {
+        if visible { return working ? 1.5 : 3 }
+        if watching && !oldPhones { return nil }
+        return working ? 3 : 8
     }
 
     // MARK: - Reading
@@ -503,8 +518,10 @@ final class AppModel {
             nextNightCheck = Date().addingTimeInterval(20)
             Task { await refreshNight() }
         }
-        scheduleProjectsRefresh(client, running: running)
-        await lookAtModels(client)
+        if visibleWindows > 0 {
+            scheduleProjectsRefresh(client, running: running)
+            await lookAtModels(client)
+        }
         // Its person stands there with the phone.
         if hadPhonesBefore { await lookForPhones() }
     }
@@ -526,6 +543,10 @@ final class AppModel {
         if let client {
             rulesList = RulesListModel(client: client, device: .mac)
             events = EventsSocket(client: client)
+            events?.onSessionsChanged = { [weak self] in
+                guard let self, self.visibleWindows == 0 else { return }
+                self.refresh()
+            }
             events?.onSessionPurged = { [weak self] in self?.receivePurge($0) }
             nextNightCheck = .distantPast
             supportsWeek = true

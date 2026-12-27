@@ -1436,6 +1436,23 @@ struct ModelsWorkTests {
         #expect(work.problem(for: "m2") == nil)
     }
 
+    @Test func backgroundWaitsForThePhoneEvenWithAnOpenDownloadScreen() async throws {
+        let helper = MadeUpModels()
+        let item = try Made.download("d1", repo: "org/model", name: "Fresh", state: "running", ["progress": 0.25])
+        await helper.setDownloads([item])
+        let work = ModelsWork(helper, pollInterval: .milliseconds(10))
+        work.setInBackground(true)
+        work.watch()
+        await work.refresh()
+        let before = await helper.downloadPolls
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(await helper.downloadPolls == before)
+        work.setInBackground(false)
+        try await Task.sleep(for: .milliseconds(150))
+        work.leave()
+        #expect(await helper.downloadPolls > before)
+    }
+
     @Test func watchingBeforeListDiscoversDownloadStillStartsPolling() async throws {
         let helper = MadeUpModels()
         let work = ModelsWork(helper, pollInterval: .milliseconds(15))

@@ -272,6 +272,7 @@ struct NewSessionScreen: View {
 /// Who works in a new session, how long it thinks and how much it can keep in mind. Nothing loads
 /// yet, that happens with the first message.
 struct ModelForNewScreen: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var draft: NewSessionDraft
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
@@ -307,7 +308,7 @@ struct ModelForNewScreen: View {
         }
         .screen()
         .task { await appState.refreshModelsAndStatus() }
-        .task { await appState.watchAgents() }
+        .task(id: scenePhase) { if scenePhase == .active { await appState.watchAgents() } }
         .sheet(item: $asked) { model in
             ModelSheet(appState: appState, model: model, context: draft.context, isForNew: true) { _ in choose(Worker(modelID: model.id)) }
         }

@@ -4435,6 +4435,15 @@ final class ModelTests: XCTestCase {
         XCTAssertFalse(app.isLoadingWorkers)
     }
 
+    func testHiddenMacWaitsForSessionChangesOnlyAfterSubscription() {
+        for working in [true, false] {
+            XCTAssertNil(AppModel.nextRead(visible: false, working: working, watching: true, oldPhones: false))
+            XCTAssertNotNil(AppModel.nextRead(visible: true, working: working, watching: true, oldPhones: false))
+            XCTAssertNotNil(AppModel.nextRead(visible: false, working: working, watching: false, oldPhones: false))
+            XCTAssertNotNil(AppModel.nextRead(visible: false, working: working, watching: true, oldPhones: true))
+        }
+    }
+
     func testEventsSocketDoesNotLoopAfter404() async throws {
         XCTAssertFalse(AppModel.shouldStartEventsSocket(isUnsupported: true, forceRetry: false))
         XCTAssertTrue(AppModel.shouldStartEventsSocket(isUnsupported: true, forceRetry: true))

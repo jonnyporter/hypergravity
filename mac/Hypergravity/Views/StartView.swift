@@ -3,6 +3,7 @@ import SwiftUI
 /// Nothing is chosen: the black hole, inline first-start setup when needed, starters, and one
 /// message box that starts a session or queues it until a downloading model is ready.
 struct StartView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -86,7 +87,7 @@ struct StartView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            if let work = app.modelsWork {
+            if scenePhase == .active, let work = app.modelsWork {
                 StartModelsWatcher(work: work) { fresh in
                     advanceQueuedStartIfPossible(downloads: fresh, hasLoadedDownloads: true)
                     syncSelectedDownloadWorker(downloads: fresh, hasLoadedDownloads: true)

@@ -782,6 +782,44 @@ struct LimitsTests {
         }
     }
 
+    @MainActor
+    @Test func sessionChangeSubscriptionEndsWithTheSocket() {
+        let socket = EventsSocket(client: FakeEventsHelper())
+        var changes = 0
+        socket.onSessionsChanged = { changes += 1 }
+        socket.handleEventData(Data(#"{"type":"pong"}"#.utf8))
+        #expect(!socket.watchesSessions)
+        socket.handleEventData(Data(#"{"type":"sessions_changed"}"#.utf8))
+        #expect(socket.watchesSessions)
+        #expect(changes == 1)
+        socket.stop()
+        #expect(!socket.watchesSessions)
+        #expect(changes == 2)
+        socket.clearCallbacks()
+        #expect(socket.onSessionsChanged == nil)
+    }
+
+    @MainActor
+    @Test func progressReadersResumeTogetherAndCanLeaveWhilePaused() async {
+        let readers = ProgressReaders()
+        readers.paused = true
+        var reads = 0
+        let first = Task { await readers.wait(); reads += 1 }
+        let second = Task { await readers.wait(); reads += 1 }
+        let third = Task { await readers.wait() }
+        await Task.yield()
+        third.cancel()
+        await third.value
+        #expect(reads == 0)
+        readers.paused = false
+        await first.value
+        await second.value
+        #expect(reads == 2)
+        let waiting = Task { await waitForCancellation() }
+        waiting.cancel()
+        await waiting.value
+    }
+
     // MARK: - /ws/events polling fallback
 
     @MainActor
