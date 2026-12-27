@@ -35,7 +35,31 @@ enum DeviceIcon: String, CaseIterable {
         let icon = current
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let url = Bundle.main.url(forResource: icon.picture(dark: dark), withExtension: "png")
-        NSApp.applicationIconImage = icon == .original ? nil : url.flatMap(NSImage.init(contentsOf:))
+        NSApp.applicationIconImage = icon == .original ? nil : url.flatMap(NSImage.init(contentsOf:)).flatMap(framed)
+    }
+
+    /// The pictures reach their edges. In the Dock every icon has a margin and a soft shadow,
+    /// and one without them looks bigger than all others. See DockTile.m.
+    static func framed(_ picture: NSImage) -> NSImage? {
+        let side: CGFloat = 512
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(side), pixelsHigh: Int(side), bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ), let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        let unit = side / 1024
+        let shadow = NSShadow()
+        shadow.shadowOffset = NSSize(width: 0, height: -8 * unit)
+        shadow.shadowBlurRadius = 34 * unit
+        shadow.shadowColor = .black.withAlphaComponent(0.3)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        shadow.set()
+        picture.draw(in: NSRect(x: 0, y: 0, width: side, height: side).insetBy(dx: 100 * unit, dy: 100 * unit))
+        let image = NSImage(size: NSSize(width: side, height: side))
+        image.addRepresentation(rep)
+        return image
     }
     #else
     @MainActor static var current: Self { Self(stored: UIApplication.shared.alternateIconName) }
