@@ -1,6 +1,6 @@
 # Step 6 contract: documents, pictures, and small pages
 
-Third part of Step 6 in [README.md](README.md): everything that is not code. Covers [capabilities.md](capabilities.md) rows for PDF, table, audio, video, archive, and Office previews; agents reading and writing PDF, Word, spreadsheet, and slide files; inline pictures, sandboxed HTML pages, and MCP Apps inside answers; LaTeX formulas; and `⌘⇧`-click capture of another app’s window with its text.
+Third part of Step 6 in [the design notes](../contracts.md): everything that is not code. Covers the feature list rows for PDF, table, audio, video, archive, and Office previews; agents reading and writing PDF, Word, spreadsheet, and slide files; inline pictures, sandboxed HTML pages, and MCP Apps inside answers; LaTeX formulas; and `⌘⇧`-click capture of another app’s window with its text.
 
 ## 1. What it is for
 
@@ -114,7 +114,7 @@ Nothing is fetched from external hosts, extracted to disk, executed, sent, or ap
 | `Capture window` / armed `⌘⇧`-click (Mac) | If permissions missing, shows reason sheet first; otherwise arms crosshair (`Esc` cancels), captures clicked window image + AX text (or Vision OCR fallback) | Crosshair cursor + `Click a window, or press Esc.` | Refuses blocked apps (Keychain, password managers, System Settings Privacy) and `AXSecureTextField` |
 | `Allow` / `Deny` on tainted session | Same `POST /api/sessions/{id}/do` flow as `t5-2c`; `Reset care` clears taint | Existing `WorkRowView` flow | 409 refreshes row |
 
-Tap check against [README.md](README.md): seeing what needs me (0), knowing whether it works (0), allowing or denying tainted actions (1), opening changed files (1), inspecting a preview from `Files` (1), capturing a window (arm + click, or `⌘⇧`-click once armed).
+Tap check against [the design notes](../contracts.md): seeing what needs me (0), knowing whether it works (0), allowing or denying tainted actions (1), opening changed files (1), inspecting a preview from `Files` (1), capturing a window (arm + click, or `⌘⇧`-click once armed).
 
 ## 5. Data
 

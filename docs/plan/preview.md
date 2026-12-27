@@ -1,6 +1,6 @@
 # Step 6 contract: preview, pointing, simulators, and proof
 
-Second part of step 6 in [README.md](README.md) (short name: `v6`). Covers the Preview page beside the conversation, pointing at elements, browser and simulator control for agents, per-project in-Preview sign-in (no browser cookie reading), iPhone preview over the existing encrypted channel, and before-and-after proof inside `ChecksView`.
+Second part of step 6 in [the design notes](../contracts.md) (short name: `v6`). Covers the Preview page beside the conversation, pointing at elements, browser and simulator control for agents, per-project in-Preview sign-in (no browser cookie reading), iPhone preview over the existing encrypted channel, and before-and-after proof inside `ChecksView`.
 
 ## 1. What it is for
 

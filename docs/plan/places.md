@@ -1,6 +1,6 @@
 # Step 8 contract: places and guests
 
-Draft contract for the third part of step 8 in [README.md](README.md). Covers pairing another Mac, computers over SSH, moving work across places, remote models, single-port preview forwarding, per-device rights, and single-session guest links. Names match the codebase; user-facing drafts follow [voice.md](../voice.md).
+Draft contract for the third part of step 8 in [the design notes](../contracts.md). Covers pairing another Mac, computers over SSH, moving work across places, remote models, single-port preview forwarding, per-device rights, and single-session guest links. Names match the codebase; user-facing drafts follow [voice.md](../voice.md).
 
 ## 1. What it is for
 
@@ -10,7 +10,7 @@ What a person can do afterward that they cannot today:
 - Pair a second Mac or add an SSH computer (using `~/.ssh/config`, the system agent, and strict host keys), check what is missing on it before starting, and pick it inside the same agent picker.
 - See models loaded on another own computer alongside models on this Mac, tagged with the place name, and open one running server port from that machine inside Preview here.
 - Match projects across places by Git remote and move a session between places without secrets or split ownership.
-- Look at another Mac’s work with look-only or answer rights, change any device’s rights from this Mac only, and share one session (called a thread in [capabilities.md](capabilities.md)) via a revocable 1-day or 7-day link.
+- Look at another Mac’s work with look-only or answer rights, change any device’s rights from this Mac only, and share one session (called a thread in the feature list) via a revocable 1-day or 7-day link.
 
 ## 2. What one sees
 
@@ -133,7 +133,7 @@ Nothing installs, pairs, connects, moves work, forwards a port, shares a link, a
 | Accept / dismiss suggestion | `Accept` (`all` only) or `Dismiss` (`answer` or `all`) | `Accept` sends user message explicitly; never runs on arrival | Keeps suggestion pending with inline error |
 | Mac keys | `⌘K` finds places and sessions; `Esc` closes sheets; `Return` confirms | Immediate | N/A |
 
-Tap budget check against [README.md](README.md): see what needs me (0 taps), know whether it works (0 taps), say yes/no (1 tap on `Answer` or `Everything`), stop (1 tap), switch place/model (2 taps), revoke guest link (2 taps). No existing job gains a tap.
+Tap budget check against [the design notes](../contracts.md): see what needs me (0 taps), know whether it works (0 taps), say yes/no (1 tap on `Answer` or `Everything`), stop (1 tap), switch place/model (2 taps), revoke guest link (2 taps). No existing job gains a tap.
 
 ## 5. Data
 

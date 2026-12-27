@@ -1,6 +1,6 @@
 # Step 6 contract: terminal, actions, and copy setup
 
-The contract between `server/hypergravity_server/`, `shared/`, `mac/`, `ios/`, and `hyg` for the first part of Step 6 in [README.md](README.md). Short plan name: `t6`. Follows [capabilities.md](capabilities.md), [engine.md](engine.md), [files-contract.md](files-contract.md), and [voice.md](../voice.md).
+The contract between `server/hypergravity_server/`, `shared/`, `mac/`, `ios/`, and `hyg` for the first part of Step 6 in [the design notes](../contracts.md). Short plan name: `t6`. Follows the feature list, [engine.md](engine.md), [files-contract.md](files-contract.md), and [voice.md](../voice.md).
 
 ## 1. What it is for
 
@@ -135,7 +135,7 @@ Nothing runs, copies via layout command, deletes caches, grants phone access, or
 | `Clear caches` on project page | Shows confirmation naming copy count, folders, and exact GB (`Clear 6.4 GB from 4 copies?`), noting packages must be reinstalled when reopened. Calls `POST /api/project/space/clear`. | `Clearing caches` | Refuses any path outside `copies_folder()`, containing symlinks, secrets, tracked/uncommitted files, or active/unknown running programs |
 | `Allow terminal` toggle (Mac Settings) | Calls `PATCH /api/devices/{id}` (owned by `p8-1`, extended with `allow_terminal: true/false`, Mac only). Turning off immediately closes every live terminal WebSocket for that phone. | Disabled until reply | Reverts toggle, shows `ProblemLine` |
 
-Check against the tap table in [README.md](README.md): see what needs me = 0 taps; know whether it works = 0 taps; stop it = 1 tap (`Stop` on running action, `^C` in terminal); open terminal = 1 key (`⌃\`` on Mac) or 2 taps (iOS menu); run trusted action = 1 tap on project page (or `/` + Return); clear caches = 2 taps (button + confirm).
+Check against the tap table in [the design notes](../contracts.md): see what needs me = 0 taps; know whether it works = 0 taps; stop it = 1 tap (`Stop` on running action, `^C` in terminal); open terminal = 1 key (`⌃\`` on Mac) or 2 taps (iOS menu); run trusted action = 1 tap on project page (or `/` + Return); clear caches = 2 taps (button + confirm).
 
 ### Key table for pages beside the conversation (owned by `t6`)
 

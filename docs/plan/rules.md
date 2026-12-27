@@ -1,6 +1,6 @@
 # Step 7 contract: rules
 
-First part of step 7 in [the plan](README.md). Covers workflows as readable step files, fixed-time runs (new or same session, quiet when nothing happened), signed web messages through `relay/`, GitHub issue and pull request triggers polled with `gh`, and accepting a repeated-correction suggestion as a rule (`night.md` owns detection, night shift, and the weekly page). Short plan name: `r7`.
+First part of step 7 in [the design notes](../contracts.md). Covers workflows as readable step files, fixed-time runs (new or same session, quiet when nothing happened), signed web messages through `relay/`, GitHub issue and pull request triggers polled with `gh`, and accepting a repeated-correction suggestion as a rule (`night.md` owns detection, night shift, and the weekly page). Short plan name: `r7`.
 
 ## 1. What it is for
 
@@ -13,7 +13,7 @@ What a person can do here that they cannot do today:
 
 ## 2. What one sees
 
-Rules is already one of the four top-level places in [README.md](README.md) (Work, Project, This Mac, Rules), so no fifth place is added. Look stays unchanged: near black (`HG.background`), Newsreader serif (`TypeStyle.brand`) only for `Hypergravity`, Geist and Geist Mono everywhere else, one filled `HG.accent` button per screen, thin `Rule()` lines instead of boxes or cards, no decorative icons, no badges, and no emoji.
+Rules is already one of the four top-level places in [the design notes](../contracts.md) (Work, Project, This Mac, Rules), so no fifth place is added. Look stays unchanged: near black (`HG.background`), Newsreader serif (`TypeStyle.brand`) only for `Hypergravity`, Geist and Geist Mono everywhere else, one filled `HG.accent` button per screen, thin `Rule()` lines instead of boxes or cards, no decorative icons, no badges, and no emoji.
 
 ### Mac (1,100 pt wide: 270 pt `Sidebar`, 830 pt `RulesView` centered to 720 pt)
 
@@ -133,7 +133,7 @@ Nothing starts, creates, changes, enables, removes, merges, pushes, publishes, s
 | `Delete rule` | Confirm dialog (`Delete “Triage new issues”?`) | `DELETE /api/rules/{id}` (`remove_file: bool`, default `false` removes local state/secrets only, keeps `.toml` unless ticked) | Keeps rule and file intact |
 | Mac keys (`AppCommand.swift`, `MainMenu.swift`) | `⌃⌘R` opens `Rules` (from the `terminal.md` section 4 key table, avoiding `⌘⌥7` Preview and macOS `⌘⌥8` Zoom); `MainMenu.swift` routes `⌘N` to `New rule` while `window.place == .rules` (keeping global `New session` elsewhere); `Esc` closes detail/editor | Instant local navigation | None |
 
-Tap check against [README.md](README.md): see what needs me = 0 taps (`Sidebar` / `HomeScreen` `Rules` summary shows waiting count); stop all rules = 1 tap (`All rules` switch); allow or deny a held rule step = 1 tap on Mac (2 taps on iOS with Face ID when at stake); open rule file = 1 tap from detail.
+Tap check against [the design notes](../contracts.md): see what needs me = 0 taps (`Sidebar` / `HomeScreen` `Rules` summary shows waiting count); stop all rules = 1 tap (`All rules` switch); allow or deny a held rule step = 1 tap on Mac (2 taps on iOS with Face ID when at stake); open rule file = 1 tap from detail.
 
 ## 5. Data
 

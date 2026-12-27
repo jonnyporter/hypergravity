@@ -1,6 +1,6 @@
 # Step 4: Into main
 
-Contract for step 4 of [the plan](README.md): "I say yes once, and ten finished things arrive one after another." Covers batch merging, automatic clash return, Trash cleanup after a day, pull requests and issues across GitHub, GitLab, and Forgejo, stacks, Git hook checks, commit text drafting, and line origin.
+Contract for step 4 of [the design notes](../contracts.md): "I say yes once, and ten finished things arrive one after another." Covers batch merging, automatic clash return, Trash cleanup after a day, pull requests and issues across GitHub, GitLab, and Forgejo, stacks, Git hook checks, commit text drafting, and line origin.
 
 ## 1. What it is for
 

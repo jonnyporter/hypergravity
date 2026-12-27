@@ -2,7 +2,7 @@
 
 > Say what should be done on this Mac. It is done in the background while you go on working, by any agent, or by a model on this Mac that shows nothing to anybody.
 
-This belongs to the [plan](README.md). It is built beside step 1.
+This belongs to the [the design notes](../contracts.md). It is built beside step 1.
 
 ## Why we can be better
 

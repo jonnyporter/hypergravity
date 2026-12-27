@@ -1,6 +1,6 @@
 # Step 6 contract: several repositories in one project
 
-Contract for the fourth part of Step 6 in [the plan](README.md) (`m6`). Covers a single project holding several Git repositories (and opted-in submodules), side-by-side session copies, per-repository Changes and commit messages, targeted checks, all-or-none merges into `main`, linked GitHub pull requests, combined undo, and non-Git, remoteless, or external repositories. A project with a single repository looks and behaves identically to today.
+Contract for the fourth part of Step 6 in [the design notes](../contracts.md) (`m6`). Covers a single project holding several Git repositories (and opted-in submodules), side-by-side session copies, per-repository Changes and commit messages, targeted checks, all-or-none merges into `main`, linked GitHub pull requests, combined undo, and non-Git, remoteless, or external repositories. A project with a single repository looks and behaves identically to today.
 
 ## 1. What it is for
 
@@ -129,7 +129,7 @@ Nothing starts, commits, merges, pushes, opens a PR, or reverts without an expli
 | `Remove copy` | Quiet button when aggregate proof is `in_main` (`POST /api/sessions/{id}/clean-up`) | Removes submodule worktrees first, then superproject/standalone, then wrapper (Trash if unique ignored files) | Refuses 409 if any repo is not `in_main`, has open files, nested repos, or running programs |
 | Mac keys | `⌘⌥1` Changes, `⌘⌥4` Checks, `⌘.` Stop (cancels active non-`apply_local` step), `Esc` closes confirm sheet | Existing shortcuts | Existing handling |
 
-Tap budget check against [README.md](README.md): see what needs me (0), know whether it works (0), say yes or no (1), see what changed (1), stop it (1), fix failed checks (1), start in last project (sentence + 1), find older work (1 + word), merge into main across all repos (2: button + confirm sheet), go back to before a message across all repos (2), give to another agent (2).
+Tap budget check against [the design notes](../contracts.md): see what needs me (0), know whether it works (0), say yes or no (1), see what changed (1), stop it (1), fix failed checks (1), start in last project (sentence + 1), find older work (1 + word), merge into main across all repos (2: button + confirm sheet), go back to before a message across all repos (2), give to another agent (2).
 
 ### All-or-none merge protocol (`WorkMultiLander`)
 

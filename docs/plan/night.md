@@ -1,6 +1,6 @@
 # Step 7 contract: the night shift, the week page, and repeated corrections
 
-Belongs to [README.md](README.md) (Step 7, ideas 9 and 11 in section 4), [capabilities.md](capabilities.md), [engine.md](engine.md), and [voice.md](../voice.md). Short plan name: `g7`.
+Belongs to [the design notes](../contracts.md) (Step 7, ideas 9 and 11 in section 4), the feature list, [engine.md](engine.md), and [voice.md](../voice.md). Short plan name: `g7`.
 
 ## 1. What it is for
 

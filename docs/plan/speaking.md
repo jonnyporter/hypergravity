@@ -1,6 +1,6 @@
 # Step 8 contract: speaking, listening, and all decisions in a minute
 
-Belongs to [README.md](README.md) (Step 8, idea 12 in section 4), [capabilities.md](capabilities.md), [notifications.md](notifications.md), [list.md](list.md), [workers.md](workers.md), [limits.md](limits.md), and [voice.md](../voice.md). Short plan name: `a8`. Owns the single decision queue (`GET /api/decisions`, `DecisionQueue`) used by `g7`, `g8`, and `r7`.
+Belongs to [the design notes](../contracts.md) (Step 8, idea 12 in section 4), the feature list, [notifications.md](notifications.md), [list.md](list.md), [workers.md](workers.md), [limits.md](limits.md), and [voice.md](../voice.md). Short plan name: `a8`. Owns the single decision queue (`GET /api/decisions`, `DecisionQueue`) used by `g7`, `g8`, and `r7`.
 
 ## 1. What it is for
 

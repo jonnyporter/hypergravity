@@ -1,6 +1,6 @@
 # The contract for the list by state
 
-This is the contract for the Step 2 session list in [the plan](README.md). It covers the Mac sidebar (`mac/Hypergravity/Views/Sidebar.swift`), menu bar (`MenuBarPanel.swift`, `StatusItem.swift`), iPhone first screen (`ios/Hypergravity/Views/HomeScreen.swift`), terminal (`server/hypergravity_server/hyg/commands.py`), and helper (`server/hypergravity_server/`).
+This is the contract for the Step 2 session list in [the design notes](../contracts.md). It covers the Mac sidebar (`mac/Hypergravity/Views/Sidebar.swift`), menu bar (`MenuBarPanel.swift`, `StatusItem.swift`), iPhone first screen (`ios/Hypergravity/Views/HomeScreen.swift`), terminal (`server/hypergravity_server/hyg/commands.py`), and helper (`server/hypergravity_server/`).
 
 ## 1. What it is for
 
