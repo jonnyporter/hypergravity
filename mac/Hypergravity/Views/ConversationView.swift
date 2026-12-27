@@ -936,7 +936,7 @@ struct ConversationView: View {
             }
             .contextMenu {
                 if app.night != nil, button == .send {
-                    Button(Copy.Night.queueForTonight) { window.queueTonight(app) }.disabled(!canSendNow)
+                    Button(Copy.Night.queueForTonight, sign: .moon) { window.queueTonight(app) }.disabled(!canSendNow)
                 }
             }
             .disabled(button == .stop ? !now.isInReach || now.sending != nil : !canSendNow)
@@ -1616,9 +1616,9 @@ private struct TranscriptItemView: View {
                 if isLastAnswer { AnswerVoice(text: message.content, sessionID: sessionID) }
             }
                 .contextMenu {
-                    Button(Copy.Screen.quote) { quote(message) }
-                    Button(Copy.Screen.labelCopyAnswer) { Clipboard.copy(message.content) }
-                    Button(Copy.Speaking.readAloud) {
+                    Button(Copy.Screen.quote, sign: .quote) { quote(message) }
+                    Button(Copy.Screen.labelCopyAnswer, sign: .copy) { Clipboard.copy(message.content) }
+                    Button(Copy.Speaking.readAloud, sign: .speak) {
                         _ = MacSpeechPlayback.shared.toggleAnswer(message.content, sessionID: sessionID)
                     }
                     branchMenu(message)
@@ -1641,8 +1641,8 @@ private struct TranscriptItemView: View {
                     maxWidth: ConversationView.ownWidth
                 )
                 .contextMenu {
-                    Button(Copy.Screen.labelCopyMessage) { Clipboard.copy(message.content) }
-                    Button(Copy.Screen.labelRestoreFilesToBeforeThis2) { window.ask = .restore(sessionID, before: message.id) }
+                    Button(Copy.Screen.labelCopyMessage, sign: .copy) { Clipboard.copy(message.content) }
+                    Button(Copy.Screen.labelRestoreFilesToBeforeThis2, sign: .undo) { window.ask = .restore(sessionID, before: message.id) }
                     branchMenu(message)
                 }
             }

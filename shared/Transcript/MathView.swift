@@ -97,7 +97,7 @@ struct MathView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { copy(trimmed) }
                 .contextMenu {
-                    Button(Copy.Docs.copyLaTeX) { copy(trimmed) }
+                    Button(Copy.Docs.copyLaTeX, sign: .copy) { copy(trimmed) }
                 }
                 .sensoryFeedback(.success, trigger: copyCount)
                 .accessibilityElement(children: .ignore)

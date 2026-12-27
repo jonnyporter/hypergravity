@@ -612,8 +612,8 @@ struct ChatScreen: View {
 
     private var sessionMenu: some View {
         MoreMenu(label: Copy.Places.sessionActionsLabel) {
-            Toggle(Copy.Screen.quietSteps, isOn: $quietSteps)
-            Button(Copy.Screen.retitle) {
+            Toggle(isOn: $quietSteps) { MenuLine(title: Copy.Screen.quietSteps, icon: .eye) }
+            Button(Copy.Screen.retitle, sign: .refresh) {
                 let session = chat.session
                 Task {
                     do {
@@ -623,30 +623,30 @@ struct ChatScreen: View {
                     } catch { chat.socket.lastError = error.localizedDescription }
                 }
             }
-            Button(Copy.Screen.sideQuestion) { chat.sideQuestion = SideQuestion() }
+            Button(Copy.Screen.sideQuestion, sign: .ask) { chat.sideQuestion = SideQuestion() }
             if offersGoal {
-                Button(Copy.Agreed.goal) {
+                Button(Copy.Agreed.goal, sign: .plan) {
                     chat.voice.cancelAll()
                     editsGoal = true
                 }
                 .disabled(!chat.isInReach)
             }
             if offersPreview || chat.work?.proof?.hasProof == true {
-                Button(Copy.Preview.title) { navigator.open(.chatPreview(chat)) }
+                Button(Copy.Preview.title, sign: .preview) { navigator.open(.chatPreview(chat)) }
             }
             if appState.terminalSupport.showsEntry {
-                Button(Copy.Terminal.title) {
+                Button(Copy.Terminal.title, sign: .terminal) {
                     navigator.openTerminal(for: chat)
                 }
             }
             if showsShareAction {
-                Button(Copy.Places.share) { showsShareSheet = true }
+                Button(Copy.Places.share, sign: .share) { showsShareSheet = true }
             }
             if showsMoveAction {
-                Button(Copy.Places.moveToPlace) { showsMoveSheet = true }
+                Button(Copy.Places.moveToPlace, sign: .mac) { showsMoveSheet = true }
             }
             if showsForkAction {
-                Button(Copy.Places.forkHere) { Task { await forkSessionHere() } }
+                Button(Copy.Places.forkHere, sign: .branch) { Task { await forkSessionHere() } }
             }
         }
         .atEdge(.trailing)
@@ -1456,10 +1456,10 @@ private struct Conversation: View {
                     }
                 }
                 .contextMenu {
-                    Button(Copy.Screen.quote) { quoting = message }
+                    Button(Copy.Screen.quote, sign: .quote) { quoting = message }
                     if lastAnswer != message.id {
-                        Button(Copy.Speaking.readAloud) { chat.readAnswer(message.content) }
-                        Button(Copy.Screen.labelCopy) { UIPasteboard.general.string = message.content }
+                        Button(Copy.Speaking.readAloud, sign: .speak) { chat.readAnswer(message.content) }
+                        Button(Copy.Screen.labelCopy, sign: .copy) { UIPasteboard.general.string = message.content }
                     }
                     branchMenu(message)
                 }
@@ -1478,8 +1478,8 @@ private struct Conversation: View {
                     note: message.role == .steer ? Copy.Screen.labelSentWhileWorking("\(TimestampFormatter.short(message.createdAt))") : nil
                 )
                 .contextMenu {
-                    Button(Copy.Screen.labelCopy) { UIPasteboard.general.string = message.content }
-                    Button(Copy.Screen.labelRestoreFilesToBeforeThis) {
+                    Button(Copy.Screen.labelCopy, sign: .copy) { UIPasteboard.general.string = message.content }
+                    Button(Copy.Screen.labelRestoreFilesToBeforeThis, sign: .undo) {
                         chat.voice.cancelAll()
                         restoring = message
                     }

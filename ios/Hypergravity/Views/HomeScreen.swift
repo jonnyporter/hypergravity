@@ -1354,14 +1354,14 @@ private extension View {
         .contextMenu {
             if supportsOrganization {
                 if !session.isArchived {
-                    Button(session.pinned ? Copy.List.unpin : Copy.List.pin, action: onPin)
-                    Button(Copy.List.later, action: onLater)
+                    Button(session.pinned ? Copy.List.unpin : Copy.List.pin, sign: .pin, action: onPin)
+                    Button(Copy.List.later, sign: .clock, action: onLater)
                 }
-                Button(session.isArchived ? Copy.List.unarchive : Copy.List.archive, action: onArchive)
+                Button(session.isArchived ? Copy.List.unarchive : Copy.List.archive, sign: .archive, action: onArchive)
                     .disabled(!canArchive)
                 Divider()
             }
-            Button(Copy.Screen.labelDelete2, role: .destructive, action: onDelete)
+            Button(Copy.Screen.labelDelete2, sign: .trash, role: .destructive, action: onDelete)
         }
     }
 }

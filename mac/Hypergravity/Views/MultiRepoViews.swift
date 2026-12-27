@@ -1549,22 +1549,22 @@ struct MultiRepoChangesView<Fallback: View>: View {
                         .disabled(!app.isConnected || model.isBusy)
                 }
                 MoreMenu(label: Copy.Places.moreActions) {
-                    Button(model.ignoreSpace ? Copy.Changes.showSpaces : Copy.Changes.hideSpaces) {
+                    Button(model.ignoreSpace ? Copy.Changes.showSpaces : Copy.Changes.hideSpaces, sign: model.ignoreSpace ? .eye : .eyeOff) {
                         Task { await model.toggleIgnoreSpace(sessionTitle: session.title) }
                     }
                     .disabled(!app.isConnected || model.isLoading)
                     if summary.changedCount > 0 {
-                        Button(Copy.Multi.askAboutChanges) { ask() }
+                        Button(Copy.Multi.askAboutChanges, sign: .ask) { ask() }
                         if widest >= ChangesPage.splitWidth {
                             let shows = isSplit && width >= ChangesPage.splitWidth
-                            Button(shows ? Copy.Multi.singleColumn : Copy.Multi.sideBySide) {
+                            Button(shows ? Copy.Multi.singleColumn : Copy.Multi.sideBySide, sign: .panel) {
                                 isSplit = !shows
                                 if !shows, width < ChangesPage.splitWidth { onWidth(ChangesPage.splitWidth) }
                             }
                         }
                     }
                     Divider()
-                    Button(Copy.Multi.restore) { window.ask = .restore(session.id, before: nil) }
+                    Button(Copy.Multi.restore, sign: .undo) { window.ask = .restore(session.id, before: nil) }
                 }
             }
             .buttonStyle(.macQuiet())

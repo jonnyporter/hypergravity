@@ -1616,10 +1616,10 @@ private struct KeyboardPage: View {
         return HStack(spacing: 8) {
             field
             MoreMenu(label: Copy.Places.moreActions) {
-                Button(Copy.MovingIn.exportShortcuts) { exportKeymap() }
-                Button(Copy.MovingIn.importShortcuts) { importKeymap() }
+                Button(Copy.MovingIn.exportShortcuts, sign: .share) { exportKeymap() }
+                Button(Copy.MovingIn.importShortcuts, sign: .download) { importKeymap() }
                 Divider()
-                Button(Copy.MovingIn.resetAllShortcuts) {
+                Button(Copy.MovingIn.resetAllShortcuts, sign: .undo) {
                     stopListening()
                     showsResetConfirm = true
                 }

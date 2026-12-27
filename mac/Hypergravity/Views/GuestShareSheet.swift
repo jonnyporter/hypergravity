@@ -127,14 +127,16 @@ struct SessionPlacesMenu: View {
         VStack(spacing: 0) {
             if supported || canShare {
                 MoreMenu(icon: .share, label: supported ? Copy.Places.title : Copy.Places.share) {
-                    if canShare { Button(Copy.Places.share) { window.isSharing = true } }
+                    if canShare { Button(Copy.Places.share, sign: .share) { window.isSharing = true } }
                     if committed || session.move?.moveState == .committed {
-                        Button(Copy.Places.forkHere) { transfer(to: nil) }
+                        Button(Copy.Places.forkHere, sign: .branch) { transfer(to: nil) }
                     } else if supported {
-                        Menu(Copy.Places.moveToPlace) {
+                        Menu {
                             ForEach(destinations) { place in
                                 Button(place.name) { transfer(to: place) }.disabled(!place.isReady)
                             }
+                        } label: {
+                            MenuLine(title: Copy.Places.moveToPlace, icon: .mac)
                         }.disabled(destinations.isEmpty || session.isActive)
                     }
                 }

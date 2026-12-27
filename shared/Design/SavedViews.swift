@@ -47,9 +47,9 @@ struct SavedViews: View {
                 }
                 Divider()
                 if saved.contains(current) {
-                    Button(Copy.List.removeView) { edit(current.change(removing: true)) }
+                    Button(Copy.List.removeView, sign: .trash) { edit(current.change(removing: true)) }
                 } else {
-                    Button(Copy.List.saveView) { edit(current.change(removing: false)) }
+                    Button(Copy.List.saveView, sign: .bookmark) { edit(current.change(removing: false)) }
                         .disabled((scope == nil && current.query.isEmpty) || current.query.count > 200)
                 }
             }

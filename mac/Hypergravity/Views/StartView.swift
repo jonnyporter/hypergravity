@@ -145,7 +145,7 @@ struct StartView: View {
             }
             .contextMenu {
                 if app.night != nil {
-                    Button(Copy.Night.queueForTonight) { window.queueTonight(app) }
+                    Button(Copy.Night.queueForTonight, sign: .moon) { window.queueTonight(app) }
                 }
             }
             .disabled(!window.canSendFromStart(app: app) && !window.canWait(app))

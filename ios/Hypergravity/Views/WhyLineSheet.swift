@@ -350,7 +350,7 @@ struct WhyLineLongPressModifier: ViewModifier {
         if isEnabled && !path.isEmpty && !file.isEmpty && line > 0 {
             content
                 .contextMenu {
-                    Button(Copy.WhyLine.menuItem) {
+                    Button(Copy.WhyLine.menuItem, sign: .ask) {
                         target = WhyLineTarget(path: path, file: file, line: line, sessionID: sessionID)
                     }
                 }

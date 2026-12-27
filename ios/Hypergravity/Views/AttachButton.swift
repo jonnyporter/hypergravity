@@ -65,10 +65,7 @@ struct AttachButton: View {
     }
 
     private func choice(_ title: String, _ icon: Icon, isOn: Bool = true, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label { Text(title) } icon: { MenuIcon.image(icon, color: isOn ? HG.ink : HG.dim) }
-        }
-        .disabled(!isOn)
+        Button(title, sign: icon, action: action).disabled(!isOn)
     }
 
     private func openCamera() {
@@ -115,16 +112,6 @@ struct AttachButton: View {
             } else if skipped > 0 {
                 fail(Copy.Screen.labelAMessageCanIncludeAtMostImages("\(ChatModel.mostPictures)"))
             }
-        }
-    }
-}
-
-/// A menu of the system takes only pictures, so the app's own signs go in as such.
-enum MenuIcon {
-    @MainActor static func image(_ icon: Icon, size: CGFloat = 22, color: Color = HG.ink) -> Image? {
-        let scale = UITraitCollection.current.displayScale
-        return IconBody.image(icon, size: size, scale: scale, color: RGB(color)).map {
-            Image(uiImage: UIImage(cgImage: $0, scale: scale, orientation: .up).withRenderingMode(.alwaysOriginal))
         }
     }
 }
