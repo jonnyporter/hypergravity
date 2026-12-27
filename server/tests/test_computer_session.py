@@ -323,14 +323,12 @@ async def test_pictures_are_for_models_that_see(begin: Any, can_see: bool) -> No
         assert last["role"] == "tool" and not any(isinstance(message["content"], list) for message in model.requests[-1]["messages"])
 
 
-async def test_the_work_may_take_many_turns(begin: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(agent_module, "MAX_TOOL_TURNS", 2)
-    monkeypatch.setattr(agent_module, "MAX_TURNS_IN_APPS", 4)
-    for is_on, turns in ((True, 4), (False, 2)):
-        model = ScriptedModel(*[("work_list", {})] * 9)
+async def test_the_work_may_take_many_turns(begin: Any) -> None:
+    for is_on in (True, False):
+        model = ScriptedModel(*[("work_list", {})] * 3)
         session = await begin(model, is_on=is_on)
         await session.says("Go")
-        assert await session.done() == "turn_limit" and len(model.requests) == turns
+        assert await session.done() == "completed" and len(model.requests) > 3
 
 
 async def test_calls_that_come_as_text(begin: Any) -> None:

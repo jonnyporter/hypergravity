@@ -38,9 +38,9 @@ struct AboutView: View {
     private var licenses: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
+                IconButton(.back, Copy.Screen.labelBack) { showsLicenses = false }.atEdge(.leading)
                 Text(Copy.Screen.labelLicenses).type(.macTitle).foregroundStyle(HG.ink)
                 Spacer()
-                Button(Copy.Screen.labelBack) { showsLicenses = false }.buttonStyle(.macQuiet())
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {

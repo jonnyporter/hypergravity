@@ -123,6 +123,22 @@ private struct GeneralPage: View {
             }
             .padding(.bottom, 14)
             OpenAtStartRow(hasRule: false)
+            if let setting = app.settings?.checkFinishedWork.flatMap(AskedSetting.init) {
+                MacLabel(Copy.Finished.setting).padding(.top, 10).padding(.bottom, 4)
+                SegmentRow(
+                    label: Copy.Finished.setting, options: AskedSetting.allCases,
+                    selection: Binding(
+                        get: { setting },
+                        set: { new in Task { await app.change(HelperSettingsChange(checkFinishedWork: new.rawValue)) } }
+                    ),
+                    minHeight: 30
+                ) { $0.title }
+                Text(Copy.Finished.settingWhy)
+                    .type(.macNote)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 8)
+            }
             SwitchRow(title: Copy.Screen.nextPrompt, isOn: $suggests)
             SwitchRow(title: MacWords.staysInMenuBar, note: MacWords.staysInMenuBarNote, isOn: $preferences.showsMenuBarItem)
             SwitchRow(
@@ -243,7 +259,7 @@ private struct TerminalRow: View {
                     if tool.place != nil {
                         Button(Copy.Screen.labelInstallHyg) { change { try tool.install() } }.buttonStyle(.macPill(isFilled: false, height: 28))
                     } else {
-                        Button(Copy.Screen.labelCopyCommand) { Clipboard.copy(tool.command) }.buttonStyle(.macPill(isFilled: false, height: 28))
+                        CopyButton(label: Copy.Screen.labelCopyCommand) { Clipboard.copy(tool.command) }
                     }
                 case .installed:
                     Button(Copy.Screen.labelRemove) { change { tool.remove() } }.buttonStyle(.macPill(isFilled: false, height: 28))
@@ -789,7 +805,8 @@ private struct AgentsPage: View {
     @ViewBuilder
     private func mcpButtons(_ mcp: ExternalMCPState) -> some View {
         let snippet = mcp.configSnippet ?? ""
-        Button(copiedText == snippet && !snippet.isEmpty ? Copy.Agents.copied : Copy.Agents.copySetup) {
+        let isCopied = copiedText == snippet && !snippet.isEmpty
+        Button(isCopied ? Copy.Agents.copied : Copy.Agents.copySetup, isCopied ? .check : .copy) {
             guard !snippet.isEmpty else { return }
             copyTemporarily(snippet)
         }
@@ -864,10 +881,7 @@ private struct AgentsPage: View {
                             .foregroundStyle(HG.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Button(copiedText == updateCommand ? Copy.Agents.copied : Copy.Agents.copyCommand) {
-                        copyTemporarily(updateCommand)
-                    }
-                    .buttonStyle(.macPill(isFilled: false, height: 28))
+                    CopyButton(label: Copy.Agents.copyCommand) { Clipboard.copy(updateCommand) }
                 }
             }
         }

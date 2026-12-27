@@ -259,12 +259,10 @@ struct TerminalTabs: Equatable, Sendable {
     /// Shows all live tabs and folds older closed logs once the total exceeds `foldThreshold`.
     func visibleTabs(showAllHistory: Bool = false) -> [TerminalTab] {
         guard !showAllHistory, tabs.count > Self.foldThreshold else { return tabs }
-        let liveIDs = Set(tabs.filter(\.isLive).map(\.id))
-        let historyBudget = max(0, Self.foldThreshold - liveIDs.count)
-        let keptHistoryIDs = Set(
-            tabs.filter { !liveIDs.contains($0.id) }.suffix(historyBudget).map(\.id)
-        )
-        return tabs.filter { liveIDs.contains($0.id) || keptHistoryIDs.contains($0.id) }
+        let always = Set(tabs.filter { $0.isLive || $0.id == selectedID }.map(\.id))
+        let budget = max(0, Self.foldThreshold - always.count)
+        let recent = Set(tabs.filter { !always.contains($0.id) }.suffix(budget).map(\.id))
+        return tabs.filter { always.contains($0.id) || recent.contains($0.id) }
     }
 
     func hiddenHistoryCount(showAllHistory: Bool = false) -> Int {

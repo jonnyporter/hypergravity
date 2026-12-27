@@ -365,6 +365,41 @@ private struct ClipLabels: View {
     }
 }
 
+// The queue event can remove the row before the save request answers.
+@Observable
+final class QueueEdit {
+    private(set) var original: String?
+    var text: String
+    var saving = false
+    private var left = false
+
+    init(_ original: String? = nil) {
+        self.original = original
+        text = original ?? ""
+    }
+
+    func cancel() { original = nil }
+
+    func leave(recover: (String) -> Void) {
+        left = true
+        guard !saving, let original else { return }
+        cancel()
+        if text != original, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            recover(text)
+        }
+    }
+
+    func finish(saved: Bool, submitted: String, recover: (String) -> Void) {
+        saving = false
+        if saved, text == submitted { cancel() }
+        if left { leave(recover: recover) }
+    }
+
+    static func keeping(_ edit: String, in draft: String) -> String {
+        draft.isEmpty || draft == edit ? edit : draft + "\n\n" + edit
+    }
+}
+
 /// A message that waits its turn. It has a broken outline until it is on its way.
 struct QueuedMessage: View {
     let text: String
@@ -376,15 +411,59 @@ struct QueuedMessage: View {
     var isBusy = false
     let canChange: Bool
     let onChange: (String, String?) async -> Bool
-    @State private var original: String?
-    @State private var edit = ""
+    var onRecover: (String) -> Void = { _ in }
+    @State private var draft = QueueEdit()
+    @FocusState private var isEditing: Bool
 
     let onRemove: () -> Void
+
+    private var placeLine: some View {
+        Text(place).type(.label).foregroundStyle(HG.dim).fixedSize()
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        Group {
+            if let original = draft.original {
+                Button(Copy.Screen.labelCancel) { draft.cancel() }
+                Button(Copy.Screen.labelSave) {
+                    let submitted = draft.text
+                    draft.saving = true
+                    Task {
+                        let saved = await onChange(original, submitted)
+                        draft.finish(saved: saved, submitted: submitted, recover: onRecover)
+                    }
+                }
+                .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !KeyFinder.keys(in: draft.text).isEmpty)
+            } else {
+                if canChange {
+                    Button(Copy.Screen.labelSendNow) { Task { _ = await onChange(text, nil) } }
+                    IconButton(.edit, Copy.Screen.labelEdit, size: Sized.iconSmall) {
+                        draft = QueueEdit(text)
+                    }
+                }
+                IconButton(.close, Copy.Screen.labelRemove, size: Sized.iconSmall, action: onRemove)
+            }
+        }
+        .fixedSize()
+    }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 2) {
             VStack(alignment: .leading, spacing: 4) {
-                if !text.isEmpty {
+                if draft.original != nil {
+                    // Edited where it stands, so the old words are not read beside the new ones.
+                    TextField(Copy.Screen.labelEdit, text: $draft.text, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .type(.body)
+                        .foregroundStyle(HG.ink)
+                        .focused($isEditing)
+                        .disabled(isBusy || draft.saving)
+                        .onAppear { isEditing = true }
+                        #if os(macOS)
+                        .onExitCommand { draft.cancel() }
+                        #endif
+                } else if !text.isEmpty {
                     Text(text).type(.body).foregroundStyle(HG.ink)
                 }
                 if pictureCount > 0 {
@@ -406,33 +485,21 @@ struct QueuedMessage: View {
                     .inset(by: 0.75)
                     .stroke(HG.dim, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
             }
-            HStack(spacing: 12) {
-                Text(place).type(.label).foregroundStyle(HG.dim)
-                if let original {
-                    Button(Copy.Screen.labelCancel) { self.original = nil }
-                    Button(Copy.Screen.labelSave) {
-                        Task {
-                            if await onChange(original, edit) { self.original = nil }
-                        }
-                    }
-                    .disabled(edit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !KeyFinder.keys(in: edit).isEmpty)
-                } else {
-                    if canChange {
-                        Button(Copy.Screen.labelEdit) {
-                            edit = text
-                            original = text
-                        }
-                        Button(Copy.Screen.labelSendNow) { Task { _ = await onChange(text, nil) } }
-                    }
-                    Button(Copy.Screen.labelRemove, action: onRemove)
+            // Where the line gets narrow, its place stands above what can be done with it.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    placeLine
+                    actions
+                }
+                VStack(alignment: .trailing, spacing: 0) {
+                    placeLine
+                    HStack(spacing: 16) { actions }
                 }
             }
             .buttonStyle(.quiet(HG.muted, .label))
-            .disabled(isBusy)
-            if original != nil {
-                TextField(Copy.Screen.labelEdit, text: $edit, axis: .vertical)
-                    .disabled(isBusy)
-                if !KeyFinder.keys(in: edit).isEmpty {
+            .disabled(isBusy || draft.saving)
+            if draft.original != nil {
+                if !KeyFinder.keys(in: draft.text).isEmpty {
                     Text(Copy.Env.keyInMessage("…", isStopped: true)).type(.label)
                 }
             }
@@ -440,6 +507,7 @@ struct QueuedMessage: View {
         .frame(maxWidth: 290, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 40)
+        .onDisappear { draft.leave(recover: onRecover) }
     }
 }
 
@@ -568,12 +636,10 @@ struct PasteFiles: View {
         ForEach(PastedDraft(draft).files) { file in
             HStack {
                 Button { editing = file } label: {
-                    Label(file.name, systemImage: "doc.text").lineLimit(1)
+                    IconLabel(icon: .file, title: file.name, size: Sized.iconSmall)
                 }
                 Button(Copy.Env.asText) { update { $0.inline(file.id) } }
-                Button { update { $0.files.removeAll { $0.id == file.id } } } label: {
-                    Image(systemName: "xmark").accessibilityLabel(Copy.Env.remove)
-                }
+                IconButton(.close, Copy.Env.remove, size: Sized.iconSmall) { update { $0.files.removeAll { $0.id == file.id } } }
             }
             .buttonStyle(.plain).font(.callout).padding(.bottom, 6)
         }
@@ -627,22 +693,26 @@ struct SideQuestionSheet: View {
             HStack {
                 Text(Copy.Screen.sideQuestion).font(.headline)
                 Spacer()
-                Button(Copy.List.done) { dismiss() }
+                IconButton(.close, Copy.Screen.labelClose) { dismiss() }
             }
             Text(Copy.Screen.sideHint).foregroundStyle(HG.muted)
-            TextField(Copy.Screen.sideQuestion, text: $question, axis: .vertical)
-                .lineLimit(1...6).textFieldStyle(.roundedBorder).disabled(request != nil)
-            HStack {
-                Button(Copy.Screen.labelSend) {
-                    answer = ""
-                    error = nil
-                    if let name = SideQuestion.keyName(in: question) {
-                        error = Copy.Env.keyInMessage(name, isStopped: true)
-                        return
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(Copy.Screen.sideQuestion, text: $question, axis: .vertical)
+                    .lineLimit(1...6).textFieldStyle(.roundedBorder).disabled(request != nil)
+                if request != nil {
+                    ProgressView().controlSize(.small).frame(width: Sized.round, height: Sized.round)
+                } else {
+                    SendButton {
+                        answer = ""
+                        error = nil
+                        if let name = SideQuestion.keyName(in: question) {
+                            error = Copy.Env.keyInMessage(name, isStopped: true)
+                            return
+                        }
+                        request = question
                     }
-                    request = question
-                }.disabled(request != nil || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if request != nil { ProgressView().controlSize(.small) }
+                    .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
             if let error { Text(error).foregroundStyle(HG.muted) }
             ScrollView {

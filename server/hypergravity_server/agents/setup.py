@@ -13,14 +13,24 @@ How that goes is one `Way` for each maker. It stands only here, so that it can b
   surroundings that the catalog gives to Codex would change.
 - Antigravity. Google allows to put another surface on the unmodified program through the Agent
   Client Protocol (antigravity.google/terms, section 6), and that has a question for signing in.
-- Claude Code has no way here. Anthropic does not permit other apps to offer its sign in
-  (code.claude.com/docs/en/legal-and-compliance). People do it themselves, in Terminal.
+- Claude Code. Anthropic does not let other apps offer its sign in as a part of their own
+  (code.claude.com/docs/en/legal-and-compliance). So there is no page and no code of ours in it. The
+  button only starts the program's own `claude auth login`, unchanged, as if the person had typed it in
+  Terminal. The program opens the page in the browser and keeps the sign in to itself. That works on
+  the Mac where the program is, and nowhere else.
 """
 
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import os
+import pty
 import re
+import select
+import signal
+import struct
+import termios
 import textwrap
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -32,6 +42,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel
 
 from .. import words
+from ..lifecycle import CommandRegistry
 from .acp import start_acp
 from .adapters import ADAPTERS
 from .codex import start_codex
@@ -84,6 +95,9 @@ SIGN_IN = {spec.id: spec.sign_in for spec in ADAPTERS.values() if spec.sign_in}
 _COLOURS = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # An address, or something as long as a key.
 _PRIVATE = re.compile(r"[^\s@]@[^\s@]+\.[^\s@]|[\w-]{32}")
+_FAILED = re.compile(r"^(log|sign).?in failed:?\s*", re.I)
+# Whole once something else comes after it.
+_ADDRESS = re.compile(r"https://[^\s\"'<>]+(?=[\s\"'<>])")
 _CODES_ARE_OFF = re.compile(
     r"device code (login is not enabled|request failed with status 40[34])", re.I
 )
@@ -200,6 +214,73 @@ async def _let_go(peer: RpcPeer, login: str | None = None) -> None:
     await peer.close()
 
 
+async def _as_typed(argv: list[str], env: dict[str, str], hears: Callable[[str], None]) -> int:
+    """Runs a program in a terminal that nobody sees, tells what it says, and gives the number it ends with."""
+    ours, theirs = pty.openpty()
+    # So wide that an address stays in one line.
+    fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 4000, 0, 0))
+    loop = asyncio.get_running_loop()
+    ended = False
+
+    def listen() -> None:
+        while True:
+            if select.select([ours], [], [], 0.2)[0]:
+                try:
+                    piece = os.read(ours, 65536)
+                except OSError:  # Its last one has let go of the terminal.
+                    return
+                if not piece:
+                    return
+                loop.call_soon_threadsafe(hears, piece.decode("utf-8", "replace"))
+            elif ended:
+                return
+
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *argv, cwd=str(Path.home()), env={**env, "TERM": "xterm-256color"},
+            stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True,
+        )  # fmt: skip
+    except OSError as exc:
+        os.close(ours)
+        raise AgentProblem(f"{argv[0]} couldn’t start: {exc.strerror}.") from exc
+    finally:
+        os.close(theirs)
+    listening = loop.run_in_executor(None, listen)
+    try:
+        await asyncio.to_thread(CommandRegistry.shared().started, process.pid)
+        return await process.wait()
+    finally:
+        if process.returncode is None:
+            with suppress(OSError):
+                os.killpg(process.pid, signal.SIGKILL)
+        ended = True
+        await asyncio.shield(asyncio.gather(process.wait(), listening, return_exceptions=True))
+        os.close(ours)
+
+
+async def _with_claude(program: str, env: dict[str, str], on: Where, show: Show) -> None:
+    """The sign in of Claude Code itself. What the program says is read for the address of its page, for a person whose
+    browser did not open, and for the reason when it did not work out. It is kept nowhere."""
+    maker = "Anthropic"
+    said, page = "", None
+
+    def hears(piece: str) -> None:
+        nonlocal said, page
+        said = (said + _COLOURS.sub("", piece))[-20_000:]
+        if page is None and (found := _ADDRESS.search(said)):
+            with suppress(AgentProblem):
+                page = _page(found[0], maker, "claude.ai", "claude.com", "anthropic.com")
+                show(words.page_is_open(maker), page)
+
+    show(words.page_is_open(maker))
+    number = await _as_typed([program, *SIGN_IN["claude"]], env, hears)
+    if number:
+        last = next((line for line in reversed(as_plain(said).split("\n")) if line.strip()), "")
+        raise _why(maker, _FAILED.sub("", last.strip()))
+    if (await run([program, "auth", "status"], env))[0]:
+        raise AgentProblem(words.not_let_in(maker))
+
+
 async def _with_antigravity(program: str, env: dict[str, str], on: Where, show: Show) -> None:
     """Antigravity opens the page of Google by itself, and answers once the person is signed in."""
     maker = "Google"
@@ -217,6 +298,7 @@ async def _with_antigravity(program: str, env: dict[str, str], on: Where, show: 
 
 
 WAYS = {
+    "claude": Way("Anthropic", ("mac",), _with_claude),
     "codex": Way("OpenAI", ("mac", "phone"), _with_codex),
     # Its way without a browser asks for a code that Google shows. That code is the sign in itself,
     # and Hypergravity does not pass a sign in on.

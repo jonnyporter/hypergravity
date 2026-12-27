@@ -36,7 +36,7 @@ struct Sidebar: View {
                 Spacer()
                 SidebarButton(isOpen: true) { window.showsSidebar = false }
             }
-            .padding(.trailing, 12)
+            .padding(.trailing, 13)
             .frame(height: 52)
             .background { WindowDragArea() }
 
@@ -48,7 +48,7 @@ struct Sidebar: View {
                     .foregroundStyle(HG.ink)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                NewButton { window.startNew() }
+                RoundButton(.new, Copy.Screen.labelNewSession, keys: AppCommand.newSession.keys, isFilled: false) { window.startNew() }
             }
             .padding(.horizontal, 20)
 
@@ -250,7 +250,7 @@ struct Sidebar: View {
     }
 
     private func projectPath(of group: SessionGroups.Group) -> String? {
-        guard case let .project(path) = group.kind else { return nil }
+        guard case let .project(path) = group.kind, !WithoutProject.covers(path) else { return nil }
         return WindowModel.normalizedProjectPath(path)
     }
 
@@ -681,7 +681,7 @@ struct Sidebar: View {
                 .foregroundStyle(HG.ink)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(app.listUndo.isUndoing ? Copy.List.undoing : Copy.List.undo) {
+            Button(app.listUndo.isUndoing ? Copy.List.undoing : Copy.List.undo, .undo) {
                 let sessionID = entry.sessionID
                 Task {
                     await app.undoLastListAction()
@@ -707,14 +707,15 @@ struct Sidebar: View {
 
     private var foot: some View {
         HStack {
-            Button(Copy.Screen.labelSearch) { window.isSearching = true }
-                .help(Copy.Screen.labelSearchAndOpenASession2("\(AppCommand.search.keys)"))
+            IconButton(.search, Copy.Screen.labelSearchAndOpenASession, keys: AppCommand.search.keys) { window.isSearching = true }
+                .atEdge(.leading)
             Spacer(minLength: 8)
             if let summary = app.rulesSummary, !rulesOnTop(summary) {
                 Button(Copy.Rules.title) { window.showRules() }
                 Spacer(minLength: 8)
             }
-            PhoneButton()
+            IconButton(.phone, Copy.Screen.labelPairAPhone) { Desk.shared.openPairing() }
+                .atEdge(.trailing, of: 9)
         }
         .buttonStyle(.macQuiet())
         .padding(.horizontal, 20)
@@ -1051,41 +1052,6 @@ struct FlowRow: Layout {
     }
 }
 
-/// The round button with a plus, at the size of the Mac.
-private struct NewButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Path { path in
-                path.move(to: CGPoint(x: 5.5, y: 0))
-                path.addLine(to: CGPoint(x: 5.5, y: 11))
-                path.move(to: CGPoint(x: 0, y: 5.5))
-                path.addLine(to: CGPoint(x: 11, y: 5.5))
-            }
-            .stroke(HG.ink, lineWidth: 1.5)
-            .frame(width: 11, height: 11)
-            .frame(width: 32, height: 32)
-            .overlay { Circle().strokeBorder(HG.dim, lineWidth: 1) }
-            .contentShape(Circle())
-        }
-        .buttonStyle(.row)
-        .accessibilityLabel(Copy.Screen.labelNewSession)
-        .help(Copy.Screen.labelNewSession2("\(AppCommand.newSession.keys)"))
-    }
-}
-
-/// Says whether a phone is there, and leads to the pairing window.
-private struct PhoneButton: View {
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        Button(Copy.Screen.labelPairAPhone) {
-            Desk.shared.openPairing()
-        }
-    }
-}
-
 /// The black hole with the ring of this Mac's memory, or what stands in for it.
 struct HoleOfThisMac: View {
     @Environment(AppModel.self) private var app
@@ -1185,7 +1151,7 @@ struct SessionRow: View {
         let question = app.question(for: session.id)
         let line: SessionLine = {
             var line = SessionLine(session, approval: approval, question: question)
-            if !showsFolder, line.folder == session.workspaceName { line.folder = nil }
+            if !showsFolder, line.folder == session.projectName { line.folder = nil }
             return line
         }()
         let actions: ListRowActions = showsActions
@@ -1285,14 +1251,11 @@ struct SessionRow: View {
                 .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
             }
             .overlay(alignment: .topTrailing) {
-                if trailingStop && (isOver || hasFocus || isStopping) {
-                    Button(isStopping ? Copy.List.stopping : Copy.Row.stop) {
-                        stopSession()
-                    }
-                    .buttonStyle(.macQuiet(HG.bad, .macNote, height: 18))
-                    .disabled(isStopping)
-                    .fixedSize()
-                    .accessibilityLabel(Copy.Row.stopSpoken)
+                if isStopping {
+                    Text(Copy.List.stopping).type(.macNote).foregroundStyle(HG.muted)
+                } else if trailingStop && (isOver || hasFocus) {
+                    IconButton(.stop, Copy.Row.stopSpoken, size: Sized.iconSmall) { stopSession() }
+                        .offset(x: 6, y: -5)
                 } else {
                     SessionTime(session: session, color: quiet)
                         .allowsHitTesting(false)
@@ -1688,13 +1651,11 @@ struct SessionActionControls: View {
                     guard canSend, guardState.allows(.answer, for: answerKey, at: .now) else { return }
                     sendAnswer(customAnswer, questionID: questionID)
                 }
-            Button(isBusy ? Copy.List.sending : Copy.List.sendAnswer) {
+            RoundButton(.send, isBusy ? Copy.List.sending : Copy.List.sendAnswer, size: Sized.roundSmall, isFilled: false) {
                 guard canSend, guardState.allows(.answer, for: answerKey, at: .now) else { return }
                 sendAnswer(customAnswer, questionID: questionID)
             }
-            .buttonStyle(.macPill(isFilled: false, height: pillHeight))
             .disabled(!canSend)
-            .fixedSize()
         }
     }
 
@@ -1754,12 +1715,8 @@ struct SessionActionControls: View {
     }
 
     private func stopButton(isBusy: Bool) -> some View {
-        Button(busyLabel == Copy.List.stopping ? Copy.List.stopping : Copy.Row.stop) {
-            runStop()
-        }
-        .buttonStyle(.macQuiet(HG.bad, .macNote, height: pillHeight))
-        .disabled(isBusy)
-        .accessibilityLabel(Copy.Row.stopSpoken)
+        IconButton(.stop, busyLabel == Copy.List.stopping ? Copy.List.stopping : Copy.Row.stopSpoken, size: Sized.iconSmall) { runStop() }
+            .disabled(isBusy)
     }
 
     private func decide(_ approval: ApprovalRequest, _ decision: ApprovalDecision, alsoAsks: [String], label: String) {
@@ -2057,7 +2014,7 @@ struct SessionMenu: View {
         if window.sessionID == session.id {
             Button(Copy.Agreed.label) { window.toggleAgreed() }
         }
-        if app.supportsProjects {
+        if app.supportsProjects, !session.hasNoProject {
             Button(Copy.Project.openProject) {
                 let path = session.effectiveProjectPath
                 if window.isSingle { Desk.shared.showProject(path) } else { window.showProject(path) }

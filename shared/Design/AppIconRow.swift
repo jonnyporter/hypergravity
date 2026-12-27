@@ -92,8 +92,9 @@ struct AppIconRow: View {
                                 .overlay {
                                     if selected == icon {
                                         RoundedRectangle(cornerRadius: 20).strokeBorder(HG.accentText, lineWidth: 2)
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(.white, HG.accentText)
+                                        IconView(.check, size: 16, color: HG.onAccent, lie: .flat)
+                                            .padding(3)
+                                            .background { Circle().fill(HG.accent) }
                                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                                     }
                                 }

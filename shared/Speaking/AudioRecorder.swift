@@ -125,6 +125,7 @@ final class AudioRecorder: ObservableObject {
                 }
             }
             avRecorder.delegate = recDelegate
+            avRecorder.isMeteringEnabled = true
             guard avRecorder.prepareToRecord(), avRecorder.record(forDuration: Self.maxDurationSeconds) else {
                 Self.deleteFileIfPresent(tempURL)
                 deactivateAudioSession()
@@ -231,6 +232,10 @@ final class AudioRecorder: ObservableObject {
                       self.isRecording else { break }
                 let duration = self.currentDuration()
                 self.elapsedSeconds = duration
+                if let recorder = self.recorder {
+                    recorder.updateMeters()
+                    VoiceLevel.shared.hear(decibels: recorder.averagePower(forChannel: 0))
+                }
                 let fileSize = Self.currentFileSize(at: fileURL) ?? 0
                 let hitDurationCap = duration >= Self.maxDurationSeconds
                 if fileSize >= Self.autoStopSizeThresholdBytes || hitDurationCap {

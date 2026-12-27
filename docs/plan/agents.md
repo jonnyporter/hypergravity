@@ -18,6 +18,7 @@ For whoever builds the screens. What the helper knows about Claude Code, Codex a
 | `detail` | What is wrong and what helps, one sentence. `null` when it is ready or still being checked |
 | `sign_in_on` | Where a button "Sign in" can be shown: `mac`, `phone`, both, or empty |
 | `sign_in` | Somebody is signing in, see below. Otherwise `null` |
+| `sign_in_asks` | Its program asks questions while it signs in, see "One that asks questions" |
 | `command` | For Terminal: signs in, or updates it. With a button that copies it |
 | `install` | `page` of the maker for a button, and `command` for those who like Terminal. Otherwise `null` |
 | `found_in` | `ChatGPT` or `Gemini` when the program is the one inside that app. Otherwise `null` |
@@ -32,12 +33,12 @@ On the iPhone only "Sign in" makes sense. Everything else happens on the Mac, so
 | --- | --- | --- |
 | `checking` | That it looks. Takes a second or two | None |
 | `ready` | "Ready", with `plan`, `found_in` and `usage` | None |
-| `signed_out` | `detail` | "Sign in" if this device is in `sign_in_on`. If not, "Copy" for `command` |
+| `signed_out` | `detail` | "Sign in" if this device is in `sign_in_on`, or on the Mac with `sign_in_asks`. If not, "Copy" for `command` |
 | `missing` | `detail` | "Get it", opens `install.page` |
 | `too_old` | `detail` | "Copy" for `command`. If there is none, "Get it", opens `install.page` |
 | `problem` | `detail`, it says why | None. It is tried again by itself while the list is open |
 
-**Claude Code never gets a button that signs in.** Its maker does not allow that. Its `sign_in_on` is always empty, so nothing special is needed for it. The person copies the command, and a few seconds after they are done it is ready.
+**"Sign in" on Claude Code runs its own login.** That is `claude auth login`, unchanged, as it would run in Terminal: the program opens the page of Anthropic in the browser of the person and keeps the login itself. Hypergravity reads the address of the page and the reason when it fails, stores neither, and never sees the login. It works on the Mac only, so `sign_in_on` is `["mac"]`.
 
 ## Signing in
 
@@ -56,6 +57,12 @@ On the iPhone only "Sign in" makes sense. Everything else happens on the Mac, so
 `DELETE /api/agents/{id}/sign-in` is "Cancel", and takes away what `failed` says.
 
 If it cannot be started, the answer is 409 with a sentence in `detail`: signed in already, not installed, or not possible from this device. Both devices see the same `sign_in`. `on` says where it was started.
+
+### One that asks questions
+
+OpenCode, Kiro, Copilot, Muse and fx ask something first, such as which plan. With `sign_in_asks` the Mac app shows their own login in place:
+
+`POST /api/agents/{id}/sign-in/terminal`, only from this Mac. The answer is a terminal as in `terminal.md`. It runs the program that was looked at with its own login, in a folder of ours. A second call gives the one that is still open. Two seconds after the program has ended, the terminal and everything it said are deleted. "Cancel" is `DELETE /api/terminals/{id}`. Afterwards ask `GET /api/agents?again=true` once. 409 as above.
 
 ## Seeing every state without signing out
 

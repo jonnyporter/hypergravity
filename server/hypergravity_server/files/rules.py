@@ -8,14 +8,31 @@ import os
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .hiding import looks_like_env
+
+if TYPE_CHECKING:
+    from ..models import SessionSummary
 
 FOR_AGENTS = (
     "Files with keys or secrets (such as .env, .env.*, and .envrc) belong to the person: "
     "do not open, print, or copy them. A program that you start may read them. "
     "If you need a key from the person, call ask_for_key so it goes straight into .env."
 )
+
+# In a folder that was made for the work. See `OwnFolders`.
+WITHOUT_PROJECT = (
+    "This work belongs to no project. The current folder was made for it and starts empty. "
+    "Save what the person asks for there, such as a document, a table, a picture, a page or a program, under a name they "
+    "will recognise, and say which file to open. When no file is needed, answer in the conversation and leave none behind."
+)
+
+
+def for_agent(session: SessionSummary) -> str:
+    """What every agent is told before its first message."""
+    return f"{FOR_AGENTS}\n\n{WITHOUT_PROJECT}" if session.without_project else FOR_AGENTS
+
 
 # Examples such as `.env.example` stay out, so agents can still read them.
 USUAL_NAMES = (

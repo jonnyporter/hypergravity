@@ -6,6 +6,9 @@ POST computer/stop
 # Start a separate conversation without running it or changing files.
 POST sessions/{}/fork
 
+# Keep the folder of work without a project as one. Nothing moves and no file changes.
+POST sessions/{}/project
+
 # Cancel pending, unfinished or temporary work. No saved work is removed.
 DELETE agents/{}/sign-in pairing project/merge-all sessions/{}/checks sessions/{}/land sessions/{}/review
 DELETE places/{}/ports/{} rules/suggestions/{}
@@ -33,7 +36,7 @@ POST races races/{}/keep sessions/import-phone sessions/{}/fix sessions/{}/git/b
 POST sessions/{}/side sessions/{}/git/draft sessions/{}/review simulators/boot simulators/{}/tap terminals terminals/{}/excerpt
 
 # Configure, test or sign in. System and provider permission prompts belong to their owners.
-POST agents/accounts agents/acp agents/endpoints agents/endpoints/{}/test agents/{}/sign-in
+POST agents/accounts agents/acp agents/endpoints agents/endpoints/{}/test agents/{}/sign-in agents/{}/sign-in/terminal
 POST computer/permissions hosts/{}/sign-in places/ssh tools/servers/{}/retry tools/servers/{}/secret
 POST tools/servers/{}/sign-in tools/skill-folders tools/skills/{}/reveal
 
@@ -49,3 +52,6 @@ DELETE sessions/{}/preview/proxy/{}/{}
 PATCH sessions/{}/preview/proxy/{}/{}
 POST preview/sign-in sessions/{}/browser/result sessions/{}/preview/proxy/{}/{} sessions/{}/proof
 PUT sessions/{}/preview/proxy/{}/{}
+# Holding finished work against the request. It reads only, can be stopped, and a point set aside can be counted again.
+DELETE sessions/{}/asked
+POST sessions/{}/asked sessions/{}/asked/fine

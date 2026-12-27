@@ -1017,7 +1017,7 @@ struct ProjectMergeView: View {
                         }
                         if let failed = model.failedOpenRequest, let url = failed.safeURL {
                             let hostName = failed.host?.displayName ?? host?.kind?.displayName ?? Copy.Screen.labelGithub
-                            Button(Copy.PullRequest.openOn(hostName)) { openURL(url) }
+                            Button(Copy.PullRequest.openOn(hostName), .outside) { openURL(url) }
                                 .buttonStyle(.macQuiet(HG.accentText))
                         }
                     }
@@ -1249,7 +1249,7 @@ struct ProjectMergeView: View {
                         .type(.macNote)
                         .foregroundStyle(HG.muted)
                     if let url = WorkSteps.safeHTTPSURL(result.url) {
-                        Button(Copy.PullRequest.openOn(result.host?.displayName ?? Copy.Screen.labelGithub)) { openURL(url) }
+                        Button(Copy.PullRequest.openOn(result.host?.displayName ?? Copy.Screen.labelGithub), .outside) { openURL(url) }
                             .buttonStyle(.macQuiet(HG.accentText))
                     }
                 }

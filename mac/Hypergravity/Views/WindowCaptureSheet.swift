@@ -94,22 +94,11 @@ struct WindowCaptureChip: View {
 
                 Spacer(minLength: 8)
 
-                Button(action: onRemove) {
-                    Path { path in
-                        path.move(to: .zero)
-                        path.addLine(to: CGPoint(x: 7, y: 7))
-                        path.move(to: CGPoint(x: 7, y: 0))
-                        path.addLine(to: CGPoint(x: 0, y: 7))
-                    }
-                    .stroke(HG.muted, lineWidth: 1.4)
-                    .frame(width: 7, height: 7)
-                    .frame(width: 20, height: 20)
-                }
-                .buttonStyle(.row)
-                .accessibilityLabel(Copy.Screen.labelRemoveWindowCapture("\(index + 1)"))
+                IconButton(.close, Copy.Screen.labelRemoveWindowCapture("\(index + 1)"), size: Sized.iconTiny, action: onRemove)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.leading, 10)
+            .padding(.trailing, 4)
+            .padding(.vertical, 2)
 
             if isExpanded {
                 Rule()

@@ -662,6 +662,7 @@ struct ReviewWorkTests {
         #expect(CheckRoundsOptions.clamp(2) == 2)
         #expect(CheckRoundsOptions.clamp(8) == 3)
         #expect(CheckRoundsOptions.label(3) == "3")
+        #expect(CheckRoundsOptions.label(0) == Copy.Review.noRounds)
     }
 
     @Test func askedSeparatorFormatsAutoFixRounds() {

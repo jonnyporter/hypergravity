@@ -13,26 +13,18 @@ enum WorkerLabel {
 /// Editable draft for the Stop guards and fallback order sheet.
 struct GuardSettingsDraft: Equatable, Sendable {
     var sameErrorLimit: String
-    var noProgressTurns: String
-    var noProgressShare: String
-    var stallSeconds: String
     var emptiedMinLines: String
     var emptiedMinBytes: String
     var minFreeDiskGB: String
-    var maxRunDiskDropGB: String
     var fallbackOrder: [String]
     var unrankedAgentIDs: [String]
 
     init(settings: WorkerSettings, availableAgentIDs: [String] = []) {
         let g = settings.guards
         sameErrorLimit = String(g.sameErrorLimit)
-        noProgressTurns = String(g.noProgressTurns)
-        noProgressShare = Self.formatDecimal(g.noProgressShare)
-        stallSeconds = String(g.stallSeconds)
         emptiedMinLines = String(g.emptiedMinLines)
         emptiedMinBytes = String(g.emptiedMinBytes)
         minFreeDiskGB = Self.formatDecimal(g.minFreeDiskGB)
-        maxRunDiskDropGB = Self.formatDecimal(g.maxRunDiskDropGB)
 
         let savedOrder = Self.normalizedOrder(settings.fallbackOrder)
         fallbackOrder = savedOrder
@@ -78,24 +70,16 @@ struct GuardSettingsDraft: Equatable, Sendable {
 
     func parsedGuards() -> GuardSettings? {
         guard let sameError = Self.parseInt(sameErrorLimit, in: GuardSettings.sameErrorRange),
-              let noProgress = Self.parseInt(noProgressTurns, in: GuardSettings.noProgressTurnsRange),
-              let share = Self.parseDouble(noProgressShare, in: GuardSettings.noProgressShareRange),
-              let stall = Self.parseInt(stallSeconds, in: GuardSettings.stallSecondsRange),
               let minLines = Self.parseInt(emptiedMinLines, in: GuardSettings.emptiedMinLinesRange),
               let minBytes = Self.parseInt(emptiedMinBytes, in: GuardSettings.emptiedMinBytesRange),
-              let minFree = Self.parseDouble(minFreeDiskGB, in: GuardSettings.minFreeDiskGBRange),
-              let maxDrop = Self.parseDouble(maxRunDiskDropGB, in: GuardSettings.maxRunDiskDropGBRange) else {
+              let minFree = Self.parseDouble(minFreeDiskGB, in: GuardSettings.minFreeDiskGBRange) else {
             return nil
         }
         let parsed = GuardSettings(
             sameErrorLimit: sameError,
-            noProgressTurns: noProgress,
-            noProgressShare: share,
-            stallSeconds: stall,
             emptiedMinLines: minLines,
             emptiedMinBytes: minBytes,
-            minFreeDiskGB: minFree,
-            maxRunDiskDropGB: maxDrop
+            minFreeDiskGB: minFree
         )
         return parsed.isValid ? parsed : nil
     }
@@ -105,15 +89,6 @@ struct GuardSettingsDraft: Equatable, Sendable {
         if Self.parseInt(sameErrorLimit, in: GuardSettings.sameErrorRange) == nil {
             errors["same_error_limit"] = Copy.Screen.labelEnterTo // words: draft
         }
-        if Self.parseInt(noProgressTurns, in: GuardSettings.noProgressTurnsRange) == nil {
-            errors["no_progress_turns"] = Copy.Screen.labelEnterTo2 // words: draft
-        }
-        if Self.parseDouble(noProgressShare, in: GuardSettings.noProgressShareRange) == nil {
-            errors["no_progress_share"] = Copy.Screen.labelEnterTo3 // words: draft
-        }
-        if Self.parseInt(stallSeconds, in: GuardSettings.stallSecondsRange) == nil {
-            errors["stall_seconds"] = Copy.Screen.labelEnterTo4 // words: draft
-        }
         if Self.parseInt(emptiedMinLines, in: GuardSettings.emptiedMinLinesRange) == nil {
             errors["emptied_min_lines"] = Copy.Screen.labelEnterTo5 // words: draft
         }
@@ -122,9 +97,6 @@ struct GuardSettingsDraft: Equatable, Sendable {
         }
         if Self.parseDouble(minFreeDiskGB, in: GuardSettings.minFreeDiskGBRange) == nil {
             errors["min_free_disk_gb"] = Copy.Screen.labelEnterTo7 // words: draft
-        }
-        if Self.parseDouble(maxRunDiskDropGB, in: GuardSettings.maxRunDiskDropGBRange) == nil {
-            errors["max_run_disk_drop_gb"] = Copy.Screen.labelEnterTo8 // words: draft
         }
         return errors
     }
@@ -802,10 +774,8 @@ struct WorkersGuardsSection: View {
     }
 
     private var settingsButton: some View {
-        Button(Copy.Screen.labelSettings, action: onOpenSettings) // words: draft
-            .buttonStyle(.macQuiet(HG.accentText))
+        IconButton(.settings, Copy.Screen.labelSettings, size: Sized.iconSmall, action: onOpenSettings) // words: draft
             .disabled(!app.isConnected)
-            .fixedSize()
     }
 }
 
@@ -841,13 +811,9 @@ struct GuardSettingsSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     numericField(Copy.Screen.labelSameErrorLimitTo, text: $draft.sameErrorLimit, error: errors["same_error_limit"]) // words: draft
-                    numericField(Copy.Screen.labelTurnsWithoutProgressTo, text: $draft.noProgressTurns, error: errors["no_progress_turns"]) // words: draft
-                    numericField(Copy.Screen.labelMinimumProgressShareTo, text: $draft.noProgressShare, error: errors["no_progress_share"]) // words: draft
-                    numericField(Copy.Screen.labelStallTimeoutSecondsTo, text: $draft.stallSeconds, error: errors["stall_seconds"]) // words: draft
                     numericField(Copy.Screen.labelEmptiedFileMinLinesTo, text: $draft.emptiedMinLines, error: errors["emptied_min_lines"]) // words: draft
                     numericField(Copy.Screen.labelEmptiedFileMinBytesTo, text: $draft.emptiedMinBytes, error: errors["emptied_min_bytes"]) // words: draft
                     numericField(Copy.Screen.labelMinimumFreeDiskGbTo, text: $draft.minFreeDiskGB, error: errors["min_free_disk_gb"]) // words: draft
-                    numericField(Copy.Screen.labelMaxDiskDropPerRunGbTo, text: $draft.maxRunDiskDropGB, error: errors["max_run_disk_drop_gb"]) // words: draft
 
                     if !draft.fallbackOrder.isEmpty || !draft.unrankedAgentIDs.isEmpty {
                         MacLabel(Copy.Screen.labelHandOverOrder).padding(.top, 8) // words: draft
@@ -858,14 +824,13 @@ struct GuardSettingsSheet: View {
                                         .type(.macRow)
                                         .foregroundStyle(HG.ink)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                    Button(Copy.Screen.labelUp) { draft.moveFallback(from: index, by: -1) } // words: draft
-                                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
-                                        .disabled(index == 0)
-                                    Button(Copy.Screen.labelDown) { draft.moveFallback(from: index, by: 1) } // words: draft
-                                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
-                                        .disabled(index == draft.fallbackOrder.count - 1)
-                                    Button(Copy.Screen.labelRemove) { draft.removeFallback(at: index) } // words: draft
-                                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
+                                    HStack(spacing: 2) {
+                                        IconButton(.up, Copy.Screen.labelUp, size: Sized.iconSmall) { draft.moveFallback(from: index, by: -1) } // words: draft
+                                            .disabled(index == 0)
+                                        IconButton(.down, Copy.Screen.labelDown, size: Sized.iconSmall) { draft.moveFallback(from: index, by: 1) } // words: draft
+                                            .disabled(index == draft.fallbackOrder.count - 1)
+                                        IconButton(.close, Copy.Screen.labelRemove, size: Sized.iconSmall) { draft.removeFallback(at: index) } // words: draft
+                                    }
                                 }
                                 .padding(.vertical, 6)
                                 .overlay(alignment: .top) { if index > 0 { Rule() } }
@@ -1201,7 +1166,8 @@ struct StartRaceSheet: View {
                 .background { RoundedRectangle(cornerRadius: 8).fill(HG.code) }
                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(HG.rule, lineWidth: 1) }
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .disabled(options.isEmpty)
         }
@@ -1517,10 +1483,9 @@ struct PlanGroupSection: View {
                             Chevron(direction: .down, width: 6, lineWidth: 1.3)
                         }
                     }
-                    .menuStyle(.borderlessButton)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
                     .menuIndicator(.hidden)
-                    // The native menu label follows the system appearance on this dark card.
-                    .environment(\.colorScheme, .dark)
                     .foregroundStyle(HG.accentText)
                     .type(.macNote)
                 }

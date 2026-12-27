@@ -53,7 +53,12 @@ import Testing
         "checks": ["state": "failed", "name": "ShippingTests"]])
     #expect(NextPrompt.make(message: answer, work: failed, plan: plan, busy: false)?.hasSuffix("ShippingTests") == true)
     let ready = try Made.work("ready", "checked", "Passed", ["next": ["do": "commit", "title": "Commit"]])
-    #expect(NextPrompt.make(message: answer, work: ready, plan: [], busy: false) == Copy.Screen.commitPrompt)
+    // What the filled button says is not said a second time in gray.
+    #expect(NextPrompt.make(message: answer, work: ready, plan: [], busy: false) == nil)
+    let fixable = try Made.work("needs_you", "checks_failed", "Failed", [
+        "checks": ["state": "failed", "name": "ShippingTests"],
+        "next": ["do": "fix_checks", "title": "Fix the failed check"]])
+    #expect(NextPrompt.make(message: answer, work: fixable, plan: [], busy: false) == nil)
     let question = ChatMessage(id: "b", sessionID: "s", role: .assistant, content: "Which timezone?")
     #expect(NextPrompt.make(message: question, work: nil, plan: [], busy: false)?.hasSuffix("Which timezone?") == true)
     answer.promptSuggestion = "Run tests"

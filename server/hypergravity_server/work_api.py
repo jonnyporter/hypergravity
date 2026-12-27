@@ -78,6 +78,7 @@ from .work_projects import (
     Stopped,
     StopRequest,
 )
+from .work_asked import WorkAsked
 from .work_review import (
     ReviewConflict,
     ReviewForbidden,
@@ -196,6 +197,11 @@ class ReviewRequest(BaseModel):
     agent_id: AgentID | None = None
 
 
+class AskedFine(BaseModel, extra="forbid"):
+    point_id: str = Field(min_length=1, max_length=40)
+    fine: bool = True
+
+
 async def _checked_project(path: str, request: Request) -> str:
     folder = Path(path).expanduser()
     if not folder.is_absolute():
@@ -245,7 +251,12 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         async with orig_lifespan(target) as state:
             if hasattr(target.state, "agent") and hasattr(target.state, "work"):
                 await _reviewer_of_app(target).reconcile_startup()
-            yield state
+                _asked_of_app(target)
+            try:
+                yield state
+            finally:
+                if hasattr(target.state, "asked_work"):
+                    await target.state.asked_work.close()
 
     app.router.lifespan_context = _review_lifespan
     if not getattr(app.state, "_groups_lifespan_wrapped", False):
@@ -479,6 +490,26 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
             raise HTTPException(status_code=404, detail="Session not found") from exc
         except (ReviewConflict, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/sessions/{session_id}/asked", dependencies=look_guards)
+    async def get_asked(session: Session, request: Request) -> dict[str, Any]:
+        """Whether the work has what the person asked for, and who would read it."""
+        async def nothing(_: WorkAsked) -> None:
+            return None
+        return await _asked(request, session, nothing)
+
+    @app.post("/api/sessions/{session_id}/asked", dependencies=[*all_guards, Depends(writable_session)], status_code=202)
+    async def check_asked(session: Session, request: Request) -> dict[str, Any]:
+        return await _asked(request, session, lambda asked: asked.start(session))
+
+    @app.delete("/api/sessions/{session_id}/asked", dependencies=[*answer_guards, Depends(writable_session)])
+    async def stop_asked(session: Session, request: Request) -> dict[str, Any]:
+        return await _asked(request, session, lambda asked: asked.cancel(session))
+
+    @app.post("/api/sessions/{session_id}/asked/fine", dependencies=[*all_guards, Depends(writable_session)])
+    async def set_asked_fine(session: Session, request: Request, body: AskedFine) -> dict[str, Any]:
+        """One point is fine as it is."""
+        return await _asked(request, session, lambda asked: asked.set_aside(session, body.point_id, body.fine))
 
     @app.get("/api/sessions/{session_id}/checks", dependencies=look_guards)
     async def get_checks(session: Session, request: Request) -> CheckAnswer:
@@ -837,6 +868,26 @@ def _reviewer_of_app(app: FastAPI) -> WorkReviewer:
 
 def _reviewer_of(request: Request) -> WorkReviewer:
     return _reviewer_of_app(request.app)
+
+
+def _asked_of_app(app: FastAPI) -> WorkAsked:
+    state = app.state
+    asked: WorkAsked | None = getattr(state, "asked_work", None)
+    if asked is None:
+        asked = WorkAsked(state.agent, state.work, _reviewer_of_app(app), lambda: state.config.check_finished_work)
+        state.asked_work = asked
+    return asked
+
+
+async def _asked(request: Request, session: SessionSummary, do: Callable[[WorkAsked], Any]) -> dict[str, Any]:
+    asked = _asked_of_app(request.app)
+    try:
+        await do(asked)
+        return await asked.answer(session)
+    except ReviewMissing as exc:
+        raise HTTPException(status_code=404, detail="Not found") from exc
+    except (ReviewConflict, GitProblem) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 async def _comment_scrubber(

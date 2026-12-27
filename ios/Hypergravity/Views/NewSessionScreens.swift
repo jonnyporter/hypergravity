@@ -44,10 +44,10 @@ struct NewSessionScreen: View {
                             isOn: draft.folder == folder, hasRule: index > 0
                         ) { draft.folder = folder }
                     }
-                    ChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
-                              isOn: draft.folder == ConversationDisplay.questionFolder, hasRule: !folders.isEmpty) {
-                        draft.folder = ConversationDisplay.questionFolder
-                        draft.mode = .ask
+                    ChoiceRow(title: Copy.Screen.withoutProject, note: WithoutProject.note(on: appState.serverStatus),
+                              isOn: WithoutProject.covers(draft.folder), hasRule: !folders.isEmpty) {
+                        draft.folder = WithoutProject.folder
+                        if WithoutProject.onlyAsks(draft.folder, on: appState.serverStatus) { draft.mode = .ask }
                         draft.ownCopy = false
                     }
                     Button { navigator.open(.folder(draft)) } label: {
@@ -62,7 +62,7 @@ struct NewSessionScreen: View {
                         .overlay(alignment: .top) { if !folders.isEmpty { Rule() } }
                     }
                     .buttonStyle(.row)
-                    if draft.folder != ConversationDisplay.questionFolder {
+                    if !WithoutProject.covers(draft.folder) {
                         SessionRepositoryMenu(client: appState.apiClient, path: draft.folder, selection: $draft.repositories)
                         Toggle(isOn: $draft.ownCopy) { RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote) }
                             .toggleStyle(SwitchStyle())
@@ -83,7 +83,7 @@ struct NewSessionScreen: View {
                         .overlay(alignment: .top) { Rule() }
                     ReachPicker(mode: draft.mode, bypassModes: appState.offersBypass,
                                 asksForFiles: !draft.approvesEverything) { draft.mode = $0 }
-                        .disabled(draft.folder == ConversationDisplay.questionFolder)
+                        .disabled(WithoutProject.onlyAsks(draft.folder, on: appState.serverStatus))
                     FreelyChoices(mode: draft.mode, agent: worker?.modeAgent(in: appState.agents),
                                   approvesFiles: $draft.approvesEverything, sandbox: $draft.sandbox)
                         .padding(.top, 14)
@@ -107,10 +107,10 @@ struct NewSessionScreen: View {
         .task { await findFolders() }
         .onChange(of: draft.folder) { _, folder in
             // One from the folder browser takes the first place.
-            if let folder, folder != ConversationDisplay.questionFolder, !folders.contains(folder) { folders = Array(([folder] + folders).prefix(4)) }
+            if let folder, !WithoutProject.covers(folder), !folders.contains(folder) { folders = Array(([folder] + folders).prefix(4)) }
         }
         .onAppear {
-            if let folder = draft.folder, folder != ConversationDisplay.questionFolder, !folders.contains(folder) { folders = Array(([folder] + folders).prefix(4)) }
+            if let folder = draft.folder, !WithoutProject.covers(folder), !folders.contains(folder) { folders = Array(([folder] + folders).prefix(4)) }
         }
     }
 
@@ -126,7 +126,7 @@ struct NewSessionScreen: View {
     }
 
     private var source: DictationSource {
-        .project(path: draft.folder, workspaceName: draft.folder.map(PathWords.name))
+        .project(path: draft.folder, workspaceName: WithoutProject.covers(draft.folder) ? nil : draft.folder.map(PathWords.name))
     }
 
     private var promptBox: some View {
@@ -197,7 +197,7 @@ struct NewSessionScreen: View {
                 if !result.folders.isEmpty {
                     suggestedFolders = result.folders
                     let top = FirstStartState.topFolders(result.folders).map(\.path)
-                    if let chosen = draft.folder, chosen != ConversationDisplay.questionFolder, !top.contains(chosen) {
+                    if let chosen = draft.folder, !WithoutProject.covers(chosen), !top.contains(chosen) {
                         folders = Array(([chosen] + top).prefix(4))
                     } else {
                         folders = top
@@ -235,7 +235,7 @@ struct NewSessionScreen: View {
                 let session = try await appState.createSession(
                     workspacePath: folder, worker: worker, ownCopy: draft.ownCopy, repositories: draft.repositories, reasoningEffort: draft.effort,
                     agentMode: draft.mode, sandboxPolicy: draft.sandbox,
-                    contextLength: draft.context, autoApprove: draft.approvesEverything
+                    contextLength: draft.context, autoApprove: draft.approvesEverything, firstWords: draft.prompt
                 )
                 guard generation == appState.pairingGeneration, navigator.path.last == .newSession(draft),
                       let chat = ChatModel(session: session, appState: appState, tipJar: tipJar) else { return }

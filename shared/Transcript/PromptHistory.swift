@@ -24,6 +24,17 @@ struct PromptHistory {
         return result
     }
 
+    /// What stays in the box once `sent` has arrived. Typing goes on while a message is on
+    /// its way, and what was sent must not come back with it to be sent a second time.
+    mutating func afterSend(_ draft: String, sent: String) -> String {
+        if draft == sent { return afterSend() }
+        // Only text added after it: "Run" must not eat the start of "Running".
+        guard !sent.isEmpty, draft.hasPrefix(sent), draft.dropFirst(sent.count).first?.isWhitespace == true
+        else { return draft }
+        self = Self()
+        return String(draft.dropFirst(sent.count).drop(while: \.isWhitespace))
+    }
+
     mutating func afterSend() -> String {
         let result = original ?? ""
         self = Self()

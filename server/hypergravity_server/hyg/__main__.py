@@ -53,7 +53,9 @@ def _help() -> str:
 hyg, Hypergravity in Terminal
 
   hyg "fix the failing test"      start a new session in this folder
-  hyg ask --no-project "why?"     ask in an empty folder
+  hyg --no-project "a packing list as a table"
+                                  work in a new folder in ~/Hypergravity
+  hyg ask --no-project "why?"     ask a question that needs no files
   hyg quiet on|off               remember whether to hide routine steps
   hyg retitle [SESSION]           name the session from recent messages
   hyg snip [NAME] [--save TEXT]  list, read or save text
@@ -267,7 +269,9 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
         made[name] = (parser, command)
         return parser
 
-    _session_choices(add("run", c.run))
+    run = add("run", c.run)
+    _session_choices(run)
+    run.add_argument("--no-project", action="store_true")
     ls = add("ls", c.ls)
     ls.add_argument("--project", action="store_true")
     ls.add_argument("--search", nargs="+", metavar="WORDS")
@@ -280,15 +284,14 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
         return made
 
     from . import actions, decisions, docs, files, imports, keys, link, mcp, move, night, places
-    from . import doctor, preview, proof, rules, setup, share, space, terminal, week, widget, work, workers
+    from . import asked as asked_cmd, doctor, preview, proof, rules, setup, share, space, terminal, week, widget, work, workers
     from . import limits
 
     for mode in _STARTS[1:]:
         parser = add(mode, c.run)
         _session_choices(parser)
         parser.set_defaults(mode=mode)
-        if mode == "ask":
-            parser.add_argument("--no-project", action="store_true")
+        parser.add_argument("--no-project", action="store_true")
     mode_parser = add("mode", c.change_mode)
     mode_parser.add_argument("mode", choices=[*c.MODES, "bypass"])
     mode_parser.add_argument("session", nargs="*")
@@ -419,7 +422,11 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     agreed.add_argument("--revision", type=int)
     review = add("review", work.review, on_session=True)
     review.add_argument("--run", action="store_true")
-    for name in ("check", "clash", "fix", "land", "clean-up", "project", "running", "agreed", "review"):
+    asked = add("asked", asked_cmd.asked, on_session=True)
+    asked.add_argument("--run", action="store_true")
+    asked.add_argument("--finish", action="store_true")
+    asked.add_argument("--fine", type=int, metavar="N")
+    for name in ("check", "clash", "fix", "land", "clean-up", "project", "running", "agreed", "review", "asked"):
         made[name][0].add_argument("--json", action="store_true")
     add("status", c.status)
     agents = add("agents", c.agents)
@@ -593,7 +600,7 @@ async def _do(args: argparse.Namespace, command: c.Command, screen: Screen) -> i
             screen.status(None)
             # Keep a script's refusal to one line, including commands with local previews.
             if keyboard or getattr(args, "yes", False) or getattr(args, "operation", "") in (
-                *_STARTS, "go", "watch", "get", "agents", "terminal", "fix", "review", "ls",
+                *_STARTS, "go", "watch", "get", "agents", "terminal", "fix", "review", "asked", "ls",
             ):
                 return await command(c.Desk(mac, screen, keyboard, args))
             notes = io.StringIO()

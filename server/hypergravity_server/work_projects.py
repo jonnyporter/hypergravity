@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
 
-from . import copy_packages, copy_setup, multi_repos, words
+from . import copy_packages, copy_setup, multi_repos, no_project, words
 from .projects import ProjectRepo, ProjectRepoChoice, SavedView
 from .agents.programs import find_program, search_path
 from .db import utc_now
@@ -376,6 +376,8 @@ class WorkProjects:
         """Those with something for a person first, then the one that was used last."""
         rows: dict[str, ProjectRow] = {}
         for session in await self._agent.db.list_sessions():
+            if no_project.is_without(self._agent.db.db_path, session):
+                continue
             path = self._keeper.project_of(session)
             row = rows.setdefault(path, ProjectRow(path=path, name=Path(path).name))
             state = self._keeper.work_for(self._agent.with_status(session)).state

@@ -533,11 +533,11 @@ async def test_go_on_with_guard_resets_only_tripped_counter_and_rolls_back(tmp_p
         assert wrong.status_code == 409
 
         rt = app.state.agent._rt(session.id)
-        guard_state = SessionGuard(GuardSettings(same_error_limit=2, no_progress_turns=3))
-        guard_state.record_error("run_command", "boom")
-        tripped = guard_state.record_error("run_command", "boom")
+        guard_state = SessionGuard(GuardSettings(same_error_limit=2))
+        stuck = [guard_state.record_step("run_command", str(n), "boom", failed=True) for n in range(8)]
+        tripped = stuck[-1].guard if stuck[-1] else None
         assert tripped is not None
-        guard_state.record_turn(made_progress=False)
+        guard_state.record_step("read_file", "a", "words", failed=False)
         rt.guard = guard_state
         await app.state.db.begin_run(session.id, utc_now())
         await app.state.db.end_run(session.id, "stopped")
@@ -572,26 +572,7 @@ async def test_go_on_with_guard_resets_only_tripped_counter_and_rolls_back(tmp_p
         assert sent[-1] == Asked(do="go_on")
         assert rec.guard is None
         assert guard_state._error_counts == {}
-        assert guard_state._turns_without_progress == 1
-
-        # Resetting no_progress keeps guard_limit_dirty when a sibling run shares the same agent.
-        sibling = await app.state.db.create_session(
-            title="Sibling", workspace_path=str(tmp_path), agent_id="claude", model_id="default"
-        )
-        sibling_rt = app.state.agent._rt(sibling.id)
-        sibling_rt.guard = SessionGuard(GuardSettings())
-        sibling_rt.guard_run_id = "sib-run"
-        sibling_rt.guard_agent_id = "claude"
-        rt.guard_agent_id = "claude"
-        rt.guard_limit_dirty = True
-        rt.guard_limit_baselines = {"5 hours": 0.4}
-        await keeper.reset_guard_counter(session.id, "no_progress")
-        assert rt.guard_limit_baselines == {}
-        assert rt.guard_limit_dirty is True
-        sibling_rt.guard = None
-        sibling_rt.guard_run_id = None
-        await keeper.reset_guard_counter(session.id, "no_progress")
-        assert rt.guard_limit_dirty is False
+        assert len(guard_state._recent) == 1
 
         # After a real _stop_guard() clears rt.guard, go_on with why="guard" still clears record.guard cleanly.
         rt.guard_run_id = "r1"

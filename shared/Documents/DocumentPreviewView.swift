@@ -310,7 +310,7 @@ struct DocumentPreviewView: View {
                             .mainButton(isFilled: false, size: .small)
                     }
                     if let onOpenOutside {
-                        Button(Copy.Docs.openInDefaultApp, action: onOpenOutside)
+                        Button(Copy.Docs.openInDefaultApp, .outside, action: onOpenOutside)
                             .plainButton(HG.accentText, isStrong: true)
                     }
                 }
@@ -326,7 +326,7 @@ struct DocumentPreviewView: View {
                     Button(buttonTitle) { model.confirmDownload() }
                         .mainButton(isFilled: false, size: .small)
                     if let onOpenOutside {
-                        Button(Copy.Docs.openInDefaultApp, action: onOpenOutside)
+                        Button(Copy.Docs.openInDefaultApp, .outside, action: onOpenOutside)
                             .plainButton(HG.muted)
                     }
                 }
@@ -370,7 +370,7 @@ struct DocumentPreviewView: View {
                 Button(model.restartButtonTitle) { model.startDownload() }
                     .mainButton(isFilled: false, size: .small)
                 if let onOpenOutside {
-                    Button(Copy.Docs.openInDefaultApp, action: onOpenOutside)
+                    Button(Copy.Docs.openInDefaultApp, .outside, action: onOpenOutside)
                         .plainButton(HG.muted)
                 }
             }

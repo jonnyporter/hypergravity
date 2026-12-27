@@ -220,26 +220,7 @@ struct PinLine: View {
     }
 
     private func removeButton(_ action: @escaping () -> Void) -> some View {
-        #if os(macOS)
-        let side: CGFloat = 28
-        #else
-        let side: CGFloat = 44
-        #endif
-        return Button(action: action) {
-            Path { path in
-                path.move(to: .zero)
-                path.addLine(to: CGPoint(x: 8, y: 8))
-                path.move(to: CGPoint(x: 8, y: 0))
-                path.addLine(to: CGPoint(x: 0, y: 8))
-            }
-            .stroke(style: StrokeStyle(lineWidth: 1.4))
-            .foregroundStyle(HG.muted)
-            .frame(width: 8, height: 8)
-            .frame(width: side, height: side)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.row)
-        .accessibilityLabel(Copy.Preview.removePin)
+        IconButton(.close, Copy.Preview.removePin, size: Sized.iconTiny, action: action)
     }
 
     private var frameAlignment: Alignment {

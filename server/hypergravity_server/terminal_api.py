@@ -7,6 +7,7 @@ import binascii
 import json
 import logging
 import os
+import re
 import stat
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -31,6 +32,8 @@ from pydantic import BaseModel, Field, field_validator
 from . import words
 from .db import Database, TerminalRecord
 from .files.hiding import Values, without_secrets
+from .git_run import GitProblem
+from .local_api import require_this_mac
 from .rights import ALL, MAC_ONLY, allow, caller_rights
 from .terminal import (
     DEFAULT_COLS,
@@ -474,6 +477,14 @@ def register_terminal_routes(
         Depends(_no_store),
     ]
 
+    here_guards = [
+        Depends(require_auth),
+        Depends(require_this_mac),
+        allow("mac_only"),
+        Depends(_no_store),
+    ]
+    signing_in: set[asyncio.Task[None]] = set()
+
     @app.get("/api/terminals", dependencies=terminal_guards)
     async def list_terminals(
         request: Request,
@@ -585,6 +596,49 @@ def register_terminal_routes(
             )
             return term.info().to_dict()
 
+    @app.post("/api/agents/{id}/sign-in/terminal", dependencies=here_guards)
+    async def sign_in_with_questions(id: str, request: Request) -> dict[str, Any]:
+        """For one that asks while it signs in. The person answers its program here, and nothing of that is kept."""
+        from .agents.process import AgentProblem
+        from .agents.setup import LONGEST_SECONDS
+
+        state = request.app.state
+        group = "sign-in-" + re.sub(r"[^\w-]", "-", id)
+        async with setup_lock:
+            for open_one in state.terminals.list_terminals(group):
+                if open_one.status == "running":
+                    return open_one.to_dict()
+            try:
+                name, command, path = await state.agent.agents.questions(id)
+            except AgentProblem as exc:
+                raise HTTPException(409, str(exc)) from exc
+            if getattr(state, "terminals_closing", False):
+                raise HTTPException(503, words.SURE_UNAVAILABLE)
+            state.terminals.logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            term = await state.terminals.create(
+                group, state.terminals.logs_dir, title=name, shell="/bin/bash",
+                setup_command=command, setup_path=path,
+            )
+
+        async def forget() -> None:
+            try:
+                # Whoever has gone away leaves nothing that waits for ever.
+                with suppress(TimeoutError):
+                    async with asyncio.timeout(3 * LONGEST_SECONDS):
+                        while term.status == "running":
+                            await asyncio.sleep(0.25)
+                # The app still hears how it ended.
+                await asyncio.sleep(2)
+                await state.terminal_sockets.close_terminal(term.id)
+                await state.terminals.delete(term.id, keep_log=False)
+            finally:
+                term.log_path.unlink(missing_ok=True)
+
+        task = asyncio.create_task(forget())
+        signing_in.add(task)
+        task.add_done_callback(signing_in.discard)
+        return term.info().to_dict()
+
     @app.post("/api/terminals", dependencies=terminal_guards)
     async def create_terminal(
         body: CreateTerminalRequest, request: Request
@@ -601,6 +655,8 @@ def register_terminal_routes(
         cwd = session.workspace_path
         project_root = session.copy_of or session.workspace_path
         try:
+            if session.without_project:
+                await request.app.state.agent.own_folders.ready(cwd)
             term = await terminals.create(
                 session.id,
                 cwd,
@@ -609,7 +665,7 @@ def register_terminal_routes(
                 cols=body.cols,
                 rows=body.rows,
             )
-        except TooManyTerminals as exc:
+        except (TooManyTerminals, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

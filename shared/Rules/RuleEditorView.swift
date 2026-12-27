@@ -96,23 +96,7 @@ struct RuleEditorView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            #if os(iOS)
-            Button(action: onBack) {
-                Chevron(direction: .back, width: 8, lineWidth: 1.8)
-                    .foregroundStyle(HG.ink)
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.row)
-            .accessibilityLabel(Copy.Rules.back)
-            #else
-            Button(action: onBack) {
-                HStack(spacing: 6) {
-                    Chevron(direction: .back)
-                    Text(Copy.Rules.back)
-                }
-            }
-            .buttonStyle(.quiet(HG.muted, .row, alignment: .leading))
-            #endif
+            RulesBack(action: onBack)
             Text(model.isEditing ? Copy.Rules.editRule : Copy.Rules.newRule)
                 .type(.bar)
                 .foregroundStyle(HG.ink)

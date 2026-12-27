@@ -42,7 +42,7 @@ from .models import SessionSummary, Work
 from .night_store import _scrub_text_with, load_project_values
 from .push_crypto import collapse_id, seal_box
 from .relay import HEALTH_PROBE_TIMEOUT, resolve_push_url
-from .work_details import folder_name, line_of
+from .work_details import line_of, project_name
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -866,7 +866,7 @@ class Notifications:
             queued_overflow = False
             should_delete_dedup = True
             try:
-                project = await self.scrub(session_id, session, folder_name(session))
+                project = await self.scrub(session_id, session, project_name(session))
                 snapshot = await self._snapshot()
                 live_dict = _alert_live(snapshot)
                 glance_limits = collect_limits(
@@ -1398,10 +1398,10 @@ class Notifications:
         ):
             _, _, title, project, line = known
             if project is None:
-                project = await self.scrub(session.id, session, folder_name(session))
+                project = await self.scrub(session.id, session, project_name(session))
         else:
             title = await self.scrub(session.id, session, session.display_title())
-            project = await self.scrub(session.id, session, folder_name(session))
+            project = await self.scrub(session.id, session, project_name(session))
             line = await self.scrub(session.id, session, work.line)
         return build_top_dict(session, work, title=title, project=project, line=line)
 

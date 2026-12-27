@@ -783,9 +783,7 @@ private struct MultiRepoLiveOutput: View {
         .frame(maxWidth: .infinity, minHeight: 120, maxHeight: 260)
         .overlay(alignment: .bottom) {
             if !end.isAtEnd {
-                Button(Copy.Checks.toEnd) { end.go(animated: !reduceMotion) }
-                    .mainButton(isFilled: false, size: .small)
-                    .background { Capsule(style: .circular).fill(HG.background) }
+                RoundButton(.toEnd, Copy.Checks.toEnd, isFilled: false) { end.go(animated: !reduceMotion) }
                     .padding(.bottom, 10)
             }
         }
@@ -1680,7 +1678,7 @@ struct MultiRepoChecksContent: View {
         let state = chat.work?.checks?.state
         if state == .running || state == .waiting {
             WorkButtons {} main: {
-                Button(Copy.Checks.stop) { Task { await chat.checks.stop() } }
+                Button(Copy.Checks.stop, .stop) { Task { await chat.checks.stop() } }
                     .mainButton(isFilled: false)
                     .disabled(!chat.isInReach || chat.checks.isSending)
             }

@@ -99,7 +99,9 @@ final class MacTerminal {
             try await api.closeTerminal(id: id)
             if drawer.tabs.selectedID == id { detach() }
             drawer.tabs.remove(id: id)
-        } catch { drawer.problem = error.localizedDescription }
+        } catch {
+            if !error.isCancellation { drawer.problem = error.localizedDescription }
+        }
     }
 
     func select(_ id: String) {
@@ -114,6 +116,7 @@ final class MacTerminal {
         writer?.finish()
         writer = nil
         socket = nil
+        drawer.isLoadingSaved = false
         selection = nil
         drawer.isReadOnly = true
         drawer.output = Data()
@@ -331,7 +334,7 @@ struct TerminalSetup: View {
                             Button(Copy.Setup.retry) { retry(nil) }
                         }
                     }
-                    Button(Copy.Setup.dismiss) { terminal.setup.dismiss() }
+                    CloseButton(label: Copy.Setup.dismiss) { terminal.setup.dismiss() }
                 }.padding(8).disabled(retrying || !app.isConnected)
                 Rule()
             }
@@ -339,7 +342,7 @@ struct TerminalSetup: View {
                 HStack {
                     Text(verbatim: notice).lineLimit(4).textSelection(.enabled)
                     Spacer()
-                    Button(Copy.Setup.dismiss) { terminal.notice = nil }
+                    CloseButton(label: Copy.Setup.dismiss) { terminal.notice = nil }
                 }.padding(8)
             }
         }

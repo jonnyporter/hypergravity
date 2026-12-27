@@ -135,8 +135,7 @@ struct ComputerPicture: View {
                 VStack(alignment: .trailing, spacing: 10) {
                     marked(image)
                     ComputerStopBar()
-                    Button(Copy.Computer.close) { isLarge = false }
-                        .buttonStyle(.macQuiet())
+                    CloseButton(label: Copy.Computer.close) { isLarge = false }
                         .keyboardShortcut(.cancelAction)
                 }
                 .padding(16)
@@ -225,7 +224,7 @@ struct ComputerStopBar: View {
                 Text(verbatim: names.joined(separator: ", ")).type(.macRow).foregroundStyle(HG.ink)
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
-                Button(names.count > 1 ? Copy.Computer.stopAll : Copy.Computer.stop, action: app.stopApps)
+                Button(names.count > 1 ? Copy.Computer.stopAll : Copy.Computer.stop, .stop, action: app.stopApps)
                     .buttonStyle(.macPill(isFilled: false))
                     .fixedSize()
                     .accessibilityIdentifier("computer.stop")
@@ -258,8 +257,7 @@ struct ComputerStrip: View {
                         .buttonStyle(.macQuiet(HG.ink))
                 }
                 if !covered {
-                    Button(Copy.Computer.stop) { Task { await socket.stopGeneration() } }
-                        .buttonStyle(.macQuiet(HG.ink))
+                    IconButton(.stop, Copy.Computer.stop, color: HG.ink) { Task { await socket.stopGeneration() } }
                 }
             }
             .accessibilityElement(children: .contain)

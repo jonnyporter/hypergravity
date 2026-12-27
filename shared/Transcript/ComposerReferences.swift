@@ -112,11 +112,7 @@ struct ComposerReferences: View {
                         }
                         .type(Sized.note)
                     }
-                    Button { socket.turnWorker = nil } label: {
-                        Image(systemName: "xmark.circle.fill").frame(width: 32, height: 36)
-                    }
-                    .accessibilityLabel(Copy.Setup.dismiss)
-                    .buttonStyle(.plain)
+                    IconButton(.close, Copy.Setup.dismiss, size: Sized.iconSmall) { socket.turnWorker = nil }
                 }
                 .padding(.horizontal, 12)
                 .background(HG.accentText.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
@@ -143,9 +139,12 @@ struct ComposerReferences: View {
                                         Text(verbatim: row.title).lineLimit(1)
                                     }
                                     Spacer()
+                                    #if os(macOS)
+                                    // The phone has no such keys to press.
                                     if row.worker != nil && index < 9 {
                                         Text(verbatim: "⌥⌘" + String(index + 1)).type(Sized.note)
                                     }
+                                    #endif
                                 }
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
@@ -302,7 +301,8 @@ enum NextPrompt {
             return value
         }
         if let supplied = safe(message.promptSuggestion) { return supplied }
-        if work?.checks?.state == .failed {
+        // The filled button above the box may offer to fix them already.
+        if work?.checks?.state == .failed, work?.next?.action != .fixChecks {
             let failure = safe(work?.checks?.firstFailure) ?? safe(work?.checks?.name)
             return failure.map { Copy.Screen.fixFailedPrompt + ": " + $0 } ?? Copy.Screen.fixFailedPrompt
         }
@@ -312,7 +312,6 @@ enum NextPrompt {
         }
         if let step = plan.first(where: { $0.status == .inProgress }) ?? plan.first(where: { $0.status == .pending }),
            let title = safe(step.title) { return Copy.Screen.planPrompt + ": " + title }
-        if work?.next?.action == .commit { return Copy.Screen.commitPrompt }
         return nil
     }
 }

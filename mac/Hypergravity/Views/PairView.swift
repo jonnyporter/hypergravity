@@ -113,7 +113,7 @@ struct PairView: View {
                         .padding(.bottom, 6)
                 }
                 HStack(spacing: 10) {
-                    Button(didCopy ? Copy.Screen.labelCopied : Copy.Screen.labelCopyPairingLink) { copy() }
+                    Button(didCopy ? Copy.Screen.labelCopied : Copy.Screen.labelCopyPairingLink, didCopy ? .check : .copy) { copy() }
                         .buttonStyle(.macPill(isFilled: work.kind == .mac, height: 36))
                         .disabled(work.link == nil)
                     Button(work.kind == .phone ? Copy.Pairing.anotherMac : Copy.Pairing.phone) {

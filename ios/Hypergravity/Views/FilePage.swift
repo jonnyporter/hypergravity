@@ -49,7 +49,8 @@ private struct OneFile: View {
                 HStack(spacing: 14) {
                     FileState(work: work)
                     if work.canType, work.text != nil, work.question == nil {
-                        Button(isTyping ? Copy.Files.done : Copy.Files.edit) { isTyping.toggle() }.buttonStyle(.quiet(HG.accentText, .label))
+                        IconButton(isTyping ? .check : .edit, isTyping ? Copy.Files.done : Copy.Files.edit, color: HG.accentText) { isTyping.toggle() }
+                            .atEdge(.trailing)
                     }
                 }
             }
@@ -198,8 +199,9 @@ struct FilesScreen: View {
     var besideFile = false
 
     @EnvironmentObject private var navigator: Navigator
-    @State private var names: [FoundFile]?
-    @State private var lines: [FoundLine] = []
+    @State private var lookup: FileLookup?
+    @State private var retry = false
+    private var words: String { search.trimmingCharacters(in: .whitespaces) }
     @FocusState private var isSearching: Bool
 
     var body: some View {
@@ -224,17 +226,27 @@ struct FilesScreen: View {
                 .padding(.vertical, 8)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let names, !search.isEmpty {
-                        ForEach(names) { file in line(PathWords.name(file.path), (file.path as NSString).deletingLastPathComponent) { open(file.path) } }
-                        ForEach(lines) { found in
-                            line(found.text.trimmingCharacters(in: .whitespaces), "\(PathWords.name(found.path)):\(found.line)", isCode: true) { open(found.path, found.line) }
+                    if !words.isEmpty {
+                        if let lookup, lookup.query == words {
+                            ForEach(lookup.names) { file in line(PathWords.name(file.path), (file.path as NSString).deletingLastPathComponent) { open(file.path) } }
+                            ForEach(lookup.lines) { found in
+                                line(found.text.trimmingCharacters(in: .whitespaces), "\(PathWords.name(found.path)):\(found.line)", isCode: true) { open(found.path, found.line) }
+                            }
+                            if let issue = lookup.problem {
+                                quiet(issue)
+                                Button(Copy.Files.tryAgain) { retry.toggle() }.buttonStyle(.quiet(HG.muted)).pageMargins()
+                            } else if lookup.loading { quiet(Copy.Models.loading) }
+                            else if lookup.names.isEmpty, lookup.lines.isEmpty { quiet(Copy.Files.nothing) }
                         }
-                        if names.isEmpty, lines.isEmpty { quiet(Copy.Files.nothing) }
                     } else {
                         line(Copy.Env.title, Copy.Env.whatItIs) { navigator.open(.chatEnv(chat)) }
                         Rule().padding(.horizontal, Space.side)
                         if let problem = tree.problem, UpdateNote.isOne(problem) { UpdateNote(text: problem) { Task { await tree.load() } } }
-                        else if let problem = tree.problem { quiet(problem) } else if tree.isLoaded, tree.rows.isEmpty { quiet(Copy.Files.empty) }
+                        else if let problem = tree.problem {
+                            quiet(problem)
+                            Button(Copy.Files.tryAgain) { Task { await tree.load() } }.buttonStyle(.quiet(HG.muted)).pageMargins()
+                        } else if !tree.isLoaded { quiet(Copy.Models.loading) }
+                        else if tree.rows.isEmpty { quiet(Copy.Files.empty) }
                         ForEach(tree.rows) { row in
                             TreeLine(row: row, isOpen: tree.open.contains(row.file.path)) {
                                 if row.file.isFolder { Task { await tree.toggle(row.file.path) } } else { open(row.file.path) }
@@ -249,17 +261,13 @@ struct FilesScreen: View {
         }
         .screen()
         .task { await tree.load() }
-        .task(id: search) {
-            let words = search.trimmingCharacters(in: .whitespaces)
-            guard !words.isEmpty else { return names = nil }
+        .task(id: [words, String(retry)]) {
+            guard !words.isEmpty else { return lookup = nil }
+            let next = FileLookup(words)
+            lookup = next
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
-            let found = try? await files.service.names(words, in: place, limit: 20)
-            // Names stand above the words, and don't move any more when those come.
-            guard !Task.isCancelled else { return }
-            (names, lines) = (found?.items ?? [], [])
-            guard words.count > 1, let more = try? await files.service.words(WordSearch(words: words), in: place, limit: 60), !Task.isCancelled else { return }
-            lines = more.items
+            await next.load(files.service, in: place, contents: true)
         }
     }
 
@@ -303,27 +311,5 @@ private struct TreeLine: View {
         }
         .buttonStyle(.row)
         .accessibilityValue(row.file.isFolder ? (isOpen ? Copy.Files.isOpen : Copy.Files.isClosed) : "")
-    }
-}
-
-/// A page with lines: leads to the files.
-struct FilesSign: View {
-    var body: some View {
-        Path { path in
-            path.move(to: CGPoint(x: 9, y: 0))
-            path.addLine(to: CGPoint(x: 0, y: 0))
-            path.addLine(to: CGPoint(x: 0, y: 17))
-            path.addLine(to: CGPoint(x: 14, y: 17))
-            path.addLine(to: CGPoint(x: 14, y: 5))
-            path.addLine(to: CGPoint(x: 9, y: 0))
-            path.addLine(to: CGPoint(x: 9, y: 5))
-            path.addLine(to: CGPoint(x: 14, y: 5))
-            path.move(to: CGPoint(x: 3.5, y: 9))
-            path.addLine(to: CGPoint(x: 10.5, y: 9))
-            path.move(to: CGPoint(x: 3.5, y: 12.5))
-            path.addLine(to: CGPoint(x: 8.5, y: 12.5))
-        }
-        .stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
-        .frame(width: 14, height: 17)
     }
 }

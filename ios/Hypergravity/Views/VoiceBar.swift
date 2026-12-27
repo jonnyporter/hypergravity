@@ -23,7 +23,7 @@ struct VoiceStatusStrip: View {
                     Text(Copy.Phrase.audioClip("\(Copy.Speaking.audioClipNote)", "\(VoiceControlState.formattedDuration(clip.durationSeconds))"))
                         .type(.label).foregroundStyle(HG.muted)
                     Spacer()
-                    Button(Copy.Speaking.removeClip) { voice.removeClip() }.buttonStyle(.quiet(HG.muted, .label))
+                    IconButton(.close, Copy.Speaking.removeClip, size: Sized.iconSmall) { voice.removeClip() }
                 }
                 if !acceptsAudio { WorkProblem(text: Copy.Speaking.audioUnsupported) }
             }
@@ -43,15 +43,14 @@ struct VoiceStatusStrip: View {
                     StatusMark(kind: .working, size: 12)
                     Text(status).type(.label).foregroundStyle(HG.ink)
                     Spacer()
-                    Button(Copy.Speaking.stop) { voice.stopActiveCapture() }
-                        .buttonStyle(.quiet(HG.bad, .label))
+                    IconButton(.stop, Copy.Speaking.stop, size: Sized.iconSmall) { voice.stopActiveCapture() }
                 }
                 if !voice.livePartialTranscript.isEmpty {
                     Text(verbatim: voice.livePartialTranscript).type(.label).foregroundStyle(HG.muted)
                         .lineLimit(2).truncationMode(.head)
                 }
             } else if VoiceComposerPolicy.canUndoCleanup(receipt: voice.state.lastCleanup, currentDraft: draft) {
-                Button(Copy.Speaking.undoCleanup) {
+                Button(Copy.Speaking.undoCleanup, .undo) {
                     _ = voice.undoCleanup(currentDraft: draft) { draft = $0 }
                 }.buttonStyle(.quiet(HG.muted, .label))
             }
@@ -96,11 +95,8 @@ struct VoiceMicControls: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            MicMark()
-                .stroke(voice.isBusy ? HG.bad : HG.muted, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                .frame(width: 14, height: 18)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            MicView(records: recording, isListening: isListening)
+                .modifier(IconPlace(isActive: voice.isBusy, isPressed: down, isRound: true))
                 .gesture(DragGesture(minimumDistance: 0)
                     .updating($pressing) { _, value, _ in value = true }
                     .onChanged { _ in
@@ -144,13 +140,9 @@ struct VoiceMicControls: View {
                     .disabled(mode == .recordAudio && !acceptsAudio)
                 }
             } label: {
-                Group {
-                    if recording {
-                        Text(Copy.Speaking.modeRecordAudio).type(.label).foregroundStyle(HG.ink)
-                    } else {
-                        Chevron(direction: .down, width: 7, lineWidth: 1.5).foregroundStyle(HG.muted)
-                    }
-                }.frame(minWidth: 44, minHeight: 44)
+                Chevron(direction: .down, width: 7, lineWidth: 1.5).foregroundStyle(HG.muted)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .disabled(voice.isBusy || down)
             .accessibilityLabel(Copy.Speaking.micMode)
@@ -158,6 +150,13 @@ struct VoiceMicControls: View {
             }
         }
         .disabled(imported)
+    }
+
+    private var isListening: Bool {
+        switch voice.state.phase {
+        case .listening, .recording: return true
+        default: return false
+        }
     }
 
     /// A model that cannot hear leaves only speaking to type.
@@ -170,39 +169,22 @@ struct VoiceMicControls: View {
 
 struct ReadAloudControl: View {
     let target: SpeechPlayback.Target
-    var title = Copy.Speaking.readAloud
+    /// What it reads, where that is not what stands above it.
+    var title: String?
     let action: () -> Void
     private var playback: SpeechPlayback { .shared }
 
     var body: some View {
         let active = playback.isReading(target)
-        Button(active ? Copy.Speaking.stopReading : title, action: action)
-            .buttonStyle(.quiet(active ? HG.accentText : HG.muted, .label, alignment: .leading))
-            .accessibilityHint(title == Copy.Speaking.readSummary ? Copy.Speaking.readSummaryHint : Copy.Speaking.readAloudHint)
-            .onDisappear { if playback.isReading(target) { playback.stop() } }
-    }
-}
-
-private struct MicMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width, h = rect.height
-        var path = Path()
-        let capsule = CGRect(x: w * 0.28, y: h * 0.04, width: w * 0.44, height: h * 0.54)
-        path.addRoundedRect(in: capsule, cornerSize: CGSize(width: capsule.width / 2, height: capsule.width / 2))
-        var arc = Path()
-        arc.addArc(
-            center: CGPoint(x: w * 0.5, y: h * 0.44),
-            radius: w * 0.36,
-            startAngle: .degrees(10),
-            endAngle: .degrees(170),
-            clockwise: false
-        )
-        path.addPath(arc)
-        let stemTop = h * 0.44 + w * 0.36
-        path.move(to: CGPoint(x: w * 0.5, y: stemTop))
-        path.addLine(to: CGPoint(x: w * 0.5, y: h * 0.96))
-        path.move(to: CGPoint(x: w * 0.28, y: h * 0.96))
-        path.addLine(to: CGPoint(x: w * 0.72, y: h * 0.96))
-        return path
+        Group {
+            if let title {
+                Button(action: action) { IconLabel(icon: .speak, title: active ? Copy.Speaking.stopReading : title, size: Sized.iconSmall) }
+                    .buttonStyle(.quiet(active ? HG.accentText : HG.muted, .label, alignment: .leading))
+            } else {
+                IconButton(.speak, active ? Copy.Speaking.stopReading : Copy.Speaking.readAloud, isActive: active, action: action)
+            }
+        }
+        .accessibilityHint(title == nil ? Copy.Speaking.readAloudHint : Copy.Speaking.readSummaryHint)
+        .onDisappear { if playback.isReading(target) { playback.stop() } }
     }
 }

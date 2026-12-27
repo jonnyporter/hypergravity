@@ -195,6 +195,16 @@ enum ModelRowWords {
         }
     }
 
+    /// Only what everybody knows from a player or a browser has an icon before its word.
+    static func offerIcon(_ offer: ModelsWork.Offer) -> Icon? {
+        switch offer {
+        case .pauseDownload: return .pause
+        case .resumeDownload: return .play
+        case .downloadRest, .getHelper: return .download
+        case .load, .unload, .cancelLoad, .cancelDownload, .openAccessSetting: return nil
+        }
+    }
+
     /// Quiet word for an offer from `ModelsWork.offers(for:)` or `ModelsWork.helperOffer(for:)`.
     static func offerTitle(_ offer: ModelsWork.Offer, helperBytes: Int64 = 0) -> String {
         switch offer {
@@ -1558,6 +1568,8 @@ struct ModelListRow: View {
     var subtitleOverride: String?
     var problem: String?
     var hasRule = true
+    /// Among rows whose names are all strong.
+    var nameType: TypeStyle?
     let onOpen: () -> Void
     let onOffer: (ModelsWork.Offer) -> Void
     var onDismissProblem: (() -> Void)?
@@ -1632,8 +1644,7 @@ struct ModelListRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let onDismissProblem {
-                        Button(Copy.Agents.dismiss, action: onDismissProblem)
-                            .plainButton(HG.muted)
+                        IconButton(.close, Copy.Agents.dismiss, size: Sized.iconSmall, action: onDismissProblem)
                     }
                 }
                 .padding(.bottom, 10)
@@ -1679,7 +1690,7 @@ struct ModelListRow: View {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(model.displayName)
-                        .type(model.state == .loaded ? Sized.strong : Sized.row)
+                        .type(nameType ?? (model.state == .loaded ? Sized.strong : Sized.row))
                         .foregroundStyle(HG.ink)
                     if !subtitle.isEmpty {
                         Text(subtitle)
@@ -1728,13 +1739,13 @@ struct ModelListRow: View {
     private func offerButton(_ offer: ModelsWork.Offer) -> some View {
         let title = ModelRowWords.offerTitle(offer)
         #if os(macOS)
-        return Button(title) { onOffer(offer) }
+        return Button(title, ModelRowWords.offerIcon(offer)) { onOffer(offer) }
             .plainButton(HG.accentText)
             .disabled(disabledOffers.contains(offer))
             .fixedSize()
             .accessibilityLabel(Copy.Phrase.modelAction("\(title)", "\(model.displayName)"))
         #else
-        return Button(title) { onOffer(offer) }
+        return Button(title, ModelRowWords.offerIcon(offer)) { onOffer(offer) }
             .plainButton(HG.accentText)
             .frame(minHeight: 44)
             .contentShape(Rectangle())

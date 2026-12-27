@@ -45,7 +45,7 @@ struct QuoteLinks: View {
                 HStack {
                     ForEach(links.indices, id: \.self) { i in
                         Button { jump(links[i].id) } label: {
-                            Label(String(links[i].words.prefix(36)), systemImage: "quote.bubble")
+                            IconLabel(icon: .quote, title: String(links[i].words.prefix(36)), size: Sized.iconSmall)
                         }
                         .buttonStyle(.quiet(HG.accentText, .label))
                     }

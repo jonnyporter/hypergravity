@@ -50,9 +50,17 @@ struct ChangeRange<Pending: View>: View {
                             }
                         }
                     } label: {
-                        Label(choice.label, systemImage: "chevron.down").lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text(choice.label).lineLimit(1)
+                            Chevron(direction: .down, width: 7, lineWidth: 1.4)
+                        }
+                        .foregroundStyle(HG.muted)
+                        .frame(minHeight: Sized.iconSide)
+                        .contentShape(Rectangle())
                     }
-                    .foregroundStyle(HG.muted)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
                     if selected == "pending", session.work?.isMultiRepo == true {
                         Button(reviewingPending ? Copy.Project.changes : Copy.Review.startReview) {
                             reviewingPending.toggle()

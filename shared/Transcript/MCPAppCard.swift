@@ -544,8 +544,8 @@ struct MCPAppCard: View {
                             .foregroundStyle(HG.dim)
                     }
                     Spacer(minLength: 12)
-                    Button(Copy.Docs.collapse) { isExpanded = false }
-                        .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
+                    IconButton(.shrink, Copy.Docs.collapse) { isExpanded = false }
+                        .atEdge(.trailing)
                 }
                 .padding(.horizontal, Space.side)
                 .padding(.top, 12)
@@ -597,7 +597,7 @@ struct MCPAppCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if isWithinLimit, documentError == nil {
-                Button(isExpanded ? Copy.Docs.collapse : Copy.Docs.expand) {
+                IconButton(isExpanded ? .shrink : .expand, isExpanded ? Copy.Docs.collapse : Copy.Docs.expand, size: Sized.iconSmall) {
                     if !isMounted { pool.mount(mountID) }
                     if policy.bridgeEnabled, channel == nil {
                         channel = SandboxBridgeChannel()
@@ -607,7 +607,6 @@ struct MCPAppCard: View {
                     #endif
                     isExpanded.toggle()
                 }
-                .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
             }
         }
     }

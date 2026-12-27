@@ -1064,9 +1064,7 @@ def _pick_agent(infos: list[AgentInfo], preferred_id: str) -> tuple[AgentInfo, s
 
 
 def _cheap_model(info: AgentInfo) -> str | None:
-    for model in info.models:
-        if model.is_older:
-            continue
+    for model in sorted(info.models, key=lambda known: known.is_older):
         haystack = f"{model.id} {model.name}".lower()
         if any(word in haystack for word in _CHEAP_MODEL_WORDS):
             return model.id

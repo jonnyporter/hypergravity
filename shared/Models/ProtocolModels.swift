@@ -16,14 +16,6 @@ enum ActiveRoute: String, Codable, Sendable, CaseIterable {
         case .wormhole: return Copy.Screen.labelRelay
         }
     }
-
-    var systemImage: String {
-        switch self {
-        case .lan: return "wifi"
-        case .tailscale: return "network.badge.shield.half.filled"
-        case .wormhole: return "hurricane"
-        }
-    }
 }
 
 struct ConnectionConfig: Codable, Equatable, Sendable {
@@ -619,16 +611,6 @@ enum AgentMode: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var systemImage: String {
-        switch self {
-        case .ask: return "bubble.left.and.bubble.right"
-        case .plan: return "list.bullet.clipboard"
-        case .agent: return "sparkles"
-        case .auto: return "bolt.fill"
-        case .bypass: return "bolt.trianglebadge.exclamationmark.fill"
-        }
-    }
-
     var shortDescription: String {
         switch self {
         case .ask: return Copy.Screen.labelReadsAndAnswersMakesNoChanges
@@ -651,14 +633,6 @@ enum SandboxPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
         case .workspace: return Copy.Screen.labelProject
         case .readOnly: return Copy.Screen.labelReadOnly
         case .unrestricted: return Copy.Screen.labelUnrestricted
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .workspace: return "lock.shield"
-        case .readOnly: return "eye.fill"
-        case .unrestricted: return "bolt.shield"
         }
     }
 
@@ -1096,6 +1070,8 @@ struct HealthResponse: Codable, Sendable {
 
 struct ServerStatus: Codable, Equatable, Sendable {
     let bypassModes: Bool
+    /// Work without a project gets a folder of its own there. An older helper only answers questions.
+    let workWithoutProject: Bool
     let serverID: String?
     let hostname: String
     let lanURL: String?
@@ -1141,6 +1117,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         case model
         case lastModel = "last_model"
         case bypassModes = "bypass_modes"
+        case workWithoutProject = "work_without_project"
         case pushReady = "push_ready"
         case pushDevices = "push_devices"
     }
@@ -1167,6 +1144,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         model = c.kindly(.model)
         lastModel = c.kindly(.lastModel)
         bypassModes = c.kindly(.bypassModes) ?? false
+        workWithoutProject = c.kindly(.workWithoutProject) ?? false
         pushReady = c.kindly(.pushReady) ?? false
         pushDevices = max(0, c.kindly(.pushDevices) ?? 0)
     }
@@ -1484,6 +1462,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     var move: SessionMove? = nil
     /// Human-readable origin model label for sessions imported from iPhone.
     var originLabel: String? = nil
+    /// It works in a folder of its own that the Mac made for it. See `WithoutProject`.
+    var withoutProject = false
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1528,6 +1508,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case targetID = "target_id"
         case targetName = "target_name"
         case originLabel = "origin_label"
+        case withoutProject = "without_project"
     }
 
     init(
@@ -1562,7 +1543,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         placeID: String? = nil,
         placeName: String? = nil,
         move: SessionMove? = nil,
-        originLabel: String? = nil
+        originLabel: String? = nil,
+        withoutProject: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -1596,6 +1578,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.placeName = placeName
         self.move = move
         self.originLabel = originLabel
+        self.withoutProject = withoutProject
     }
 
     init(from decoder: Decoder) throws {
@@ -1646,6 +1629,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         branch = (rawBranch?.isEmpty == false) ? rawBranch : nil
         let rawOrigin = (c.kindly(.originLabel) as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)
         originLabel = (rawOrigin?.isEmpty == false) ? rawOrigin : nil
+        withoutProject = c.kindly(.withoutProject) ?? false
 
         let rawPlaceID: String? = c.kindly(.placeID)
         let trimmedPlaceID = rawPlaceID?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1725,6 +1709,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(placeName, forKey: .placeName)
         try c.encodeIfPresent(move, forKey: .move)
         try c.encodeIfPresent(originLabel, forKey: .originLabel)
+        if withoutProject { try c.encode(withoutProject, forKey: .withoutProject) }
     }
 
     /// It works in a folder of its own. Once its work is in main that copy can be taken away. Then
@@ -1745,6 +1730,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
 
     var workspaceName: String {
         if isImportedPhone { return "iPhone" }
+        if hasNoProject { return Copy.Screen.labelNoFolder }
         let trimmed = workspacePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if trimmed.isEmpty { return "/" }
         // A copy is known by the folder it was made from.
@@ -1765,9 +1751,15 @@ struct CreateSessionRequest: Codable, Sendable {
     let autoApprove: Bool
     var repos: [String]?
     var placeID: String? = nil
+    /// Names the folder of work without a project.
+    var firstWords: String?
+    /// The faster service of the plan. Only sent when it is wanted, since an older helper doesn't know it.
+    var fast = false
 
     enum CodingKeys: String, CodingKey {
         case title
+        case firstWords = "first_words"
+        case fast
         case workspacePath = "workspace_path"
         case agentID = "agent_id"
         case ownCopy = "own_copy"
@@ -1794,10 +1786,15 @@ struct CreateSessionRequest: Codable, Sendable {
         contextLength: Int,
         autoApprove: Bool,
         repos: [String]? = nil,
-        placeID: String? = nil
+        placeID: String? = nil,
+        firstWords: String? = nil,
+        fast: Bool = false
     ) {
         self.title = title
+        self.fast = fast
         self.workspacePath = workspacePath
+        // The helper takes no more than it needs for a name.
+        self.firstWords = workspacePath == WithoutProject.folder ? firstWords.map { String($0.prefix(400)) } : nil
         self.agentID = agentID
         self.ownCopy = ownCopy
         self.repos = repos
@@ -1828,11 +1825,15 @@ struct CreateSessionRequest: Codable, Sendable {
         let rawPlace: String? = c.kindly(.placeID)
         let trimmedPlace = rawPlace?.trimmingCharacters(in: .whitespacesAndNewlines)
         placeID = (trimmedPlace?.isEmpty == false) ? trimmedPlace : nil
+        firstWords = c.kindly(.firstWords)
+        fast = c.kindly(.fast) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        if fast { try c.encode(true, forKey: .fast) }
         try c.encodeIfPresent(title, forKey: .title)
+        try c.encodeIfPresent(firstWords, forKey: .firstWords)
         try c.encode(workspacePath, forKey: .workspacePath)
         try c.encode(agentID, forKey: .agentID)
         try c.encode(ownCopy, forKey: .ownCopy)
@@ -2740,6 +2741,7 @@ enum ServerEvent: Decodable, Sendable {
     case workUpdated(Work)
     case conversationChanged
     case reviewUpdated(ChangeReview)
+    case askedUpdated(AskedCheck?)
     case guestSuggestion(GuestSuggestion)
     case checkOutput(check: String, text: String)
     case downloadUpdated(ModelDownload)
@@ -2776,7 +2778,7 @@ enum ServerEvent: Decodable, Sendable {
         case questionID = "question_id"
         case outcome
         case lastRun = "last_run"
-        case work, check, text, download, review, suggestion
+        case work, check, text, download, review, suggestion, asked
         case computer, step, name
     }
 
@@ -2880,6 +2882,8 @@ enum ServerEvent: Decodable, Sendable {
             self = .conversationChanged
         case "review_updated":
             self = .reviewUpdated(try c.decode(ChangeReview.self, forKey: .review))
+        case "asked_updated":
+            self = .askedUpdated(try c.decodeIfPresent(AskedCheck.self, forKey: .asked))
         case "check_output":
             let check = try c.decodeIfPresent(String.self, forKey: .check) ?? ""
             self = .checkOutput(check: check, text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")

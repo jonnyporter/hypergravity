@@ -632,6 +632,14 @@ struct ChatScreen: View {
                 )
                 .overlay(alignment: .top) { Rule() }
             }
+            if !isTight {
+                AskedView(socket: chat.socket, isWorking: chat.isWorking, onFinish: { message in
+                    chat.draft = chat.draft.isEmpty ? message : chat.draft + "\n\n" + message
+                }, onOpen: { point in
+                    navigator.open(.chatFile(chat, path: point.path, line: point.line, word: nil))
+                })
+                .padding(.horizontal, Space.side)
+            }
             if let plan = chat.plan, !isTight {
                 PlanStrip(progress: plan).padding(.horizontal, Space.side)
             }
@@ -642,7 +650,7 @@ struct ChatScreen: View {
     }
 
     private var sessionMenu: some View {
-        Menu {
+        MoreMenu(label: Copy.Places.sessionActionsLabel) {
             Toggle(Copy.Screen.quietSteps, isOn: $quietSteps)
             Button(Copy.Screen.retitle) {
                 let session = chat.session
@@ -679,14 +687,8 @@ struct ChatScreen: View {
             if showsForkAction {
                 Button(Copy.Places.forkHere) { Task { await forkSessionHere() } }
             }
-        } label: {
-            Text(Copy.Places.moreActions)
-                .type(.label)
-                .foregroundStyle(HG.muted)
-                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-                .contentShape(Rectangle())
         }
-        .accessibilityLabel(Copy.Places.sessionActionsLabel)
+        .atEdge(.trailing)
         .sheet(isPresented: $editsGoal) {
             if let value = chat.agreed.agreed {
                 AgreedEditSheet(agreed: chat.agreed, initial: value, isInReach: chat.isInReach)
@@ -792,7 +794,8 @@ struct ChatScreen: View {
     }
 
     private func place(_ worker: String) -> String {
-        chat.session.workspaceName + MultiRepoHeaderText.suffix(
+        if chat.session.hasNoProject { return MultiRepoHeaderText.alone(workerName: worker, fast: chat.session.fast) }
+        return chat.session.workspaceName + MultiRepoHeaderText.suffix(
             workerName: worker, fast: chat.session.fast, isInCopy: chat.session.isInCopy,
             repoCount: chat.work?.repos?.count ?? 1)
     }
@@ -801,10 +804,7 @@ struct ChatScreen: View {
     @ViewBuilder
     private var changes: some View {
         if !chat.isBlank {
-            Button { navigator.open(.chatFiles(chat)) } label: { FilesSign().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
-                .buttonStyle(.row)
-                .foregroundStyle(HG.muted)
-                .accessibilityLabel(Copy.Files.title)
+            IconButton(.folder, Copy.Files.title) { navigator.open(.chatFiles(chat)) }
         }
         if let changes = chat.changes, changes.added + changes.removed > 0 {
             Button { navigator.open(.chatChanges(chat)) } label: {
@@ -815,9 +815,7 @@ struct ChatScreen: View {
             .accessibilityHint(Copy.Screen.labelShowsWhatChanged)
         } else if chat.changes != nil, chat.work == nil, !chat.isBlank {
             // The only way to push from here with an older helper.
-            Button(Copy.Screen.labelChanges) { navigator.open(.chatChanges(chat)) }
-                .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
-                .fixedSize()
+            IconButton(.changes, Copy.Screen.labelChanges) { navigator.open(.chatChanges(chat)) }
         }
     }
 }
@@ -855,9 +853,7 @@ private struct SetupStatusStrip: View {
                         .disabled(!isInReach || isRetrying)
                         .fixedSize()
                 }
-                Button(Copy.Setup.dismiss, action: onDismiss)
-                    .plainButton(HG.dim)
-                    .fixedSize()
+                IconButton(.close, Copy.Setup.dismiss, size: Sized.iconSmall, action: onDismiss).atEdge(.trailing, of: Sized.iconSmall)
             }
 
             if typeSize.isAccessibilitySize {
@@ -939,12 +935,12 @@ struct AgreedStrip: View {
             .accessibilityElement(children: .combine)
             .accessibilityHint(Copy.Agreed.opensDetails)
 
-            Button(Copy.Agreed.edit) {
+            IconButton(.edit, Copy.Agreed.edit, size: Sized.iconSmall) {
                 onEdit()
                 isEditing = true
             }
-                .plainButton()
-                .disabled(!isInReach)
+            .disabled(!isInReach)
+            .atEdge(.trailing, of: Sized.iconSmall)
         }
         .padding(.horizontal, Space.side)
     }
@@ -1025,11 +1021,11 @@ struct AgreedStrip: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button(Copy.Agreed.dismiss) {
+            IconButton(.close, Copy.Agreed.dismiss, size: Sized.iconSmall) {
                 Task { await agreed.clearFailedTry(id: entry.id) }
             }
-            .plainButton()
             .disabled(!isInReach || agreed.isSaving)
+            .atEdge(.trailing, of: Sized.iconSmall)
         }
         .padding(.top, 6)
         .overlay(alignment: .top) { Rule() }
@@ -1365,17 +1361,9 @@ private struct Conversation: View {
                 .pullForNews { await chat.socket.refreshNow() }
                 .overlay(alignment: .bottomTrailing) {
                     if !end.isAtEnd {
-                        Button { end.go(animated: !reduceMotion) } label: {
-                            Chevron(direction: .down, width: 14, lineWidth: 1.8)
-                                .foregroundStyle(HG.ink)
-                                .frame(width: 44, height: 44)
-                                .background { Circle().fill(HG.raised) }
-                                .overlay { Circle().strokeBorder(HG.rule, lineWidth: 1) }
-                        }
-                        .buttonStyle(.row)
-                        .padding(.trailing, Space.side)
-                        .padding(.bottom, 12)
-                        .accessibilityLabel(Copy.Screen.labelGoToEnd)
+                        RoundButton(.toEnd, Copy.Screen.labelGoToEnd, isFilled: false) { end.go(animated: !reduceMotion) }
+                            .padding(.trailing, Space.side - 4)
+                            .padding(.bottom, 8)
                     }
                 }
                 .onChange(of: items.count, initial: true) { _, count in window.changed(count: count, isAtEnd: end.isAtEnd) }
@@ -1468,8 +1456,12 @@ private struct Conversation: View {
                     if let worker = message.worker { Text(verbatim: worker.title).type(Sized.note).foregroundStyle(HG.accentText) }
                     MessageText(text: message.content).equatable()
                     if lastAnswer == message.id {
-                        ReadAloudControl(target: .answer(sessionID: chat.session.id)) { chat.readLastAnswer() }
-                            .disabled(chat.voice.isBusy)
+                        HStack(spacing: 0) {
+                            CopyButton(label: Copy.Screen.labelCopyAnswer) { UIPasteboard.general.string = message.content }
+                            ReadAloudControl(target: .answer(sessionID: chat.session.id)) { chat.readLastAnswer() }
+                                .disabled(chat.voice.isBusy)
+                        }
+                        .atEdge(.leading)
                     }
                 }
                 .contextMenu {
@@ -1568,7 +1560,11 @@ private struct Conversation: View {
                 onChange: { original, content in
                     await chat.socket.changeSteer(queued, original: original, content: content)
                 },
-                onRemove: { Task { await chat.socket.cancelSteer(steerID: queued.id) } }
+                onRecover: { chat.draft = QueueEdit.keeping($0, in: chat.draft) },
+                // Taking it back keeps the words: they return to the box if it is free.
+                onRemove: { Task {
+                    if await chat.socket.cancelSteer(steerID: queued.id), chat.draft.isEmpty { chat.draft = queued.content }
+                } }
             )
         }
     }

@@ -48,7 +48,7 @@ async def test_command_wall(rig: Rig, monkeypatch: pytest.MonkeyPatch, bypass: b
         assert options["bypass"] == bypass
         assert not options["is_alone"] and not options["is_rule_run"]
         guard = check_file_emptied("file", b"x\n" * 400, b"", settings=options["guard_settings"])
-        assert (guard is None) == bypass
+        assert guard is None  # An emptied file is kept and said, not refused.
     assert check_file_emptied("file", b"x\n" * 400, b"", settings=runner.guard_settings())
 
 

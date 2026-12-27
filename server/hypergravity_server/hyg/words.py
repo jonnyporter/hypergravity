@@ -25,6 +25,8 @@ MODES = {
 BYPASS_TERMINAL = _i.Word("hyg.bypass.terminal", "Bypass requires a person in a foreground terminal.")  # words: draft
 BYPASS_CONFIRM = _i.Word("hyg.bypass.confirm", "Type yes to turn on Bypass.")  # words: draft
 BYPASS_OLD = _i.Word("hyg.bypass.old", "Update Hypergravity on this Mac to use Bypass.")  # words: draft
+NO_PROJECT_OLD = _i.Word("hyg.noProject.old", "Update Hypergravity on this Mac to work without a project. Questions work with hyg ask --no-project.")  # words: draft
+HAS_PROJECT = _i.Word("hyg.noProject.has", "This session already belongs to a project.")  # words: draft
 BYPASS_ON = _i.Word("hyg.bypass.on", "Bypass: works without asking and can write outside the project.")  # words: draft
 
 
@@ -320,13 +322,11 @@ def ending_of(session: dict[str, Any]) -> tuple[str, bool]:
     if outcome == "cut_off":
         return _i.t("hyg.ending_of.4", "Answer cut off, too long"), False
     if outcome == "turn_limit":
-        raw = run.get("detail")
-        turns = (
-            count(int(raw), "turn")
-            if raw is not None and str(raw).isdecimal()
-            else _i.t("hyg.ending_of.5", "{raw} turns", raw=raw) if raw else count(25, "turn")
-        )
-        return _i.t("hyg.ending_of.6", "Reached limit of {turns}{left}", turns=turns, left=left), False
+        raw = str(run.get("detail") or "")
+        steps = count(int(raw), "step") if raw.isdecimal() else ""
+        if steps:
+            return _i.t("hyg.ending_of.6", "The agent stopped at its own limit of {turns}{left}", turns=steps, left=left), False  # words: draft
+        return _i.t("hyg.ending_of.5", "The agent stopped at its own step limit{left}", left=left), False  # words: draft
     if outcome == "interrupted":
         return _i.t("hyg.ending_of.7", "Cut off when Hypergravity closed on your Mac{left}", left=left), False
     if outcome == "stopped":
@@ -607,6 +607,7 @@ FIRST_START_NO_WORKER = (
 # words: draft
 HELP_WITH_PROJECT = _i.Word("hyg.HELP_WITH_PROJECT", """\
                        --open [FOLDER], init, checkpoints, save [LABEL]
+                       make [SESSION] turns work without a project into one
                        save --keep-ignored PATH or --no-ignored
                        --pin, --unpin, --archive or --unarchive
                        restore ID [--file PATH] [--undo]
@@ -862,7 +863,9 @@ HELP_EXT = _i.Word("hyg.HELP_EXT", """\
                        --goal TEXT, --clear-failed ID, --revision N
                        --decision TEXT, --boundary TEXT (replace whole list)
   hyg review           show test issues, read-first places, and notes
-                       --run starts a second-agent review""")
+                       --run starts a second-agent review
+  hyg asked            is everything there that you asked for, --run checks it
+                       --finish sends what is missing, --fine N sets one aside""")
 
 # Labels and messages for `hyg agreed`.
 AGREED_GOAL = _i.Word("hyg.AGREED_GOAL", "Goal")  # words: draft
@@ -1769,3 +1772,41 @@ def update_size(size: str) -> str:
 
 def update_check(current: str) -> str:
     return _i.t("hyg.update_check", "Check for updates to Hypergravity {current}?", current=current)  # words: draft
+
+# `hyg asked`: the finished work held against what the person asked for.
+ASKED_ALL_THERE = _i.Word("hyg.ASKED_ALL_THERE", "Everything you asked for is there")  # words: draft
+ASKED_SETTLED = _i.Word("hyg.ASKED_SETTLED", "Nothing left to finish")  # words: draft
+ASKED_UNCLEAR = _i.Word("hyg.ASKED_UNCLEAR", "Not everything could be checked")  # words: draft
+ASKED_NO_POINTS = _i.Word("hyg.ASKED_NO_POINTS", "No clear points to check")  # words: draft
+ASKED_STALE = _i.Word("hyg.ASKED_STALE", "This is from before the latest changes. Run hyg asked --run to look again.")  # words: draft
+ASKED_EXTRA = _i.Word("hyg.ASKED_EXTRA", "Changed although you did not ask")  # words: draft
+ASKED_IN_THE_ANSWER = _i.Word("hyg.ASKED_IN_THE_ANSWER", "in the answer")  # words: draft
+ASKED_NOT_YET = _i.Word("hyg.ASKED_NOT_YET", "Not checked yet. No agent or model is ready to check it.")  # words: draft
+ASKED_SLOW = _i.Word("hyg.ASKED_SLOW", "Checking is taking long. Run hyg asked again in a while.")  # words: draft
+ASKED_NO_SUCH_POINT = _i.Word("hyg.ASKED_NO_SUCH_POINT", "There is no point with that number.")  # words: draft
+ASKED_FINISH_INTRO = _i.Word("hyg.ASKED_FINISH_INTRO", "These things I asked for are not done yet. Please finish them.")  # words: draft
+ASKED_FINISH_SEND = _i.Word("hyg.ASKED_FINISH_SEND", "Send this message?")  # words: draft
+
+
+def asked_missing(missing: int, total: int) -> str:
+    return _i.tn("hyg.asked_missing", total, {"one": "{missing} of {n} point is missing", "other": "{missing} of {n} points are missing"}, missing=missing)  # words: draft
+
+
+def asked_not_yet(name: str) -> str:
+    return _i.t("hyg.asked_not_yet", "Not checked yet. hyg asked --run reads it with {name}.", name=name)  # words: draft
+
+
+def asked_reading(name: str) -> str:
+    return _i.t("hyg.asked_reading", "Reading with {name}", name=name)  # words: draft
+
+
+def asked_mark(answer: str) -> str:
+    if answer == "done":
+        return _i.t("hyg.asked_done", "done")  # words: draft
+    if answer == "partly":
+        return _i.t("hyg.asked_partly", "partly")  # words: draft
+    if answer == "missing":
+        return _i.t("hyg.asked_missing_mark", "missing")  # words: draft
+    if answer == "aside":
+        return _i.t("hyg.asked_aside", "fine like this")  # words: draft
+    return _i.t("hyg.asked_unsure", "can't tell")  # words: draft

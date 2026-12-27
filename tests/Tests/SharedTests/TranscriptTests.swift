@@ -415,8 +415,8 @@ struct PlanProgressTests {
         let progress = try #require(PlanProgress(steps: steps))
 
         #expect(progress.position == 1)
-        #expect(progress.count == "1 of 5")
-        #expect(progress.title == "Next: Step 1")
+        #expect(progress.count == nil)
+        #expect(progress.title == "0 of 5 done, next: Step 1")
     }
 
     @Test func allDoneShowsFiveOfFive() throws {

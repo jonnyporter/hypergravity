@@ -85,7 +85,9 @@ struct HomeScreen: View {
 
     private var head: some View {
         VStack(spacing: 0) {
-            let layout = titleSize.isAccessibilitySize
+            // Two icons fit beside the name in every size of type, the words of the first start don't.
+            let isStacked = titleSize.isAccessibilitySize && hasNoSessionsAtAll
+            let layout = isStacked
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                 : AnyLayout(HStackLayout(spacing: 12))
             layout {
@@ -95,22 +97,21 @@ struct HomeScreen: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
-                if !titleSize.isAccessibilitySize { Spacer(minLength: 0) }
+                if !isStacked { Spacer(minLength: 0) }
                 if hasLoadedHome, appState.isConnected || appState.connectionIssue == nil {
                     if hasNoSessionsAtAll {
                         Button(MacWords.kind(appState.connectionConfig?.macName ?? "")) { navigator.open(.mac) }
                             .buttonStyle(.quiet())
                     } else {
-                        HStack(spacing: 12) {
-                            Button(Copy.Screen.labelSearch) { showsSearch = true } // words: draft
-                                .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
-                                .accessibilityLabel(Copy.Screen.labelSearchSessions) // words: draft
-                            PlusButton(label: Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft(mode: appState.startMode))) }
+                        HStack(spacing: 6) {
+                            IconButton(.search, Copy.Screen.labelSearchSessions) { showsSearch = true } // words: draft
+                            RoundButton(.new, Copy.Screen.labelNewSession, isFilled: false) { navigator.open(.newSession(NewSessionDraft(mode: appState.startMode))) }
+                                .atEdge(.trailing, of: Sized.round)
                         }
                     }
                 }
             }
-            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             if appState.isConnected {
                 MorningLink(active: scenePhase == .active && isOnTop, unreadOnly: true)
                     .id(appState.pairingGeneration)
@@ -159,29 +160,12 @@ struct NoticeLine: View {
                     .foregroundStyle(isProblem ? HG.bad : HG.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
-                Button(action: onClose) {
-                    CrossMark()
-                        .stroke(HG.muted, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                        .frame(width: 11, height: 11)
-                        .frame(width: 44, height: 32, alignment: .trailing)
-                        .contentShape(Rectangle().inset(by: -6))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Copy.Screen.labelDismiss)
+                IconButton(.close, Copy.Screen.labelDismiss, size: Sized.iconSmall, action: onClose)
+                    .padding(.vertical, -6)
+                    .atEdge(.trailing, of: Sized.iconSmall)
             }
             .accessibilityElement(children: .contain)
         }
-    }
-}
-
-struct CrossMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: rect.origin)
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        return path
     }
 }
 
@@ -677,7 +661,7 @@ private struct BusyHome: View {
                 HStack(alignment: .center, spacing: 8) {
                     Chevron(direction: isCollapsed ? .forward : .down, width: 6, lineWidth: 1.4)
                         .foregroundStyle(HG.dim)
-                    if case let .project(path) = group.kind {
+                    if case let .project(path) = group.kind, !WithoutProject.covers(path) {
                         ProjectIcon(path: path, name: group.title, client: appState.apiClient)
                     }
                     SectionLabel(group.title, trailing: CountWords.number(group.count))
@@ -722,7 +706,7 @@ private struct BusyHome: View {
                 .foregroundStyle(HG.ink)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(appState.listUndo.isUndoing ? Copy.List.undoing : Copy.List.undo) {
+            Button(appState.listUndo.isUndoing ? Copy.List.undoing : Copy.List.undo, .undo) {
                 let sessionID = entry.sessionID
                 Task {
                     await appState.undoLastListAction()
@@ -733,15 +717,7 @@ private struct BusyHome: View {
             .keyboardShortcut("z", modifiers: .command)
             .disabled(appState.listUndo.isUndoing)
             .fixedSize()
-            Button { appState.dismissListUndo() } label: {
-                CrossMark()
-                    .stroke(HG.muted, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                    .frame(width: 11, height: 11)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.row)
-            .accessibilityLabel(Copy.Screen.labelDismiss)
+            IconButton(.close, Copy.Screen.labelDismiss, size: Sized.iconSmall) { appState.dismissListUndo() }
         }
         .padding(.leading, 16)
         .padding(.trailing, 4)
@@ -1566,7 +1542,11 @@ extension SessionSummary {
     }
 
     /// Where it worked and how it ended.
-    var doneNote: String { "\(workspaceName), \(ending?.short ?? "not started")" }
+    var doneNote: String {
+        let end = ending?.short ?? "not started"
+        guard let projectName else { return end.prefix(1).uppercased() + end.dropFirst() }
+        return "\(projectName), \(end)"
+    }
 
     var pastNote: String {
         if isWaiting { return Copy.Screen.labelWasWaitingForYou }
@@ -1735,9 +1715,8 @@ private struct SessionRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     ProblemText(problem)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(Copy.Screen.labelDismiss) { onProblem(nil) }
-                        .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
-                        .fixedSize()
+                    IconButton(.close, Copy.Screen.labelDismiss, size: Sized.iconSmall) { onProblem(nil) }
+                        .atEdge(.trailing, of: Sized.iconSmall)
                 }
                 .padding(.leading, Self.indent)
                 .padding(.bottom, 12)
@@ -1950,13 +1929,11 @@ private struct SessionRow: View {
                     guard canSend, guardState.allows(.answer, for: answerKey, at: .now) else { return }
                     sendAnswer(customAnswer, questionID: questionID)
                 }
-            Button(busyLabel == Copy.List.sending ? Copy.List.sending : Copy.List.sendAnswer) {
+            RoundButton(.send, busyLabel == Copy.List.sending ? Copy.List.sending : Copy.List.sendAnswer, size: Sized.roundSmall, isFilled: false) {
                 guard canSend, guardState.allows(.answer, for: answerKey, at: .now) else { return }
                 sendAnswer(customAnswer, questionID: questionID)
             }
-            .mainButton(isFilled: false, size: .small)
             .disabled(!canSend)
-            .fixedSize()
         }
     }
 
@@ -2002,7 +1979,7 @@ private struct SessionRow: View {
     }
 
     private func stopButton(isBusy: Bool) -> some View {
-        Button(busyLabel == Copy.List.stopping ? Copy.List.stopping : Copy.Row.stop) {
+        Button(busyLabel == Copy.List.stopping ? Copy.List.stopping : Copy.Row.stop, .stop) {
             runStop()
         }
         .buttonStyle(.quiet(HG.bad, .small, alignment: .leading))
@@ -2369,7 +2346,7 @@ private struct EmptyHome: View {
 
     private var visibleFolders: [SuggestedFolder] {
         let top = FirstStartState.topFolders(suggestedFolders)
-        guard let chosenPath = draft.folder, chosenPath != ConversationDisplay.questionFolder, !top.contains(where: { $0.path == chosenPath }) else {
+        guard let chosenPath = draft.folder, !WithoutProject.covers(chosenPath), !top.contains(where: { $0.path == chosenPath }) else {
             return top
         }
         let chosen = suggestedFolders.first(where: { $0.path == chosenPath })
@@ -2485,7 +2462,7 @@ private struct EmptyHome: View {
             }
         }
         .onChange(of: appState.startMode, initial: true) { _, mode in
-            if !hasChosenMode, queuedStart == nil, draft.folder != ConversationDisplay.questionFolder {
+            if !hasChosenMode, queuedStart == nil, !WithoutProject.onlyAsks(draft.folder, on: appState.serverStatus) {
                 draft.mode = mode
             }
         }
@@ -2705,10 +2682,10 @@ private struct EmptyHome: View {
                         .foregroundStyle(HG.bad)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(Copy.Agents.dismiss) {
+                    IconButton(.close, Copy.Agents.dismiss, size: Sized.iconSmall) {
                         work?.dismissProblem(for: model.id)
                     }
-                    .plainButton(HG.muted)
+                    .atEdge(.trailing, of: Sized.iconSmall)
                 }
                 .padding(.leading, typeSize.isAccessibilitySize ? 0 : 32)
                 .padding(.bottom, 10)
@@ -2767,7 +2744,7 @@ private struct EmptyHome: View {
         }
         ForEach(offers, id: \.self) { offer in
             let title = ModelRowWords.offerTitle(offer)
-            Button(title) { runModelOffer(offer) }
+            Button(title, ModelRowWords.offerIcon(offer)) { runModelOffer(offer) }
                 .plainButton(HG.accentText)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
@@ -2946,16 +2923,16 @@ private struct EmptyHome: View {
             }
 
             let ask = {
-                draft.folder = ConversationDisplay.questionFolder
-                draft.mode = .ask
+                draft.folder = WithoutProject.folder
+                if WithoutProject.onlyAsks(draft.folder, on: appState.serverStatus) { draft.mode = .ask }
                 draft.ownCopy = false
             }
             if firstAction == .folder {
                 Button(Copy.Screen.withoutProject, action: ask).mainButton(isFilled: true, size: .small)
-                Text(Copy.Screen.emptyFolder).type(.small).foregroundStyle(HG.muted)
+                Text(WithoutProject.note(on: appState.serverStatus)).type(.small).foregroundStyle(HG.muted)
             } else {
-                ChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
-                          isOn: draft.folder == ConversationDisplay.questionFolder, hasRule: !folders.isEmpty) { ask() }
+                ChoiceRow(title: Copy.Screen.withoutProject, note: WithoutProject.note(on: appState.serverStatus),
+                          isOn: WithoutProject.covers(draft.folder), hasRule: !folders.isEmpty) { ask() }
             }
             Button { navigator.open(.folder(draft)) } label: {
                 LinkRowLabel(
@@ -3101,11 +3078,7 @@ private struct EmptyHome: View {
                     AttachedPicture(dataURL: picture, width: 72, height: 56)
                         .overlay(alignment: .topTrailing) {
                             Button { pictures.removeAll { $0 == picture } } label: {
-                                CrossMark()
-                                    .stroke(HG.ink, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                                    .frame(width: 8, height: 8)
-                                    .frame(width: 22, height: 22)
-                                    .background { Circle().fill(HG.background) }
+                                RemoveMark()
                                     .frame(width: 44, height: 44, alignment: .topTrailing)
                                     .padding(4)
                                     .contentShape(Rectangle())
@@ -3127,16 +3100,8 @@ private struct EmptyHome: View {
 
     private var addPictureButton: some View {
         let supportsImages = selectedDownload != nil || (activeReadyWorker?.seesPictures(models: localRows) ?? true)
-        return Button { picksPictures = true } label: {
-            EmptyPictureMark()
-                .stroke(HG.muted, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                .frame(width: 20, height: 16)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.row)
-        .disabled(!supportsImages || pictures.count >= ChatModel.mostPictures || isAddingPictures)
-        .accessibilityLabel(Copy.Box.addPicture)
+        return IconButton(.picture, Copy.Box.addPicture) { picksPictures = true }
+            .disabled(!supportsImages || pictures.count >= ChatModel.mostPictures || isAddingPictures)
     }
 
     private var boxFooter: some View {
@@ -3186,14 +3151,18 @@ private struct EmptyHome: View {
         .accessibilityLabel(Copy.Phrase.workerName("\(Copy.Box.worker)", "\(whoAccessibilityValue)"))
     }
 
+    @ViewBuilder
     private var primaryButton: some View {
-        let title = isStarting ? Copy.Screen.labelStarting : (isQueueMode ? Copy.FirstStart.startWhenReady : Copy.Screen.labelStart)
-        return Button(title) {
-            primaryTapped()
+        if isQueueMode, !isStarting {
+            // An arrow can't say that it waits for the download.
+            Button(Copy.FirstStart.startWhenReady) { primaryTapped() }
+                .buttonStyle(.pill(firstAction == .start ? .filled : .outlined, height: 44, fillsWidth: false))
+                .fixedSize()
+                .disabled(!canTapPrimary)
+        } else {
+            SendButton(label: isStarting ? Copy.Screen.labelStarting : Copy.Screen.labelStart, isFilled: firstAction == .start) { primaryTapped() }
+                .disabled(!canTapPrimary)
         }
-        .buttonStyle(.pill(firstAction == .start ? .filled : .outlined, height: 44, fillsWidth: false))
-        .fixedSize()
-        .disabled(!canTapPrimary)
     }
 
     // MARK: - Actions and state sync
@@ -3385,7 +3354,8 @@ private struct EmptyHome: View {
                     agentMode: snapshot.mode,
                     sandboxPolicy: snapshot.sandbox,
                     contextLength: snapshot.contextLength,
-                    autoApprove: snapshot.approvesAll
+                    autoApprove: snapshot.approvesAll,
+                    firstWords: snapshot.text
                 )
                 guard let chat = ChatModel(session: session, appState: appState, tipJar: tipJar) else {
                     isStarting = false
@@ -3472,7 +3442,7 @@ private struct EmptyHome: View {
 
     private func loadStarters(for path: String) {
         startersTask?.cancel()
-        if path == ConversationDisplay.questionFolder {
+        if WithoutProject.covers(path) {
             startersPath = path
             starters = []
             isLoadingStarters = false
@@ -3556,7 +3526,7 @@ private struct EmptyReachSheet: View {
                 onChooseMode(mode)
             }
             .padding(.top, 20)
-            .disabled(draft.folder == ConversationDisplay.questionFolder)
+            .disabled(WithoutProject.onlyAsks(draft.folder, on: appState.serverStatus))
             FreelyChoices(
                 mode: draft.mode,
                 agent: (draft.worker ?? appState.suggestedWorker)?.modeAgent(in: appState.agents),
@@ -3564,7 +3534,7 @@ private struct EmptyReachSheet: View {
                 sandbox: $draft.sandbox
             )
             .padding(.top, 16)
-            if draft.folder != ConversationDisplay.questionFolder {
+            if !WithoutProject.covers(draft.folder) {
                 SessionRepositoryMenu(client: appState.apiClient, path: draft.folder, selection: $draft.repositories)
                 Toggle(isOn: $draft.ownCopy) {
                     RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote)
@@ -3577,19 +3547,6 @@ private struct EmptyReachSheet: View {
                 .buttonStyle(.pill(.outlined))
                 .padding(.top, 16)
         }
-    }
-}
-
-private struct EmptyPictureMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * rect.width / 20, y: rect.minY + y * rect.height / 16)
-        }
-        var path = Path(roundedRect: rect, cornerRadius: 3.5)
-        path.addEllipse(in: CGRect(origin: point(4.4, 3.9), size: CGSize(width: 3, height: 3)))
-        path.move(to: point(0.6, 12.6))
-        path.addLines([point(0.6, 12.6), point(6.6, 8.4), point(10, 11), point(13.6, 7.4), point(19.4, 12)])
-        return path
     }
 }
 

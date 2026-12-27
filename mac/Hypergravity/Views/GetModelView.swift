@@ -102,12 +102,10 @@ struct GetModelView: View {
             .accessibilityLabel(Copy.Models.searchHubLabel)
 
             if !query.isEmpty {
-                Button(Copy.Models.clear) {
+                IconButton(.close, Copy.Models.clear, size: Sized.iconSmall) {
                     work?.search("")
                     searchFocused = true
                 }
-                .buttonStyle(.macQuiet(HG.muted, .macNote, height: 24))
-                .fixedSize()
             }
         }
         .padding(.horizontal, 12)
@@ -296,8 +294,7 @@ private struct OfferRow: View {
                         .foregroundStyle(HG.bad)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(Copy.Agents.dismiss, action: onDismissProblem)
-                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 28))
+                    CloseButton(label: Copy.Agents.dismiss, action: onDismissProblem)
                 }
                 .padding(.bottom, 10)
             }
@@ -427,7 +424,7 @@ private struct OfferDetailsView: View {
             }
 
             if let url = details.pageURL {
-                Button(Copy.Models.showOnHuggingFace) { onOpenPage(url) }
+                Button(Copy.Models.showOnHuggingFace, .outside) { onOpenPage(url) }
                     .buttonStyle(.macQuiet(HG.accentText, .macNote))
                     .fixedSize()
             }

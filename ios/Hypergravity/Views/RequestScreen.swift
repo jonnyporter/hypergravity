@@ -111,6 +111,8 @@ struct RequestScreenContent: View {
 
                 if pr.isUnsupported {
                     unsupportedState
+                } else if let detail = pr.detail, detail.request == nil {
+                    unsupportedState
                 } else if let detail = pr.detail {
                     loadedState(detail)
                 } else if pr.isLoading {
@@ -156,7 +158,7 @@ struct RequestScreenContent: View {
                 note: Copy.PullRequest.noDetails
             )
             if let url = WorkSteps.safeHTTPSURL(fallbackRequest?.url) {
-                Button(Copy.PullRequest.openOn(hostName)) { openURL(url) }
+                Button(Copy.PullRequest.openOn(hostName), .outside) { openURL(url) }
                     .plainButton(HG.accentText, isStrong: true)
                     .padding(.horizontal, Sized.side)
             }
@@ -172,7 +174,7 @@ struct RequestScreenContent: View {
                 Button(Copy.Files.tryAgain) { Task { await pr.load() } }
                     .mainButton(isFilled: false, size: .small)
                 if let url = WorkSteps.safeHTTPSURL(fallbackRequest?.url) {
-                    Button(Copy.PullRequest.openOn(hostName)) { openURL(url) }
+                    Button(Copy.PullRequest.openOn(hostName), .outside) { openURL(url) }
                         .plainButton(HG.accentText, isStrong: true)
                 }
             }
@@ -181,7 +183,7 @@ struct RequestScreenContent: View {
     }
 
     private func loadedState(_ detail: PullRequestDetail) -> some View {
-        let req = detail.request
+        let req = detail.displayRequest
         let number = req?.number ?? fallbackRequest?.number ?? 0
         let heading = (req?.title.isEmpty == false ? req?.title : nil) ?? Copy.PullRequest.tab(number)
         let summaryParts = [
@@ -190,7 +192,7 @@ struct RequestScreenContent: View {
             detail.autoMerge ? Copy.PullRequest.autoMergeOn : Copy.PullRequest.autoMergeOff,
         ].compactMap { $0 }.filter { !$0.isEmpty }
         let failedCount = req?.failed ?? detail.checks.filter(\.isFailed).count
-        let unresolvedCount = detail.unresolvedThreads.count
+        let unresolvedCount = req?.unresolvedComments ?? detail.unresolvedThreads.count
 
         return VStack(alignment: .leading, spacing: 0) {
             WorkHead(title: heading, note: summaryParts.joined(separator: ", "))
@@ -236,9 +238,11 @@ struct RequestScreenContent: View {
                     .padding(.top, 24)
             }
 
-            wakeSection(detail)
-                .padding(.horizontal, Sized.side)
-                .padding(.top, 24)
+            if detail.isOpen {
+                wakeSection(detail)
+                    .padding(.horizontal, Sized.side)
+                    .padding(.top, 24)
+            }
         }
     }
 
@@ -401,16 +405,15 @@ struct RequestScreenContent: View {
     @ViewBuilder
     private var footer: some View {
         let showsHook = chat.need?.approval?.isHook == true
-        if let detail = pr.detail, !pr.isUnsupported {
+        if let detail = pr.detail, detail.request != nil, !pr.isUnsupported {
             let state = detail.request?.state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "open"
             let isClosed = state == "closed"
-            let isMerged = state == "merged"
             let isDraft = detail.request?.isDraft == true
             let canMutateHead = chat.isInReach && !pr.isSending && hasHeadSHA
             let needsRetarget = detail.base.map { !$0.isEmpty && $0 != targetBranch } ?? false
 
             VStack(alignment: .leading, spacing: 10) {
-                if !isMerged {
+                if isClosed || detail.isOpen {
                     WorkButtons {
                         secondaryActions(
                             detail: detail,
@@ -436,13 +439,13 @@ struct RequestScreenContent: View {
                             .disabled(!canMutateHead)
                         } else {
                             Button(Copy.PullRequest.merge) { beginConfirm(.merge) }
-                                .mainButton(isFilled: !isQuiet && !showsHook)
+                                .mainButton(isFilled: !isQuiet && !showsHook && detail.recommendsMerge)
                                 .disabled(!canMutateHead)
                         }
                     }
                 }
                 if let url = detail.request?.safeURL ?? WorkSteps.safeHTTPSURL(fallbackRequest?.url) {
-                    Button(Copy.PullRequest.openOn(hostName)) { openURL(url) }
+                    Button(Copy.PullRequest.openOn(hostName), .outside) { openURL(url) }
                         .plainButton(HG.accentText, isStrong: true)
                 }
             }

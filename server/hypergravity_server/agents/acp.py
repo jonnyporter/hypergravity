@@ -11,7 +11,7 @@ from typing import Any
 from .. import __version__, update_paths, words
 from ..computer.tools import COMPUTER_TOOLS
 from ..efforts import nearest
-from ..files.rules import FOR_AGENTS
+from ..files.rules import for_agent
 from ..models import PlanStep, SessionSummary
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
@@ -300,7 +300,8 @@ class AcpAgent:
         self._speaks = False
         await self._turn.status("thinking", "Thinking")
         if self._needs_rules:
-            text = f"{FOR_AGENTS}\n\n{text}" if text else FOR_AGENTS
+            rules = for_agent(await self._turn.session_now())
+            text = f"{rules}\n\n{text}" if text else rules
         text = self._bridge.with_apps(text)
         content: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []
         for url in images:
@@ -775,10 +776,8 @@ class AcpAgent:
                     or (command and update_paths.mentions(command, place or self._turn.folder))):
                 await self._turn.refuse_step(id, UPDATE_PRIVATE)
                 return choose(False)
-            if not session.bypass and (hit := await self._check_pre_write(step_data)):
-                guard, message = hit
-                await self._turn.refuse_step(id, message)
-                await self._turn.trip_guard(guard)
+            if (hit := await self._check_pre_write(step_data)) and not await self._turn.keep_emptied(hit[0]):
+                await self._turn.refuse_step(id, hit[1])
                 return choose(False)
             outside = is_change and session.sandbox_policy != "unrestricted" and any(
                 resolve_guard_path(self._turn.folder, p) is None for p in paths
@@ -818,12 +817,24 @@ def options_map(config_options: list[Any]) -> dict[str, dict[str, Any]]:
 
 def option_values(option: dict[str, Any]) -> dict[str, str]:
     """The values of a choice with their names. They can come in groups."""
-    found: dict[str, str] = {}
-    for entry in option.get("options") or []:
-        for value in entry.get("options") or [entry]:
-            if "value" in value:
-                found[str(value["value"])] = str(value.get("name") or value["value"])
-    return found
+    return {
+        str(value["value"]): str(value.get("name") or value["value"])
+        for value in _option_entries(option)
+    }
+
+
+def option_descriptions(option: dict[str, Any]) -> dict[str, Any]:
+    """What is said about each value of a choice, where something is said."""
+    return {str(value["value"]): value.get("description") for value in _option_entries(option)}
+
+
+def _option_entries(option: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        value
+        for entry in option.get("options") or []
+        for value in entry.get("options") or [entry]
+        if "value" in value
+    ]
 
 
 def _text(content: Any) -> str:

@@ -85,8 +85,8 @@ struct RunStateTests {
             messages: [makeMessage(.user, "Go"), makeMessage(.assistant, "I will.")], updatedAt: nil
         )
         #expect(!state.isWorking)
-        #expect(PlanProgress(steps: makeSteps(.inProgress, .pending), isWorking: state.isWorking)?.title == "Not finished: Step 1")
-        #expect(PlanProgress(steps: makeSteps(.done, .pending), isWorking: false)?.title == "Not started: Step 2")
+        #expect(PlanProgress(steps: makeSteps(.inProgress, .pending), isWorking: state.isWorking)?.title == "0 of 2 done, not finished: Step 1")
+        #expect(PlanProgress(steps: makeSteps(.done, .pending), isWorking: false)?.title == "1 of 2 done, next: Step 2")
         #expect(PlanProgress(steps: makeSteps(.inProgress, .pending), isWorking: true)?.title == "Step 1")
     }
 
@@ -110,6 +110,8 @@ struct PendingChangesTests {
         let mode = pending.add(SessionChanges(mode: .plan))
         let effort = pending.add(SessionChanges(effort: .high))
         #expect(pending.applied(to: session).agentMode == .plan)
+        // A question about Bypass may still be open.
+        #expect(SessionChanges(mode: .bypass).applied(to: session).agentMode == session.agentMode)
         #expect(pending.applied(to: session).reasoningEffort == .high)
         pending.remove(mode)
         #expect(pending.applied(to: session).agentMode == .agent)

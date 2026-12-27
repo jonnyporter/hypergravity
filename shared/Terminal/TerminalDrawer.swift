@@ -93,7 +93,6 @@ struct TerminalDrawer: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showAllHistory = false
-    @State private var pendingCloseTab: TerminalTab?
     @GestureState private var isDraggingResize = false
     @State private var dragStartHeight: CGFloat?
 
@@ -148,34 +147,6 @@ struct TerminalDrawer: View {
             canvas
         }
         .background(HG.background)
-        .confirmationDialog(
-            Copy.Terminal.endShellAsk,
-            isPresented: Binding(
-                get: { pendingCloseTab != nil },
-                set: { if !$0 { pendingCloseTab = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingCloseTab
-        ) { tab in
-            Button(Copy.Terminal.endShell, role: .destructive) {
-                pendingCloseTab = nil
-                guard state.canConfirmClose(tabID: tab.id) else { return }
-                onCloseTab(tab.id)
-            }
-            Button(Copy.Files.cancel, role: .cancel) {
-                pendingCloseTab = nil
-            }
-        }
-        .onChange(of: state.isDisconnected) { _, isDisconnected in
-            if isDisconnected {
-                pendingCloseTab = nil
-            }
-        }
-        .onChange(of: state.tabs.tabs) { _, _ in
-            if let pending = pendingCloseTab, !state.canConfirmClose(tabID: pending.id) {
-                pendingCloseTab = nil
-            }
-        }
         .onChange(of: isDraggingResize) { _, isActive in
             if !isActive {
                 dragStartHeight = nil
@@ -241,7 +212,7 @@ struct TerminalDrawer: View {
     private var header: some View {
         let content = Group {
             if typeSize.isAccessibilitySize {
-                ScrollView(.horizontal) {
+                TerminalTabScroll(selected: state.tabs.selectedID) {
                     HStack(spacing: 12) {
                         headerTitle
                         tabStrip
@@ -251,17 +222,15 @@ struct TerminalDrawer: View {
                     }
                     .padding(.horizontal, Sized.side)
                 }
-                .scrollIndicators(.hidden)
             } else {
                 HStack(spacing: 12) {
-                    ScrollView(.horizontal) {
+                    TerminalTabScroll(selected: state.tabs.selectedID) {
                         HStack(spacing: 10) {
                             headerTitle
                             tabStrip
                             newTabButton
                         }
                     }
-                    .scrollIndicators(.hidden)
                     Spacer(minLength: 8)
                     HStack(spacing: 12) {
                         askButton
@@ -323,7 +292,7 @@ struct TerminalDrawer: View {
         let isClosing = state.isClosingID == tab.id
         let position = state.tabs.tabs.firstIndex(where: { $0.id == tab.id }).map { $0 + 1 }
         let label = tab.tabLabel(index: position)
-        let chip = HStack(spacing: 4) {
+        let chip = HStack(spacing: 0) {
             Button {
                 onSelectTab(tab.id)
             } label: {
@@ -332,29 +301,18 @@ struct TerminalDrawer: View {
                     .lineLimit(1)
                     .foregroundStyle(isSelected ? HG.ink : HG.muted)
                     .padding(.leading, 8)
-                    .padding(.trailing, 2)
-                    .frame(minHeight: tabMinHeight)
+                    .frame(minHeight: Sized.iconSide)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.row)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityHint(tab.cwd.isEmpty ? "" : PathWords.short(tab.cwd))
 
-            Button {
-                if state.tabs.needsCloseConfirmation(id: tab.id) {
-                    pendingCloseTab = tab
-                } else {
-                    onCloseTab(tab.id)
-                }
-            } label: {
-                SmallCross()
-                    .frame(width: tabCloseWidth, height: tabMinHeight)
-                    .contentShape(Rectangle())
+            IconButton(.close, isClosing ? Copy.Terminal.closing : Copy.Terminal.closeTab, size: Sized.iconTiny, color: HG.dim) {
+                // The delete request asks once, including with an older helper.
+                onCloseTab(tab.id)
             }
-            .buttonStyle(.row)
-            .foregroundStyle(HG.dim)
             .disabled(isClosing || state.isDisconnected)
-            .accessibilityLabel(isClosing ? Copy.Terminal.closing : Copy.Terminal.closeTab)
             .accessibilityValue(label)
         }
         .background {
@@ -370,37 +328,9 @@ struct TerminalDrawer: View {
         #endif
     }
 
-    private var tabMinHeight: CGFloat {
-        #if os(macOS)
-        26
-        #else
-        44
-        #endif
-    }
-
-    private var tabCloseWidth: CGFloat {
-        #if os(macOS)
-        22
-        #else
-        36
-        #endif
-    }
-
     private var newTabButton: some View {
-        let disabled = !state.tabs.canOpenNewTab || state.isOpening || state.isDisconnected
-        return Button(action: onNewTab) {
-            SmallPlusMark()
-                .frame(width: tabMinHeight, height: tabMinHeight)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.row)
-        .foregroundStyle(HG.muted)
-        .disabled(disabled)
-        .opacity(disabled ? 0.4 : 1)
-        .accessibilityLabel(Copy.Terminal.newTab)
-        #if os(macOS)
-        .help(Copy.Terminal.newTab)
-        #endif
+        IconButton(.new, Copy.Terminal.newTab, size: Sized.iconSmall, action: onNewTab)
+            .disabled(!state.tabs.canOpenNewTab || state.isOpening || state.isDisconnected)
     }
 
     private var askButton: some View {
@@ -413,9 +343,7 @@ struct TerminalDrawer: View {
     }
 
     private var closeDrawerButton: some View {
-        Button(Copy.Terminal.close, action: onDismissDrawer)
-            .plainButton()
-            .fixedSize()
+        IconButton(.close, Copy.Terminal.close, action: onDismissDrawer)
     }
 
     // MARK: - Status strip
@@ -434,14 +362,7 @@ struct TerminalDrawer: View {
             bannerRow {
                 WorkProblem(text: problem)
                 if let onDismissProblem {
-                    Button(action: onDismissProblem) {
-                        SmallCross()
-                            .frame(width: tabMinHeight, height: tabMinHeight)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.row)
-                    .foregroundStyle(HG.dim)
-                    .accessibilityLabel(Copy.Changes.dismiss)
+                    IconButton(.close, Copy.Changes.dismiss, size: Sized.iconSmall, action: onDismissProblem)
                 }
             }
         }
@@ -527,30 +448,17 @@ struct TerminalDrawer: View {
     }
 }
 
-private struct SmallPlusMark: View {
-    var body: some View {
-        Path { path in
-            path.move(to: CGPoint(x: 5.5, y: 0))
-            path.addLine(to: CGPoint(x: 5.5, y: 11))
-            path.move(to: CGPoint(x: 0, y: 5.5))
-            path.addLine(to: CGPoint(x: 11, y: 5.5))
-        }
-        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-        .frame(width: 11, height: 11)
-        .accessibilityHidden(true)
-    }
-}
+struct TerminalTabScroll<Content: View>: View {
+    let selected: String?
+    @ViewBuilder let content: () -> Content
 
-private struct SmallCross: View {
     var body: some View {
-        Path { path in
-            path.move(to: .zero)
-            path.addLine(to: CGPoint(x: 8, y: 8))
-            path.move(to: CGPoint(x: 8, y: 0))
-            path.addLine(to: CGPoint(x: 0, y: 8))
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) { content() }
+                .scrollIndicators(.hidden)
+                .onChange(of: selected, initial: true) { _, tab in
+                    if let tab { proxy.scrollTo(tab) }
+                }
         }
-        .stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-        .frame(width: 8, height: 8)
-        .accessibilityHidden(true)
     }
 }

@@ -780,6 +780,30 @@ extension APIClient: AgreedHelper, ChecksHelper, MergeQueueHelper, PullRequestHe
         )
     }
 
+    /// Whether the finished work has what was asked for. An older helper has no answer to that.
+    func asked(sessionID: String) async throws -> AskedAnswer {
+        try await send(method: "GET", path: "/api/sessions/\(sessionID)/asked", timeout: 40)
+    }
+
+    func checkAsked(sessionID: String) async throws -> AskedAnswer {
+        try await send(method: "POST", path: "/api/sessions/\(sessionID)/asked", timeout: 60)
+    }
+
+    func stopAsked(sessionID: String) async throws -> AskedAnswer {
+        try await send(method: "DELETE", path: "/api/sessions/\(sessionID)/asked", timeout: 20)
+    }
+
+    func setAskedPoint(sessionID: String, pointID: String, fine: Bool) async throws -> AskedAnswer {
+        struct Body: Encodable {
+            let pointID: String
+            let fine: Bool
+            enum CodingKeys: String, CodingKey { case pointID = "point_id", fine }
+        }
+        return try await send(
+            method: "POST", path: "/api/sessions/\(sessionID)/asked/fine", body: Body(pointID: pointID, fine: fine), timeout: 40
+        )
+    }
+
     func cancelReview(sessionID: String) async throws -> ChangeReview {
         try await send(method: "DELETE", path: "/api/sessions/\(sessionID)/review", timeout: 20)
     }

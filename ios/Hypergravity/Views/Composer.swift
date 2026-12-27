@@ -184,6 +184,7 @@ struct ComposerBar: View {
             if !isTight, let row {
                 WorkRowView(
                     row: row, running: chat.running, isInReach: chat.isInReach, subject: chat.need?.id,
+                    stopsBelow: button == .stop,
                     onOpen: more.map { route in { navigator.open(route) } }
                 ) { choice in
                     switch choice {
@@ -213,6 +214,10 @@ struct ComposerBar: View {
                             .padding(.bottom, 8)
                     }
                     PasteFiles(draft: $chat.draft)
+                    if !isTight, let offered {
+                        SuggestionLine(text: offered) { chat.draft = offered; isTyping.wrappedValue = true }
+                            .padding(.bottom, 4)
+                    }
                     HStack(alignment: .top, spacing: 8) {
                         field
                         // Its touch area reaches out of the line.
@@ -227,7 +232,11 @@ struct ComposerBar: View {
             .clipShape(RoundedRectangle(cornerRadius: 18))
             .raisedCard(radius: 18, held: isTyping.wrappedValue)
             if hasFooter {
-                Text(Copy.Screen.labelSteerNowInterruptsTheAgent).type(.label).foregroundStyle(HG.dim).padding(.top, 8)
+                Text(Copy.Screen.labelSteerNowInterruptsTheAgent)
+                    .type(.label)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
             }
         }
         .modifier(SnippetMenu(client: chat.client, text: chat.draft))
@@ -521,11 +530,7 @@ struct ComposerBar: View {
                     AttachedPicture(dataURL: picture, width: 72, height: 56)
                         .overlay(alignment: .topTrailing) {
                             Button { chat.pictures.removeAll { $0 == picture } } label: {
-                                CrossMark()
-                                    .stroke(HG.ink, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                                    .frame(width: 8, height: 8)
-                                    .frame(width: 22, height: 22)
-                                    .background { Circle().fill(HG.background) }
+                                RemoveMark()
                                     .frame(width: 44, height: 44, alignment: .topTrailing)
                                     .padding(4)
                                     .contentShape(Rectangle())
@@ -545,16 +550,20 @@ struct ComposerBar: View {
 
     @State private var editor = PromptEditor()
 
-    private var field: some View {
+    /// What could be written next. It is only offered, and becomes text when it is tapped.
+    private var offered: String? {
         let last = chat.socket.messages.last
-        let hint = suggests && chat.draft.isEmpty && ignoredPrompt != last?.id &&
-            chat.pictures.isEmpty && chat.pins.isEmpty && chat.voice.state.attachedClip == nil
-            ? NextPrompt.make(message: last, work: chat.work,
-                              plan: chat.socket.planSteps.isEmpty ? chat.session.planSteps : chat.socket.planSteps,
-                              busy: chat.isWorking || chat.need != nil) : nil
-        return TextField(
+        guard suggests, chat.draft.isEmpty, ignoredPrompt != last?.id,
+              chat.pictures.isEmpty, chat.pins.isEmpty, chat.voice.state.attachedClip == nil else { return nil }
+        return NextPrompt.make(message: last, work: chat.work,
+                               plan: chat.socket.planSteps.isEmpty ? chat.session.planSteps : chat.socket.planSteps,
+                               busy: chat.isWorking || chat.need != nil)
+    }
+
+    private var field: some View {
+        TextField(
             "", text: PastedDraft.field($chat.draft),
-            prompt: Text(hint == nil ? ChoiceWords.prompt(isWorking: chat.isWorking, isWaiting: chat.need != nil) : "").foregroundStyle(HG.dim),
+            prompt: Text(ChoiceWords.prompt(isWorking: chat.isWorking, isWaiting: chat.need != nil)).foregroundStyle(HG.dim),
             axis: .vertical
         )
         .type(isCommand ? .mono : .body)
@@ -563,15 +572,8 @@ struct ComposerBar: View {
         .lineLimit(1...(typeSize.isAccessibilitySize || isTight ? 2 : 7))
         .fixedSize(horizontal: false, vertical: true)
         .focused(isTyping)
-        .overlay(alignment: .leading) {
-            if let hint {
-                Button { chat.draft = hint; isTyping.wrappedValue = true } label: {
-                    Text(hint).type(.body).foregroundStyle(HG.dim).lineLimit(1)
-                }.buttonStyle(.plain)
-            }
-        }
         .onChange(of: chat.draft) { _, draft in
-            if !draft.isEmpty { ignoredPrompt = last?.id }
+            if !draft.isEmpty { ignoredPrompt = chat.socket.messages.last?.id }
         }
         .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) {
             editor.input = $0.object as? UITextView
@@ -604,7 +606,8 @@ struct ComposerBar: View {
                     // So little of a name is enough before the buttons go below.
                     .frame(idealWidth: isSteering ? 4 : 84, maxWidth: .infinity, alignment: .leading)
                 mic
-                sendButtons(isSteering, isFilled)
+                if isSteering { steerButton }
+                sendButton(isFilled)
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 16) {
@@ -613,16 +616,32 @@ struct ComposerBar: View {
                 }
                 HStack(spacing: 8) {
                     mic
-                    sendButtons(isSteering, isFilled)
+                    if isSteering { steerButton }
+                    sendButton(isFilled)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            // Very large type: what has words takes a line of its own, the icons stay together.
+            VStack(alignment: .leading, spacing: 4) {
+                if isSteering {
+                    steerButton.frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    who.frame(idealWidth: 84, maxWidth: .infinity, alignment: .leading)
+                }
+                HStack(spacing: 8) {
+                    reach
+                    Spacer(minLength: 8)
+                    mic
+                    sendButton(isFilled)
+                }
             }
             VStack(alignment: .leading, spacing: 4) {
                 reach
                 if !isSteering { who }
                 VStack(alignment: .trailing, spacing: 8) {
                     mic
-                    sendButtons(isSteering, isFilled)
+                    if isSteering { steerButton }
+                    sendButton(isFilled)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -656,39 +675,36 @@ struct ComposerBar: View {
     }
 
     private var addPicture: some View {
-        Button { picksPictures = true } label: {
-            PictureMark()
-                .stroke(HG.muted, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                .frame(width: 20, height: 16)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.row)
-        .disabled(chat.pictures.count >= ChatModel.mostPictures || chat.isAddingPictures)
-        .accessibilityLabel(Copy.Box.addPicture)
+        IconButton(.picture, Copy.Box.addPicture) { picksPictures = true }
+            .disabled(chat.isAddingPictures)
     }
 
-    @ViewBuilder
-    private func sendButtons(_ isSteering: Bool, _ isFilled: Bool) -> some View {
-        let main: PillButtonStyle.Kind = isFilled ? .filled : .outlined
-        if isSteering {
-            Button(Copy.Screen.labelQueue) { send(.queue) }
-                .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
-                .fixedSize()
-                .accessibilityHint(Copy.Screen.labelSendsAfterTheCurrentRunFinishes)
-            Button(Copy.Screen.labelSteerNow) { send(.interrupt) }
-                .buttonStyle(.pill(main, height: 44, fillsWidth: false))
-                .fixedSize()
-                .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityHint(Copy.Screen.labelInterruptsTheAgent)
-        } else if !isBareSlash {
-            // Without anything to send it stays an outline.
-            Button(Copy.Screen.labelSend) { send(nil) }
-                .buttonStyle(.pill(chat.canSend ? main : .outlined, height: 44, fillsWidth: false))
-                .fixedSize()
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!chat.canSend)
+    private var steerButton: some View {
+        Button(Copy.Screen.labelSteerNow) { send(.interrupt) }
+            .buttonStyle(.pill(.outlined, height: 36, fillsWidth: false))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .fixedSize()
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityHint(Copy.Screen.labelInterruptsTheAgent)
+    }
+
+    private func sendButton(_ isFilled: Bool) -> some View {
+        SendButton(does: button, isFilled: isFilled) {
+            switch button {
+            case .send: send(nil)
+            case .queue: send(.queue)
+            case .stop: chat.stop()
+            }
         }
+        // Keys that send must never stop anybody.
+        .keyboardShortcut(button == .send ? KeyboardShortcut(.return, modifiers: .command) : nil)
+        .accessibilityHint(button == .queue ? Copy.Screen.labelSendsAfterTheCurrentRunFinishes : "")
+        .disabled(button == .stop ? !chat.isInReach || chat.running != nil : !chat.canSend || isBareSlash)
+    }
+
+    private var button: MessageButton {
+        MessageButton(row: chat.row, hasDraft: chat.hasDraft, canSteer: canSteer)
     }
 
     // MARK: Actions
@@ -858,20 +874,6 @@ struct ComposerBar: View {
         } else if skipped > 0 {
             chat.socket.lastError = Copy.Screen.labelAMessageCanIncludeAtMostImages("\(ChatModel.mostPictures)")
         }
-    }
-}
-
-/// A small picture in its frame.
-private struct PictureMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * rect.width / 20, y: rect.minY + y * rect.height / 16)
-        }
-        var path = Path(roundedRect: rect, cornerRadius: 3.5)
-        path.addEllipse(in: CGRect(origin: point(4.4, 3.9), size: CGSize(width: 3, height: 3)))
-        path.move(to: point(0.6, 12.6))
-        path.addLines([point(0.6, 12.6), point(6.6, 8.4), point(10, 11), point(13.6, 7.4), point(19.4, 12)])
-        return path
     }
 }
 

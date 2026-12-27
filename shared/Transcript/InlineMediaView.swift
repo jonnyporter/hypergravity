@@ -597,7 +597,7 @@ struct InlineMediaView: View {
                 .type(.label)
                 .foregroundStyle(HG.muted)
             if let validatedURL, let host {
-                Button(Copy.Docs.openImageInBrowser) {
+                Button(Copy.Docs.openImageInBrowser, .outside) {
                     confirmingRemoteURL = validatedURL
                     confirmingHost = host
                 }

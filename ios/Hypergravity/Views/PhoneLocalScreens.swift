@@ -562,8 +562,12 @@ private struct PhoneLocalChatScreen: View {
                     }
                 }
             if message.role == .assistant, message.id == lastAnswerID, let sessionID {
-                ReadAloudControl(target: .answer(sessionID: sessionID)) { readAloud(message.content, sessionID) }
-                    .disabled(voice.isBusy)
+                HStack(spacing: 0) {
+                    CopyButton(label: Copy.Screen.labelCopyAnswer) { UIPasteboard.general.string = message.content }
+                    ReadAloudControl(target: .answer(sessionID: sessionID)) { readAloud(message.content, sessionID) }
+                        .disabled(voice.isBusy)
+                }
+                .atEdge(.leading)
             }
         }
     }
@@ -609,16 +613,10 @@ private struct PhoneLocalChatScreen: View {
                     backendFooterControl
                         .frame(maxWidth: .infinity, alignment: .leading)
                     VoiceMicControls(voice: voice, draft: $draft, acceptsAudio: false, source: dictationSource)
-                    if isGenerating {
-                        Button(PhoneLocalExtraCopy.stop) { cancelGeneration() }
-                            .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
-                            .fixedSize()
-                    } else {
-                        Button(PhoneLocalExtraCopy.send) { send() }
-                            .buttonStyle(.pill(canSendNow ? .filled : .outlined, height: 44, fillsWidth: false))
-                            .fixedSize()
-                            .disabled(!canSendNow)
+                    SendButton(does: isGenerating ? .stop : .send, label: isGenerating ? PhoneLocalExtraCopy.stop : PhoneLocalExtraCopy.send) {
+                        if isGenerating { cancelGeneration() } else { send() }
                     }
+                        .disabled(!isGenerating && !canSendNow)
                 }
             }
             .padding(.horizontal, 16)

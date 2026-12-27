@@ -46,6 +46,7 @@ class UpdateSettingsRequest(BaseModel):
     default_model: str | None = None
     lm_studio_url: str | None = None
     relay_enabled: bool | None = None
+    check_finished_work: Literal["off", "free", "always"] | None = None
 
 
 class UpdateDeviceRightsRequest(BaseModel, extra="forbid"):
@@ -147,6 +148,7 @@ def register_local_routes(
             "default_model": cfg.default_model,
             "lm_studio_url": request.app.state.lmstudio.base_url,
             "relay_enabled": cfg.wormhole_url is not None,
+            "check_finished_work": cfg.check_finished_work,
             "relay_connected": request.app.state.relay.connected,
             "config_path": str(get_config_path()),
             "db_path": str(get_db_path()),
@@ -183,12 +185,17 @@ def register_local_routes(
                 (cfg.wormhole_url or DEFAULT_WORMHOLE_URL) if body.relay_enabled else None
             )
 
+        if body.check_finished_work is not None:
+            saved["check_finished_work"] = body.check_finished_work
+
         if saved:
             try:
                 await asyncio.to_thread(update_saved_config, saved)
             except (ConfigError, OSError) as exc:
                 raise HTTPException(status_code=500, detail=str(exc)) from exc
 
+        if "check_finished_work" in saved:
+            cfg.check_finished_work = str(saved["check_finished_work"])
         if "default_workspace" in saved:
             cfg.default_workspace = str(saved["default_workspace"])
         if "default_model" in saved:

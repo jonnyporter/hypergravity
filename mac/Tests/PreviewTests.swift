@@ -573,6 +573,15 @@ final class PreviewTests: XCTestCase {
         XCTAssertEqual(bridge.loadedURLs.map(\.absoluteString), ["http://127.0.0.1:5173/home"])
     }
 
+    func testPhonePreviewOnlyKeepsASelectedServerWhileItRuns() {
+        XCTAssertEqual(PreviewPhoneState.running([3000, 5173]).selection(keeping: 5173), 5173)
+        XCTAssertEqual(PreviewPhoneState.running([3000]).selection(keeping: 5173), 3000)
+        for state in [PreviewPhoneState.nothing, .unreachable, .updateMac] {
+            XCTAssertNil(state.selection(keeping: 5173))
+            XCTAssertTrue(state.ports.isEmpty)
+        }
+    }
+
     func testRemovedProjectPortDropsPageAndRejectsMessages() async {
         let controller = PreviewController(sessionID: "test", projectPath: "/project",
             previewHelper: FakePreviewHelper(), macAppClient: FakeMacAppClient(), dataStore: FakeDataStore())

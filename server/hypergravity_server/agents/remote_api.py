@@ -16,7 +16,7 @@ import httpx
 
 from .. import conversation, instructions, words
 from ..files.hiding import Values, hidden
-from ..files.rules import FOR_AGENTS
+from ..files.rules import for_agent
 from ..lmstudio import AccumulatedToolCall, AnswerReader, StreamEvent, assemble_tool_calls
 from ..models import ChatMessage, Instructions, SessionSummary
 from ..tools import PREVIEW_TOOLS, TOOL_DEFINITIONS
@@ -422,7 +422,7 @@ def build_remote_system_prompt(
     """System prompt with workspace, mode, rules, project instructions, and agreed state."""
     from ..agent import build_system_prompt
 
-    parts = [build_system_prompt(session), FOR_AGENTS]
+    parts = [build_system_prompt(session), for_agent(session)]
     if project_instructions is not None and project_instructions.text:
         text = conversation.as_told(project_instructions)
         parts.append(scrub(text) if scrub is not None else text)

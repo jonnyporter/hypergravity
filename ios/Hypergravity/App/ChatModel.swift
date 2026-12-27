@@ -7,7 +7,7 @@ import SwiftUI
 /// changes lie on top.
 @MainActor
 final class ChatModel: ObservableObject, Hashable {
-    static let mostPictures = 4
+    static let mostPictures = ImageEncodingHelper.mostPictures
 
     /// With the choices just made, whether the Mac has confirmed them or not.
     @Published private(set) var session: SessionSummary
@@ -1093,6 +1093,12 @@ final class ChatModel: ObservableObject, Hashable {
 
     // MARK: - Sending
 
+    /// Something stands in the message box.
+    var hasDraft: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pictures.isEmpty || isAddingPictures
+            || !pins.isEmpty || voice.state.attachedClip != nil
+    }
+
     var canSend: Bool {
         !sendingDraft && !voice.isBusy && VoiceComposerPolicy.canSend(
             draft: draft, pictureCount: pictures.count, pinCount: pins.count, isAddingPictures: isAddingPictures,
@@ -1135,8 +1141,8 @@ final class ChatModel: ObservableObject, Hashable {
             guard arrived else { return }
             if socket.turnWorker?.id == worker?.id { socket.turnWorker = nil }
             appState.requestNotificationPermissionIfNeededForFirstMessage()
-            if draft == words && linkSource == source {
-                draft = history.afterSend()
+            if linkSource == source {
+                draft = history.afterSend(draft, sent: words)
                 linkSource = nil
             }
             if !socket.waiting.isEmpty { MessageDrafts.shared.flush() }

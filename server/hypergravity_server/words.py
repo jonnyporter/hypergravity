@@ -352,9 +352,9 @@ def failed(reason: str) -> Line:
 FAILED: Line = _i.Word("FAILED", "Stopped with an error")
 
 
-# It worked for as many turns as one message allows, and is not done. `turns` is a number, or empty.
+# Another agent, such as Claude Code, stopped at a limit of its own and is not done. `turns` is a number, or empty.
 def too_many_turns(turns: str) -> Line:
-    return _i.t("too_many_turns", "Reached {turns}-turn limit", turns=turns) if turns else _i.t("too_many_turns.2", "Reached turn limit")
+    return _i.t("too_many_turns", "The agent stopped at its own limit of {turns} steps", turns=turns) if turns else _i.t("too_many_turns.2", "The agent stopped at its own step limit")  # words: draft
 
 
 # Its last answer was longer than the model can write at once.
@@ -499,7 +499,7 @@ def guard_same_error_saved(at: str, times: int) -> Line:
 # Stopped after turns with no progress. `at` comes from `at_a_time`, or is empty.
 def guard_no_progress(at: str, turns: int) -> Line:
     when = _i.t("guard_no_progress", " {at}", at=at) if at else ""
-    return _i.t("guard_no_progress.2", "Stopped{when}, {count} with no progress", when=when, count=count(turns, 'turn'))  # words: draft
+    return _i.t("guard_no_progress.2", "Stopped{when}, same step {count}", when=when, count=count(turns, 'time'))  # words: draft
 
 
 # Stopped after no output for `seconds`. `at` comes from `at_a_time`, or is empty.
@@ -512,6 +512,17 @@ def guard_stall(at: str, seconds: int) -> Line:
 def guard_file_emptied(file: str, before: bool) -> Line:
     name = Path(file).name or file or _i.t("guard_file_emptied", "a file")
     return _i.t("guard_file_emptied.4", "Stopped {value} emptying {name}", value=_i.t("guard_file_emptied.2", 'before') if before else _i.t("guard_file_emptied.3", 'after'), name=name)  # words: draft
+
+
+# A large file was emptied. It is only said, the work goes on.
+def file_now_empty(file: str, undo: bool, kept: str) -> Sentence:
+    name = Path(file).name or file
+    said = _i.t("file_now_empty", "{name} is now empty.", name=name)  # words: draft
+    if undo:
+        said = _i.t("file_now_empty.2", "{said} Undo changes brings it back.", said=said)  # words: draft
+    if kept:
+        said = _i.t("file_now_empty.3", "{said} The text from before is kept in {kept}.", said=said, kept=kept)  # words: draft
+    return said
 
 
 # Stopped because disk space fell below the guard floor or dropped too fast.
@@ -530,7 +541,7 @@ def guard_disk_dropped(at: str, drop_gb: float) -> Line:
 def guard_blocked_write_lines(file: str, old_lines: int, new_lines: int) -> Sentence:
     name = Path(file).name or file or _i.t("guard_blocked_write_lines", "a file")
     return (  # words: draft
-        _i.t("guard_blocked_write_lines.2", "Stopped before emptying {name} ({count} to {new_lines}). File is unchanged. Edit only the lines you mean to change.", name=name, count=count(old_lines, 'line'), new_lines=_i.number(new_lines, ","))
+        _i.t("guard_blocked_write_lines.2", "Did not empty {name} ({count} to {new_lines}), because keys are never copied for Undo. File is unchanged.", name=name, count=count(old_lines, 'line'), new_lines=_i.number(new_lines, ","))
     )
 
 
@@ -538,7 +549,7 @@ def guard_blocked_write_lines(file: str, old_lines: int, new_lines: int) -> Sent
 def guard_blocked_write_bytes(file: str, old_bytes: int, new_bytes: int) -> Sentence:
     name = Path(file).name or file or _i.t("guard_blocked_write_bytes", "a file")
     return (  # words: draft
-        _i.t("guard_blocked_write_bytes.2", "Stopped before emptying {name} ({count} to {new_bytes}). File is unchanged. Edit only the part you mean to change.", name=name, count=count(old_bytes, 'byte'), new_bytes=_i.number(new_bytes, ","))
+        _i.t("guard_blocked_write_bytes.2", "Did not empty {name} ({count} to {new_bytes}), because keys are never copied for Undo. File is unchanged.", name=name, count=count(old_bytes, 'byte'), new_bytes=_i.number(new_bytes, ","))
     )
 
 
@@ -1344,6 +1355,18 @@ def copy_in_trash(file: str) -> Sentence:
     return _i.t("copy_in_trash", "Copy moved to the Trash because {file} exists only there.", file=file)
 
 
+# Work without a project gets a folder of its own. {folder} is such as "~/Hypergravity/2026-12-27 Letter to my landlord".
+NO_OWN_FOLDER: Sentence = _i.Word("NO_OWN_FOLDER", "Couldn’t make a folder for this work. Check that your home folder has space and can be written to.")  # words: draft
+
+
+def files_stay(folder: str) -> Sentence:
+    return _i.t("files_stay", "Its files are still in {folder}.", folder=folder)  # words: draft
+
+
+# On the question whether a person wants to go on without being asked. Its folder doesn't exist yet.
+SURE_NEW_FOLDER = _i.Word("SURE_NEW_FOLDER", "A new folder in ~/Hypergravity")  # words: draft
+
+
 # A check was to be run or chosen that is not in the project any more, or never was.
 NO_SUCH_CHECK: Sentence = _i.Word("NO_SUCH_CHECK", "This check wasn’t found.")
 
@@ -1729,6 +1752,11 @@ REVIEW_EMPTY_REPLY: Sentence = _i.Word("REVIEW_EMPTY_REPLY", "The reviewer retur
 # A newer review request or cancel arrived before this review started.
 # words: draft
 REVIEW_SUPERSEDED: Sentence = _i.Word("REVIEW_SUPERSEDED", "This review was replaced or stopped before it started.")
+ASKED_NOTHING_ASKED: Sentence = _i.Word("ASKED_NOTHING_ASKED", "There is no request to check against yet.")  # words: draft
+ASKED_NO_MODEL: Sentence = _i.Word("ASKED_NO_MODEL", "No agent or model is ready to check this.")  # words: draft
+ASKED_FAILED: Sentence = _i.Word("ASKED_FAILED", "The work could not be checked.")  # words: draft
+ASKED_TIMED_OUT: Sentence = _i.Word("ASKED_TIMED_OUT", "Checking took too long. Try again.")  # words: draft
+ASKED_UNREADABLE: Sentence = _i.Word("ASKED_UNREADABLE", "The answer could not be read. Try again.")  # words: draft
 
 
 # ------------------------------------------------------ custom endpoints
@@ -2742,7 +2770,7 @@ def night_task_stopped(
             return _i.t("night_task_stopped", "Interrupted with uncommitted changes saved in its copy.")
     cleaned = clean_error(detail or "", 100).rstrip(".")
     if outcome == "turn_limit":
-        return _i.t("night_task_stopped.2", "Reached {cleaned}-turn limit.", cleaned=cleaned) if cleaned else _i.t("night_task_stopped.3", "Reached turn limit.")
+        return _i.t("night_task_stopped.2", "The agent stopped at its own limit of {cleaned} steps.", cleaned=cleaned) if cleaned else _i.t("night_task_stopped.3", "The agent stopped at its own step limit.")  # words: draft
     if outcome == "cut_off":
         return _i.t("night_task_stopped.4", "Answer cut off because it was too long.")
     if outcome == "stopped":
@@ -4446,6 +4474,7 @@ def joined_clash(path: str, start: int, ours: int, theirs: int, sha: str, undone
 SURE_MODE = _i.Word("SURE_MODE", "Commands and sends will follow your session mode again.")  # words: draft
 CLAUDE_UNVERIFIED = _i.Word("CLAUDE_UNVERIFIED", "Your Mac couldn’t verify Claude Code’s signature. Try updating the Claude app.")  # words: draft
 
+SURE_LOCAL_MODEL = _i.Word("SURE_LOCAL_MODEL", "A model on this Mac")  # words: draft
 SURE_BYPASS = _i.Word("SURE_BYPASS", "The agent can read what you can read on this Mac and change files outside this folder without asking.")  # words: draft
 SURE_ACTIONS = {
     "bypass": _i.Word("sure.actions.bypass", "Turn on Bypass"),  # words: draft
@@ -4551,6 +4580,7 @@ SURE_UNDO = {
     "guest": _i.Word("sure.undo.guest", "You can revoke the link. Guests may keep what they read."),  # words: draft
     "allow_app": _i.Word("sure.undo.allow_app", "You can remove this permission in the session."),  # words: draft
     "enable": _i.Word("sure.undo.enable", "You can pause the rule. Steps already taken will remain."),  # words: draft
+    "bypass": _i.Word("sure.undo.bypass", "You can turn Bypass off again at any time."),  # words: draft
     "rights": _i.Word("sure.undo.rights", "You can change access again in Settings."),  # words: draft
     "pair": _i.Word("sure.undo.pair", "You can remove the device in Settings."),  # words: draft
     "always": _i.Word("sure.undo.always", "You can remove this permission in the project."),  # words: draft
@@ -4606,6 +4636,10 @@ def sure_remove_merge(branch: str) -> str:
 
 def sure_undo_merge(branch: str) -> str:
     return _i.t("sure.undo", "Use “Undo merge” before {branch} changes or is pushed. The project folder must have no uncommitted changes.", branch=branch)  # words: draft
+
+
+def sure_bypass(target: str) -> str:
+    return _i.t("sure.bypass.question", "Turn on Bypass for “{target}”?", target=target)  # words: draft
 
 
 def sure_question(action: str, target: str) -> str:

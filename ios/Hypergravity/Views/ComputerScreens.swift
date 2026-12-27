@@ -64,8 +64,8 @@ private struct LargePicture: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 0) {
-            Button(Copy.Computer.close) { dismiss() }
-                .buttonStyle(.quiet(HG.accentText, .body))
+            IconButton(.close, Copy.Computer.close, color: HG.ink) { dismiss() }
+                .atEdge(.trailing)
                 .padding(.horizontal, Space.side)
             Pinched(image: image)
                 .accessibilityLabel(Copy.Computer.pictureOfWindow)
@@ -209,7 +209,7 @@ struct ComputerNotice: View {
                     Text(verbatim: state.flatMap { $0.now.isEmpty ? nil : $0.now } ?? app.name)
                         .type(.small).foregroundStyle(HG.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(Copy.Computer.stop, action: onStop).buttonStyle(.quiet(HG.bad, .small))
+                    Button(Copy.Computer.stop, .stop, action: onStop).buttonStyle(.quiet(HG.bad, .small))
                 }
                 if let list = socket.computer.workList, !list.words.isEmpty {
                     Button(list.words, action: onList)

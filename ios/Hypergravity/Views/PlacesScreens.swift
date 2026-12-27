@@ -676,7 +676,7 @@ struct GuestShareSheet: View {
                 .padding(12)
                 .codeSurface()
             VStack(spacing: 10) {
-                Button(didCopy ? Copy.Places.copied : Copy.Places.copyLink) {
+                Button(didCopy ? Copy.Places.copied : Copy.Places.copyLink, didCopy ? .check : .copy) {
                     UIPasteboard.general.string = created.url
                     didCopy = true
                 }
@@ -1298,12 +1298,10 @@ struct PlacesSearchField: View {
                 .focused($isFocused)
                 .accessibilityLabel(prompt)
             if !text.isEmpty {
-                Button(Copy.Models.clear) {
+                IconButton(.close, Copy.Models.clear, size: Sized.iconSmall) {
                     text = ""
                     isFocused = true
                 }
-                .buttonStyle(.quiet(HG.muted, .label))
-                .fixedSize()
             }
         }
         .padding(.leading, 14)

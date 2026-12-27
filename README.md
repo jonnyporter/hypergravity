@@ -33,7 +33,7 @@ The Mac app, phone and terminal talk to the same helper. The phone can connect d
 
 Use the built-in engines for local models or connect a local model server.
 External agents include Claude Code, Codex, Antigravity, OpenCode, Kiro, GitHub Copilot, Pi, Muse Code, fx and Grok Build.
-Some appear only after you install them. Sign in through the agent’s own program.
+Hypergravity can install the ones that are missing and start their own sign-in. It never sees the login.
 
 **Ask** answers without editing files. **Plan** proposes steps. **Agent** asks before edits and commands by default.
 

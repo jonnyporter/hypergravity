@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shlex
 import time
 from collections.abc import Callable, Coroutine
 from contextlib import suppress
@@ -43,6 +44,7 @@ from .process import AgentProblem
 from .programs import (
     Place,
     account_env_for,
+    env_prefix,
     find_old_app,
     find_places,
     forget_search_path,
@@ -52,7 +54,7 @@ from .programs import (
     search_path,
     surroundings,
 )
-from .setup import SignIns, Where
+from .setup import SIGN_IN, SignIns, Where
 from .turn import AgentTurn, Ending
 
 LOCAL_AGENT = "local"
@@ -769,6 +771,20 @@ class AgentCatalog:
         if latest is None:
             raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         return latest
+
+    async def questions(self, id: str) -> tuple[str, str, str]:
+        """Name, command and path of one whose sign-in asks questions of its own. It is the
+        program that was looked at, whatever else has its name."""
+        known = await self._checked(id, even_ready=True)
+        info = known.info
+        if info.state == "ready":
+            raise AgentProblem(words.already_signed_in(info.name))
+        if known.place is None or info.state != "signed_out" or not info.sign_in_asks:
+            raise AgentProblem(info.detail or words.does_not_answer(info.name))
+        command = shlex.join([known.place.program, *SIGN_IN[info.parent_id or id]])
+        if known.account_env:
+            command = f"{env_prefix(known.account_env)} {command}"
+        return info.name, command, await search_path()
 
     async def stop_signing_in(self, id: str) -> AgentInfo:
         if self._known.get(id) is None:

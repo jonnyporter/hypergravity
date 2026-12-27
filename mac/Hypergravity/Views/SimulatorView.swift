@@ -44,7 +44,7 @@ struct SimulatorView: View {
                     }.disabled(controller.isRecording)
                 }
                 if choices.count > 6 { TextField(Copy.Preview.find, text: $filter) }
-                Button(Copy.Preview.reload) { Task { await refresh() } }.disabled(waiting || controller.isRecording)
+                IconButton(.refresh, Copy.Preview.reload) { Task { await refresh() } }.disabled(waiting || controller.isRecording)
             }
             if let problem { ProblemLine(text: problem) { self.problem = nil } }
             if let device {
@@ -89,7 +89,7 @@ struct SimulatorView: View {
                         Slider(value: $target.x, in: 0...1, step: 0.01) { Text(Copy.Preview.across) }
                         Slider(value: $target.y, in: 0...1, step: 0.01) { Text(Copy.Preview.down) }
                         HStack {
-                            Button(Copy.Preview.point) { controller.pinSimulator(target) }
+                            Button(Copy.Preview.point, .point) { controller.pinSimulator(target) }
                             if allowInput && !controller.isPointing {
                                 Button(Copy.Preview.tapHere) {
                                     let point = target

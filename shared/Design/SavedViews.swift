@@ -38,7 +38,7 @@ struct SavedViews: View {
                 TextField(Copy.List.requestFilter, text: $query)
                     .textFieldStyle(.plain)
             }
-            Menu {
+            MoreMenu(icon: .bookmark, label: Copy.List.savedViews) {
                 ForEach(choices, id: \.self) { item in
                     Button(item.label) {
                         query = item.query
@@ -52,10 +52,7 @@ struct SavedViews: View {
                     Button(Copy.List.saveView) { edit(current.change(removing: false)) }
                         .disabled((scope == nil && current.query.isEmpty) || current.query.count > 200)
                 }
-            } label: {
-                Label(Copy.List.savedViews, systemImage: "bookmark")
             }
-            .fixedSize()
         }
         .padding(.vertical, 6)
     }

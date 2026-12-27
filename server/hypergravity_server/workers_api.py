@@ -38,13 +38,9 @@ _Float = Annotated[float, BeforeValidator(_reject_bool)]
 
 class GuardSettingsPatch(BaseModel):
     same_error_limit: _Int | None = Field(default=None, ge=2, le=20)
-    no_progress_turns: _Int | None = Field(default=None, ge=3, le=30)
-    no_progress_share: _Float | None = Field(default=None, ge=0.01, le=0.50, allow_inf_nan=False)
-    stall_seconds: _Int | None = Field(default=None, ge=60, le=1800)
     emptied_min_lines: _Int | None = Field(default=None, ge=20, le=5000)
     emptied_min_bytes: _Int | None = Field(default=None, ge=512, le=1048576)
     min_free_disk_gb: _Float | None = Field(default=None, ge=0.5, le=50.0, allow_inf_nan=False)
-    max_run_disk_drop_gb: _Float | None = Field(default=None, ge=1.0, le=100.0, allow_inf_nan=False)
 
 
 class WorkerSettingsPatch(BaseModel):

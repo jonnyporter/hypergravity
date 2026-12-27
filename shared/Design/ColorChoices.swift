@@ -229,7 +229,7 @@ private struct Swatch: View {
                         if isOutlined || color == nil { Circle().strokeBorder(HG.dim, lineWidth: 1) }
                     }
                     .frame(width: 30, height: 30)
-                if color == nil { SmallPlus() }
+                if color == nil { IconView(.new, size: Sized.iconSmall, color: HG.ink) }
             }
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
@@ -237,20 +237,6 @@ private struct Swatch: View {
         .buttonStyle(.row)
         .accessibilityLabel(name)
         .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-}
-
-private struct SmallPlus: View {
-    var body: some View {
-        Path { path in
-            path.move(to: CGPoint(x: 5, y: 0))
-            path.addLine(to: CGPoint(x: 5, y: 10))
-            path.move(to: CGPoint(x: 0, y: 5))
-            path.addLine(to: CGPoint(x: 10, y: 5))
-        }
-        .stroke(HG.ink, lineWidth: 1.6)
-        .frame(width: 10, height: 10)
-        .accessibilityHidden(true)
     }
 }
 
@@ -262,7 +248,7 @@ private struct LineDots: View {
     var body: some View {
         Group {
             if choice == .own, settings.changedLines != .own {
-                SmallPlus()
+                IconView(.new, size: Sized.iconSmall, color: HG.ink)
             } else {
                 let palette = Palette(with(choice))
                 HStack(spacing: 5) {

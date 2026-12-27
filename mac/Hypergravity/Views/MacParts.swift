@@ -21,41 +21,15 @@ struct CloseButton: View {
     let label: String
     let action: () -> Void
 
-    var body: some View {
-        Button(action: action) {
-            Path { path in
-                path.move(to: .zero)
-                path.addLine(to: CGPoint(x: 10, y: 10))
-                path.move(to: CGPoint(x: 10, y: 0))
-                path.addLine(to: CGPoint(x: 0, y: 10))
-            }
-            .stroke(style: StrokeStyle(lineWidth: 1.5))
-            .frame(width: 10, height: 10)
-            .frame(width: 28, height: 28)
-        }
-        .buttonStyle(.macQuiet())
-        .accessibilityLabel(label)
-        .help(label)
-    }
+    var body: some View { IconButton(.close, label, action: action) }
 }
 
-/// The list at the left, as a drawing: a frame with a line where the list ends.
 struct SidebarButton: View {
     let isOpen: Bool
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 3).strokeBorder(lineWidth: 1.4)
-                Rectangle().frame(width: 1.4).offset(x: -3)
-            }
-            .frame(width: 17, height: 13)
-            .frame(width: 28, height: 28)
-        }
-        .buttonStyle(.macQuiet())
-        .accessibilityLabel(isOpen ? Copy.Screen.labelHideSidebar : Copy.Screen.labelShowSidebar)
-        .help(isOpen ? Copy.Screen.labelHideSidebar : Copy.Screen.labelShowSidebar)
+        IconButton(.sidebar, isOpen ? Copy.Screen.labelHideSidebar : Copy.Screen.labelShowSidebar, keys: AppCommand.sidebar.keys, action: action)
     }
 }
 
@@ -68,9 +42,13 @@ struct ChoiceButton<Content: View>: View {
     let title: String
     /// Said instead where there is no room for the whole title.
     var short: String?
+    /// A name that may lose its middle, and what is said after it, which stays whole. Taken instead of the title.
+    var words: ChosenWords?
     let label: String
     var color = HG.muted
     var width: CGFloat = 320
+    /// The page brings its own size and margins.
+    var isBare = false
     @ViewBuilder let content: (_ close: @escaping () -> Void) -> Content
 
     @State private var isOpen = false
@@ -78,16 +56,24 @@ struct ChoiceButton<Content: View>: View {
     var body: some View {
         Button { isOpen.toggle() } label: {
             HStack(spacing: 6) {
-                ViewThatFits(in: .horizontal) {
-                    Text(title).lineLimit(1)
-                    Text(short ?? title).lineLimit(1).truncationMode(.tail)
+                if let words {
+                    HStack(spacing: 0) {
+                        Text(words.short).truncationMode(.middle)
+                        if let rest = words.rest { Text(verbatim: ", " + rest).fixedSize() }
+                    }
+                    .lineLimit(1)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        Text(title).lineLimit(1)
+                        Text(short ?? title).lineLimit(1).truncationMode(.tail)
+                    }
                 }
                 Chevron(direction: .down, width: 7, lineWidth: 1.4)
             }
         }
         .buttonStyle(.macQuiet(color))
         .accessibilityLabel(label)
-        .accessibilityValue(title)
+        .accessibilityValue(words?.text ?? title)
         .popover(isPresented: $isOpen, arrowEdge: .bottom) { page }
         #if HG_TESTING
         .onReceive(NotificationCenter.default.publisher(for: Driver.openChoice)) { note in
@@ -98,8 +84,8 @@ struct ChoiceButton<Content: View>: View {
 
     private var page: some View {
         content { isOpen = false }
-            .padding(20)
-            .frame(width: width)
+            .padding(isBare ? 0 : 20)
+            .frame(width: isBare ? nil : width)
             .macLook()
     }
 }
@@ -203,8 +189,8 @@ struct BackBarButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Chevron(direction: .back, width: 5, lineWidth: 1.5)
+            HStack(spacing: 1) {
+                IconView(.back, size: Sized.iconSmall).padding(.leading, -4)
                 Text(title)
             }
         }

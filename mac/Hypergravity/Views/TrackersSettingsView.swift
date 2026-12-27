@@ -1299,7 +1299,7 @@ struct TrackersSettingsView: View {
                 .buttonStyle(.macPill(isFilled: false, height: 28))
         }
         if isHere, let code = signIn.code {
-            Button(copiedCodeAdapterID == adapter.id ? Copy.Agents.copied : Copy.Agents.copyCode) {
+            Button(copiedCodeAdapterID == adapter.id ? Copy.Agents.copied : Copy.Agents.copyCode, copiedCodeAdapterID == adapter.id ? .check : .copy) {
                 copyCode(code, for: adapter.id)
             }
             .buttonStyle(.macQuiet(HG.ink))
@@ -1338,7 +1338,7 @@ struct TrackersSettingsView: View {
                     .disabled(isBusy)
                 }
                 if let command = adapter.signInCommand {
-                    Button(copiedCommandAdapterID == adapter.id ? Copy.Agents.copied : Copy.MovingIn.trackersCopyCommand) {
+                    Button(copiedCommandAdapterID == adapter.id ? Copy.Agents.copied : Copy.MovingIn.trackersCopyCommand, copiedCommandAdapterID == adapter.id ? .check : .copy) {
                         copyCommand(command, for: adapter.id)
                     }
                     .buttonStyle(.macQuiet(HG.accentText))

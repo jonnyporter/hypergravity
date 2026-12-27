@@ -31,6 +31,7 @@ struct PillButtonStyle: ButtonStyle {
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.7)
                 .foregroundStyle(words)
+                .icons(words, isPressed: configuration.isPressed, isInset: style.kind != .outlined && isEnabled)
                 .padding(.horizontal, style.fillsWidth ? 12 : 16)
                 .padding(.vertical, 6)
                 .frame(maxWidth: style.fillsWidth ? .infinity : nil, minHeight: style.height)
@@ -92,6 +93,7 @@ struct QuietButtonStyle: ButtonStyle {
             configuration.label
                 .type(style.style)
                 .foregroundStyle(style.color)
+                .icons(style.color, isPressed: configuration.isPressed)
                 .frame(minWidth: 44, minHeight: 44, alignment: style.alignment)
                 .overlay {
                     if showBorders {
@@ -150,8 +152,12 @@ struct Chevron: View {
     var direction: Direction = .forward
     var width: CGFloat = 6
     var lineWidth: CGFloat = 1.6
+    @ScaledMetric(relativeTo: .callout) private var type: CGFloat = 1
 
     var body: some View {
+        // Grows with the words beside it as far as the icons do.
+        let growth = min(type, 1.6)
+        let (width, lineWidth) = (self.width * growth, self.lineWidth * growth)
         let isUpright = direction == .down || direction == .up
         let size = isUpright ? CGSize(width: width, height: width / 2) : CGSize(width: width, height: width * 2)
         Path { path in
@@ -174,32 +180,8 @@ struct Chevron: View {
                 path.addLine(to: CGPoint(x: size.width, y: size.height))
             }
         }
-        .stroke(style: StrokeStyle(lineWidth: lineWidth))
+        .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
         .frame(width: size.width, height: size.height)
         .accessibilityHidden(true)
-    }
-}
-
-/// The round button with a plus.
-struct PlusButton: View {
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Path { path in
-                path.move(to: CGPoint(x: 7, y: 0))
-                path.addLine(to: CGPoint(x: 7, y: 14))
-                path.move(to: CGPoint(x: 0, y: 7))
-                path.addLine(to: CGPoint(x: 14, y: 7))
-            }
-            .stroke(HG.ink, lineWidth: 1.6)
-            .frame(width: 14, height: 14)
-            .frame(width: 44, height: 44)
-            .overlay { Circle().strokeBorder(HG.dim, lineWidth: 1) }
-            .contentShape(Circle())
-        }
-        .buttonStyle(.row)
-        .accessibilityLabel(label)
     }
 }

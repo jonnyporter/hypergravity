@@ -32,6 +32,12 @@ struct MessageBox<Choices: View, Actions: View>: View {
     var acceptsAudio = false
     var isImportedPhoneSession = false
     var showAudioModePicker = true
+    /// What was let go beside it, somewhere on the page.
+    var dropped: DroppedThings? = nil
+    /// Something is held over the page.
+    var isHeld = false
+    /// Where a folder says where to work. In a conversation it is a name in the text, like a file.
+    var onFolder: ((URL) -> Void)? = nil
     let onSend: () -> Void
     @ViewBuilder let choices: Choices
     @ViewBuilder let actions: Actions
@@ -43,7 +49,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
     @State private var draftGeneration = 0
     @State private var chipIDs = AttachmentChipIDs()
 
-    static var mostPictures: Int { 6 }
+    static var mostPictures: Int { ImageEncodingHelper.mostPictures }
 
     private var activeCapture: WindowCapture { windowCapture ?? ownedCapture }
 
@@ -56,6 +62,8 @@ struct MessageBox<Choices: View, Actions: View>: View {
         guard let voice, let voiceSource else { return "" }
         return "\(ObjectIdentifier(voice))|\(voiceSource.fallbackKey)"
     }
+
+    @State private var isTyping = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -85,6 +93,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
                 },
                 recall: recall,
                 focusRequest: focusRequest,
+                onFocus: { isTyping = $0 },
                 onSend: {
                     guard !isImportedPhoneSession else { return }
                     draftGeneration &+= 1
@@ -97,11 +106,20 @@ struct MessageBox<Choices: View, Actions: View>: View {
             .frame(height: height)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
-                    Text(suggestion ?? prompt).lineLimit(1)
-                        .type(.macBody)
-                        .foregroundStyle(HG.dim)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    HStack(spacing: 8) {
+                        Text(suggestion ?? prompt).lineLimit(1)
+                            .type(.macBody)
+                        if suggestion != nil, isTyping {
+                            Text(Copy.Screen.tabKey)
+                                .type(.macNote)
+                                .padding(.horizontal, 5)
+                                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(HG.dim.opacity(0.6)) }
+                                .fixedSize()
+                        }
+                    }
+                    .foregroundStyle(HG.dim)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
             if attachments != nil, activeCapture.isArmed {
@@ -110,8 +128,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
                         .type(.macNote)
                         .foregroundStyle(HG.muted)
                     Spacer(minLength: 0)
-                    Button(Copy.Docs.cancel) { activeCapture.cancel() }
-                        .buttonStyle(.macQuiet())
+                    IconButton(.close, Copy.Docs.cancel, size: Sized.iconSmall) { activeCapture.cancel() }
                 }
                 .padding(.top, 8)
             }
@@ -145,11 +162,16 @@ struct MessageBox<Choices: View, Actions: View>: View {
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 10)
-        .raisedCard(held: isTarget)
+        .raisedCard(held: isTarget || isHeld)
         .overlay {
-            if isTarget { RoundedRectangle(cornerRadius: Space.cardRadius).strokeBorder(HG.accent, lineWidth: 1.5) }
+            if isTarget || isHeld { RoundedRectangle(cornerRadius: Space.cardRadius).strokeBorder(HG.accent, lineWidth: 1.5) }
         }
         .onDrop(of: [.fileURL, .image], isTargeted: $isTarget) { drop($0) }
+        .onChange(of: dropped) { _, things in
+            guard let things else { return }
+            add(files: things.files)
+            add(things.pictures)
+        }
         .onChange(of: pictures) { old, new in
             if !old.isEmpty, new.isEmpty {
                 draftGeneration &+= 1
@@ -220,7 +242,8 @@ struct MessageBox<Choices: View, Actions: View>: View {
     }
 
     private var footerActions: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 4) {
+            IconButton(.attach, Copy.Box.attach) { chooseFiles() }
             if let attachments { captureButton(attachments) }
             if let voice {
                 VoiceMicControl(
@@ -229,13 +252,25 @@ struct MessageBox<Choices: View, Actions: View>: View {
                     currentDraft: $text,
                     acceptsAudio: acceptsAudio,
                     isImportedPhoneSession: isImportedPhoneSession,
-                    showModeMenu: showAudioModePicker
+                    showModeMenu: showAudioModePicker,
+                    isInFront: showsVoice
                 )
-                .disabled(!showsVoice || isImportedPhoneSession || (voice.state.mode == .recordAudio && voice.state.attachedClip != nil))
+                .disabled(isImportedPhoneSession || (voice.state.mode == .recordAudio && voice.state.attachedClip != nil))
             }
-            actions
+            HStack(spacing: 10) { actions }.padding(.leading, 6)
         }
         .fixedSize()
+    }
+
+    /// The same as dropping them here.
+    private func chooseFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.prompt = Copy.Screen.labelChoose
+        if let folder { panel.directoryURL = URL(fileURLWithPath: folder) }
+        guard panel.runModal() == .OK else { return }
+        take(panel.urls)
     }
 
     private var note: String? {
@@ -246,7 +281,8 @@ struct MessageBox<Choices: View, Actions: View>: View {
     }
 
     private func captureButton(_ attachments: Binding<[MessageAttachment]>) -> some View {
-        Button(activeCapture.isArmed ? Copy.Docs.cancel : Copy.Docs.captureWindow) {
+        IconButton(activeCapture.isArmed ? .close : .capture, activeCapture.isArmed ? Copy.Docs.cancel : Copy.Docs.captureWindow,
+                   isActive: activeCapture.isArmed) {
             if activeCapture.isArmed {
                 activeCapture.cancel()
             } else {
@@ -257,7 +293,6 @@ struct MessageBox<Choices: View, Actions: View>: View {
                 )
             }
         }
-        .buttonStyle(.macQuiet())
     }
 
     private func attachmentRow(_ attachments: Binding<[MessageAttachment]>) -> some View {
@@ -341,17 +376,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
                     AttachedPicture(dataURL: picture, width: 76, height: 58)
                         .overlay(alignment: .topTrailing) {
                             Button { pictures.remove(at: index) } label: {
-                                Path { path in
-                                    path.move(to: .zero)
-                                    path.addLine(to: CGPoint(x: 7, y: 7))
-                                    path.move(to: CGPoint(x: 7, y: 0))
-                                    path.addLine(to: CGPoint(x: 0, y: 7))
-                                }
-                                .stroke(HG.ink, lineWidth: 1.5)
-                                .frame(width: 7, height: 7)
-                                .frame(width: 20, height: 20)
-                                .background { Circle().fill(HG.background) }
-                                .overlay { Circle().strokeBorder(HG.dim, lineWidth: 1) }
+                                RemoveMark()
                             }
                             .buttonStyle(.row)
                             .offset(x: 6, y: -6)
@@ -383,6 +408,11 @@ struct MessageBox<Choices: View, Actions: View>: View {
         }
     }
 
+    /// Dropped here or chosen. Where a session begins, one folder is where to work.
+    private func take(_ files: [URL]) {
+        if let onFolder, files.count == 1, DroppedFiles.isFolder(files[0]) { onFolder(files[0]) } else { add(files: files) }
+    }
+
     /// Pictures are attached. Of anything else the path goes into the text.
     private func add(files: [URL]) {
         var names: [String] = []
@@ -405,11 +435,20 @@ struct MessageBox<Choices: View, Actions: View>: View {
 
     private func drop(_ providers: [NSItemProvider]) -> Bool {
         DroppedFiles.read(providers) { files, pictures in
-            add(files: files)
+            take(files)
             add(pictures)
         }
         return !providers.isEmpty
     }
+}
+
+/// Let go once. The same files a second time are something new.
+struct DroppedThings: Equatable {
+    private let id = UUID()
+    let files: [URL]
+    let pictures: [Data]
+
+    init(files: [URL], pictures: [Data]) { (self.files, self.pictures) = (files, pictures) }
 }
 
 enum DroppedFiles {

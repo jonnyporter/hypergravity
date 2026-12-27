@@ -50,6 +50,8 @@ struct WorkRowView: View {
     var onQuickAnswer: ((String) -> Void)?
     /// A question is read in full where it is answered.
     var showsWholeSentence = false
+    /// The round button of the message box stops it, so it isn't offered twice.
+    var stopsBelow = false
     /// Set where a tap on the sentence shows more.
     var onOpen: (() -> Void)?
     let onChoose: (WorkRow.Choice) -> Void
@@ -110,6 +112,11 @@ struct WorkRowView: View {
         .disabled(!isInReach || running != nil)
     }
 
+    /// Stop is an icon, so there is room for it beside the words in every size of type.
+    private var hasOnlyStop: Bool {
+        row.filled == nil && ([row.next].compactMap { $0 } + row.also).allSatisfy { $0.action == .stop }
+    }
+
     @ViewBuilder
     private var content: some View {
         #if os(macOS)
@@ -129,7 +136,7 @@ struct WorkRowView: View {
             }
         }
         #else
-        if row.isWorking, !typeSize.isAccessibilitySize {
+        if row.isWorking, !typeSize.isAccessibilitySize || hasOnlyStop {
             HStack(spacing: 12) {
                 // What waits for somebody else keeps its words, so it may take a second line.
                 sentence(row.short, mostLines: row.next?.action == .stop ? 1 : 2).frame(maxWidth: .infinity, alignment: .leading)
@@ -231,12 +238,18 @@ struct WorkRowView: View {
                 button(choice).plainButton(isStrong: true)
                     .help(Copy.Row.alwaysNote)
                     .accessibilityHint(Copy.Row.alwaysNote)
+            } else if choice.action == .stop {
+                stop(choice)
             } else {
-                button(choice).plainButton(choice.action == .stop ? HG.bad : HG.muted, isStrong: true)
+                button(choice).plainButton(isStrong: true)
             }
         }
-        if let next = row.next, row.filled == nil {
-            button(next).plainButton(next.action == .stop ? HG.bad : HG.accentText, isStrong: true)
+        if let next = row.next, row.filled == nil, !(stopsBelow && next.action == .stop) {
+            if next.action == .stop {
+                stop(next).padding(.trailing, Self.overRound)
+            } else {
+                button(next).plainButton(HG.accentText, isStrong: true)
+            }
         }
     }
 
@@ -249,12 +262,23 @@ struct WorkRowView: View {
 
     private func button(_ choice: WorkRow.Choice) -> some View {
         Button(choice.title) {
-            // Stopping can do no harm.
-            guard choice.action == .stop || armed == key else { return }
+            guard armed == key else { return }
             onChoose(choice)
         }
         .lineLimit(1)
-        .accessibilityLabel(choice.action == .stop ? Copy.Row.stopSpoken : choice.title)
         .disabled(!isInReach || running != nil || !isReady(choice))
+    }
+
+    /// Right above the round button of the message box, which it comes from.
+    #if os(macOS)
+    private static let overRound: CGFloat = 13
+    #else
+    private static let overRound: CGFloat = 15
+    #endif
+
+    /// Stopping can do no harm, so it needs no moment to arm.
+    private func stop(_ choice: WorkRow.Choice) -> some View {
+        RoundButton(.stop, Copy.Row.stopSpoken, size: Sized.roundSmall, isFilled: false) { onChoose(choice) }
+            .disabled(!isInReach || running != nil || !isReady(choice))
     }
 }

@@ -2,6 +2,27 @@ import XCTest
 
 @MainActor
 final class TerminalMacTests: XCTestCase {
+    func testFoldingHistoryKeepsSelectedOutputAndLiveShell() {
+        let terminal = MacTerminal()
+        terminal.drawer.tabs.add(TerminalTab(id: "shell"))
+        for index in 1...12 {
+            terminal.drawer.tabs.add(TerminalTab(id: String(index), status: .history))
+        }
+        terminal.drawer.isLoadingSaved = true
+        terminal.select("1")
+        XCTAssertFalse(terminal.drawer.isLoadingSaved)
+        let visible = terminal.drawer.tabs.visibleTabs().map(\.id)
+        XCTAssertTrue(visible.contains("1"))
+        XCTAssertTrue(visible.contains("shell"))
+        XCTAssertTrue(visible.contains("12"))
+        XCTAssertEqual(visible.count, TerminalTabs.foldThreshold)
+    }
+
+    func testClosingATerminalAsksThroughTheClient() {
+        let question = Sure.draft(method: "DELETE", path: "/api/terminals/shell", body: Data("{}".utf8))
+        XCTAssertEqual(question?.action, Copy.Sure.terminal)
+    }
+
     func testDrawerKeyAndTabLifetime() {
         XCTAssertEqual(AppCommand.terminal.shortcut.key, "`")
         XCTAssertEqual(AppCommand.terminal.shortcut.modifiers, [.control])

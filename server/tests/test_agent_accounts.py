@@ -359,11 +359,12 @@ async def test_account_signed_out_missing_and_too_old_resolve_parent(
     assert claude_info.label == "Work"
     assert claude_info.name == "Claude Code"
     assert claude_info.state == "signed_out"
-    assert claude_info.sign_in_on == []
+    # Its own login, unchanged, into the folder of this account. It opens a browser, so only on the Mac.
+    assert claude_info.sign_in_on == ["mac"]
     assert claude_info.command is not None
     assert claude_info.command.startswith(env_prefix(claude_env) + " ")
     assert shlex.split(claude_info.command)[0] == f"CLAUDE_CONFIG_DIR={quoted_dir}"
-    assert claude_info.detail == words.sign_in_yourself("Claude Code", claude_info.command)
+    assert claude_info.detail == words.not_signed_in_mac_only("Claude Code", claude_info.command)
 
     codex_env = account_env_for("codex", quoted_dir)
     codex_info = await check(

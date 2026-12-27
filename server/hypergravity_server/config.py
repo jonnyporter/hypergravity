@@ -35,23 +35,15 @@ DEFAULT_WORMHOLE_URL = "https://oovra-relay.pages.dev"
 DEFAULT_FALLBACK_ORDER: tuple[str, ...] = ("codex", "antigravity", "local")
 DEFAULT_GUARD_SETTINGS: dict[str, int | float] = {
     "same_error_limit": 4,
-    "no_progress_turns": 7,
-    "no_progress_share": 0.05,
-    "stall_seconds": 180,
     "emptied_min_lines": 200,
     "emptied_min_bytes": 8192,
     "min_free_disk_gb": 2.0,
-    "max_run_disk_drop_gb": 5.0,
 }
 _GUARD_BOUNDS: dict[str, tuple[type[int | float], int | float, int | float]] = {
     "same_error_limit": (int, 2, 20),
-    "no_progress_turns": (int, 3, 30),
-    "no_progress_share": (float, 0.01, 0.50),
-    "stall_seconds": (int, 60, 1800),
     "emptied_min_lines": (int, 20, 5000),
     "emptied_min_bytes": (int, 512, 1048576),
     "min_free_disk_gb": (float, 0.5, 50.0),
-    "max_run_disk_drop_gb": (float, 1.0, 100.0),
 }
 
 
@@ -312,6 +304,8 @@ class ServerConfig:
     # first phone is paired (before.py).
     before: dict[str, str] | None = field(default=None, repr=False)
     workers: dict[str, Any] = field(default_factory=default_worker_settings)
+    # Whether finished work is held against the request: off, when it costs nothing, or always.
+    check_finished_work: str = "free"
 
     def lan_url(self) -> str:
         ip = get_lan_ip()
@@ -342,6 +336,22 @@ def get_db_path() -> Path:
     if env_path:
         return Path(env_path).expanduser()
     return DEFAULT_CONFIG_DIR / "hypergravity.db"
+
+
+def homes_without_project(database: Path | None = None) -> tuple[Path, Path]:
+    """Where work without a project gets its folders: in the home folder, for which macOS asks nobody for permission.
+    The second place is for a person who has a project called Hypergravity in the first.
+
+    A helper with a database elsewhere, as in tests and trials, stays beside it and out of the home of the person."""
+    beside = Path(os.path.realpath((database or get_db_path()).parent))
+    above = Path(os.path.realpath(Path.home())) if beside == Path(os.path.realpath(DEFAULT_CONFIG_DIR)) else beside
+    return above / "Hypergravity", above / "Hypergravity Files"
+
+
+def without_git_above() -> dict[str, str]:
+    """For Git: a repository further up, such as one with the settings of the home folder, is not the project of such work."""
+    homes = [os.environ.get("GIT_CEILING_DIRECTORIES", ""), *map(str, homes_without_project())]
+    return {"GIT_CEILING_DIRECTORIES": ":".join(filter(None, homes))}
 
 
 def get_peers_path(config_path: Path | None = None) -> Path:
@@ -485,6 +495,9 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
     }
     before = _kept_from_before(data.get("before"))
     workers = normalize_worker_settings(data.get("workers"))
+    check_finished_work = str(data.get("check_finished_work") or "free")
+    if check_finished_work not in ("off", "free", "always"):
+        check_finished_work = "free"
     cfg = ServerConfig(
         token=token,
         server_id=server_id,
@@ -501,6 +514,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         devices=devices,
         before=before,
         workers=workers,
+        check_finished_work=check_finished_work,
     )
 
     if dirty or not path.exists():
@@ -527,6 +541,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
             devices=devices,
             before=before,
             workers=workers,
+            check_finished_work=check_finished_work,
         )
         save_config(persisted, path)
     else:

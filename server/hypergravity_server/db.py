@@ -210,6 +210,13 @@ CREATE TABLE IF NOT EXISTS projects (
     project_json TEXT NOT NULL
 );
 
+-- Folders that were made for work without a project. See `OwnFolders`.
+CREATE TABLE IF NOT EXISTS own_folders (
+    path TEXT PRIMARY KEY,
+    is_home INTEGER NOT NULL DEFAULT 0,
+    made_at TEXT NOT NULL
+);
+
 -- What people typed into files by hand, packed. Never files with keys.
 CREATE TABLE IF NOT EXISTS typed_by_hand (
     file TEXT PRIMARY KEY,
@@ -717,7 +724,10 @@ SELECT sessions.*,
         WHERE imported_phone_sessions.session_id = sessions.id
           AND imported_phone_sessions.deleted_at IS NULL
         LIMIT 1
-    ) AS origin_label
+    ) AS origin_label,
+    EXISTS (
+        SELECT 1 FROM own_folders WHERE path = sessions.workspace_path AND NOT is_home
+    ) AS without_project
 FROM sessions
 """
 
@@ -1626,6 +1636,7 @@ class Database:
             pinned=bool(row["pinned"]),
             later_until=row["later_until"],
             archived_at=row["archived_at"],
+            without_project=bool(row["without_project"]),
         )
 
     @staticmethod
@@ -2252,6 +2263,27 @@ class Database:
             (path, project_json),
         )
 
+    async def own_folders(self, *, homes: bool = False) -> set[str]:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT path FROM own_folders WHERE is_home = ?", (int(homes),)) as cur:
+                return {str(row[0]) for row in await cur.fetchall()}
+
+    async def add_own_folder(self, path: str, *, is_home: bool = False) -> None:
+        await self._save_pair(
+            f"INSERT OR REPLACE INTO own_folders (path, is_home, made_at) VALUES (?, {int(is_home)}, ?)", (path, utc_now())
+        )
+
+    async def forget_own_folder(self, path: str) -> None:
+        await self._save_pair("DELETE FROM own_folders WHERE path = ?", (path,))
+
+    async def has_session_in(self, folder: str) -> bool:
+        """Also one that was deleted a moment ago and can still be brought back."""
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT 1 FROM sessions WHERE workspace_path = ? LIMIT 1", (folder,)) as cur:
+                return await cur.fetchone() is not None
+
     async def load_typed(self) -> dict[str, bytes]:
         async with self._connect() as conn:
             await self._configure_conn(conn)
@@ -2498,7 +2530,7 @@ class Database:
             async with conn.execute(question) as cur:
                 return {str(row[0]): str(row[1]) for row in await cur.fetchall()}
 
-    async def _save_pair(self, statement: str, values: tuple[str, str]) -> None:
+    async def _save_pair(self, statement: str, values: tuple[Any, ...]) -> None:
         async def _op() -> None:
             async with self._connect() as conn:
                 await self._configure_conn(conn)

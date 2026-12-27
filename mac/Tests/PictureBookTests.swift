@@ -392,6 +392,18 @@ import XCTest
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
         try Self.registerFonts()
         let library = try XCTUnwrap(ProcessInfo.processInfo.environment["HG_BOOK_LIBRARY"])
+        Self.drawHoles(with: library)
+        defer {
+            BlackHoleView.bookPicture = nil
+            BlackHoleView.bookLibrary = nil
+        }
+
+        let folder = URL(fileURLWithPath: destination)
+        try checkShader(in: folder)
+        try await pages(output: folder)
+    }
+
+    static func drawHoles(with library: String) {
         BlackHoleView.bookLibrary = ShaderLibrary(url: URL(fileURLWithPath: library))
         BlackHoleView.bookPicture = { shader, size in
             let renderer = ImageRenderer(content: Rectangle().fill(.black)
@@ -402,14 +414,6 @@ import XCTest
             }
             return Image(decorative: image, scale: 1)
         }
-        defer {
-            BlackHoleView.bookPicture = nil
-            BlackHoleView.bookLibrary = nil
-        }
-
-        let folder = URL(fileURLWithPath: destination)
-        try checkShader(in: folder)
-        try await pages(output: folder)
     }
 
     static func registerFonts() throws {
@@ -550,6 +554,12 @@ import XCTest
                 WorkHead(title: questions.last!)
                 StepList(steps: steps)
                 MessageText(text: answer)
+            }),
+            ("suggestion", panel {
+                SuggestionLine(text: "Continue with: Verify weekend delivery") {}
+                SuggestionLine(text: "Please clarify this question: Should parcels that leave on a Friday evening arrive on Monday or on Saturday?") {}
+                QueuedMessage(text: "Also check the holiday calendar.", place: Copy.Screen.labelNextInQueue, canChange: true, onChange: { _, _ in true }, onRemove: {})
+                QueuedMessage(text: "Then_a_very_long_word_without_any_space_in_it_at_all_that_has_to_break_somewhere.", pictureCount: 3, place: Copy.Screen.labelNextInQueue, canChange: true, onChange: { _, _ in true }, onRemove: {})
             }),
             ("icons", panel { AppIconRow() }),
             ("changes", panel {
@@ -707,6 +717,18 @@ import XCTest
             }
             states.append((why, AnyView(MainWindow(window: main).environment(demo))))
         }
+        // The one round button: stop while nothing is written, then the message waits for its turn.
+        for (name, draft) in [("working", ""), ("steering", "Use the harbor’s own calendar for returns")] {
+            let demo = try example([sessions[1]], [codex])
+            let main = WindowModel()
+            main.show("1")
+            let chat = try XCTUnwrap(demo.conversation("1"))
+            chat.socket.messages = [ChatMessage(id: "question", sessionID: "1", role: .user, content: rows[1].1)]
+            chat.socket.setConnectedForTesting()
+            chat.socket.handleIncomingData(Data(#"{"type":"status","state":"streaming","detail":"Editing Returns.swift"}"#.utf8))
+            chat.draft = draft
+            states.append((name, AnyView(MainWindow(window: main).environment(demo))))
+        }
         if readme, let output {
             let pair = HStack(spacing: 32) {
                 shared[2].1.frame(width: 390, height: 760)
@@ -748,6 +770,8 @@ import XCTest
         }
         let variant = ProcessInfo.processInfo.environment["HG_BOOK_VARIANT"]
         let light = variant == "light"
+        // HG_BOOK_SCALE=2 shows small things as sharp as on a Retina display.
+        let detail = max(1, Int(ProcessInfo.processInfo.environment["HG_BOOK_SCALE"] ?? "") ?? 1)
         let look = CodeLook.of("Delivery.swift", palette)
         let file = FileText("func cutoff() -> Int {\n    return 17\n}\n", language: nil, look: look)
         let reading: [Page] = [
@@ -765,13 +789,13 @@ import XCTest
         let sizes = duo ? [
             ("outer", 466, 678), ("outer-wide", 678, 466), ("inner", 669, 951),
             ("inner-wide", 951, 669), ("bent", 951, 669), ("bent-tall", 669, 951)
-        ] : [("390", 390, 844), ("1000", 1000, 640), ("1440", 1440, 900)]
+        ] : [("320", 320, 690), ("390", 390, 844), ("820", 820, 640), ("1000", 1000, 640), ("1440", 1440, 900)]
         for (label, width, height) in sizes {
             let size = CGSize(width: width, height: height)
             let fit = label.hasPrefix("bent") ? WindowFit.halfOpen(size) : WindowFit(size: size)
             var groups = [("shared", shared), ("questions", confirmations), ("tools", tools)]
             if duo { groups.append(("reading", reading)) }
-            if !duo && width != 390 {
+            if !duo && width > 700 {
                 groups += [("mac", desktop), ("pairing", pairing), ("workers", workers), ("starts", starts), ("states", states)]
             }
             func scene(_ name: String, _ page: AnyView, large: Bool = false) -> AnyView {
@@ -785,7 +809,7 @@ import XCTest
             }
             for (group, pages) in groups {
                 guard let output else {
-                    let sizes: [DynamicTypeSize] = duo ? [.accessibility5] : width == 390 ? [.accessibility3, .accessibility4, .accessibility5] : [.large]
+                    let sizes: [DynamicTypeSize] = duo ? [.accessibility5] : width < 700 ? [.accessibility3, .accessibility4, .accessibility5] : [.large]
                     for (name, page) in pages {
                         for size in sizes {
                             let content = scene(name, page, large: size.isAccessibilitySize).environment(app).environment(window).environment(keymap)
@@ -801,8 +825,8 @@ import XCTest
                     }
                     continue
                 }
-                let columns = duo ? 3 : (width == 390 ? 3 : 2)
-                let w = duo ? 330 : (width == 390 ? 315 : 615)
+                let columns = duo ? 3 : (width < 700 ? 3 : 2)
+                let w = duo ? 330 : (width < 700 ? 315 : 615)
                 let h = w * height / width
                 let lines = (pages.count + columns - 1) / columns
                 let sheet = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w * columns,
@@ -817,18 +841,19 @@ import XCTest
                     let content = sample.environment(app).environment(window).environment(keymap)
                         .defaultAppStorage(defaults).environment(\.colorScheme, light ? .light : .dark)
                         .dynamicTypeSize(variant == "large" ? .accessibility1 : .large)
+                        .environment(\.displayScale, CGFloat(detail))
                         .frame(width: CGFloat(width), height: CGFloat(height)).background(HG.background)
                     let host = NSHostingView(rootView: content)
                     host.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
                     host.frame = NSRect(x: 0, y: 0, width: width, height: height)
                     host.layoutSubtreeIfNeeded()
                     // Fix the scale even on a machine with a Retina display.
-                    let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width,
-                        pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                    let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * detail,
+                        pixelsHigh: height * detail, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                         isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
                     rep.size = host.bounds.size
                     host.cacheDisplay(in: host.bounds, to: rep)
-                    checkEdges(rep, page: name, fold: duo ? fit : nil)
+                    if detail == 1 { checkEdges(rep, page: name, fold: duo ? fit : nil) }
                     let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
                     try data.write(to: output.appendingPathComponent("\(name)-\(label).png"))
                     NSGraphicsContext.saveGraphicsState()

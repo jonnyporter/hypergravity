@@ -13132,7 +13132,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What should the agent do?"
+            "value": "What do you want to work on?"
           }
         }
       },
@@ -13689,7 +13689,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No agent or model"
+            "value": "Not set up yet"
           }
         }
       },
@@ -18164,7 +18164,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Without a project"
+            "value": "No folder"
           }
         }
       }
@@ -18593,7 +18593,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Same error {1} times, {2} turns without progress, emptied file, under {3} GB free"
+            "value": "A model going in circles is told after {1} times. Work ends under {2} GB free"
           }
         }
       }
@@ -40090,7 +40090,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Same error limit (2 to 20)"
+            "value": "Tell a model after the same thing came back this often (2 to 20)"
           }
         }
       },
@@ -44951,7 +44951,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reached limit of {1} turns"
+            "value": "The agent stopped at its own limit of {1} steps"
           }
         }
       },
@@ -44963,7 +44963,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "reached turn limit"
+            "value": "at the agent’s limit"
           }
         }
       },
@@ -48664,7 +48664,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checking for models"
+            "value": "This Mac"
           }
         }
       }
@@ -53825,6 +53825,1139 @@
           "stringUnit": {
             "state": "translated",
             "value": "Could not change the app icon."
+          }
+        }
+      }
+    },
+    "Screen.suggestedMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggestion: {1}. Puts it in the message box."
+          }
+        }
+      }
+    },
+    "Review.noRounds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
+    "Box.attach": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach files or images"
+          }
+        }
+      }
+    },
+    "Finished.allThere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everything you asked for is there"
+          }
+        }
+      }
+    },
+    "Finished.settled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing left to finish"
+          }
+        }
+      }
+    },
+    "Finished.missingOne": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The one thing you asked for is missing"
+          }
+        }
+      }
+    },
+    "Finished.missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} of {2} points are missing"
+          }
+        }
+      }
+    },
+    "Finished.unclear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not everything could be checked"
+          }
+        }
+      }
+    },
+    "Finished.noPoints": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No clear points to check"
+          }
+        }
+      }
+    },
+    "Finished.notChecked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not yet checked against what you asked"
+          }
+        }
+      }
+    },
+    "Finished.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The work could not be checked."
+          }
+        }
+      }
+    },
+    "Finished.reading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking with {1}"
+          }
+        }
+      }
+    },
+    "Finished.reads": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reads with {1}"
+          }
+        }
+      }
+    },
+    "Finished.check": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check it"
+          }
+        }
+      }
+    },
+    "Finished.again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Look again"
+          }
+        }
+      }
+    },
+    "Finished.stale": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From before the latest changes"
+          }
+        }
+      }
+    },
+    "Finished.shown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shown"
+          }
+        }
+      }
+    },
+    "Finished.hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hidden"
+          }
+        }
+      }
+    },
+    "Finished.finish": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish what’s missing"
+          }
+        }
+      }
+    },
+    "Finished.finishIntro": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These things I asked for are not done yet. Please finish them."
+          }
+        }
+      }
+    },
+    "Finished.fine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fine like this"
+          }
+        }
+      }
+    },
+    "Finished.bringBack": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Count it again"
+          }
+        }
+      }
+    },
+    "Finished.yourWords": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What you asked for"
+          }
+        }
+      }
+    },
+    "Finished.code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What to look at in the code"
+          }
+        }
+      }
+    },
+    "Finished.extra": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changed although you did not ask"
+          }
+        }
+      }
+    },
+    "Finished.inTheAnswer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the answer"
+          }
+        }
+      }
+    },
+    "Finished.done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "Finished.partly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Partly there"
+          }
+        }
+      }
+    },
+    "Finished.isMissing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing"
+          }
+        }
+      }
+    },
+    "Finished.unsure": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t tell"
+          }
+        }
+      }
+    },
+    "Finished.setAside": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fine like this"
+          }
+        }
+      }
+    },
+    "Finished.setting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check finished work"
+          }
+        }
+      }
+    },
+    "Finished.settingWhy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reads what you asked for next to what was made. Free means a model that is already loaded on this Mac."
+          }
+        }
+      }
+    },
+    "Finished.settingOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
+    "Finished.settingFree": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When it’s free"
+          }
+        }
+      }
+    },
+    "Finished.settingAlways": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always"
+          }
+        }
+      }
+    },
+    "Screen.ownFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files go to a new folder in ~/Hypergravity"
+          }
+        }
+      }
+    },
+    "Screen.labelNoFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No folder"
+          }
+        }
+      }
+    },
+    "Summary.notStartedAlone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not started"
+          }
+        }
+      }
+    },
+    "GlanceCopy.intentStartedAlone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Started “{1}”"
+          }
+        }
+      }
+    },
+    "GlanceCopy.startAlone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start without a folder ({1})? {2}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.noFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No folder"
+          }
+        }
+      }
+    },
+    "Chooser.search": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search models"
+          }
+        }
+      }
+    },
+    "Chooser.recent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent"
+          }
+        }
+      }
+    },
+    "Chooser.left": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}% left"
+          }
+        }
+      }
+    },
+    "Chooser.limitUnknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan usage not reported"
+          }
+        }
+      }
+    },
+    "Chooser.roomForModels": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} of memory for models"
+          }
+        }
+      }
+    },
+    "Chooser.inMemory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In memory"
+          }
+        }
+      }
+    },
+    "Chooser.tight": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tight fit"
+          }
+        }
+      }
+    },
+    "Chooser.tooLarge.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} too large for your Mac"
+          }
+        }
+      }
+    },
+    "Chooser.tooLarge.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} too large for your Mac"
+          }
+        }
+      }
+    },
+    "Chooser.tooLarge.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} too large for your Mac"
+          }
+        }
+      }
+    },
+    "Chooser.tooLarge.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} too large for your Mac"
+          }
+        }
+      }
+    },
+    "Chooser.notUsable.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} not ready to use"
+          }
+        }
+      }
+    },
+    "Chooser.notUsable.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} not ready to use"
+          }
+        }
+      }
+    },
+    "Chooser.notUsable.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} not ready to use"
+          }
+        }
+      }
+    },
+    "Chooser.notUsable.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} not ready to use"
+          }
+        }
+      }
+    },
+    "Chooser.rightNow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} right now"
+          }
+        }
+      }
+    },
+    "Chooser.itsPick": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent picks one"
+          }
+        }
+      }
+    },
+    "Chooser.notListed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No longer listed"
+          }
+        }
+      }
+    },
+    "Chooser.check": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix"
+          }
+        }
+      }
+    },
+    "Chooser.more.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more"
+          }
+        }
+      }
+    },
+    "Chooser.more.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more"
+          }
+        }
+      }
+    },
+    "Chooser.more.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more"
+          }
+        }
+      }
+    },
+    "Chooser.more.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more"
+          }
+        }
+      }
+    },
+    "Chooser.thinking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thinking"
+          }
+        }
+      }
+    },
+    "Chooser.noThinking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No thinking"
+          }
+        }
+      }
+    },
+    "Chooser.faster": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faster"
+          }
+        }
+      }
+    },
+    "Chooser.deeper": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deeper"
+          }
+        }
+      }
+    },
+    "Chooser.fast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fast"
+          }
+        }
+      }
+    },
+    "Chooser.level": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thinking level"
+          }
+        }
+      }
+    },
+    "Screen.tabKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tab"
+          }
+        }
+      }
+    },
+    "Transcript.planNext": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} of {2} done, next: {3}"
+          }
+        }
+      }
+    },
+    "Transcript.planUnfinished": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} of {2} done, not finished: {3}"
+          }
+        }
+      }
+    },
+    "StartPage.choice.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a plan you have or a free model on this Mac. Hypergravity never sees your password."
+          }
+        }
+      }
+    },
+    "StartPage.choice.phone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a plan you have or a free model on your Mac. Hypergravity never sees your password."
+          }
+        }
+      }
+    },
+    "StartPage.with": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With {1}"
+          }
+        }
+      }
+    },
+    "StartPage.notInstalled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With {1}, not installed yet"
+          }
+        }
+      }
+    },
+    "StartPage.notSignedIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not signed in yet"
+          }
+        }
+      }
+    },
+    "StartPage.installing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installing {1}"
+          }
+        }
+      }
+    },
+    "StartPage.installFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} wasn’t installed."
+          }
+        }
+      }
+    },
+    "StartPage.installFailed.because": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} wasn’t installed. Its installer ended with “{2}”."
+          }
+        }
+      }
+    },
+    "StartPage.tooLarge.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} is too large for your Mac’s memory"
+          }
+        }
+      }
+    },
+    "StartPage.tooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} models here are too large for your Mac’s memory"
+          }
+        }
+      }
+    },
+    "StartPage.showDetails": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show details"
+          }
+        }
+      }
+    },
+    "StartPage.hideDetails": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide details"
+          }
+        }
+      }
+    },
+    "StartPage.dontStart": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don’t start"
+          }
+        }
+      }
+    },
+    "StartPage.startsWithAnybody": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting when a plan or a model is ready"
+          }
+        }
+      }
+    },
+    "StartPage.goBack": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue with “{1}”"
+          }
+        }
+      }
+    },
+    "StartPage.document": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write a document"
+          }
+        }
+      }
+    },
+    "StartPage.documentText": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write a document about"
+          }
+        }
+      }
+    },
+    "StartPage.table": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make a table"
+          }
+        }
+      }
+    },
+    "StartPage.tableText": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make a table of"
+          }
+        }
+      }
+    },
+    "StartPage.tidy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tidy up a folder"
+          }
+        }
+      }
+    },
+    "StartPage.tidyText": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tidy up this folder. Show me the new order first, and move files only after I agree."
+          }
+        }
+      }
+    },
+    "StartPage.plan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn an idea into a plan"
+          }
+        }
+      }
+    },
+    "StartPage.planText": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn this idea into a plan:"
+          }
+        }
+      }
+    },
+    "StartPage.workIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Work in {1}"
+          }
+        }
+      }
+    },
+    "StartPage.notInstalled.same": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not installed yet"
+          }
+        }
+      }
+    },
+    "StartPage.signInOnMac.same": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in on your Mac"
+          }
+        }
+      }
+    },
+    "StartPage.signInOnMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With {1}, sign in on your Mac"
+          }
+        }
+      }
+    },
+    "StartPage.choice.asked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a plan you have or a free model on this Mac. Hypergravity never keeps your password."
+          }
+        }
+      }
+    },
+    "Transcript.labelReachedOwnStepLimit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent stopped at its own step limit"
           }
         }
       }

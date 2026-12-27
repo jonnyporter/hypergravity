@@ -26,7 +26,8 @@ extension WindowModel {
         guard let client = app.client, app.night != nil else { nightNotice = Copy.Night.olderHelper; return }
         let conversation = sessionID.flatMap(app.conversation)
         let text = conversation?.draft ?? new.text
-        let folder = sessionID.flatMap(app.session)?.effectiveProjectPath ?? new.folder ?? app.suggestedFolder
+        let session = sessionID.flatMap(app.session)
+        let folder = session?.effectiveProjectPath ?? new.folder ?? app.suggestedFolder
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let task = Self.isTonight(text) ? String(prompt.dropFirst(Copy.Night.slashCommand.count)) : prompt
         let voice = conversation?.voice ?? startVoice
@@ -36,7 +37,10 @@ extension WindowModel {
             nightNotice = Copy.Screen.labelEnterATextTaskWithoutAttachments // words: draft
             return
         }
-        guard let folder else { nightNotice = Copy.Night.nonGitRefusal; return }
+        guard let folder, session?.hasNoProject != true, !WithoutProject.covers(folder) else {
+            nightNotice = Copy.Night.nonGitRefusal
+            return
+        }
         guard keys.maySend(task) else { return }
         queuingNight = true
         Task {
@@ -139,7 +143,7 @@ struct NightShiftView: View {
     @ViewBuilder private func buttons(_ now: NightQueueState) -> some View {
         HStack {
             if now.contentState == .running {
-                Button(Copy.Night.pause) {
+                Button(Copy.Night.pause, .pause) {
                     run { _ = try await client.pauseNight(); app.releaseNight() }
                 }.buttonStyle(.macPill())
             } else if now.contentState == .paused || now.contentState == .ready {
@@ -150,7 +154,7 @@ struct NightShiftView: View {
                 .disabled(plan?.hasPlanHash != true || (!now.canStart && now.contentState != .paused))
             }
             if now.contentState == .running || now.contentState == .paused {
-                Button(Copy.Night.stop) { stop() }
+                Button(Copy.Night.stop, .stop) { stop() }
             } else if now.contentState == .stopping {
                 Text(Copy.Night.stopping)
             } else {

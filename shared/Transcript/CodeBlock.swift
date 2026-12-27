@@ -22,42 +22,20 @@ struct CodeBlock: View {
                     .type(.monoSmall)
                     .foregroundStyle(HG.dim)
                 Spacer()
-                CopyButton(text: code)
+                CopyButton(label: Copy.Screen.labelCopy, size: Sized.iconSmall) { Clipboard.copy(code) }
+                    .atEdge(.trailing, of: Sized.iconSmall)
             }
             .padding(.horizontal, 14)
+            .padding(.vertical, Sized.codeHead)
             Rule()
-            ScrollView(.horizontal) {
+            Sideways {
                 Text(CodeText.colored(code, .named(language)))
                     .type(.monoSmall)
                     .textSelection(.enabled)
                     .padding(14)
             }
-            .scrollIndicators(.hidden)
         }
         .codeSurface()
-    }
-}
-
-struct CopyButton: View {
-    let text: String
-
-    @State private var copyCount = 0
-    @State private var isCopied = false
-
-    var body: some View {
-        Button(isCopied ? Copy.Screen.labelCopied : Copy.Screen.labelCopy) {
-            Clipboard.copy(text)
-            isCopied = true
-            copyCount += 1
-        }
-        .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
-        .sensoryFeedback(.success, trigger: copyCount)
-        .task(id: copyCount) {
-            guard copyCount > 0 else { return }
-            try? await Task.sleep(for: .seconds(1.6))
-            guard !Task.isCancelled else { return }
-            isCopied = false
-        }
     }
 }
 
@@ -84,7 +62,7 @@ struct OutputBox: View {
                     .padding(.horizontal, 14)
                 Rule()
             }
-            ScrollView(.horizontal) {
+            Sideways {
                 Text(FileSpot.linked(shown))
                     .type(.monoSmall)
                     .foregroundStyle(isBad ? HG.bad : HG.ink)
@@ -94,7 +72,6 @@ struct OutputBox: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
             }
-            .scrollIndicators(.hidden)
             .defaultScrollAnchor(.leading)
         }
         .codeSurface()

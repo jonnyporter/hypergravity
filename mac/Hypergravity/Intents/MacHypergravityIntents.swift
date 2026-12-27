@@ -68,7 +68,7 @@ enum ShortcutMode: String, AppEnum {
 struct StartSessionIntent: AppIntent {
     static var title: LocalizedStringResource = "Start a session" // words: draft
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
-    @Parameter(title: "Project") var project: String // words: draft
+    @Parameter(title: "Project") var project: String? // words: draft
     @Parameter(title: "Message") var prompt: String // words: draft
     @Parameter(title: "Mode", default: .agent) var mode: ShortcutMode // words: draft
 
@@ -82,19 +82,21 @@ struct StartSessionIntent: AppIntent {
         let client = try await helper()
         let app = Desk.shared.app
         let generation = app.connectionGeneration
-        let resolved = PreparedPrompt(project: project, prompt: prompt, from: nil, paths: app.projects.map(\.path))
-        guard let path = resolved.folder,
+        let named = project?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolved = PreparedPrompt(project: named, prompt: prompt, from: nil, paths: app.projects.map(\.path))
+        guard let path = named.isEmpty && app.status?.workWithoutProject == true ? WithoutProject.folder : resolved.folder,
               case let .success(request) = IntentPolicy.validateStart(project: path, prompt: prompt, mode: mode.rawValue),
               let selected = AgentMode(rawValue: request.mode.rawValue), selected.wire != .auto,
               KeyFinder.keys(in: request.prompt).isEmpty, KeyFinder.keys(in: path).isEmpty else { throw ShortcutProblem(GlanceCopy.intentNeedsScreen) }
         guard let worker = app.suggestedWorker, AppModel.isWorkerStartable(worker, models: app.models, agents: app.agents)
         else { throw ShortcutProblem(GlanceCopy.intentNoAgent) }
-        try await confirm("\(request.project)\n\(mode.rawValue) · \(app.name(worker))\n\(request.prompt)")
+        let isAlone = WithoutProject.covers(path)
+        try await confirm("\(isAlone ? GlanceCopy.noFolder : request.project)\n\(mode.rawValue) · \(app.name(worker))\n\(request.prompt)")
         guard generation == app.connectionGeneration, client === app.client, app.isConnected else { throw ShortcutProblem(GlanceCopy.intentRequestFailed) }
         let session = try await client.createSession(.init(
             title: nil, workspacePath: path, agentID: worker.agentID, ownCopy: false,
             modelID: worker.modelID, reasoningEffort: .medium, agentMode: selected,
-            sandboxPolicy: .workspace, contextLength: 0, autoApprove: false
+            sandboxPolicy: .workspace, contextLength: 0, autoApprove: false, firstWords: request.prompt
         ))
         do {
             do {
@@ -119,7 +121,8 @@ struct StartSessionIntent: AppIntent {
         } catch {
             throw ShortcutProblem(GlanceCopy.intentCreateOnly(session.id))
         }
-        return .result(dialog: IntentDialog(stringLiteral: GlanceCopy.intentStarted(session.title, path)))
+        let started = isAlone ? GlanceCopy.intentStartedAlone(session.title) : GlanceCopy.intentStarted(session.title, path)
+        return .result(dialog: IntentDialog(stringLiteral: started))
     }
 }
 

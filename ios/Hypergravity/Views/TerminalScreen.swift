@@ -133,30 +133,12 @@ struct TerminalScreen: View {
     }
 
     private var newTabButton: some View {
-        Button {
-            Task { await createNewTab() }
-        } label: {
-            TerminalPlusMark()
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.row)
-        .foregroundStyle(screen.canCreateTab ? HG.muted : HG.dim)
-        .disabled(!screen.canCreateTab)
-        .accessibilityLabel(Copy.Terminal.newTab)
+        IconButton(.new, Copy.Terminal.newTab) { Task { await createNewTab() } }
+            .disabled(!screen.canCreateTab)
     }
 
     private var closeButton: some View {
-        Button {
-            closeScreen()
-        } label: {
-            TerminalCrossMark(size: 11)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.row)
-        .foregroundStyle(HG.muted)
-        .accessibilityLabel(Copy.Terminal.close)
+        IconButton(.close, Copy.Terminal.close) { closeScreen() }.atEdge(.trailing)
     }
 
     // MARK: - Body states
@@ -262,7 +244,7 @@ struct TerminalScreen: View {
         let hiddenCount = screen.tabs.hiddenHistoryCount(showAllHistory: showAllHistory)
         let canCollapse = showAllHistory && screen.tabs.tabs.count > TerminalTabs.foldThreshold
 
-        return ScrollView(.horizontal) {
+        return TerminalTabScroll(selected: screen.tabs.selectedID) {
             LazyHStack(spacing: 6) {
                 ForEach(visible) { tab in
                     tabChip(tab)
@@ -283,7 +265,6 @@ struct TerminalScreen: View {
             }
             .padding(.horizontal, Space.side)
         }
-        .scrollIndicators(.hidden)
         .frame(minHeight: 46)
     }
 
@@ -310,17 +291,10 @@ struct TerminalScreen: View {
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityHint(tab.cwd.isEmpty ? "" : PathWords.short(tab.cwd))
 
-            Button {
+            IconButton(.close, isClosing ? Copy.Terminal.closing : Copy.Terminal.closeTab, size: Sized.iconTiny, color: HG.dim) {
                 Task { await closeTab(id: tab.id) }
-            } label: {
-                TerminalCrossMark(size: 8)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.row)
-            .foregroundStyle(HG.dim)
             .disabled(isClosing || screen.isDisconnected)
-            .accessibilityLabel(isClosing ? Copy.Terminal.closing : Copy.Terminal.closeTab)
             .accessibilityValue(label)
         }
         .background {
@@ -349,16 +323,7 @@ struct TerminalScreen: View {
         if screen.showsProblemBanner, let problem = screen.problem {
             bannerRow {
                 WorkProblem(text: problem)
-                Button {
-                    screen.problem = nil
-                } label: {
-                    TerminalCrossMark(size: 8)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.row)
-                .foregroundStyle(HG.dim)
-                .accessibilityLabel(Copy.Changes.dismiss)
+                IconButton(.close, Copy.Changes.dismiss, size: Sized.iconSmall) { screen.problem = nil }.atEdge(.trailing, of: Sized.iconSmall)
             }
         }
         if screen.showsEndedBanner {
@@ -877,35 +842,5 @@ struct ActionTrustSheet: View {
                 .codeSurface()
                 .accessibilityValue(spokenValue ?? value)
         }
-    }
-}
-
-private struct TerminalPlusMark: View {
-    var body: some View {
-        Path { path in
-            path.move(to: CGPoint(x: 6, y: 0))
-            path.addLine(to: CGPoint(x: 6, y: 12))
-            path.move(to: CGPoint(x: 0, y: 6))
-            path.addLine(to: CGPoint(x: 12, y: 6))
-        }
-        .stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-        .frame(width: 12, height: 12)
-        .accessibilityHidden(true)
-    }
-}
-
-private struct TerminalCrossMark: View {
-    let size: CGFloat
-
-    var body: some View {
-        Path { path in
-            path.move(to: .zero)
-            path.addLine(to: CGPoint(x: size, y: size))
-            path.move(to: CGPoint(x: size, y: 0))
-            path.addLine(to: CGPoint(x: 0, y: size))
-        }
-        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
     }
 }

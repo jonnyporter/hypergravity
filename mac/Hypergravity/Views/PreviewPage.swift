@@ -326,26 +326,14 @@ private struct PreviewPageContent<Proof: View>: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(spacing: 10))
         return layout {
-            HStack(spacing: 8) {
-                Button { controller.goBack() } label: {
-                    Chevron(direction: .back, width: 5, lineWidth: 1.4)
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.macQuiet(controller.canGoBack ? HG.ink : HG.dim, .macNote, height: 24))
-                .disabled(!controller.canGoBack)
-                .accessibilityLabel(Copy.Preview.back)
-
-                Button { controller.goForward() } label: {
-                    Chevron(direction: .forward, width: 5, lineWidth: 1.4)
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.macQuiet(controller.canGoForward ? HG.ink : HG.dim, .macNote, height: 24))
-                .disabled(!controller.canGoForward)
-                .accessibilityLabel(Copy.Preview.forward)
-
-                Button(Copy.Preview.reload) { controller.reload() }
-                    .buttonStyle(.macQuiet(HG.muted, .macNote, height: 24))
+            HStack(spacing: 2) {
+                IconButton(.back, Copy.Preview.back) { controller.goBack() }
+                    .disabled(!controller.canGoBack)
+                IconButton(.forward, Copy.Preview.forward) { controller.goForward() }
+                    .disabled(!controller.canGoForward)
+                IconButton(.refresh, Copy.Preview.reload) { controller.reload() }
             }
+            .atEdge(.leading)
             TextField("", text: $controller.addressText, prompt: Text(Copy.Preview.enterAddress).foregroundStyle(HG.dim))
                 .textFieldStyle(.plain)
                 .type(.macMonoSmall)
@@ -405,27 +393,33 @@ private struct PreviewPageContent<Proof: View>: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel(Copy.Preview.sizeLabel)
 
-            Menu(controller.zoom.label) {
+            Menu {
                 ForEach(PreviewZoom.allCases) { stop in
                     Button(stop.label) { controller.zoom = stop }
                 }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(controller.zoom.label).type(.macMonoSmall)
+                    Chevron(direction: .down, width: 6, lineWidth: 1.3)
+                }
+                .foregroundStyle(HG.muted)
+                .frame(height: 24)
+                .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .type(.macMonoSmall)
-            .foregroundStyle(HG.muted)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel(Copy.Preview.zoomLabel)
 
-            Button(Copy.Preview.point) {
-                controller.isPointing.toggle()
-            }
+            Button(Copy.Preview.point, .point) { controller.isPointing.toggle() }
             .buttonStyle(.macQuiet(controller.isPointing ? HG.accentText : HG.muted, .macNote, height: 24))
             .help(Copy.Preview.pinHint)
             .accessibilityAddTraits(controller.isPointing ? .isSelected : [])
 
             // While it records, the way to stop is in sight.
             if controller.isRecording {
-                Button(Copy.Preview.stopRecording) {
+                Button(Copy.Preview.stopRecording, .stop) {
                     Task { await controller.toggleRecording() }
                 }
                 .buttonStyle(.macQuiet(HG.bad, .macNote, height: 24))
@@ -467,17 +461,10 @@ private struct PreviewPageContent<Proof: View>: View {
                     .foregroundStyle(HG.muted)
                     .fixedSize()
             }
-            Button { controller.find(backwards: true) } label: {
-                Chevron(direction: .up, width: 7, lineWidth: 1.4).frame(width: 22, height: 22)
+            HStack(spacing: 0) {
+                IconButton(.up, Copy.Preview.previousMatch, size: Sized.iconSmall) { controller.find(backwards: true) }
+                IconButton(.down, Copy.Preview.nextMatch, size: Sized.iconSmall) { controller.find(backwards: false) }
             }
-            .buttonStyle(.macQuiet(HG.muted, .macNote, height: 22))
-            .accessibilityLabel(Copy.Preview.previousMatch)
-
-            Button { controller.find(backwards: false) } label: {
-                Chevron(direction: .down, width: 7, lineWidth: 1.4).frame(width: 22, height: 22)
-            }
-            .buttonStyle(.macQuiet(HG.muted, .macNote, height: 22))
-            .accessibilityLabel(Copy.Preview.nextMatch)
 
             CloseButton(label: Copy.Preview.closeFind) { controller.closeFind() }
         }
@@ -572,7 +559,7 @@ private struct PreviewPageContent<Proof: View>: View {
                 } else {
                     bufferControls(buffer: $controller.networkBuffer) { controller.clearNetwork() }
                 }
-                CloseButton(label: Copy.Preview.clear) { controller.showsInspector = false }
+                CloseButton(label: Copy.Screen.labelClose) { controller.showsInspector = false }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 4)

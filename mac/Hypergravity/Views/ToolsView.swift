@@ -1715,12 +1715,10 @@ struct ToolsView: View {
             .accessibilityLabel(Copy.Tools.searchLabel)
 
             if !store.query.isEmpty {
-                Button(Copy.Tools.clear) {
+                IconButton(.close, Copy.Tools.clear, size: Sized.iconSmall) {
                     store.query = ""
                     isSearchFocused = true
                 }
-                .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
-                .fixedSize()
             }
         }
         .padding(.vertical, 8)

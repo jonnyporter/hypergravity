@@ -41,7 +41,7 @@ _MOST_CHECKPOINTS = 15
 _MOST_PREVIEW = 20
 _MAX_CHECKPOINT_LABEL = 120
 _MAX_RESTORE_FILES = 2000
-_PROJECT_SUBCOMMANDS = frozenset({"init", "checkpoints", "save", "restore"})
+_PROJECT_SUBCOMMANDS = frozenset({"init", "make", "checkpoints", "save", "restore"})
 _PREVIEW_ORDER = {"removed": 0, "created": 1, "changed": 2}
 
 
@@ -853,6 +853,22 @@ async def _init_project(desk: Desk) -> int:
     return DONE
 
 
+async def _make_project(desk: Desk) -> int:
+    """Of the work of a session without one. The folder stays where it is, so the session goes on in it."""
+    args, screen = desk.args, desk.screen
+    args.session = args.where[1:]
+    session = await desk.session()
+    if not session.get("without_project"):
+        raise HygProblem(hyg_words.HAS_PROJECT)
+    session = await desk.mac.post(f"/api/sessions/{session['id']}/project")
+    if args.json:
+        _json(desk, session)
+    else:
+        path = str(session["workspace_path"])
+        screen.tell(f"{screen.bold(plain(Path(path).name))}  {screen.dim(short_path(path))}")
+    return DONE
+
+
 async def _checkpoints(desk: Desk) -> int:
     args, screen = desk.args, desk.screen
     folder = _subcommand_folder(args)
@@ -1035,6 +1051,8 @@ async def project(desk: Desk) -> int:
         match args.where[0]:
             case "init":
                 return await _init_project(desk)
+            case "make":
+                return await _make_project(desk)
             case "checkpoints":
                 return await _checkpoints(desk)
             case "save":

@@ -109,7 +109,7 @@ struct ApprovalScreen: View {
                     ComputerChoices(question: question, isSending: isSending) { onDecide(approval, $0) }
                         .id(approval.id + approval.argumentsJSON)
                     if let onStop {
-                        Button(Copy.Computer.stop, action: onStop).buttonStyle(.quiet(HG.bad, .body))
+                        Button(Copy.Computer.stop, .stop, action: onStop).buttonStyle(.quiet(HG.bad, .body))
                     }
                 } else {
                     answered

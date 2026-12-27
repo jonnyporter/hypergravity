@@ -254,7 +254,7 @@ struct ArchivePreviewView: View {
                         .mainButton(isFilled: false, size: .small)
                     }
                     if let onOpenOutside {
-                        Button(Copy.Docs.openInDefaultApp, action: onOpenOutside)
+                        Button(Copy.Docs.openInDefaultApp, .outside, action: onOpenOutside)
                             .plainButton(HG.accentText, isStrong: true)
                     }
                 }
@@ -382,8 +382,8 @@ struct ArchivePreviewView: View {
     private func entryView(_ entry: ArchiveEntry) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Button(Copy.Docs.closeEntry) { model.closeEntry() }
-                    .plainButton(HG.accentText, isStrong: true)
+                IconButton(.back, Copy.Docs.closeEntry, color: HG.ink) { model.closeEntry() }
+                    .atEdge(.leading)
                 Text(verbatim: entry.path)
                     .type(.monoSmall)
                     .foregroundStyle(HG.ink)

@@ -9,7 +9,7 @@ struct ForkLink: Codable, Equatable, Identifiable, Sendable {
     let saved: Bool
 
     var id: String { sessionID }
-    var symbol: String { parent ? "arrow.uturn.backward" : "arrow.triangle.branch" }
+    var icon: Icon { parent ? .undo : .branch }
 
     enum CodingKeys: String, CodingKey {
         case sessionID = "session_id", messageID = "message_id", targetID = "target_id"
@@ -112,8 +112,7 @@ struct ForkLinks: View {
         if let links {
             ForEach(links) { link in
                 Button { open(link.sessionID, link.targetID) } label: {
-                    Label(link.title, systemImage: link.symbol)
-                        .lineLimit(1)
+                    IconLabel(icon: link.icon, title: link.title, size: Sized.iconSmall)
                 }
                 .buttonStyle(.quiet(HG.accentText, .label))
             }

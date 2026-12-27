@@ -48,6 +48,17 @@ final class ModelTests: XCTestCase {
         return try! JSONDecoder().decode(ApprovalRequest.self, from: data)
     }
 
+    func testAnotherModelStartsAtTheUsualSpeed() {
+        let astra = Worker(agentID: "codex", modelID: "gpt-6.3-astra")
+        var new = NewSession()
+        new.worker = astra
+        new.isFast = true
+        new.worker = astra
+        XCTAssertTrue(new.isFast)
+        new.worker = Worker(agentID: "claude", modelID: "default")
+        XCTAssertFalse(new.isFast)
+    }
+
     func testSessionModes() throws {
         let decoder = JSONDecoder()
         let encoder = JSONEncoder()
@@ -121,6 +132,53 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(groups.nextWaiting(after: "b")?.id, "a")
         XCTAssertEqual(groups.nextWaiting(after: "c")?.id, "a")
         XCTAssertNil(SessionGroups([session("c")]).nextWaiting(after: "c"))
+    }
+
+    func testNonTextReplacementKeepsEditsUntilDiscardSucceeds() async throws {
+        let key = FileKey(place: .session("s"), path: "notes.txt")
+        let service = MadeUpFiles([key: MadeUpFiles.file("notes")])
+        let work = FileWork(key, service: service, pause: .seconds(30)) {
+            CodeLook.of(key.path, ColorStore.shared.palette)
+        }
+        work.open()
+        await work.settled()
+        let text = try XCTUnwrap(work.text)
+        text.storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "My ")
+        text.didEdit(in: nil)
+        XCTAssertTrue(work.hasUnsaved)
+        await service.put(key, MadeUpFiles.file("image") { $0.kind = .picture })
+        work.open()
+        await work.settled()
+        XCTAssertEqual(work.question, .replaced(.picture))
+        XCTAssertEqual(work.text?.string, "My notes")
+        work.save(isAsked: true)
+        await service.set(failures: [.serverError(statusCode: 503, message: "Offline")])
+        work.discardEdits()
+        await work.settled()
+        XCTAssertTrue(work.hasUnsaved)
+        XCTAssertEqual(work.text?.string, "My notes")
+        work.discardEdits()
+        await work.settled()
+        XCTAssertEqual(work.file?.kind, .picture)
+        XCTAssertFalse(work.hasUnsaved)
+        let saves = await service.saves
+        XCTAssertEqual(saves, 0)
+    }
+
+    func testFileLookupRejectsStaleReturnAndKeepsPartialResults() async {
+        let place = FilePlace.session("s")
+        let key = FileKey(place: place, path: "notes.txt")
+        let service = MadeUpFiles([key: .init(raw: "notes", first: "notes")])
+        let lookup = FileLookup("notes")
+        await lookup.load(service, in: place, contents: false)
+        XCTAssertEqual(lookup.selection(for: "notes", chosen: "old"), key.path)
+        XCTAssertNil(lookup.selection(for: "other", chosen: key.path))
+        await service.set(failures: [.serverError(statusCode: 503, message: "Offline")])
+        let partial = FileLookup("notes")
+        await partial.load(service, in: place, contents: true)
+        XCTAssertEqual(partial.problem, "Offline")
+        XCTAssertFalse(partial.loading)
+        XCTAssertEqual(partial.lines.first?.path, key.path)
     }
 
     func testSearchLooksInTitleAndFolder() {
@@ -388,8 +446,7 @@ final class ModelTests: XCTestCase {
                 app.setOverviewForTesting(models: [], agents: [AgentInfo(id: "claude", name: "Claude Code")])
             }
             XCTAssertEqual(next(), .folder)
-            window.new.folder = ConversationDisplay.questionFolder
-            window.new.mode = .ask
+            window.new.folder = WithoutProject.folder
             XCTAssertEqual(next(), .start)
             XCTAssertFalse(window.canSendFromStart(app: app))
             window.new.text = "How do weekends affect shipping dates?"
@@ -1017,7 +1074,7 @@ final class ModelTests: XCTestCase {
             memory: memory,
             readySummary: MacReadySummary(agents: [signedOut], models: ineligible)
         )
-        XCTAssertEqual(empty.title, "No agent or model")
+        XCTAssertEqual(empty.title, Copy.FirstStart.noAgentOrModel)
         XCTAssertEqual(empty.note, "19.4 of 36 GB memory free.")
         XCTAssertEqual(empty.short, "19.4 of 36 GB memory free.")
 
@@ -1065,7 +1122,7 @@ final class ModelTests: XCTestCase {
             memory: memory,
             readySummary: MacReadySummary(agents: [signedOut], models: ineligible)
         )
-        XCTAssertEqual(ineligibleOnly.title, "No agent or model")
+        XCTAssertEqual(ineligibleOnly.title, Copy.FirstStart.noAgentOrModel)
 
         let noneLoadedWithMissingDrive = MacSentence(
             supervisorState: running,
@@ -1093,7 +1150,7 @@ final class ModelTests: XCTestCase {
             isConnected: true,
             readySummary: MacReadySummary(agents: [], models: [])
         )
-        XCTAssertEqual(checking.title, "Checking for models")
+        XCTAssertEqual(checking.title, "This Mac")
         XCTAssertEqual(checking.note, "")
 
         let starting = MacSentence(
@@ -1247,7 +1304,7 @@ final class ModelTests: XCTestCase {
             memory: memory,
             readySummary: MacReadySummary(agents: [], models: [])
         )
-        XCTAssertEqual(oneRestart.title, "No agent or model")
+        XCTAssertEqual(oneRestart.title, Copy.FirstStart.noAgentOrModel)
 
         let repeatedRestart = MacSentence(
             supervisorState: .restarting(count: 3),
@@ -2175,6 +2232,30 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(reopenModel.haltedLostLines, 4)
     }
 
+    func testQueuedEditSurvivesDeliveryWhileTypingOrSaving() {
+        var box = "Next question"
+        func recover(_ text: String) { box = QueueEdit.keeping(text, in: box) }
+        let typing = QueueEdit("Original")
+        typing.text = "Half written"
+        typing.leave(recover: recover)
+        typing.leave(recover: recover)
+        XCTAssertEqual(box, "Next question\n\nHalf written")
+        for saved in [true, false] {
+            let edit = QueueEdit("Original")
+            edit.text = "Updated"
+            edit.saving = true
+            edit.leave(recover: recover)
+            XCTAssertFalse(box.contains("Updated"))
+            edit.finish(saved: saved, submitted: edit.text, recover: recover)
+        }
+        let cancelled = QueueEdit("Original")
+        cancelled.text = "Discard"
+        cancelled.cancel()
+        cancelled.leave(recover: recover)
+        QueueEdit("Same").leave(recover: recover)
+        XCTAssertEqual(box, "Next question\n\nHalf written\n\nUpdated")
+    }
+
     func testPullRequestPanelPolicyAndFallbackMode() {
         let open = PullRequestDetail(
             request: PullRequestSummary(number: 214, title: "Rate limits", state: "open", failed: 1, waitsFor: "checks", unresolvedComments: 1, headSHA: "sha-1", host: .github),
@@ -2182,6 +2263,24 @@ final class ModelTests: XCTestCase {
             headSHA: "sha-1",
             autoMerge: false
         )
+        XCTAssertFalse(open.recommendsMerge)
+        var changed = PullRequestDetail(request: PullRequestSummary(number: 214, headSHA: "abc"))
+        XCTAssertTrue(changed.recommendsMerge)
+        changed.checks = [PullRequestCheck(name: "Tests", state: "running")]
+        XCTAssertFalse(changed.recommendsMerge)
+        XCTAssertEqual(changed.displayRequest?.statusSummary, Copy.Screen.labelChecksRunning)
+        changed.checks[0].state = "failed"
+        XCTAssertEqual(changed.displayRequest?.failed, 1)
+        XCTAssertFalse(changed.recommendsMerge)
+        changed.checks = []
+        for reason in ["clash", "changes", "review", "checks"] {
+            changed.request?.waitsFor = reason
+            XCTAssertFalse(changed.recommendsMerge)
+        }
+        changed.request?.waitsFor = nil
+        changed.request?.state = "unknown"
+        XCTAssertTrue(PullRequestPanelPolicy.availableActions(for: changed).isEmpty)
+        XCTAssertFalse(changed.recommendsMerge)
         XCTAssertEqual(PullRequestPanelPolicy.hostName(for: open), "GitHub")
         XCTAssertEqual(PullRequestPanelPolicy.stateSummary(for: open), "Open on GitHub, 1 check failed, 1 unresolved comment")
         XCTAssertEqual(PullRequestPanelPolicy.baseLine(for: open), "Into hyg/parent, auto-merge off")
@@ -4052,13 +4151,13 @@ final class ModelTests: XCTestCase {
             handOverAuto: false,
             suggestLocalWhenLow: true,
             fallbackOrder: ["codex", "antigravity", "local"],
-            guards: GuardSettings(noProgressShare: 0.025)
+            guards: GuardSettings(minFreeDiskGB: 2.5)
         )
         var draft = GuardSettingsDraft(settings: settings, availableAgentIDs: ["claude", "codex", "local"])
         XCTAssertTrue(draft.isValid)
         XCTAssertEqual(draft.fallbackOrder, ["codex", "antigravity", "local"])
         XCTAssertEqual(draft.unrankedAgentIDs, ["claude"])
-        XCTAssertEqual(draft.noProgressShare, "0.025")
+        XCTAssertEqual(draft.minFreeDiskGB, "2.5")
         XCTAssertFalse(draft.hasChanges(from: settings))
         XCTAssertNil(draft.makeUpdate(from: settings))
 
@@ -4089,7 +4188,6 @@ final class ModelTests: XCTestCase {
 
         let update = draft.makeUpdate(from: settings)
         XCTAssertEqual(update?.guards?.sameErrorLimit, 5)
-        XCTAssertEqual(update?.guards?.noProgressShare, 0.025)
         XCTAssertEqual(update?.guards?.minFreeDiskGB, 3.5)
         XCTAssertEqual(update?.fallbackOrder, ["codex", "local", "antigravity"])
     }

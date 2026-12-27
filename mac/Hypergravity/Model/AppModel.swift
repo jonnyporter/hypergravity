@@ -297,6 +297,8 @@ final class AppModel {
         isConnected = true
     }
 
+    func setStatusForTesting(_ status: ServerStatus?) { self.status = status }
+
     func setClientForTesting(_ client: APIClient?) {
         self.client = client
         projectWorks = [:]
@@ -2161,7 +2163,7 @@ final class AppModel {
         var result: [String] = []
         result.reserveCapacity(min(all.count, limit))
         for path in all {
-            guard !path.isEmpty, !ConversationDisplay.isQuestionFolder(path), seen.insert(path).inserted else { continue }
+            guard !path.isEmpty, !WithoutProject.covers(path), seen.insert(path).inserted else { continue }
             result.append(path)
             if result.count >= limit { break }
         }
@@ -2173,6 +2175,12 @@ final class AppModel {
     }
 
     var suggestedFolder: String? { folders.first }
+
+    /// Where a new session works until somebody chooses.
+    var startFolder: String { StartPage.folder(sessions) }
+
+    /// Somebody who has never worked with Git is not asked about it.
+    var knowsGit: Bool { suggestedFolders.contains(where: \.hasGit) || sessions.contains { $0.branch != nil } }
 
     /// Loads suggested folders for first start and `FolderChoice`, retrying briefly while the
     /// helper reports `looking: true` and clearing the flag when retries end or cancel.
@@ -2477,10 +2485,7 @@ final class AppModel {
             problem = Copy.Screen.labelHypergravityIsStillStartingTryAgainIn
             return nil
         }
-        guard let folder = new.folder ?? suggestedFolder else {
-            problem = Copy.Screen.labelChooseAFolderFirst
-            return nil
-        }
+        let folder = new.folder ?? startFolder
         guard let worker = new.worker ?? suggestedWorker,
               Self.isWorkerStartable(
                   worker,
@@ -2495,24 +2500,25 @@ final class AppModel {
             problem = Copy.Speaking.audioUnsupported
             return nil
         }
+        let start = WithoutProject.start(folder, mode: new.mode, on: status)
         do {
             let session = try await client.createSession(CreateSessionRequest(
                 title: nil,
-                workspacePath: folder,
+                workspacePath: start.path,
                 agentID: worker.agentID,
                 ownCopy: new.ownCopy,
                 modelID: worker.modelID,
                 reasoningEffort: new.effort,
-                agentMode: new.mode,
+                agentMode: start.mode,
                 sandboxPolicy: new.sandbox,
                 contextLength: new.contextLength,
                 autoApprove: new.approvesAll,
-                repos: new.repositories.ids(in: folder)
+                repos: new.repositories.ids(in: folder),
+                firstWords: new.text,
+                fast: new.isFast && worker.fastPrice(agents: agents) != nil
             ), bypassDefault: startMode == .bypass ? preferences.bypassDefault : nil)
-            if !isQuick && folder != ConversationDisplay.questionFolder {
-                preferences.used(folder: folder)
-                preferences.lastMode = preferences.lastMode.remembered(after: new.mode, in: folder)
-            }
+            if !isQuick, !WithoutProject.covers(folder) { preferences.used(folder: folder) }
+            if !isQuick { preferences.lastMode = preferences.lastMode.remembered(after: start.mode, in: start.path) }
             savedCount += 1
             replace(session)
             if let conversation = conversation(session.id) {
@@ -3473,7 +3479,12 @@ struct NewSession: Equatable {
     var pictures: [String] = []
     /// `nil` for the suggested one.
     var folder: String?
-    var worker: Worker?
+    var worker: Worker? {
+        // Another one starts at the usual speed, since the faster one costs more.
+        didSet { if worker != oldValue { isFast = false } }
+    }
+    /// The faster service of the plan, which not every model has.
+    var isFast = false
     var ownCopy = false
     var repositories = SessionRepositories()
     var mode: AgentMode = .auto

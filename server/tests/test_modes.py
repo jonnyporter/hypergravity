@@ -28,6 +28,10 @@ def test_create_requires_a_decision_even_without_headers(client: TestClient, tmp
     view = see(client, "POST", target, body)
     assert {"Play", "Codex", str(tmp_path.resolve()), get_hostname()} <= set(view["facts"])
     assert view["warning"] == words.SURE_BYPASS
+    assert view["title"] == words.sure_bypass("Play") and " for " in view["title"]
+    assert view["reversible"] and not view["destructive"] and view["undo"] == words.SURE_UNDO["bypass"]
+    local = see(client, "POST", target, {**body, "agent_id": "local"})
+    assert words.SURE_LOCAL_MODEL in local["facts"] and "local" not in local["facts"]
     assert client.post(target, headers=yes(view), json={**body, "title": "Other"}).status_code == 409
     assert client.post(target, headers=yes(view), json=body).status_code == 409
     good = yes(see(client, "POST", target, body))

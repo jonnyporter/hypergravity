@@ -61,13 +61,12 @@ private struct ProjectScreenBody: View {
         VStack(spacing: 0) {
             ProjectBar(title: work.picture?.name ?? PathWords.name(path), path: path) {
                 if work.capabilities.projects, !work.isFolderMissing, offlineIssue == nil {
-                    Button(Copy.Project.newSession) {
+                    IconButton(.new, Copy.Project.newSession, color: HG.ink) {
                         let draft = NewSessionDraft(mode: appState.startMode)
                         draft.folder = work.picture?.path ?? path
                         navigator.open(.newSession(draft))
                     }
-                    .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
-                    .fixedSize()
+                    .atEdge(.trailing)
                 }
             }
             if actionsSpace.state.showsTabBar {
@@ -708,7 +707,6 @@ private struct ProjectBar<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     @EnvironmentObject private var navigator: Navigator
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -722,20 +720,9 @@ private struct ProjectBar<Trailing: View>: View {
                     .truncationMode(.middle)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                if !typeSize.isAccessibilitySize {
-                    trailing
-                        .type(.label)
-                        .foregroundStyle(HG.muted)
-                        .fixedSize()
-                }
+                trailing.fixedSize()
             }
             .frame(minHeight: 44)
-            if typeSize.isAccessibilitySize {
-                trailing
-                    .type(.label)
-                    .foregroundStyle(HG.muted)
-                    .padding(.leading, 52)
-            }
         }
         .padding(.top, 3)
         .padding(.leading, 12)

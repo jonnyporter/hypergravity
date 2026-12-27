@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, PrivateAttr
 from .. import words
 from ..efforts import is_effort, ordered
 from ..lifecycle import CommandRegistry
-from .acp import NEEDS_SIGN_IN, option_values, options_map, start_acp
+from .acp import NEEDS_SIGN_IN, option_descriptions, option_values, options_map, start_acp
 from .adapters import ADAPTERS
 from .codex import start_codex, usage_of
 from .process import AgentProblem, RpcError, run
@@ -147,6 +147,8 @@ class AgentModel(BaseModel):
     stands_for: str | None = None
     accepts_audio: bool = False
     fast_description: str | None = None
+    # What its maker says it is good for, in the maker's own words.
+    description: str | None = None
 
 
 class AgentUsage(BaseModel):
@@ -171,6 +173,8 @@ class AgentInfo(BaseModel):
     sign_in_on: list[Where] = Field(default_factory=list)
     # Somebody is signing in right now, or it did not work out.
     sign_in: SignIn | None = None
+    # Its sign-in asks questions of its own, so the app on the Mac shows them and passes the answers on.
+    sign_in_asks: bool = False
     version: str | None = None
     can_check_update: bool = False
     # The app of the maker that it is a part of, such as "ChatGPT".
@@ -466,6 +470,7 @@ def _signed_out(
     if way is None:
         if info.command:
             info.detail = words.sign_in_yourself(info.name, info.command)
+            info.sign_in_asks = True
         else:
             info.detail = words.sign_in_with_program(info.name)
         return
@@ -531,8 +536,18 @@ def _finish_registered(task: asyncio.Task[None], pid: int) -> None:
     CommandRegistry.shared().finished(pid)
 
 
+# Long enough for a sentence. A program that says more than that is not telling a person what to choose.
+_MOST_DESCRIPTION = 300
+
+
+def _description(said: Any) -> str | None:
+    words = " ".join(said.split()) if isinstance(said, str) else ""
+    return words[:_MOST_DESCRIPTION] or None
+
+
 def _parse_claude_models(raw_models: list[Any]) -> list[AgentModel]:
     entries: list[tuple[str, str, list[str], str | None, bool]] = []
+    said: dict[str, str | None] = {}
     seen: set[str] = set()
     for raw in raw_models:
         if not isinstance(raw, dict):
@@ -554,6 +569,7 @@ def _parse_claude_models(raw_models: list[Any]) -> list[AgentModel]:
         resolved = raw.get("resolvedModel")
         resolved_id = resolved.strip() if isinstance(resolved, str) and resolved.strip() else None
         entries.append((model_id, name, levels, resolved_id, model_id.startswith("claude-")))
+        said[model_id] = _description(raw.get("description"))
 
     if not entries:
         return []
@@ -578,6 +594,7 @@ def _parse_claude_models(raw_models: list[Any]) -> list[AgentModel]:
                     name=_ITS_DEFAULT,
                     efforts=levels,
                     stands_for=by_resolved.get(resolved_id) if resolved_id else None,
+                    description=said[model_id],
                 )
             )
         else:
@@ -587,6 +604,7 @@ def _parse_claude_models(raw_models: list[Any]) -> list[AgentModel]:
                     name=name,
                     efforts=levels,
                     is_older=is_older,
+                    description=said[model_id],
                 )
             )
 
@@ -756,6 +774,7 @@ async def _check_codex(
             account.get("accountId"), account.get("id"), account.get("email"), info.plan
         )
         try:
+            followed_by: dict[str, Any] = {}
             for model in (await ask("model/list", "data"))["data"]:
                 if model.get("hidden"):
                     continue
@@ -784,10 +803,19 @@ async def _check_codex(
                         name=model["displayName"],
                         efforts=levels,
                         default_effort=default_effort,
+                        description=_description(model.get("description")),
                     )
                 )
+                followed_by[model["model"]] = model.get("upgrade")
                 if model.get("isDefault"):
                     info.default_model = model["model"]
+            for known in info.models:
+                # Only when the newer one can be chosen too.
+                successor = followed_by.get(known.id)
+                known.is_older = (
+                    known.id not in (info.default_model, successor)
+                    and any(other.id == successor for other in info.models)
+                )
         except (_Lacks, AttributeError, LookupError, TypeError, ValueError):
             info.models = []
         _always_a_model(info)
@@ -856,6 +884,7 @@ async def _check_acp(
                 raw_models = option_values(model_option)
                 if not raw_models:
                     raise ValueError("models")
+                said = option_descriptions(model_option)
                 default_model = str(model_option.get("currentValue") or "default")
                 info.default_model = default_model
             except (AttributeError, LookupError, TypeError, ValueError):
@@ -898,6 +927,7 @@ async def _check_acp(
                         name=name,
                         efforts=list(per_model.get(model_id, ([], None))[0]),
                         default_effort=per_model.get(model_id, ([], None))[1],
+                        description=_description(said.get(model_id)),
                     )
                     for model_id, name in raw_models.items()
                 ]

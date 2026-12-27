@@ -8,32 +8,43 @@ struct PlanProgress: Equatable, Sendable {
     let position: Int
     /// Whether it is at it now. A step can be under way in the plan and nobody works on it.
     let isWorking: Bool
+    /// The title counts the done steps itself.
+    private let saysHowFar: Bool
 
     init?(steps: [PlanStep], focus: String? = nil, isWorking: Bool = true) {
         let focus = focus?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !steps.isEmpty || !focus.isEmpty else { return nil }
         self.steps = steps
         self.isWorking = isWorking
+        // A bare "3 of 3" beside a step that did not start reads as finished. Where no step is
+        // under way, the line says how many are done and which one comes.
+        var says = false
+        func line(_ index: Int, _ words: (String, String, String) -> String) -> String {
+            says = true
+            let done = steps.filter { $0.status == .done }.count
+            return words("\(done)", "\(steps.count)", steps[index].title)
+        }
         if steps.isEmpty {
             title = focus
             position = 0
         } else if let index = steps.firstIndex(where: { $0.status == .inProgress }) {
-            title = isWorking ? steps[index].title : Copy.Transcript.labelNotFinished + steps[index].title
+            title = isWorking ? steps[index].title : line(index, Copy.Transcript.planUnfinished)
             position = index + 1
         } else if let index = steps.firstIndex(where: { $0.status == .pending }) {
-            title = (isWorking ? Copy.Transcript.labelNext : Copy.Transcript.labelNotStarted) + steps[index].title
+            title = line(index, Copy.Transcript.planNext)
             position = index + 1
         } else {
             let failed = steps.filter { $0.status == .failed }.count
             title = failed > 0 ? Copy.Transcript.labelOfFailed("\(failed)", "\(trPlural("CountWords.step", steps.count, "{1} step", "{1} steps", CountWords.number(steps.count)))") : Copy.Transcript.labelPlanDone2
             position = steps.count
         }
+        saysHowFar = says
     }
 
-    /// "2 of 5", unless the title counts already how many failed.
+    /// "2 of 5", unless the title counts already.
     var count: String? {
         let isOver = !steps.contains { $0.status == .inProgress || $0.status == .pending }
-        guard !steps.isEmpty, !(isOver && steps.contains { $0.status == .failed }) else { return nil }
+        guard !saysHowFar, !steps.isEmpty, !(isOver && steps.contains { $0.status == .failed }) else { return nil }
         return Copy.Screen.labelOf2("\(position)", "\(steps.count)")
     }
 }
@@ -48,41 +59,15 @@ struct PlanStrip: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { isOpen.toggle() }
-            } label: {
-                VStack(alignment: .leading, spacing: 9) {
-                    if !progress.steps.isEmpty {
-                        HStack(spacing: progress.steps.count > 12 ? 2 : 4) {
-                            ForEach(Array(progress.steps.enumerated()), id: \.offset) { _, step in
-                                Capsule().fill(color(for: step.status)).frame(height: 3)
-                            }
-                        }
-                        .accessibilityHidden(true)
-                    }
-                    let layout = typeSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-                    layout {
-                        // Open, the list below names the step itself.
-                        Text(isOpen ? Copy.Screen.labelPlan : progress.title)
-                            .foregroundStyle(isOpen ? HG.muted : HG.ink)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if let count = progress.count {
-                            Text(count).foregroundStyle(HG.dim).fixedSize()
-                        }
-                    }
-                    .type(.label)
+            if typeSize.isAccessibilitySize {
+                // With little room one line is enough, and a tap still opens the whole list.
+                ViewThatFits(in: .vertical) {
+                    line(isShort: false)
+                    line(isShort: true)
                 }
-                .padding(.bottom, 14)
+            } else {
+                line(isShort: false)
             }
-            .buttonStyle(.row)
-            .disabled(progress.steps.isEmpty)
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(isOpen ? Copy.Files.isOpen : Copy.Files.isClosed)
-            .accessibilityHint(isOpen ? Copy.Screen.labelHidesThePlan : Copy.Screen.labelShowsThePlan)
 
             if isOpen {
                 // The conversation keeps most of the screen, however long the plan is.
@@ -106,6 +91,47 @@ struct PlanStrip: View {
         .onChange(of: progress.isWorking) { _, isWorking in
             if !isWorking { isOpen = false }
         }
+    }
+
+    private func line(isShort: Bool) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { isOpen.toggle() }
+        } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                if !progress.steps.isEmpty {
+                    HStack(spacing: progress.steps.count > 12 ? 2 : 4) {
+                        ForEach(Array(progress.steps.enumerated()), id: \.offset) { _, step in
+                            Capsule().fill(color(for: step.status)).frame(height: 3)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                }
+                let isLarge = typeSize.isAccessibilitySize && !isShort
+                let layout = isLarge
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+                layout {
+                    // Open, the list below names the step itself.
+                    Text(isOpen ? Copy.Screen.labelPlan : progress.title)
+                        .foregroundStyle(isOpen ? HG.muted : HG.ink)
+                        .lineLimit(isLarge ? nil : 1)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !isShort, let count = progress.count {
+                        Text(count).foregroundStyle(HG.dim).fixedSize()
+                    }
+                }
+                .type(.label)
+            }
+            .padding(.bottom, 14)
+        }
+        .buttonStyle(.row)
+        // It never runs into the line above it, however little room there is.
+        .fixedSize(horizontal: false, vertical: true)
+        .disabled(progress.steps.isEmpty)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(isOpen ? Copy.Files.isOpen : Copy.Files.isClosed)
+        .accessibilityHint(isOpen ? Copy.Screen.labelHidesThePlan : Copy.Screen.labelShowsThePlan)
     }
 
     private var rows: some View {

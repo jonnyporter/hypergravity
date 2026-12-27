@@ -429,11 +429,11 @@ async def test_thousands_commas_and_singular_units() -> None:
     assert str(failed_step) == "Ran pytest, 1,200 failed"
 
     assert words.ending_of({"last_run": {"outcome": "turn_limit", "detail": "1"}}) == (
-        "Reached limit of 1 turn",
+        "The agent stopped at its own limit of 1 step",
         False,
     )
     assert words.ending_of({"last_run": {"outcome": "turn_limit", "detail": "1200"}}) == (
-        "Reached limit of 1,200 turns",
+        "The agent stopped at its own limit of 1,200 steps",
         False,
     )
     assert words.ending_of(

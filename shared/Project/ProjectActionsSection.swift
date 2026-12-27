@@ -271,11 +271,7 @@ struct ProjectActionsSection: View {
     ) -> some View {
         Flow(spacing: 12, lineSpacing: 0) {
             if words.showsOpenButton, let url = action.safePreviewURL, let onOpenURL {
-                Button(Copy.Actions.open) {
-                    onOpenURL(url)
-                }
-                .plainButton()
-                .fixedSize()
+                IconButton(.outside, Copy.Actions.open, size: Sized.iconSmall) { onOpenURL(url) }
             }
             Button(words.primaryButtonTitle) {
                 if action.isRunning {

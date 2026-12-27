@@ -818,7 +818,7 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
     for name in ("claude", "codex"):
         (programs / f"signed-out-{name}").touch()
     listed = home.hyg(here, "agents").stdout
-    assert f"Claude Code  isn’t signed in. Run `{programs}/claude auth login` in Terminal" in listed
+    assert "Claude Code  isn’t signed in. Run hyg agents sign-in claude.\n" in listed
     assert "Codex  isn’t signed in. Run hyg agents sign-in codex.\n" in listed
     assert "Antigravity  hyg agents install antigravity" in listed.splitlines()
     assert "curl " not in listed
@@ -848,8 +848,13 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
         assert terminal.ends() == 0
     assert "Codex  ready, Plus plan, Week: 84% used" in home.hyg(here, "agents").stdout
     assert (programs / "notes.jsonl").read_text().count('"page"') == 2, "with a code no page opens here"
-    # Claude Code has no button, here neither.
-    assert "in Terminal" in home.hyg(here, "agents", "sign-in", "claude").stderr
+    # Claude Code signs in by its own program, and that opens the page on this Mac.
+    assert "Sign in to Claude Code on your Mac" in home.hyg(here, "agents", "sign-in", "claude", "--code").stderr
+    terminal = home.terminal(here, "agents", "sign-in", "claude")
+    terminal.sees("Sign in on the Anthropic page")
+    (programs / "person").write_text("signs in")
+    terminal.sees("Claude Code  ready")
+    assert terminal.ends() == 0
     assert "Unknown agent “somebody”. Choose" in home.hyg(here, "agents", "sign-in", "somebody").stderr
     assert "To sign in, run: hyg agents sign-in codex" in home.hyg(here, "agents", "codex").stderr
 
@@ -2032,6 +2037,52 @@ def test_no_project_and_retitle(home: Home) -> None:
     renamed = home.hyg(folder, "retitle", session["id"])
     assert renamed.returncode == 0, renamed.stderr
     assert renamed.stdout.strip() == home.last()["title"] != session["title"]
+
+
+def test_work_without_a_project(home: Home) -> None:
+    beside = home.folder("beside")
+    made = home.hyg(beside, "--no-project", "--mode", "auto", "[write list.md]", "a packing list")
+    assert made.returncode == 0, made.stderr
+    session = home.last()
+    folder = Path(session["workspace_path"])
+    assert session["without_project"] and session["agent_mode"] == "auto"
+    assert folder.parent == home.root / "Hypergravity" and folder.name.endswith(" Write list md a packing list")
+    assert (folder / "list.md").is_file() and not (beside / "list.md").exists()
+    # A question about nothing leaves nothing, and the conversation goes on in the same place.
+    asked = home.hyg(beside, "plan", "--no-project", "a week in Kyoto")
+    assert asked.returncode == 0, asked.stderr
+    trip = home.last()
+    assert trip["agent_mode"] == "plan" and trip["without_project"] and not Path(trip["workspace_path"]).exists()
+    assert home.hyg(beside, "go", "-s", trip["id"], "--mode", "auto", "[write kyoto.md]").returncode == 0
+    assert (Path(trip["workspace_path"]) / "kyoto.md").is_file()
+
+    done = home.hyg(beside, "project", "make", session["id"])
+    assert done.returncode == 0 and folder.name in done.stdout, done.stderr
+    assert "without_project" not in home.api("GET", f"/api/sessions/{session['id']}")["session"]
+    again = home.hyg(beside, "project", "make", session["id"])
+    assert again.returncode == 1 and words.HAS_PROJECT in again.stderr
+
+
+async def test_an_older_helper_is_not_asked_to_work_without_a_project() -> None:
+    from types import SimpleNamespace
+
+    from hypergravity_server.hyg import commands
+
+    seen: list[str] = []
+
+    def before(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(200, json={"bypass_modes": True})
+
+    client = httpx.AsyncClient(base_url="http://127.0.0.1", transport=httpx.MockTransport(before))
+    async with Mac("http://127.0.0.1", "tok", client=client) as mac:
+        desk: Any = SimpleNamespace(mac=mac, folder=Path("/x"), args=SimpleNamespace(no_project=True, mode=None, text="a table"))
+        with pytest.raises(HygProblem, match=re.escape(str(words.NO_PROJECT_OLD))):
+            await commands.place_for_new(desk)
+        # It has always known questions.
+        desk.args.mode = "ask"
+        assert await commands.place_for_new(desk) == {"workspace_path": "hypergravity://question"}
+    assert seen == ["/api/status"]
 
 
 async def test_quiet_steps_persist_and_keep_failures(tmp_path, monkeypatch):

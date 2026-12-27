@@ -81,6 +81,35 @@ final class WindowModel {
             }
         }
 
+        var icon: Icon {
+            switch self {
+            case .changes: return .changes
+            case .preview: return .preview
+            case .checks: return .checks
+            case .files: return .folder
+            case .env: return .key
+            case .plan: return .plan
+            case .clash: return .clash
+            case .main: return .branch
+            case .request: return .request
+            case .race: return .race
+            case .workList: return .tasks
+            }
+        }
+
+        /// The keys that open it, for those that have some.
+        var keys: String? {
+            switch self {
+            case .changes: return AppCommand.changes.keys
+            case .preview: return AppCommand.preview.keys
+            case .checks: return AppCommand.checks.keys
+            case .files: return AppCommand.files.keys
+            case .env: return AppCommand.env.keys
+            case .plan: return AppCommand.plan.keys
+            case .clash, .main, .request, .race, .workList: return nil
+            }
+        }
+
         /// The tabs of the panel. Plan, checks, race, and pull request tabs only appear when available.
         static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasRequest: Bool = false, hasRace: Bool = false, hasPreview: Bool = false, hasWorkList: Bool = false) -> [Side] {
             var order: [Side] = []
@@ -217,6 +246,19 @@ final class WindowModel {
         let saved = MessageDrafts.shared[MessageDrafts.project(folder)]
         new.text = saved?.text ?? ""
         new.pictures = saved?.pictures ?? []
+    }
+
+    /// The folder for what stands in the box. The words go along, and the ones that waited there change places with them.
+    func work(in folder: String) {
+        let old = new.folder
+        guard folder != old else { return }
+        guard !(new.text.isEmpty && new.pictures.isEmpty) else { return new.folder = folder }
+        let there = MessageDrafts.shared[MessageDrafts.project(folder)]
+        changingDraft = true
+        new.folder = folder
+        changingDraft = false
+        MessageDrafts.shared.put(MessageDrafts.project(old), there?.text ?? "", there?.pictures ?? [])
+        MessageDrafts.shared.put(MessageDrafts.project(folder), new.text, new.pictures)
     }
 
     var new = NewSession() {
@@ -768,6 +810,36 @@ final class WindowModel {
         )
     }
 
+    /// Nobody can work yet, but the message can be written and waits.
+    func canWait(_ app: AppModel) -> Bool {
+        !startVoice.isBusy && startVoice.state.attachedClip == nil && new.isReady && !isStarting && queuedStart == nil
+            && (!app.isConnected || app.suggestedWorker == nil) && selectedDownload(in: app) == nil
+    }
+
+    func waitForAnybody(_ app: AppModel) {
+        guard canWait(app), let draft = makeQueuedDraft(fallbackFolder: app.startFolder),
+              case let .armed(queued) = QueuedStart.arm(draft: draft, keys: keys) else { return }
+        app.problem = nil
+        queuedStart = queued
+        syncQueuedStartWatch(with: app.modelsWork)
+    }
+
+    /// Starts what waits as soon as it can.
+    func advanceQueuedStart(_ app: AppModel, downloads: [ModelDownload]? = nil, hasLoadedDownloads: Bool? = nil) {
+        guard let queued = queuedStart, !isStarting else { return }
+        if queued.waitsForAnybody {
+            guard app.isConnected, let worker = app.suggestedWorker,
+                  AppModel.isWorkerStartable(worker, models: app.models, agents: app.agents, modelsLoaded: app.modelsWork?.hasLoaded ?? true)
+            else { return }
+            start(queued, as: worker, app)
+        } else if let work = app.modelsWork {
+            advanceQueuedStart(
+                downloads: downloads ?? work.downloads, cancelledDownloadIDs: work.cancelledDownloadIDs, models: work.rows,
+                hasLoadedDownloads: hasLoadedDownloads ?? app.hasLoadedDownloads, hasLoadedModels: work.hasLoaded, app: app
+            )
+        }
+    }
+
     func resetNew(_ app: AppModel) {
         var next = NewSession()
         next.mode = app.startMode
@@ -788,7 +860,7 @@ final class WindowModel {
         if let existing = queuedStart {
             return .armed(existing)
         }
-        guard let draft = makeQueuedDraft(fallbackFolder: app.suggestedFolder) else {
+        guard let draft = makeQueuedDraft(fallbackFolder: app.startFolder) else {
             return .emptyDraft
         }
         let result = QueuedStart.arm(download: download, draft: draft, keys: keys)
@@ -903,38 +975,50 @@ final class WindowModel {
             app.problem = reason
         case .readyToStart:
             guard let worker = queued.startWorker else { return }
-            let draft = queued.draft
-            let placeholderWorker = Worker(modelID: "download:\(queued.downloadID)")
-            let request = NewSession(
-                text: draft.text,
-                pictures: draft.pictures,
-                folder: draft.folder,
-                worker: worker,
-                ownCopy: draft.ownCopy,
-                repositories: draft.repositories,
-                mode: draft.mode,
-                effort: draft.effort,
-                sandbox: draft.sandbox,
-                contextLength: draft.contextLength,
-                approvesAll: draft.approvesAll
-            )
-            queuedStart = nil
-            releaseQueuedStartWatchIfDone()
-            isStarting = true
-            Task {
-                defer { isStarting = false }
-                guard let id = await app.startSession(request) else {
-                    Self.applyQueuedStartFailure(
-                        to: &new,
-                        placeholderWorker: placeholderWorker,
-                        arrivedWorker: worker
-                    )
-                    return
-                }
-                resetNew(app)
-                show(id)
-            }
+            start(queued, as: worker, app)
         }
+    }
+
+    private func start(_ queued: QueuedStart, as worker: Worker, _ app: AppModel) {
+        let draft = queued.draft
+        let request = NewSession(
+            text: draft.text,
+            pictures: draft.pictures,
+            folder: draft.folder,
+            worker: worker,
+            ownCopy: draft.ownCopy,
+            repositories: draft.repositories,
+            mode: draft.mode,
+            effort: draft.effort,
+            sandbox: draft.sandbox,
+            contextLength: draft.contextLength,
+            approvesAll: draft.approvesAll
+        )
+        queuedStart = nil
+        releaseQueuedStartWatchIfDone()
+        isStarting = true
+        let began = ContinuousClock.now
+        Task {
+            defer { isStarting = false }
+            guard let id = await app.startSession(request) else {
+                Self.applyQueuedStartFailure(
+                    to: &new,
+                    placeholderWorker: Worker(modelID: "download:\(queued.downloadID)"),
+                    arrivedWorker: worker
+                )
+                return
+            }
+            await boxHasMoved(since: began)
+            resetNew(app)
+            // Whoever looks at something else by now is left there.
+            if place == .start { show(id) }
+        }
+    }
+
+    /// The box is on its way down to where it stands in the conversation, which takes its place then.
+    func boxHasMoved(since began: ContinuousClock.Instant) async {
+        guard place == .start, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        try? await Task.sleep(until: began + .milliseconds(340), clock: .continuous)
     }
 
     func syncQueuedStartWatch(with work: ModelsWork?) {

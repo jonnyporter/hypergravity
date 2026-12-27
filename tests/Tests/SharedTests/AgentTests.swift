@@ -164,7 +164,7 @@ struct AgentSetupTests {
         let signedOut = try agent(["state": "signed_out", "sign_in_on": ["mac", "phone"], "command": "codex login"])
         #expect(signedOut.help(on: .mac) == .signIn)
         #expect(signedOut.help(on: .phone) == .signIn)
-        // Claude Code is signed in to in Terminal, and that is on the Mac.
+        // From an older helper there is only the command for Terminal, and that is on the Mac.
         let inTerminal = try agent(["state": "signed_out", "command": "claude auth login"])
         #expect(inTerminal.help(on: .mac) == .copy("claude auth login"))
         #expect(inTerminal.help(on: .phone) == nil)
@@ -177,6 +177,21 @@ struct AgentSetupTests {
         #expect(old.help(on: .mac) == .copy("codex update"))
         #expect(try agent(["state": "too_old", "install": ["page": "https://example.com/get"]]).help(on: .mac) == .get(URL(string: "https://example.com/get")!))
         #expect(try agent(["state": "problem", "command": "codex login"]).help(on: .mac) == nil)
+    }
+
+    @Test func oneThatAsksQuestionsIsAnsweredOnThisMac() throws {
+        let fields: [String: Any] = [
+            "id": "opencode", "name": "OpenCode", "state": "signed_out", "sign_in_asks": true, "command": "opencode auth login",
+            "detail": "OpenCode isn’t signed in. Run `opencode auth login` in Terminal.",
+        ]
+        let asks = try agent(fields)
+        #expect(asks.help(on: .mac) == .answer && asks.canSignIn(on: .mac))
+        #expect(asks.help(on: .phone) == nil && !asks.canSignIn(on: .phone))
+        // With a button for it nobody is sent to Terminal.
+        #expect(asks.setupProblem == Copy.Screen.labelIsnTSignedInOnYourMac("OpenCode"))
+        // Its program runs on another Mac there, where nobody can answer it from here.
+        #expect(try agent(fields.merging(["place_id": "studio"]) { $1 }).help(on: .mac) == .copy("opencode auth login"))
+        #expect(try agent(["state": "ready", "sign_in_asks": true]).help(on: .mac) == nil)
     }
 
     @Test func saysHowFarSigningInIs() throws {

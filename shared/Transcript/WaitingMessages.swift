@@ -42,7 +42,7 @@ struct WaitingList: View {
                                             showing = false
                                             open(row.sessionID)
                                         } label: {
-                                            Label(row.title.isEmpty ? row.sessionID : row.title, systemImage: "bubble.left")
+                                            IconLabel(icon: .talk, title: row.title.isEmpty ? row.sessionID : row.title, size: Sized.iconSmall)
                                         }
                                         .disabled(row.state == .gone)
                                         WaitingRow(row: row)
@@ -109,7 +109,7 @@ private struct WaitingRow: View {
                 Text(verbatim: row.text).textSelection(.enabled)
                 if row.state != .checking {
                     HStack(spacing: 16) {
-                        Button(Copy.Screen.labelEdit) {
+                        Button(Copy.Screen.labelEdit, .edit) {
                             box.pause(row)
                             draft = row.text
                             editing = true

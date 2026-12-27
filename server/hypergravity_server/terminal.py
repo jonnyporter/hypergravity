@@ -1079,6 +1079,9 @@ class TerminalManager:
             updated_at=stamp,
         )
 
+    def is_open_in(self, folder: str) -> bool:
+        return any(item.cwd == folder and item.status == "running" for item in self._sessions.values())
+
     def list_terminals(self, session_id: str | None = None) -> list[TerminalInfo]:
         filter_session = validate_id(session_id, "session_id") if session_id is not None else None
         items: dict[str, TerminalInfo] = {}

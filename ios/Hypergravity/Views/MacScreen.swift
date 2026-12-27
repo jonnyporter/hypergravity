@@ -960,26 +960,16 @@ struct MacScreen: View {
                         ForEach(ModelListFilter.allCases) { Text($0.title).tag($0) }
                     }
                 } label: {
-                    FilterMark()
-                        .stroke(filter == .all ? HG.muted : HG.accentText, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                        .frame(width: 18, height: 11)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                    IconView(.filter)
                 }
+                .buttonStyle(.icon(isActive: filter != .all))
                 .accessibilityLabel(Copy.Screen.labelFilterModels)
                 .accessibilityValue(filter.title)
-                Button {
+                IconButton(.search, isSearching ? Copy.Screen.labelCloseSearch : Copy.Screen.labelSearchModels, isActive: isSearching) {
                     isSearching.toggle()
                     search = ""
                     searchHasFocus = isSearching
-                } label: {
-                    SearchMark()
-                        .stroke(isSearching ? HG.accentText : HG.muted, lineWidth: 1.6)
-                        .frame(width: 18, height: 18)
-                        .frame(width: 44, height: 44)
                 }
-                .buttonStyle(.row)
-                .accessibilityLabel(isSearching ? Copy.Screen.labelCloseSearch : Copy.Screen.labelSearchModels)
                 .padding(.trailing, -12)
             }
 
@@ -1261,26 +1251,16 @@ struct ModelList<Trailing: View>: View {
                             ForEach(Filter.allCases) { Text($0.title).tag($0) }
                         }
                     } label: {
-                        FilterMark()
-                            .stroke(filter == .all ? HG.muted : HG.accentText, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                            .frame(width: 18, height: 11)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                        IconView(.filter)
                     }
+                    .buttonStyle(.icon(isActive: filter != .all))
                     .accessibilityLabel(Copy.Screen.labelFilterModels)
                     .accessibilityValue(filter.title)
-                    Button {
+                    IconButton(.search, isSearching ? Copy.Screen.labelCloseSearch : Copy.Screen.labelSearchModels, isActive: isSearching) {
                         isSearching.toggle()
                         search = ""
                         searchHasFocus = isSearching
-                    } label: {
-                        SearchMark()
-                            .stroke(isSearching ? HG.accentText : HG.muted, lineWidth: 1.6)
-                            .frame(width: 18, height: 18)
-                            .frame(width: 44, height: 44)
                     }
-                    .buttonStyle(.row)
-                    .accessibilityLabel(isSearching ? Copy.Screen.labelCloseSearch : Copy.Screen.labelSearchModels)
                     .padding(.trailing, -12)
                 }
                 if isSearching {
@@ -1379,28 +1359,6 @@ struct ModelList<Trailing: View>: View {
         .overlay(alignment: .bottom) {
             if let progress { ModelProgressLine(progress: progress) }
         }
-    }
-}
-
-private struct SearchMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        let unit = rect.width / 18
-        var path = Path(ellipseIn: CGRect(x: 2 * unit, y: 2 * unit, width: 11 * unit, height: 11 * unit))
-        path.move(to: CGPoint(x: 11.7 * unit, y: 11.7 * unit))
-        path.addLine(to: CGPoint(x: 16.5 * unit, y: 16.5 * unit))
-        return path
-    }
-}
-
-private struct FilterMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        for (index, inset) in [0, 3.5, 7].enumerated() {
-            let y = rect.minY + rect.height * CGFloat(index) / 2
-            path.move(to: CGPoint(x: rect.minX + inset, y: y))
-            path.addLine(to: CGPoint(x: rect.maxX - inset, y: y))
-        }
-        return path
     }
 }
 

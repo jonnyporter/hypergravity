@@ -2251,7 +2251,7 @@ struct MultiRepoChecksView<Fallback: View>: View {
             case .waiting, .running:
                 if work?.reason != .checking || !elsewhere.contains(.stop) {
                     WorkButtons {} main: {
-                        Button(Copy.Checks.stop) { Task { await checks.stop(); await model.load() } }
+                        Button(Copy.Checks.stop, .stop) { Task { await checks.stop(); await model.load() } }
                             .mainButton(isFilled: false)
                             .disabled(checks.isSending || !isMacInReach)
                     }
@@ -2306,9 +2306,7 @@ private struct MultiRepoLiveOutput: View {
         .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
             if !end.isAtEnd {
-                Button(Copy.Checks.toEnd) { end.go(animated: !reduceMotion) }
-                    .mainButton(isFilled: false, size: .small)
-                    .background { Capsule(style: .circular).fill(HG.background) }
+                RoundButton(.toEnd, Copy.Checks.toEnd, isFilled: false) { end.go(animated: !reduceMotion) }
                     .padding(.bottom, 10)
             }
         }

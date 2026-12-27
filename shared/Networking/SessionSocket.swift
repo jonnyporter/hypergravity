@@ -126,6 +126,8 @@ final class SessionSocket: ObservableObject {
     #if HG_TESTING
     var examplePicture: Data?
 
+    func setConnectedForTesting() { connectionState = .connected }
+
     func setComputerForTesting(_ about: ComputerAbout, _ state: ComputerState) {
         computer.about = about
         computer.take(state)
@@ -183,6 +185,11 @@ final class SessionSocket: ObservableObject {
     @Published private(set) var work: Work?
     /// Latest second-agent review pushed over the socket.
     @Published private(set) var review: ChangeReview?
+    /// The finished work held against what was asked, and who would read it.
+    @Published private(set) var asked: AskedAnswer?
+    func take(_ answer: AskedAnswer?) {
+        if asked != answer { asked = answer }
+    }
     /// It has just stopped working, and what comes next is not said yet.
     @Published private(set) var isSettling = false
     /// What running checks print. Apart, so that only who shows it draws again.
@@ -207,7 +214,8 @@ final class SessionSocket: ObservableObject {
     private var deltaFlushTask: Task<Void, Never>?
 
     let sessionID: String
-    private let apiClient: APIClient
+    /// Also used by AskedSocket.swift.
+    let apiClient: APIClient
     private let urlSession: URLSession
     private let redirectDelegate: StrictRedirectDelegate
     private var webSocketTask: URLSessionWebSocketTask?
@@ -1699,19 +1707,22 @@ final class SessionSocket: ObservableObject {
     }
 
     /// Keeps the queued steer visible until the server acknowledges with `steer_cancelled` (M01).
-    func cancelSteer(steerID: String) async {
-        guard !cancellingSteerIDs.contains(steerID) else { return }
+    @discardableResult
+    func cancelSteer(steerID: String) async -> Bool {
+        guard !cancellingSteerIDs.contains(steerID) else { return false }
         guard hasActiveTransport, connectionState.isConnected else {
             lastError = Copy.Socket.yourMacIsntRespondingTheMessage
-            return
+            return false
         }
         cancellingSteerIDs.insert(steerID)
         do {
             try await sendEvent(.cancelSteer(steerID: steerID))
             lastError = nil
+            return true
         } catch {
             cancellingSteerIDs.remove(steerID)
             lastError = Copy.Socket.theMessageIsStillInLine("\(error.localizedDescription)")
+            return false
         }
     }
 
@@ -2272,6 +2283,9 @@ final class SessionSocket: ObservableObject {
         case let .reviewUpdated(new):
             if review != new { review = new }
             onReviewUpdated?(new)
+
+        case let .askedUpdated(new):
+            take(AskedAnswer(asked: new, with: asked?.with))
 
         case let .checkOutput(check, text):
             checkOutput.add(text, to: check)

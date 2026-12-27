@@ -11,6 +11,7 @@ import asyncio
 import json
 import math
 import os
+import re
 import statistics
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -241,6 +242,15 @@ def _canonical_project(project_path: str | None) -> str:
     if not project_path or not project_path.strip():
         return ""
     return os.path.realpath(project_path)
+
+
+_QUESTION_FOLDER = re.compile(r"/Questions/[0-9a-f-]{36}$")
+
+
+def _counted_as(project_path: str | None, own: set[str]) -> str:
+    """Work without a project has a folder each time, and counts together."""
+    found = _canonical_project(project_path)
+    return os.path.dirname(found) if found in own or _QUESTION_FOLDER.search(found) else found
 
 
 def _normalize_days(days: int) -> int:
@@ -601,6 +611,9 @@ async def _load_week_facts(
         ) as cur:
             sessions = {str(row["id"]): dict(row) for row in await cur.fetchall()}
 
+        async with conn.execute("SELECT path FROM own_folders WHERE NOT is_home") as cur:
+            own = {str(row["path"]) for row in await cur.fetchall()}
+
         async with conn.execute("SELECT session_id, record_json FROM session_work") as cur:
             work_rows = [(str(row["session_id"]), str(row["record_json"])) for row in await cur.fetchall()]
 
@@ -662,18 +675,18 @@ async def _load_week_facts(
         work_records[sid] = parsed
         raw_proj = parsed.get("project")
         if isinstance(raw_proj, str) and raw_proj.strip():
-            work_projects[sid] = _canonical_project(raw_proj)
+            work_projects[sid] = _counted_as(raw_proj, own)
 
     outcome_projects: dict[str, str] = {}
     for row in raw_outcome_rows:
-        proj = _canonical_project(str(row["project_path"] or ""))
+        proj = _counted_as(str(row["project_path"] or ""), own)
         if proj:
             outcome_projects[str(row["session_id"])] = proj
 
     session_projects: dict[str, str] = {}
     all_known_sids = set(sessions) | set(work_records) | set(outcome_projects)
     for sid in all_known_sids:
-        session_projects[sid] = _resolve_session_project(sid, sessions, work_projects, outcome_projects)
+        session_projects[sid] = _counted_as(_resolve_session_project(sid, sessions, work_projects, outcome_projects), own)
 
     # Filter outcomes in window.
     outcome_runs: list[dict[str, Any]] = []
@@ -685,7 +698,7 @@ async def _load_week_facts(
     outcome_runs_by_session: dict[str, list[tuple[datetime, str]]] = {}
     for row in raw_outcome_rows:
         sid = str(row["session_id"])
-        proj = _canonical_project(str(row["project_path"] or "")) or session_projects.get(sid, "")
+        proj = _counted_as(str(row["project_path"] or ""), own) or session_projects.get(sid, "")
         session_projects.setdefault(sid, proj)
         if not _project_allowed(proj, filter_project, allowed):
             continue
@@ -929,7 +942,7 @@ async def _load_week_facts(
     spans_by_session: dict[str, list[tuple[datetime, str]]] = {}
     for row in raw_span_rows:
         sid = str(row["session_id"])
-        proj = _canonical_project(str(row["project"] or "")) or session_projects.get(sid, "")
+        proj = _counted_as(str(row["project"] or ""), own) or session_projects.get(sid, "")
         session_projects.setdefault(sid, proj)
         if not _project_allowed(proj, filter_project, allowed):
             continue
@@ -950,7 +963,7 @@ async def _load_week_facts(
     passed_by_check: dict[tuple[str, str], list[datetime]] = {}
     for row in raw_check_rows:
         sid = str(row["session_id"])
-        proj = _canonical_project(str(row["project"] or "")) or session_projects.get(sid, "")
+        proj = _counted_as(str(row["project"] or ""), own) or session_projects.get(sid, "")
         session_projects.setdefault(sid, proj)
         if not _project_allowed(proj, filter_project, allowed):
             continue

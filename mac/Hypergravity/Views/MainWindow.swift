@@ -75,6 +75,7 @@ struct MainWindow: View {
                         .environment(window)
                 }
         }
+        .modifier(QueuedStartWatch())
         .onDrop(of: [.fileURL], isTargeted: nil) { drop($0) }
         .onExitCommand {
             guard !window.isSearching, !window.isImporting, window.finding == nil, window.ask == nil else { return }

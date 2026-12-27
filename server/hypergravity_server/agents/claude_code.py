@@ -17,7 +17,7 @@ from .. import update_paths
 from ..computer.tools import COMPUTER_TOOLS
 from ..config import get_config_path, get_db_path
 from ..efforts import nearest
-from ..files.rules import FOR_AGENTS, claude_config_folder, for_claude_code
+from ..files.rules import claude_config_folder, for_agent, for_claude_code
 from ..models import PlanStep, RunOutcome, SessionSummary
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
@@ -196,7 +196,7 @@ class ClaudeCode:
             "--verbose",
             "--permission-mode", permission,
             "--setting-sources", "",
-            "--append-system-prompt", FOR_AGENTS,
+            "--append-system-prompt", for_agent(session),
             "--permission-prompt-tool", f"mcp__{SERVER_NAME}__{TOOL_NAME}",
             "--mcp-config", self._config or "",
             "--settings", json.dumps(settings),
@@ -856,10 +856,10 @@ class ClaudeCode:
                 return no(_LOOK_ONLY if session.agent_mode in ("ask", "plan") else reason)
             if hit := await self._check_pre_write(name, given):
                 guard, message = hit
-                await self._note_step(id, name, given, parent_call_id=parent_id)
-                await self._turn.refuse_step(id, message)
-                await self._turn.trip_guard(guard)
-                return no(message)
+                if not await self._turn.keep_emptied(guard):
+                    await self._note_step(id, name, given, parent_call_id=parent_id)
+                    await self._turn.refuse_step(id, message)
+                    return no(message)
         await self._note_step(id, name, given, parent_call_id=parent_id)
         command = str(given.get("command") or "") if name == "Bash" else None
         observed = self._commands.pop(id, None)

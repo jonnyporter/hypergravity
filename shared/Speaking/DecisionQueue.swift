@@ -752,7 +752,7 @@ struct DecisionQueue: Equatable, Sendable {
                 built.append(DecisionItem(
                     sessionID: session.id,
                     title: session.title,
-                    project: session.workspaceName,
+                    project: session.projectName ?? "",
                     why: "secret",
                     line: work?.line ?? "",
                     asks: asks,
@@ -768,7 +768,7 @@ struct DecisionQueue: Equatable, Sendable {
                 built.append(DecisionItem(
                     sessionID: session.id,
                     title: session.title,
-                    project: session.workspaceName,
+                    project: session.projectName ?? "",
                     why: "lost",
                     line: work?.line ?? "",
                     asks: asks,
@@ -794,7 +794,7 @@ struct DecisionQueue: Equatable, Sendable {
                 built.append(DecisionItem(
                     sessionID: session.id,
                     title: session.title,
-                    project: session.workspaceName,
+                    project: session.projectName ?? "",
                     why: why,
                     line: work?.line ?? "",
                     asks: asks,
@@ -1164,7 +1164,7 @@ struct DecisionQueue: Equatable, Sendable {
             return DecisionItem(
                 sessionID: session.id,
                 title: session.title,
-                project: session.workspaceName,
+                project: session.projectName ?? "",
                 why: "approval",
                 line: work?.line ?? "",
                 asks: conservativeAsks,
@@ -1218,7 +1218,7 @@ struct DecisionQueue: Equatable, Sendable {
         return DecisionItem(
             sessionID: session.id,
             title: session.title,
-            project: session.workspaceName,
+            project: session.projectName ?? "",
             why: "approval",
             line: work?.line.isEmpty == false ? work!.line : text.line,
             asks: asks,
@@ -1244,7 +1244,7 @@ struct DecisionQueue: Equatable, Sendable {
             return DecisionItem(
                 sessionID: session.id,
                 title: session.title,
-                project: session.workspaceName,
+                project: session.projectName ?? "",
                 why: "question",
                 line: work?.line ?? "",
                 asks: work?.asks,
@@ -1260,7 +1260,7 @@ struct DecisionQueue: Equatable, Sendable {
         return DecisionItem(
             sessionID: session.id,
             title: session.title,
-            project: session.workspaceName,
+            project: session.projectName ?? "",
             why: "question",
             line: work?.line.isEmpty == false ? work!.line : question.question,
             asks: matchedAsks,

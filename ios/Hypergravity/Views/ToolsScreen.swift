@@ -742,7 +742,7 @@ struct ToolServerDetailScreen: View {
                 .buttonStyle(.pill(.filled))
                 .disabled(isBusy)
         } else if server.transport == .stdio, server.enabled, server.state != .stopped, server.state != .off, isReachable {
-            Button(Copy.Tools.stop) { Task { await stopServer() } }
+            Button(Copy.Tools.stop, .stop) { Task { await stopServer() } }
                 .buttonStyle(.pill(.outlined))
                 .disabled(isBusy)
         }

@@ -286,7 +286,7 @@ private struct VTPanel: View {
                         TextField(Copy.Screen.labelFind, text: $query).focused($searchFocus) // words: draft
                             .onSubmit { display.find(query) }
                         Text("\(display.matches)")
-                        Button(Copy.Terminal.close) { display.find(""); display.finding = false }
+                        IconButton(.close, Copy.Terminal.close, size: Sized.iconSmall) { display.find(""); display.finding = false }
                     }.padding(6).background(HG.raised).onAppear { searchFocus = true }
                 }
             }

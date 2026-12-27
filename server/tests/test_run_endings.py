@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -39,6 +40,11 @@ def _looks(number: int) -> list[StreamEvent]:
         StreamEvent(kind="tool_calls", tool_calls=[call]),
         StreamEvent(kind="done", finish_reason="tool_calls"),
     ]
+
+
+def _reads(path: str, number: int) -> list[StreamEvent]:
+    call = AccumulatedToolCall(id=f"read_{number}", name="read_file", arguments_json=json.dumps({"path": path}))
+    return [StreamEvent(kind="tool_calls", tool_calls=[call]), StreamEvent(kind="done", finish_reason="tool_calls")]
 
 
 class ScriptedModel(LMStudioClient):
@@ -168,12 +174,34 @@ async def test_a_tool_in_between_starts_the_count_anew(tmp_path: Path) -> None:
 
 
 
-async def test_the_limit_of_turns_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(agent_module, "MAX_TOOL_TURNS", 3)
-    status, run = await _run(tmp_path, ScriptedModel([_looks(1)]))
-    assert (run["outcome"], run["detail"]) == ("turn_limit", "3")
-    assert status["detail"] == "Reached the turn limit"
+async def test_long_work_has_no_limit_of_steps_and_takes_a_message_on_the_way(
+    tmp_path: Path,
+) -> None:
+    runners: list[tuple[AgentRunner, str]] = []
 
+    class Long(ScriptedModel):
+        async def stream_chat_completion(self, *, messages: list[dict[str, Any]], **given: Any) -> AsyncIterator[StreamEvent]:
+            if len(self.requests) == 200:
+                runner, session_id = runners[0]
+                await runner.handle_steer(session_id, "And the second half too", mode="queue")
+            async for event in super().stream_chat_completion(messages=messages, **given):
+                yield event
+
+    for number in range(300):
+        (tmp_path / f"part{number}.txt").write_text(f"part {number}\n")
+    turns = [_reads(f"part{number}.txt", number) for number in range(300)] + [_says("Done.")]
+    model = Long(turns)
+    db, runner, listener, session_id = await _start(tmp_path, model)
+    runners.append((runner, session_id))
+    for _ in range(12):
+        if listener.last_idle() is None:
+            await asyncio.wait([runner._rt(session_id).active_task or asyncio.sleep(0)], timeout=10)
+            await asyncio.sleep(0.1)
+    status = listener.last_idle()
+    assert status["last_run"]["outcome"] == "completed", status
+    assert len(model.requests) == 301
+    assert any("And the second half too" in str(m.get("content")) for m in model.requests[201])
+    assert not [e for e in listener.events if e.get("type") in ("error", "steer_cancelled")]
 
 
 async def test_a_failure_keeps_its_reason(tmp_path: Path) -> None:

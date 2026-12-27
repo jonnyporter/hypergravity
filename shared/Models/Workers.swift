@@ -52,6 +52,16 @@ struct PlanLimits: Equatable, Sendable {
             return Copy.Limits.weekOf(words.dropFirst(2).map { $0.capitalized }.joined(separator: " "))
         }
 
+        /// "opus" for a limit that counts for one model only, `nil` for one of the whole plan.
+        var onlyModel: String? {
+            let words = name.split(separator: " ")
+            guard words.count > 2, words[0] == "seven", words[1] == "day" else { return nil }
+            return words.dropFirst(2).joined(separator: " ").lowercased()
+        }
+
+        /// A stretch of time after which the whole plan starts over, and not something that is counted beside it.
+        var isOfThePlan: Bool { onlyModel == nil && rank > 0 }
+
         /// The longer, the higher.
         fileprivate var rank: Int {
             let lower = name.lowercased()
@@ -477,81 +487,52 @@ struct WorkerCost: Codable, Equatable, Sendable {
 
 struct GuardSettings: Codable, Equatable, Sendable {
     static let sameErrorRange = 2...20
-    static let noProgressTurnsRange = 3...30
-    static let noProgressShareRange = 0.01...0.50
-    static let stallSecondsRange = 60...1800
     static let emptiedMinLinesRange = 20...5000
     static let emptiedMinBytesRange = 512...1_048_576
     static let minFreeDiskGBRange = 0.5...50.0
-    static let maxRunDiskDropGBRange = 1.0...100.0
 
     var sameErrorLimit: Int
-    var noProgressTurns: Int
-    var noProgressShare: Double
-    var stallSeconds: Int
     var emptiedMinLines: Int
     var emptiedMinBytes: Int
     var minFreeDiskGB: Double
-    var maxRunDiskDropGB: Double
 
     enum CodingKeys: String, CodingKey {
         case sameErrorLimit = "same_error_limit"
-        case noProgressTurns = "no_progress_turns"
-        case noProgressShare = "no_progress_share"
-        case stallSeconds = "stall_seconds"
         case emptiedMinLines = "emptied_min_lines"
         case emptiedMinBytes = "emptied_min_bytes"
         case minFreeDiskGB = "min_free_disk_gb"
-        case maxRunDiskDropGB = "max_run_disk_drop_gb"
     }
 
     init(
         sameErrorLimit: Int = 4,
-        noProgressTurns: Int = 7,
-        noProgressShare: Double = 0.05,
-        stallSeconds: Int = 180,
         emptiedMinLines: Int = 200,
         emptiedMinBytes: Int = 8192,
-        minFreeDiskGB: Double = 2.0,
-        maxRunDiskDropGB: Double = 5.0
+        minFreeDiskGB: Double = 2.0
     ) {
         self.sameErrorLimit = sameErrorLimit
-        self.noProgressTurns = noProgressTurns
-        self.noProgressShare = noProgressShare
-        self.stallSeconds = stallSeconds
         self.emptiedMinLines = emptiedMinLines
         self.emptiedMinBytes = emptiedMinBytes
         self.minFreeDiskGB = minFreeDiskGB
-        self.maxRunDiskDropGB = maxRunDiskDropGB
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sameErrorLimit = c.kindly(.sameErrorLimit) ?? 4
-        noProgressTurns = c.kindly(.noProgressTurns) ?? 7
-        noProgressShare = c.kindly(.noProgressShare) ?? 0.05
-        stallSeconds = c.kindly(.stallSeconds) ?? 180
         emptiedMinLines = c.kindly(.emptiedMinLines) ?? 200
         emptiedMinBytes = c.kindly(.emptiedMinBytes) ?? 8192
         minFreeDiskGB = c.kindly(.minFreeDiskGB) ?? 2.0
-        maxRunDiskDropGB = c.kindly(.maxRunDiskDropGB) ?? 5.0
     }
 
     var isValid: Bool {
         Self.sameErrorRange.contains(sameErrorLimit)
-            && Self.noProgressTurnsRange.contains(noProgressTurns)
-            && Self.noProgressShareRange.contains(noProgressShare)
-            && Self.stallSecondsRange.contains(stallSeconds)
             && Self.emptiedMinLinesRange.contains(emptiedMinLines)
             && Self.emptiedMinBytesRange.contains(emptiedMinBytes)
             && Self.minFreeDiskGBRange.contains(minFreeDiskGB)
-            && Self.maxRunDiskDropGBRange.contains(maxRunDiskDropGB)
     }
 
     var summaryLine: String {
         Copy.Workers.guardsSummary(
             sameError: sameErrorLimit,
-            noProgress: noProgressTurns,
             minFreeGB: minFreeDiskGB
         )
     }
@@ -671,6 +652,15 @@ struct WorkersResponse: Codable, Equatable, Sendable {
     var agents: [WorkerEntry]
     var advice: WorkerAdvice?
     var settings: WorkerSettings
+
+    /// What the helper advises, beside those it is about, if somebody wants such advice.
+    var hints: [ModelChoices.Who: String] {
+        guard settings.suggestLocalWhenLow, let advice, let line = advice.line, !line.isEmpty else { return [:] }
+        var hints: [ModelChoices.Who: String] = [:]
+        if advice.worker == Worker.local { hints[.thisMac] = line }
+        if let plan = advice.plan, !plan.isEmpty { hints[.agent(plan)] = line }
+        return hints
+    }
 
     init(
         agents: [WorkerEntry] = [],

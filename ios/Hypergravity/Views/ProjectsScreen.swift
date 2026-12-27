@@ -26,7 +26,7 @@ struct ProjectsScreen: View {
             if let entry = appState.listUndo.current {
                 HStack {
                     Text(entry.summary)
-                    Button(Copy.List.undo) { Task { await appState.undoLastListAction() } }
+                    Button(Copy.List.undo, .undo) { Task { await appState.undoLastListAction() } }
                         .keyboardShortcut("z", modifiers: .command)
                         .disabled(appState.listUndo.isUndoing)
                 }.padding(12)
@@ -87,7 +87,7 @@ struct ProjectsScreen: View {
                                 .type(.small)
                                 .foregroundStyle(HG.muted)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Button(Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft(mode: appState.startMode))) }
+                            Button(Copy.Screen.labelNewSession, .new) { navigator.open(.newSession(NewSessionDraft(mode: appState.startMode))) }
                                 .buttonStyle(.pill(.filled, height: 48, fillsWidth: false))
                                 .padding(.top, 8)
                         }

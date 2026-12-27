@@ -133,6 +133,7 @@ class PlanStep(BaseModel):
 
 MessageAttachmentKind = Literal["window"]
 MAX_MESSAGE_ATTACHMENTS = 4
+MAX_MESSAGE_PICTURES = 20
 MAX_ATTACHMENT_TEXT_BYTES = 16 * 1024
 MAX_ATTACHMENT_TITLE_CHARS = 200
 MAX_ATTACHMENT_SOURCE_CHARS = 200
@@ -794,13 +795,17 @@ class SessionSummary(BaseModel):
     project_path: str | None = None
     branch: str | None = None
     move: SessionMove | None = None
+    # `workspace_path` was made for this work and belongs to no project. See `OwnFolders`.
+    without_project: bool = False
 
     @model_serializer(mode="wrap")
     def _dump(self, handler: Any, info: Any) -> dict[str, Any]:
-        # Omit `move` when unset so unmoved sessions match the existing JSON format.
+        # Omit what few sessions have, so all others match the existing JSON format.
         out: dict[str, Any] = handler(self)
         if self.move is None:
             out.pop("move", None)
+        if not self.without_project:
+            out.pop("without_project", None)
         return out
 
     @property
@@ -841,6 +846,8 @@ class CreateSessionRequest(BaseModel):
     auto_approve: bool = False
     # Optional repository IDs from `Project.repos`; omitted selects all writable Git repos.
     repos: list[str] | None = None
+    # The start of the first message. Work without a project names its folder after it.
+    first_words: str | None = Field(default=None, max_length=2000)
 
 
 class RepoCommit(BaseModel):

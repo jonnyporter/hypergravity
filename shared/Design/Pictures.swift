@@ -112,7 +112,10 @@ struct AttachedPicture: View {
 
 enum ImageEncodingHelper {
     static let maxPixelEdge: Int = 1280
-    private static let softJPEGByteBudget: Int = 600_000
+    /// How many pictures one message takes, on the Mac and on the iPhone.
+    static let mostPictures = 20
+    /// So many of them still fit into one message of 12 MB.
+    static let jpegByteBudget = 420_000
 
     private static let thumbnailCache: NSCache<NSString, PlatformImage> = {
         let cache = NSCache<NSString, PlatformImage>()
@@ -137,20 +140,13 @@ enum ImageEncodingHelper {
         maxPixelSize: Int = maxPixelEdge,
         quality: CGFloat = 0.78
     ) -> String? {
-        guard let cgImage = downsampleCGImage(from: data, maxPixelSize: maxPixelSize) else {
-            return nil
-        }
-
-        guard let initialJPEG = encodeJPEGData(from: cgImage, quality: quality) else {
-            return nil
-        }
-
-        let finalJPEG: Data
-        if initialJPEG.count > softJPEGByteBudget,
-           let smallerJPEG = encodeJPEGData(from: cgImage, quality: 0.55) {
-            finalJPEG = smallerJPEG
-        } else {
-            finalJPEG = initialJPEG
+        // Lower the quality first, then the size, until it is within its share of a message.
+        var finalJPEG = Data()
+        for (edge, quality) in [(maxPixelSize, quality), (maxPixelSize, 0.55), (960, 0.5), (720, 0.45), (480, 0.4)] {
+            guard let cgImage = downsampleCGImage(from: data, maxPixelSize: min(edge, maxPixelSize)),
+                  let jpeg = encodeJPEGData(from: cgImage, quality: quality) else { return nil }
+            finalJPEG = jpeg
+            if jpeg.count <= jpegByteBudget { break }
         }
 
         return "data:image/jpeg;base64,\(finalJPEG.base64EncodedString())"
@@ -256,11 +252,10 @@ struct ProjectIcon: View {
                     if image != nil {
                         Button(Copy.Project.removeIcon, role: .destructive) { removing = true }
                     }
-                } label: { mark }
+                } label: { mark.menuName(Copy.Project.chooseIcon) }
                 #if os(macOS)
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                 #endif
-                .accessibilityLabel(Copy.Project.chooseIcon)
                 .fixedSize()
                 .disabled(client == nil)
             } else { mark.accessibilityHidden(true) }

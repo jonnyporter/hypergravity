@@ -358,6 +358,15 @@ def claude() -> None:
             sys.exit(1)
         who = {"email": "sam@example.com", "orgName": "Sam", "subscriptionType": "max"}
         return print(json.dumps({"loggedIn": True, **who}))
+    if sys.argv[1:3] == ["auth", "login"]:
+        page = told("page", "https://claude.ai/oauth/authorize?code=true&state=" + "s" * 300)
+        note(login_in_a_terminal=all(os.isatty(number) for number in range(3)), columns=os.get_terminal_size(0).columns)
+        print("\x1b[2mOpening browser to sign in…\x1b[22m", flush=True)
+        subprocess.run(["open", page], check=False)
+        print(f"If the browser didn't open, visit: \x1b[4m{page}\x1b[24m", flush=True)
+        if not signs_in():
+            sys.exit("Login failed: access_denied")
+        return print("Login successful.")
     args = sys.argv[1:]
     if "--mcp-config" not in args:
         return _claude_init_probe(gone)
@@ -762,10 +771,13 @@ def codex() -> None:
             page = "https://auth.openai.com/codex/device"
             return {**begun, "userCode": "ABCD-1234", "verificationUrl": page}
         if method == "model/list":
+            if listed := told("models"):
+                return {"data": json.loads(listed)}
             models = [
                 {
                     "model": "gpt-6.3-astra",
                     "displayName": "GPT-6.3-Astra",
+                    "description": "Frontier model for complex coding,\n research, and real-world work.",
                     "serviceTiers": [{"id": "priority", "name": "Fast", "description": "2x speed, increased usage"}],
                     "isDefault": True,
                     "hidden": False,
@@ -861,6 +873,17 @@ _ACP_ARGS = {
 }
 
 
+def asks_and_signs_in() -> None:
+    """As those do that have a choice of plans: a question first, then the answer decides."""
+    note(login_in_a_terminal=all(os.isatty(number) for number in range(3)))
+    chosen = input("Which plan? 1 or 2: ")
+    note(plan=chosen)
+    if chosen != "1":
+        sys.exit("Unknown plan")
+    SIGNED_OUT.unlink(missing_ok=True)
+    print("You are signed in.")
+
+
 def _run_acp(
     session: str,
     gone: list[str],
@@ -885,7 +908,7 @@ def _run_acp(
                 "currentValue": model_id,
                 "options": [
                     {"value": "neon", "name": "Neon"},
-                    {"value": "brisk", "name": "Brisk"},
+                    {"value": "brisk", "name": "Brisk", "description": "Quick answers"},
                     {"value": "orchestrator", "name": "Orchestrator"},
                 ],
             }
@@ -1192,6 +1215,8 @@ elif NAME == "muse":
         out(dict(jsonrpc="2.0", id=request["id"], result=result))
     out(dict(jsonrpc="2.0", method="item/completed", params={"item": {"kind": "agentMessage", "text": "Fruit"}}))
     out(dict(jsonrpc="2.0", method="turn/completed", params={"turnId": "one", "terminal": "completed"}))
+elif NAME in _ACP_ARGS and sys.argv[1:] in (["auth", "login"], ["login"]):
+    asks_and_signs_in()
 elif NAME in _ACP_ARGS:
     acp_agent(_ACP_ARGS[NAME])
 else:

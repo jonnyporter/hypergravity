@@ -22,7 +22,7 @@ struct LaunchList: Codable, Equatable, Sendable {
                 let row: Row
                 switch entry {
                 case let .session(session):
-                    let folder = (session.effectiveProjectPath as NSString).lastPathComponent
+                    let folder = session.hasNoProject ? "" : (session.effectiveProjectPath as NSString).lastPathComponent
                     row = Row(id: session.id, title: String(session.title.prefix(160)),
                               folder: String(folder.prefix(64)), startsGroup: index == 0)
                 case let .plan(plan):

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from . import i18n, plan_limits, words
+from .asked.types import AskedCheck
 from .hyg.words import plain
 from .models import (
     ClashWith,
@@ -378,6 +379,9 @@ class WorkRecord(BaseModel):
     guard_findings: list[GuardFinding] = Field(default_factory=list)
     read_first: ReadFirst | None = None
     review: ChangeReview | None = None
+    # The last check of the work against the person's words, and the points they set aside.
+    asked: AskedCheck | None = None
+    asked_fine: list[str] = Field(default_factory=list)
     # Path to sha256 of the file content that the person marked fine.
     fine_marks: dict[str, str] = Field(default_factory=dict)
     # Path to canonical part ids left out of commits and merges.

@@ -90,13 +90,9 @@ async def test_get_workers_defaults_and_auth(tmp_path: Path) -> None:
             "fallback_order": ["codex", "antigravity", "local"],
             "guards": {
                 "same_error_limit": 4,
-                "no_progress_turns": 7,
-                "no_progress_share": 0.05,
-                "stall_seconds": 180,
                 "emptied_min_lines": 200,
                 "emptied_min_bytes": 8192,
                 "min_free_disk_gb": 2.0,
-                "max_run_disk_drop_gb": 5.0,
             },
         }
         assert body["advice"]["because"] == "nothing"
@@ -216,20 +212,12 @@ async def test_get_workers_project_scope_for_remote_client(
     [
         {"guards": {"same_error_limit": 1}},
         {"guards": {"same_error_limit": 21}},
-        {"guards": {"no_progress_turns": 2}},
-        {"guards": {"no_progress_turns": 31}},
-        {"guards": {"no_progress_share": 0.009}},
-        {"guards": {"no_progress_share": 0.51}},
-        {"guards": {"stall_seconds": 59}},
-        {"guards": {"stall_seconds": 1801}},
         {"guards": {"emptied_min_lines": 19}},
         {"guards": {"emptied_min_lines": 5001}},
         {"guards": {"emptied_min_bytes": 511}},
         {"guards": {"emptied_min_bytes": 1048577}},
         {"guards": {"min_free_disk_gb": 0.49}},
         {"guards": {"min_free_disk_gb": 50.1}},
-        {"guards": {"max_run_disk_drop_gb": 0.9}},
-        {"guards": {"max_run_disk_drop_gb": 100.1}},
         {"guards": {"min_free_disk_gb": True}},
         {"hand_over_auto": "yes"},
         {"fallback_order": ["codex", "codex"]},
@@ -273,7 +261,7 @@ async def test_patch_worker_settings_persists_and_requires_this_mac(tmp_path: Pa
             json={
                 "hand_over_auto": True,
                 "fallback_order": ["opencode", "codex", "local"],
-                "guards": {"same_error_limit": 2, "max_run_disk_drop_gb": 100.0},
+                "guards": {"same_error_limit": 2, "min_free_disk_gb": 50.0},
             },
             headers=headers,
         )
@@ -281,7 +269,7 @@ async def test_patch_worker_settings_persists_and_requires_this_mac(tmp_path: Pa
         # Partial update keeps previously saved guard values intact.
         second = await local.patch(
             "/api/workers/settings",
-            json={"guards": {"stall_seconds": 60}},
+            json={"guards": {"emptied_min_lines": 60}},
             headers=headers,
         )
         assert second.status_code == 200
@@ -290,9 +278,8 @@ async def test_patch_worker_settings_persists_and_requires_this_mac(tmp_path: Pa
         assert data["suggest_local_when_low"] is True
         assert data["fallback_order"] == ["opencode", "codex", "local"]
         assert data["guards"]["same_error_limit"] == 2
-        assert data["guards"]["stall_seconds"] == 60
-        assert data["guards"]["max_run_disk_drop_gb"] == 100.0
-        assert data["guards"]["no_progress_turns"] == 7
+        assert data["guards"]["emptied_min_lines"] == 60
+        assert data["guards"]["min_free_disk_gb"] == 50.0
 
         reloaded = load_or_create_config()
         assert reloaded.workers == data

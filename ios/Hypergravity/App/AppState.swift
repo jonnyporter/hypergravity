@@ -2652,30 +2652,33 @@ final class AppState: ObservableObject {
         agentMode: AgentMode = .agent,
         sandboxPolicy: SandboxPolicy = .workspace,
         contextLength: Int = 0,
-        autoApprove: Bool
+        autoApprove: Bool,
+        firstWords: String? = nil
     ) async throws -> SessionSummary {
         guard let client = apiClient else { throw APIError.notConfigured }
         let expectedGeneration = pairingGeneration
+        let start = WithoutProject.start(workspacePath, mode: agentMode, on: serverStatus)
         let req = CreateSessionRequest(
             title: title,
-            workspacePath: workspacePath,
+            workspacePath: start.path,
             agentID: worker.agentID,
             ownCopy: ownCopy,
             modelID: worker.modelID,
             reasoningEffort: reasoningEffort,
-            agentMode: agentMode,
+            agentMode: start.mode,
             sandboxPolicy: sandboxPolicy,
             contextLength: contextLength,
             autoApprove: autoApprove,
             repos: repositories.ids(in: workspacePath),
-            placeID: worker.isOnThisMac ? nil : worker.placeID
+            placeID: worker.isOnThisMac ? nil : worker.placeID,
+            firstWords: firstWords
         )
         let created = try await client.createSession(req, bypassDefault: startMode == .bypass ? bypassDefault : nil)
         guard pairingGeneration == expectedGeneration, apiClient === client else {
             throw CancellationError()
         }
         savedCount += 1
-        lastMode = lastMode.remembered(after: agentMode, in: workspacePath)
+        lastMode = lastMode.remembered(after: start.mode, in: start.path)
         confirmedSessions.removeAll { $0.id == created.id }
         confirmedSessions.insert(created, at: 0)
         applyConfirmedSessions()

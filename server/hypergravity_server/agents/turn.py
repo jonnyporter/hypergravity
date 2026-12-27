@@ -77,7 +77,6 @@ _AGREED_BY_KEEPER: weakref.WeakKeyDictionary[Any, WorkAgreed] = weakref.WeakKeyD
 _MAX_GUARD_FILE_BYTES = 4 * 1024 * 1024
 _MAX_BASELINE_FILES = 20_000
 _MAX_BASELINE_LINE_BYTES = 16 * 1024 * 1024
-_MAX_FINGERPRINT_BYTES = 2_000_000
 _BASELINE_SKIP_DIRS = SKIP_DIRS | {
     ".cache", ".dart_tool", ".gradle", ".next", ".nox", ".nuxt", ".parcel-cache",
     ".ruff_cache", ".svelte-kit", ".swiftpm", ".tox", ".turbo", "Pods",
@@ -648,6 +647,7 @@ def check_post_step_baseline(
                 rel, entry.size, entry.lines, new_data, settings=cfg, saved=saved, before=False
             )
             if tripped is not None:
+                baseline.pop(rel, None)  # Said once.
                 return tripped
             new_lines = len(new_data.splitlines())
             if st.st_size >= cfg.emptied_min_bytes or new_lines >= cfg.emptied_min_lines:
@@ -660,6 +660,7 @@ def check_post_step_baseline(
                 and (entry.size >= cfg.emptied_min_bytes or entry.lines >= cfg.emptied_min_lines)
                 and st.st_size <= max(16, int(entry.size * 0.05))
             ):
+                baseline.pop(rel, None)
                 return Guard(
                     kind="file_emptied",
                     count=entry.lines,
@@ -677,129 +678,6 @@ def check_post_step_baseline(
             if rel not in baseline:
                 baseline[rel] = info
     return None
-
-
-def _hash_untracked(root: Path, rel: str, budget: int) -> tuple[bytes, int]:
-    path = root / rel
-    try:
-        if path.is_symlink() or not path.is_file():
-            return b"", budget
-        st = path.lstat()
-        if st.st_size <= min(budget, 256 * 1024):
-            data = path.read_bytes()
-            return data, budget - len(data)
-        return f"{st.st_size}:{st.st_mtime_ns}".encode("utf-8"), budget
-    except OSError:
-        return b"", budget
-
-
-def workspace_fingerprint(folder: str) -> str | None:
-    """Return a SHA-256 fingerprint of workspace state without exposing file contents."""
-    root = Path(os.path.realpath(folder)) if folder else None
-    if root is None or not root.is_dir():
-        return None
-    digest = hashlib.sha256()
-    git_bin = find_git_binary()
-    if git_bin:
-        git_env = {
-            **os.environ,
-            "GIT_TERMINAL_PROMPT": "0",
-            "GH_PROMPT_DISABLED": "1",
-            "GIT_OPTIONAL_LOCKS": "0",
-        }
-
-        def _run_git(*args: str, timeout: float = 5.0) -> subprocess.CompletedProcess[bytes]:
-            # Disable optional locks and fsmonitor to avoid index contention and repo-configured commands.
-            return subprocess.run(
-                [git_bin, "-c", "core.fsmonitor=false", *args],
-                cwd=root,
-                env=git_env,
-                capture_output=True,
-                timeout=timeout,
-                check=False,
-            )
-
-        try:
-            check = _run_git("rev-parse", "--is-inside-work-tree", timeout=3.0)
-            if check.returncode == 0 and check.stdout.strip() == b"true":
-                head = _run_git("rev-parse", "--verify", "HEAD", timeout=3.0)
-                status = _run_git("status", "--porcelain=v1", "-z", "-uall")
-                if status.returncode == 0:
-                    digest.update(b"git\0")
-                    digest.update(head.stdout.strip() if head.returncode == 0 else b"no-head")
-                    digest.update(b"\0")
-                    digest.update(status.stdout)
-                    digest.update(b"\0")
-                    if head.returncode == 0:
-                        diff = _run_git("diff", "--no-ext-diff", "--no-textconv", "HEAD")
-                        if diff.returncode != 0 or len(diff.stdout) > _MAX_FINGERPRINT_BYTES:
-                            return None
-                        digest.update(diff.stdout)
-                        budget = _MAX_FINGERPRINT_BYTES - len(diff.stdout)
-                    else:
-                        staged = _run_git("diff", "--no-ext-diff", "--no-textconv", "--cached")
-                        unstaged = _run_git("diff", "--no-ext-diff", "--no-textconv")
-                        if (
-                            staged.returncode != 0
-                            or unstaged.returncode != 0
-                            or len(staged.stdout) + len(unstaged.stdout) > _MAX_FINGERPRINT_BYTES
-                        ):
-                            return None
-                        digest.update(b"cached\0")
-                        digest.update(staged.stdout)
-                        digest.update(b"\0work\0")
-                        digest.update(unstaged.stdout)
-                        budget = _MAX_FINGERPRINT_BYTES - len(staged.stdout) - len(unstaged.stdout)
-                    tokens = status.stdout.split(b"\0")
-                    for raw in tokens:
-                        if raw.startswith(b"?? "):
-                            if budget <= 0:
-                                return None
-                            rel = raw[3:].decode("utf-8", errors="replace")
-                            payload, budget = _hash_untracked(root, rel, budget)
-                            digest.update(b"\0u\0")
-                            digest.update(raw[3:])
-                            digest.update(b"\0")
-                            digest.update(payload)
-                    return digest.hexdigest()
-        except (OSError, subprocess.SubprocessError):
-            pass
-
-    digest.update(b"plain\0")
-    entries_found: list[tuple[str, int, int]] = []
-    stack = [root]
-    while stack:
-        current = stack.pop()
-        try:
-            with os.scandir(current) as entries:
-                for entry in entries:
-                    if entry.name in _BASELINE_SKIP_DIRS:
-                        continue
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            stack.append(Path(entry.path))
-                            continue
-                        if not entry.is_file(follow_symlinks=False):
-                            continue
-                        if len(entries_found) >= 2_000:
-                            return None
-                        st = entry.stat(follow_symlinks=False)
-                        rel = Path(entry.path).relative_to(root).as_posix()
-                        entries_found.append((rel, st.st_size, st.st_mtime_ns))
-                    except OSError:
-                        continue
-        except OSError:
-            continue
-    budget = _MAX_FINGERPRINT_BYTES
-    for rel, size, mtime_ns in sorted(entries_found):
-        digest.update(f"{rel}\0{size}\0".encode("utf-8"))
-        if size <= min(budget, 256 * 1024):
-            payload, budget = _hash_untracked(root, rel, budget)
-            digest.update(payload)
-            digest.update(b"\0")
-        else:
-            digest.update(f"{mtime_ns}\0".encode("utf-8"))
-    return digest.hexdigest()
 
 
 @dataclass
@@ -899,7 +777,6 @@ class AgentTurn:
         self._proxy_approvals: list[_ProxyApproval] = []
         self._app_call = asyncio.Lock()
         self._app_tasks: set[asyncio.Task[Any]] = set()
-        self.counted_step_turn = False
 
     def guard_settings(self) -> GuardSettings:
         getter = getattr(self._runner, "guard_settings", None)
@@ -909,10 +786,13 @@ class AgentTurn:
         checker = getattr(self._runner, "is_guard_saved", None)
         return bool(checker(self.session.id)) if callable(checker) else False
 
-    def _note_activity(self) -> None:
-        note = getattr(self._runner, "note_guard_activity", None)
-        if callable(note):
-            note(self.session.id)
+    async def keep_emptied(self, guard: Guard) -> bool:
+        """Keep a file that is about to be emptied. `False` if there would be no way back: keys are never copied."""
+        keeper = getattr(self._runner, "keep_before", None)
+        if not callable(keeper) or guard.file is None:
+            return True
+        kept = await asyncio.to_thread(keeper, self.session.id, self.folder, guard.file)
+        return bool(kept) or self.session.bypass
 
     async def trip_guard(self, guard: Guard) -> bool:
         tripper = getattr(self._runner, "trip_guard", None)
@@ -934,7 +814,6 @@ class AgentTurn:
         self.session = session.for_turn(self.session.worker)
         self._has_spoken = False
         self._prompt_open = True
-        self.counted_step_turn = False
 
     def close_prompt(self) -> None:
         """Marks the current prompt as ending so late tool calls cannot open new key cards."""
@@ -962,8 +841,6 @@ class AgentTurn:
             state, words = "waiting_answer", self._key_waits[0][1]
         if self._status == (state, words):
             return
-        if state in ("waiting_approval", "waiting_answer"):
-            self._note_activity()
         if state == "thinking" and self._status[0] != "thinking":
             self._quiet_since = time.monotonic()
         self._status = (state, words)
@@ -974,7 +851,6 @@ class AgentTurn:
     async def think(self, words: str) -> None:
         if not words:
             return
-        self._note_activity()
         message = self._message
         if message is None or message.content or message.tool_calls:
             message = await self._begin_message()
@@ -988,7 +864,6 @@ class AgentTurn:
     async def say(self, words: str) -> None:
         if not words:
             return
-        self._note_activity()
         message = self._message
         if message is None or message.tool_calls:
             message = await self._begin_message()
@@ -1110,7 +985,6 @@ class AgentTurn:
         helper_name: str | None = None,
     ) -> None:
         """A tool it uses. Called again for one that is known, it completes what is known."""
-        self._note_activity()
         await self._ensure_nets()
         self._runner.nets.hear(self.session.id, arguments)
         written = json.dumps(arguments, ensure_ascii=False)
@@ -1173,7 +1047,6 @@ class AgentTurn:
 
     async def step_output(self, id: str, words: str) -> None:
         if (known := self._steps.get(id)) and words:
-            self._note_activity()
             message, tool = known
             tool.output = truncate_output((tool.output or "") + words)
             event: dict[str, Any] = {
@@ -1197,7 +1070,6 @@ class AgentTurn:
         if output is not None:
             tool.output = truncate_output(output)
         tool.diff_preview = diff or tool.diff_preview
-        self._note_activity()
         await self._changed(message, tool)
         before = self._before.pop(id, {})
         if worked and before and (keeper := getattr(self._runner, "keeper", None)):
@@ -1233,34 +1105,12 @@ class AgentTurn:
                             if isinstance(p, str) and p.strip()
                         ]
                         paths = named or None
-                if (post_guard := await post_checker(self.session.id, self._run_id, paths=paths)) is not None:
-                    await self.trip_guard(post_guard)
-                    return
-        if not worked:
-            err_checker = getattr(self._runner, "record_guard_error", None)
-            if callable(err_checker):
-                cleaned = self.scrub_text(tool.output or "")
-                if (err_guard := err_checker(self.session.id, self._run_id, tool.name, cleaned)) is not None:
-                    await self.trip_guard(err_guard)
-                    return
+                if (found := await post_checker(self.session.id, self._run_id, paths=paths)) is not None:
+                    await self._runner.say_emptied(self.session.id, self._steps[id][0], tool, found)
         disk_checker = getattr(self._runner, "check_guard_disk", None)
         if callable(disk_checker):
             if (disk_guard := disk_checker(self.session.id, self._run_id)) is not None:
                 await self.trip_guard(disk_guard)
-                return
-        if tool.name not in ("ask_user", "ask_for_key") and not any(
-            other.status in _OPEN for other_id, (_, other) in self._steps.items() if other_id != id
-        ):
-            self.counted_step_turn = True
-            turn_checker = getattr(self._runner, "record_guard_turn", None)
-            if callable(turn_checker):
-                current_session = await self.session_now()
-                if (
-                    turn_guard := await turn_checker(
-                        self.session.id, self._run_id, session=current_session
-                    )
-                ) is not None:
-                    await self.trip_guard(turn_guard)
 
     async def _record_failed_try(self, tool: ToolCallItem) -> None:
         keeper = self._runner.keeper
