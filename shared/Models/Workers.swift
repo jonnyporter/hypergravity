@@ -83,6 +83,7 @@ struct PlanLimits: Equatable, Sendable {
     let usage: [WorkerEntry]
 
     var isEmpty: Bool { rows.isEmpty }
+    var showsResetTimes: Bool { rows.contains { $0.main.resetsAt != nil } }
 
     init(agents: [AgentInfo], workers: [WorkerEntry] = [], now: Date = .now) {
         let time = now.timeIntervalSince1970

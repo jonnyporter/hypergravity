@@ -493,7 +493,7 @@ struct PlanLimitsTable: View {
             HStack(alignment: .lastTextBaseline, spacing: 10) {
                 Spacer(minLength: 0)
                 usedColumn { heading }
-                resetsColumn(now: now) { Text(Copy.Limits.resets).type(note) }
+                if limits.showsResetTimes { resetsColumn(now: now) { Text(Copy.Limits.resets).type(note) } }
             }
             .foregroundStyle(HG.dim)
             .padding(.bottom, 6)
@@ -509,13 +509,13 @@ struct PlanLimitsTable: View {
                             ZStack(alignment: .leading) {
                                 HStack(spacing: 10) {
                                     usedColumn { EmptyView() }
-                                    resetsColumn(now: now) { EmptyView() }
+                                    if limits.showsResetTimes { resetsColumn(now: now) { EmptyView() } }
                                 }
                                 value(row).fixedSize()
                             }
                         } else {
                             usedColumn { value(row) }
-                            resetsColumn(now: now) { time(row, now: now) }
+                            if limits.showsResetTimes { resetsColumn(now: now) { time(row, now: now) } }
                         }
                     }
                     ForEach(Array((isShort ? [] : PlanLimits.notes(row, now: now)).enumerated()), id: \.offset) { _, item in

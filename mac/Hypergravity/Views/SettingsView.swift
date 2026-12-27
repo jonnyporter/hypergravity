@@ -119,7 +119,7 @@ private struct GeneralPage: View {
         PageScroll {
             InstallSettings()
             OpenAtStartRow(hasRule: false)
-            Toggle(Copy.Screen.nextPrompt, isOn: $suggests).toggleStyle(.switch)
+            SwitchRow(title: Copy.Screen.nextPrompt, isOn: $suggests)
             SwitchRow(title: MacWords.staysInMenuBar, note: MacWords.staysInMenuBarNote, isOn: $preferences.showsMenuBarItem)
             SwitchRow(
                 title: Copy.Screen.labelKeepMacAwakeWhileWorking,

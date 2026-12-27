@@ -179,7 +179,7 @@ struct SureSheet: View {
         .padding(.vertical, 24)
         #endif
         #if os(macOS)
-        .frame(width: 456, alignment: .leading)
+        .frame(idealWidth: 456, maxWidth: 456, alignment: .leading)
         .frame(maxHeight: 510)
         .fixedSize(horizontal: false, vertical: true)
         #else

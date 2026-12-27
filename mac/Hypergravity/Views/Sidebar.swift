@@ -1257,7 +1257,7 @@ struct SessionRow: View {
 
             }
 
-            if showsActions && !trailingStop && Self.hasControls(actions, problem: rowProblem) {
+            if showsActions && !trailingStop && Self.hasControls(actions, problem: rowProblem, isOpen: isOpen) {
                 SessionActionControls(
                     session: session,
                     liveWork: liveWork,
@@ -1325,8 +1325,11 @@ struct SessionRow: View {
         return !hasPrimary && !hasOther
     }
 
-    static func hasControls(_ actions: ListRowActions, problem: String?) -> Bool {
+    static func hasControls(_ actions: ListRowActions, problem: String?, isOpen: Bool = false) -> Bool {
         if problem != nil { return true }
+        // The open conversation already offers this action above the draft.
+        if isOpen, case let .work(plan) = actions, plan.next?.action == .fixChecks,
+           plan.also.isEmpty, !plan.showsStop { return false }
         switch actions {
         case .approval, .question, .work:
             return true

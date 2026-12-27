@@ -23,6 +23,14 @@ import XCTest
         func setCheckRounds(_ rounds: Int, project path: String) async throws {}
     }
 
+    func testOpenCheckAction() {
+        let fix = Work.Step(.fixChecks, "Fix")
+        let actions = ListRowActions.work(.init(next: fix, also: [], note: nil, showsStop: false))
+        XCTAssertTrue(SessionRow.hasControls(actions, problem: nil))
+        XCTAssertFalse(SessionRow.hasControls(actions, problem: nil, isOpen: true))
+        XCTAssertTrue(SessionRow.hasControls(actions, problem: "Busy", isOpen: true))
+    }
+
     func testPages() async throws {
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
         let output = URL(fileURLWithPath: destination)
