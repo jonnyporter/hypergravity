@@ -11,6 +11,7 @@ struct MessageField: NSViewRepresentable {
     var hintKey: ((Bool) -> Bool)? = nil
     var recall: ((Bool, Bool) -> Bool)? = nil
     var focusRequest = 0
+    var onFocus: (Bool) -> Void = { _ in }
     let onSend: () -> Void
     let onPictures: ([Data]) -> Void
     let onFiles: ([URL]) -> Void
@@ -40,6 +41,10 @@ struct MessageField: NSViewRepresentable {
         }
         view.recall = { [weak coordinator = context.coordinator] older, atStart in
             coordinator?.parent.recall?(older, atStart) ?? false
+        }
+        view.onFocus = { [weak coordinator = context.coordinator] isTyping in
+            // AppKit may move the focus while SwiftUI is drawing.
+            DispatchQueue.main.async { coordinator?.parent.onFocus(isTyping) }
         }
         view.onSend = { [weak coordinator = context.coordinator] in coordinator?.parent.onSend() }
         view.onPictures = { [weak coordinator = context.coordinator] in coordinator?.parent.onPictures($0) }
@@ -109,10 +114,23 @@ struct MessageField: NSViewRepresentable {
 private final class MessageTextView: NSTextView {
     var hintKey: ((Bool) -> Bool)?
     var recall: ((Bool, Bool) -> Bool)?
+    var onFocus: (Bool) -> Void = { _ in }
     var onSend: () -> Void = {}
     var onPictures: ([Data]) -> Void = { _ in }
     var onFiles: ([URL]) -> Void = { _ in }
     var onLayout: () -> Void = {}
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { onFocus(true) }
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { onFocus(false) }
+        return resigned
+    }
 
     // Drops belong to the whole message box, which knows what to do with files.
     override func updateDragTypeRegistration() { unregisterDraggedTypes() }

@@ -54609,6 +54609,39 @@
           }
         }
       }
+    },
+    "Screen.tabKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tab"
+          }
+        }
+      }
+    },
+    "Transcript.planNext": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} of {2} done, next: {3}"
+          }
+        }
+      }
+    },
+    "Transcript.planUnfinished": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} of {2} done, not finished: {3}"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

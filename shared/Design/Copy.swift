@@ -10258,10 +10258,10 @@ extension Copy {
     }
 
     enum Screen {
+        static var tabKey: String { tr("Screen.tabKey", "tab") } // words: draft
         static var nextPrompt: String { tr("Screen.nextPrompt", "Suggest the next message") } // words: draft
         static var fixFailedPrompt: String { tr("Screen.fixFailedPrompt", "Fix the failed check") } // words: draft
         static var planPrompt: String { tr("Screen.planPrompt", "Continue with") } // words: draft
-        static var commitPrompt: String { tr("Screen.commitPrompt", "Review the changes and commit them.") } // words: draft
         static var questionPrompt: String { tr("Screen.questionPrompt", "Please clarify this question") } // words: draft
         static func suggestedMessage(_ text: String) -> String { tr("Screen.suggestedMessage", "Suggestion: {1}. Puts it in the message box.", "\(text)") } // words: draft
         static var snippet: String { tr("Screen.snippet", "Snippet") } // words: draft
@@ -11445,10 +11445,9 @@ extension Copy {
         static var labelSkipped: String { tr("Transcript.labelSkipped", "skipped") }
         static var labelNotAllowed: String { tr("Transcript.labelNotAllowed", "not allowed") }
         static var labelTimedOut: String { tr("Transcript.labelTimedOut", "timed out") }
-        static var labelNotFinished: String { tr("Transcript.labelNotFinished", "Not finished: ") }
-        static var labelNext: String { tr("Transcript.labelNext", "Next: ") }
-        static var labelNotStarted: String { tr("Transcript.labelNotStarted", "Not started: ") }
         static func labelOfFailed(_ value1: String, _ value2: String) -> String { tr("Transcript.labelOfFailed", "{1} of {2} failed", value1, value2) }
+        static func planNext(_ done: String, _ total: String, _ step: String) -> String { tr("Transcript.planNext", "{1} of {2} done, next: {3}", done, total, step) } // words: draft
+        static func planUnfinished(_ done: String, _ total: String, _ step: String) -> String { tr("Transcript.planUnfinished", "{1} of {2} done, not finished: {3}", done, total, step) } // words: draft
         static var labelPlanDone2: String { tr("Transcript.labelPlanDone2", "Plan done") }
         static var labelNotFinished2: String { tr("Transcript.labelNotFinished2", "Not finished") }
         static var labelWorking: String { tr("Transcript.labelWorking", "Working") }

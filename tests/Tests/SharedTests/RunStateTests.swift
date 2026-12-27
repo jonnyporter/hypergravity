@@ -85,8 +85,8 @@ struct RunStateTests {
             messages: [makeMessage(.user, "Go"), makeMessage(.assistant, "I will.")], updatedAt: nil
         )
         #expect(!state.isWorking)
-        #expect(PlanProgress(steps: makeSteps(.inProgress, .pending), isWorking: state.isWorking)?.title == "Not finished: Step 1")
-        #expect(PlanProgress(steps: makeSteps(.done, .pending), isWorking: false)?.title == "Not started: Step 2")
+        #expect(PlanProgress(steps: makeSteps(.inProgress, .pending), isWorking: state.isWorking)?.title == "0 of 2 done, not finished: Step 1")
+        #expect(PlanProgress(steps: makeSteps(.done, .pending), isWorking: false)?.title == "1 of 2 done, next: Step 2")
         #expect(PlanProgress(steps: makeSteps(.inProgress, .pending), isWorking: true)?.title == "Step 1")
     }
 

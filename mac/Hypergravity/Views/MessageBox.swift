@@ -57,6 +57,8 @@ struct MessageBox<Choices: View, Actions: View>: View {
         return "\(ObjectIdentifier(voice))|\(voiceSource.fallbackKey)"
     }
 
+    @State private var isTyping = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let pins, !pins.wrappedValue.isEmpty {
@@ -85,6 +87,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
                 },
                 recall: recall,
                 focusRequest: focusRequest,
+                onFocus: { isTyping = $0 },
                 onSend: {
                     guard !isImportedPhoneSession else { return }
                     draftGeneration &+= 1
@@ -97,11 +100,20 @@ struct MessageBox<Choices: View, Actions: View>: View {
             .frame(height: height)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
-                    Text(suggestion ?? prompt).lineLimit(1)
-                        .type(.macBody)
-                        .foregroundStyle(HG.dim)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    HStack(spacing: 8) {
+                        Text(suggestion ?? prompt).lineLimit(1)
+                            .type(.macBody)
+                        if suggestion != nil, isTyping {
+                            Text(Copy.Screen.tabKey)
+                                .type(.macNote)
+                                .padding(.horizontal, 5)
+                                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(HG.dim.opacity(0.6)) }
+                                .fixedSize()
+                        }
+                    }
+                    .foregroundStyle(HG.dim)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
             if attachments != nil, activeCapture.isArmed {

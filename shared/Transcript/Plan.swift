@@ -8,32 +8,43 @@ struct PlanProgress: Equatable, Sendable {
     let position: Int
     /// Whether it is at it now. A step can be under way in the plan and nobody works on it.
     let isWorking: Bool
+    /// The title counts the done steps itself.
+    private let saysHowFar: Bool
 
     init?(steps: [PlanStep], focus: String? = nil, isWorking: Bool = true) {
         let focus = focus?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !steps.isEmpty || !focus.isEmpty else { return nil }
         self.steps = steps
         self.isWorking = isWorking
+        // A bare "3 of 3" beside a step that did not start reads as finished. Where no step is
+        // under way, the line says how many are done and which one comes.
+        var says = false
+        func line(_ index: Int, _ words: (String, String, String) -> String) -> String {
+            says = true
+            let done = steps.filter { $0.status == .done }.count
+            return words("\(done)", "\(steps.count)", steps[index].title)
+        }
         if steps.isEmpty {
             title = focus
             position = 0
         } else if let index = steps.firstIndex(where: { $0.status == .inProgress }) {
-            title = isWorking ? steps[index].title : Copy.Transcript.labelNotFinished + steps[index].title
+            title = isWorking ? steps[index].title : line(index, Copy.Transcript.planUnfinished)
             position = index + 1
         } else if let index = steps.firstIndex(where: { $0.status == .pending }) {
-            title = (isWorking ? Copy.Transcript.labelNext : Copy.Transcript.labelNotStarted) + steps[index].title
+            title = line(index, Copy.Transcript.planNext)
             position = index + 1
         } else {
             let failed = steps.filter { $0.status == .failed }.count
             title = failed > 0 ? Copy.Transcript.labelOfFailed("\(failed)", "\(trPlural("CountWords.step", steps.count, "{1} step", "{1} steps", CountWords.number(steps.count)))") : Copy.Transcript.labelPlanDone2
             position = steps.count
         }
+        saysHowFar = says
     }
 
-    /// "2 of 5", unless the title counts already how many failed.
+    /// "2 of 5", unless the title counts already.
     var count: String? {
         let isOver = !steps.contains { $0.status == .inProgress || $0.status == .pending }
-        guard !steps.isEmpty, !(isOver && steps.contains { $0.status == .failed }) else { return nil }
+        guard !saysHowFar, !steps.isEmpty, !(isOver && steps.contains { $0.status == .failed }) else { return nil }
         return Copy.Screen.labelOf2("\(position)", "\(steps.count)")
     }
 }
