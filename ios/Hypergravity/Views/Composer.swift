@@ -669,7 +669,7 @@ struct ComposerBar: View {
 
     private var addPicture: some View {
         IconButton(.picture, Copy.Box.addPicture) { picksPictures = true }
-            .disabled(chat.pictures.count >= ChatModel.mostPictures || chat.isAddingPictures)
+            .disabled(chat.isAddingPictures)
     }
 
     @ViewBuilder

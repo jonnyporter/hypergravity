@@ -461,7 +461,7 @@ final class WindowCaptureTests: XCTestCase {
 
         capture.trigger()
         XCTAssertTrue(capture.isArmed)
-        capture.trigger(pictureCount: 6, attachmentCount: 0)
+        capture.trigger(pictureCount: 20, attachmentCount: 0)
         XCTAssertFalse(capture.isArmed)
         XCTAssertEqual(fake.cursorPops, 1)
         XCTAssertNil(capture.problem)
@@ -549,16 +549,16 @@ final class WindowCaptureTests: XCTestCase {
         fake.permissions = CapturePermissions(screenRecording: true, accessibility: true)
         let capture = WindowCapture(system: fake.system)
 
-        capture.trigger(pictureCount: 6, attachmentCount: 0)
+        capture.trigger(pictureCount: 20, attachmentCount: 0)
         XCTAssertFalse(capture.isArmed)
-        XCTAssertEqual(capture.problem, "A message can include at most 6 images.")
+        XCTAssertEqual(capture.problem, "A message can include at most 20 images.")
 
         capture.trigger(pictureCount: 0, attachmentCount: 4)
         XCTAssertFalse(capture.isArmed)
         XCTAssertEqual(capture.problem, Copy.Docs.captureLimitReached)
 
         XCTAssertEqual(WindowCapturePolicy.mostPictures, MessageBox<EmptyView, EmptyView>.mostPictures)
-        XCTAssertNil(WindowCapturePolicy.canAttach(pictureCount: 5, attachmentCount: 3))
+        XCTAssertNil(WindowCapturePolicy.canAttach(pictureCount: 19, attachmentCount: 3))
     }
 
     func testUnboundWindowCaptureCommandLeavesShortcutListUnchanged() {

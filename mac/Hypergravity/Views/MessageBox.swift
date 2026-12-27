@@ -43,7 +43,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
     @State private var draftGeneration = 0
     @State private var chipIDs = AttachmentChipIDs()
 
-    static var mostPictures: Int { 6 }
+    static var mostPictures: Int { ImageEncodingHelper.mostPictures }
 
     private var activeCapture: WindowCapture { windowCapture ?? ownedCapture }
 

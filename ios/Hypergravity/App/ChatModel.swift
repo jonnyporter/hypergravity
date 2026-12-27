@@ -7,7 +7,7 @@ import SwiftUI
 /// changes lie on top.
 @MainActor
 final class ChatModel: ObservableObject, Hashable {
-    static let mostPictures = 4
+    static let mostPictures = ImageEncodingHelper.mostPictures
 
     /// With the choices just made, whether the Mac has confirmed them or not.
     @Published private(set) var session: SessionSummary

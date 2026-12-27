@@ -119,7 +119,7 @@ final class Outbox {
     }
 
     private func accepts(_ text: String, _ images: [String]) -> Bool {
-        guard text.unicodeScalars.count <= 1_000_000, images.count <= 4,
+        guard text.unicodeScalars.count <= 1_000_000, images.count <= ImageEncodingHelper.mostPictures,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty,
               KeyFinder.keys(in: text).isEmpty else { return false }
         let event = ClientEvent.sendMessage(content: text, images: images, attachments: [], pins: [], audio: nil)

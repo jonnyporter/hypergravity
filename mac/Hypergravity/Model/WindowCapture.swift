@@ -54,7 +54,7 @@ enum WindowCaptureEventAction: Equatable, Sendable {
 enum WindowCapturePolicy {
     static let systemSettingsBundleID = "com.apple.systempreferences"
     static let escapeKeyCode: UInt16 = 53
-    static let mostPictures = 6
+    static let mostPictures = ImageEncodingHelper.mostPictures
 
     private static let blockedBundleIDs: Set<String> = [
         "com.apple.keychainaccess",

@@ -10,7 +10,7 @@ from uuid import UUID
 import aiosqlite
 from pydantic import BaseModel, Field, FiniteFloat
 
-from .models import WorkerChoice
+from .models import MAX_MESSAGE_PICTURES, WorkerChoice
 
 
 async def stamp(conn: aiosqlite.Connection, sid: str) -> str | None:
@@ -27,13 +27,13 @@ async def stamp(conn: aiosqlite.Connection, sid: str) -> str | None:
 
 class PictureMessage(BaseModel):
     caption: str = Field(max_length=1_000_000)
-    images: list[str] = Field(min_length=1, max_length=4)
+    images: list[str] = Field(min_length=1, max_length=MAX_MESSAGE_PICTURES)
 
 
 class WorkerMessage(BaseModel):
     worker: WorkerChoice
     content: str = Field(max_length=1_000_000)
-    images: list[str] = Field(default_factory=list, max_length=4)
+    images: list[str] = Field(default_factory=list, max_length=MAX_MESSAGE_PICTURES)
 
 
 class Delivery(BaseModel):
