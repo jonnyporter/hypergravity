@@ -1284,7 +1284,7 @@ def disputed_file(path: str, how: str, branch: str | None) -> Message:
         case "deleted_there":
             return f"- `{path}`: {other} deleted it, and you changed it"
         case "whole":
-            return f"- `{path}`: non-text file. Your version is in place, and `git show MERGE_HEAD:{path}` shows the other version"
+            return f"- `{path}`: check both sides with `git ls-files -u` and decide which names and contents to keep"  # words: draft
     return f"- `{path}`"
 
 

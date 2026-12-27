@@ -52,7 +52,7 @@ class Disputed:
     """A file in which Git could not decide."""
 
     path: str
-    # Both sides stand in it, one of them deleted it, or it is not text and has one of the two.
+    # Both sides stand in it, one of them deleted it, or Git needs a choice about the file itself.
     how: Literal["marks", "deleted_here", "deleted_there", "whole"]
 
 
@@ -144,22 +144,10 @@ async def _disputed(root: str) -> list[Disputed]:
             found.append(Disputed(path, "marks"))
         elif how in ("DU", "UD"):
             found.append(Disputed(path, "deleted_here" if how == "DU" else "deleted_there"))
-        elif how != "DD" and await _is_whole(root, path):
+        else:
+            # Renames, links and mode conflicts can leave ordinary text without marks.
             found.append(Disputed(path, "whole"))
     return found
-
-
-async def _is_whole(root: str, path: str) -> bool:
-    """Not text, so there is only one or the other. A text without marks has been decided already."""
-
-    def look() -> bool:
-        try:
-            with (Path(root) / path).open("rb") as file:
-                return b"\0" in file.read(8000)
-        except OSError:
-            return False
-
-    return await asyncio.to_thread(look)
 
 
 # Without touching a file

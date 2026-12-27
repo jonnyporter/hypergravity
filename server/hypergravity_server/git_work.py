@@ -822,7 +822,7 @@ def refuse_secrets(new: list[str]) -> None:
 
 async def unmerged(folder: str) -> list[tuple[str, str]]:
     """The files in which Git could not decide, as seen from the root, and which side did what."""
-    told = await _do(folder, "status", "--porcelain=v2", "-z", "--untracked-files=no")
+    told = await _do(folder, "status", "--porcelain=v2", "-z", "--untracked-files=no", "--no-renames")
     entries = [entry.split(" ", 10) for entry in told.split("\0") if entry.startswith("u ")]
     return [(entry[10], entry[1]) for entry in entries]
 
@@ -834,7 +834,8 @@ async def with_marks(root: str, paths: list[str]) -> list[str]:
         found = []
         for path in paths:
             try:
-                if _MARK.search((Path(root) / path).read_bytes()):
+                file = Path(root) / path
+                if not file.is_symlink() and _MARK.search(file.read_bytes()):
                     found.append(path)
             except OSError:
                 continue
