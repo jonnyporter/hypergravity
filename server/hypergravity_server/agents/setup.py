@@ -68,6 +68,7 @@ class Install(BaseModel):
 # The ChatGPT app has Codex inside, so who does not use Terminal needs nothing else. An older app
 # with the name Codex has become that one.
 APP_PAGES = {
+    "Claude": "https://claude.com/download",
     "ChatGPT": "https://chatgpt.com/download",
     "Codex": "https://chatgpt.com/download",
     "Gemini": "https://gemini.google/mac/",

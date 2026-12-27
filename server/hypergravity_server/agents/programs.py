@@ -55,6 +55,7 @@ _KNOWN_SHELLS = {"zsh", "bash", "fish", "sh"}
 _ONLY_IN = "HYPERGRAVITY_AGENTS_IN"
 
 _APP_FOLDERS = ("/Applications", "~/Applications")
+_CLAUDE_BINARY = "claude.app/Contents/MacOS/claude"
 _IN_APPS = {
     "codex": (("ChatGPT", "Contents/Resources/codex-cli/bin/codex"),),
     "agy": (("Gemini", "Contents/Helpers/agy"),),
@@ -185,23 +186,65 @@ def _in_apps(table: dict[str, tuple[tuple[str, str], ...]], name: str) -> list[P
     ]
 
 
-def find_places(name: str, path: str) -> list[Place]:
-    """Every copy that could be used, the one to prefer first: the search path, then the apps."""
-    in_apps = {Path(place.program).resolve(): place for place in _in_apps(_IN_APPS, name)}
-    never = {Path(place.program).resolve() for place in _in_apps(_FORMERLY_IN_APPS, name)}
-    places: dict[Path, Place] = {}
+def _claude_desktop() -> list[Place]:
+    """Claude keeps its Mac runtime in Application Support, separate from the VM and downloads."""
     only = os.environ.get(_ONLY_IN)
-    search = only if only is not None else path
-    for folder in search.split(":"):
-        if not folder:
+    if only == "":
+        return []
+    folders = only.split(":") if only is not None else _APP_FOLDERS
+    if not any((Path(folder).expanduser() / "Claude.app").is_dir() for folder in folders):
+        return []
+    root = (Path(only) if only else Path.home()) / "Library/Application Support/Claude"
+    fixed = root / "claude-code-fixed"
+    slots: list[tuple[int, Path]] = []
+    for program in fixed.glob(f"*/{_CLAUDE_BINARY}"):
+        if not program.is_file() or not os.access(program, os.X_OK):
             continue
-        if program := find_program(name, folder):
-            # An app can also have put itself on the search path, with a link.
-            real = Path(program).resolve()
-            places.setdefault(real, Place(program, in_apps[real].app if real in in_apps else None))
-    for real, place in in_apps.items():
-        places.setdefault(real, place)
-    return [place for real, place in places.items() if real in in_apps or real not in never]
+        # During a swap the previous slot can still exist. Prefer the most recently checked
+        # slot, even if a newer release has already been downloaded into claude-code/.
+        slot = program.relative_to(fixed).parts[0]
+        try:
+            checked = (fixed / f"{slot}.checked").stat().st_mtime_ns
+        except OSError:
+            checked = 0
+        slots.append((checked, program))
+    if slots:
+        return [Place(str(max(slots)[1]), "Claude")]
+
+    # Some installations run from the version directory. Skip a staged update.
+    versions = root / "claude-code"
+    marker = versions / "predownload-version"
+    staged = ""
+    try:
+        if marker.is_file() and not marker.is_symlink() and marker.stat().st_size <= 64:
+            staged = marker.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        pass
+    native: list[tuple[tuple[int, ...], Path]] = []
+    for program in versions.glob(f"*/*/{_CLAUDE_BINARY}"):
+        version = program.relative_to(versions).parts[0]
+        if version == staged or not re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){2}", version):
+            continue
+        if program.is_file() and os.access(program, os.X_OK):
+            native.append((tuple(map(int, version.split("."))), program))
+    return [Place(str(max(native)[1]), "Claude")] if native else []
+
+
+def find_places(name: str, path: str) -> list[Place]:
+    """Desktop programs first, then distinct standalone installations in shell order."""
+    apps = _claude_desktop() if name == "claude" else _in_apps(_IN_APPS, name)
+    never = {Path(place.program).resolve() for place in _in_apps(_FORMERLY_IN_APPS, name)}
+    links: dict[Path, str] = {}
+    for folder in os.environ.get(_ONLY_IN, path).split(":"):
+        if folder and (program := find_program(name, folder)):
+            links.setdefault(Path(program).resolve(), program)
+    places: dict[Path, Place] = {}
+    for place in apps:
+        real = Path(place.program).resolve()
+        # Keep the short command when the shell has a link to this same installation.
+        places.setdefault(real, Place(links.pop(real, place.program), place.app))
+    places.update({real: Place(program) for real, program in links.items()})
+    return [place for real, place in places.items() if real not in never]
 
 
 def find_old_app(name: str) -> str | None:
@@ -209,17 +252,23 @@ def find_old_app(name: str) -> str | None:
     return next((place.app for place in _in_apps(_FORMERLY_IN_APPS, name)), None)
 
 
-def marks_of(name: str, path: str) -> tuple[tuple[str, int, int], ...]:
+def marks_of(name: str, path: str) -> tuple[tuple[str, str | None, int, int], ...]:
     """Something else as soon as a copy is added, replaced or removed. Only looks at the files."""
     places = [*find_places(name, path), *_in_apps(_FORMERLY_IN_APPS, name)]
     marks = []
     for place in places:
-        try:
-            about = os.stat(place.program)
-        except OSError:
-            continue
-        # An installer can keep the old date of a file. When it came onto this disk stays true.
-        marks.append((place.program, about.st_ino, about.st_ctime_ns))
+        launcher = Path(place.program)
+        files = [launcher]
+        if place.app == "ChatGPT" and launcher.resolve().parent.name == "bin":
+            # ChatGPT can replace Codex without changing the launcher script.
+            files.append(launcher.resolve().parents[1] / "CodexCLI.app/Contents/MacOS/codex")
+        for file in files:
+            try:
+                about = file.stat()
+            except OSError:
+                continue
+            # An installer can keep the old date of a file. When it came onto this disk stays true.
+            marks.append((str(file), place.app, about.st_ino, about.st_ctime_ns))
     return tuple(marks)
 
 

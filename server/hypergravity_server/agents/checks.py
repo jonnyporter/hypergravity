@@ -242,6 +242,18 @@ async def _run_in_dir(
     return process.returncode or 0, *(text.decode("utf-8", "replace").strip() for text in (out, err))
 
 
+async def _signed_by_anthropic(program: str, env: dict[str, str]) -> bool:
+    """Check the downloaded Mac executable before asking it anything, even its version."""
+    requirement = (
+        'anchor apple generic and identifier "com.anthropic.claude-code" '
+        'and certificate leaf[subject.OU] = "Q6L2SF6YDW"'
+    )
+    code, _, _ = await run(
+        ["/usr/bin/codesign", "--verify", "--strict", f"-R={requirement}", program], env, limit=8
+    )
+    return code == 0
+
+
 async def check(
     id: str,
     place: Place,
@@ -284,6 +296,9 @@ async def check(
     )
     try:
         async with asyncio.timeout(45):
+            if place.app == "Claude" and not await _signed_by_anthropic(place.program, run_env):
+                info.state, info.detail = "problem", words.CLAUDE_UNVERIFIED
+                return info
             with (
                 tempfile.TemporaryDirectory(prefix="hypergravity-acp-")
                 if is_acp

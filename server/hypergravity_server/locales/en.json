@@ -1,5 +1,6 @@
 {
   "snippet.refused": "Use a new name and plain text without keys or commands.",
+  "CLAUDE_UNVERIFIED": "Your Mac couldn’t verify Claude Code’s signature. Try updating the Claude app.",
   "ACCOUNT_DUPLICATE_ID": "An account with that label already exists.",
   "ACCOUNT_LABEL_REQUIRED": "Enter a label for this account.",
   "ACCOUNT_NOT_FOUND": "Account not found.",
