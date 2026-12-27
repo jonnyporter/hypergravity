@@ -4478,6 +4478,7 @@ SURE_ACTIONS = {
     "night_task": _i.Word("sure.actions.night_task", "Remove task"),  # words: draft
     "stop": _i.Word("sure.actions.stop", "Stop program"),  # words: draft
     "install_agent": _i.Word("sure.actions.install_agent", "Install"),  # words: draft
+    "update_agent": _i.Word("sure.actions.update_agent", "Update"),  # words: draft
     "terminal": _i.Word("sure.actions.terminal", "Close terminal"),  # words: draft
     "move": _i.Word("sure.actions.move", "Move session"),  # words: draft
     "reclaim": _i.Word("sure.actions.reclaim", "Recover session"),  # words: draft

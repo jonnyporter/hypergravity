@@ -323,6 +323,8 @@ _ROUTES = {
     "WS /ws/places/tunnel/{port}": 4400,
     "GET /api/terminals": 403,
     "POST /api/agents/{id}/install": 403,
+    "POST /api/agents/{id}/update": 403,
+    "GET /api/agents/{id}/update": 403,
     "POST /api/terminals": 403,
     "GET /api/terminals/{terminal_id}/log": 403,
     "POST /api/terminals/{terminal_id}/excerpt": 403,
@@ -351,6 +353,8 @@ _ROUTES = {
 }
 _TERMINAL_OFF = frozenset({
     "POST /api/agents/{id}/install",
+    "POST /api/agents/{id}/update",
+    "GET /api/agents/{id}/update",
     "GET /api/terminals",
     "POST /api/terminals",
     "GET /api/terminals/{terminal_id}/log",

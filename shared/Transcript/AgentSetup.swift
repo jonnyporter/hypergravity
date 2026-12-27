@@ -144,13 +144,19 @@ struct AgentSetup: View {
 struct AgentProgramButton: View {
     let agent: AgentInfo
     let client: APIClient
+    var updating = false
     let lookAgain: () async -> Void
     @State private var busy = false
     @State private var output = ""
+    @State private var latest: String?
+    private struct Release: Decodable { let latest: String? }
 
     var body: some View {
         VStack(alignment: .leading) {
-            Button(Copy.Install.install) {
+            if let latest {
+                Text(Copy.Agents.versions(agent.version ?? "", latest)).font(.caption)
+            }
+            Button(updating ? (latest == nil ? Copy.Agents.checkUpdate : Copy.Agents.updateAgent) : Copy.Install.install) {
                 busy = true
                 Task { await run() }
             }
@@ -175,9 +181,23 @@ struct AgentProgramButton: View {
         defer { busy = false }
         do {
             let id = try ProjectPath.segment(agent.id)
-            let tab: TerminalTab = try await client.send(
-                method: "POST", path: "/api/agents/\(id)/install", body: [String: String]()
-            )
+            let tab: TerminalTab
+            if updating {
+                guard latest != nil else {
+                    let release: Release = try await client.send(method: "GET", path: "/api/agents/\(id)/update")
+                    latest = release.latest
+                    output = latest == nil ? Copy.Agents.noUpdate : ""
+                    return
+                }
+                latest = nil
+                tab = try await client.send(
+                    method: "POST", path: "/api/agents/\(id)/update", body: [String: String]()
+                )
+            } else {
+                tab = try await client.send(
+                    method: "POST", path: "/api/agents/\(id)/install", body: [String: String]()
+                )
+            }
             guard let group = tab.sessionID else { return }
             while !Task.isCancelled {
                 let current = try await client.fetchTerminals(sessionID: group).first { $0.id == tab.id }

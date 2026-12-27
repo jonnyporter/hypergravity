@@ -171,6 +171,7 @@ class AgentInfo(BaseModel):
     # Somebody is signing in right now, or it did not work out.
     sign_in: SignIn | None = None
     version: str | None = None
+    can_check_update: bool = False
     # The app of the maker that it is a part of, such as "ChatGPT".
     found_in: str | None = None
     plan: str | None = None

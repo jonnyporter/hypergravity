@@ -848,7 +848,10 @@ private struct AgentsPage: View {
                     lookAgain: { await app.lookForAgents() }
                 )
             }
-            if summary.showsUpdateCopy, let updateCommand = agent.updateCommand {
+            if agent.canCheckUpdate == true, let client = app.client {
+                AgentProgramButton(agent: agent, client: client, updating: true) { await app.lookForAgents() }
+                    .id(agent.version)
+            } else if summary.showsUpdateCopy, let updateCommand = agent.updateCommand {
                 VStack(alignment: .leading, spacing: 6) {
                     if let outOfDateNote = summary.outOfDateNote {
                         Text.marked(outOfDateNote, code: Sized.mono, HG.muted)

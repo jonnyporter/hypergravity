@@ -1955,11 +1955,21 @@ async def status(desk: Desk) -> int:
 async def agents(desk: Desk) -> int:
     screen, what = desk.screen, desk.args.what
     if what:
-        if len(what) == 2 and what[0] == "install":
+        if len(what) == 2 and what[0] in ("install", "update", "check"):
             id = what[1]
             if not re.fullmatch("[a-z]+", id):
                 raise HygProblem(_OLD_HELPER)
-            tab = await desk.mac.post(f"/api/agents/{id}/install", {})
+            if what[0] == "install":
+                tab = await desk.mac.post(f"/api/agents/{id}/install", {})
+            else:
+                release = await desk.mac.get(f"/api/agents/{id}/update")
+                if not release.get("latest"):
+                    screen.tell(i18n.t("hyg.no_update", "No update found."))  # words: draft
+                    return DONE
+                screen.tell(f"{id} → {release['latest']}   hyg agents update {id}")
+                if what[0] == "check":
+                    return DONE
+                tab = await desk.mac.post(f"/api/agents/{id}/update", {})
             old = ""
             while True:
                 tabs = await desk.mac.get("/api/terminals", params={"session": tab["session_id"]})
@@ -1990,6 +2000,8 @@ async def agents(desk: Desk) -> int:
     screen.status(None)
     for agent in found:
         title = _agent_title(agent)
+        if agent.get("can_check_update"):
+            screen.tell(f"{title} {agent['version']}   hyg agents check {agent['id']}")
         if agent["state"] == "missing" and agent.get("install"):
             screen.tell(f"{screen.bold(title)}  hyg agents install {agent['id']}")
             continue

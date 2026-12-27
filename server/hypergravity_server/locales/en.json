@@ -2304,6 +2304,8 @@
   "sure.actions.stop": "Stop program",
   "sure.actions.stop_night": "Stop Night shift",
   "sure.actions.stop_server": "Stop MCP server",
+  "hyg.no_update": "No update found.",
+  "sure.actions.update_agent": "Update",
   "sure.actions.install_agent": "Install",
   "sure.actions.terminal": "Close terminal",
   "sure.actions.trust": "Allow commands",

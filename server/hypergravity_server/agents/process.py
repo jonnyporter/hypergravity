@@ -29,10 +29,11 @@ class SessionGone(Exception):
     """The agent no longer has the conversation it is asked to go on with."""
 
 
-async def run(argv: list[str], env: dict[str, str], limit: float = 20) -> tuple[int, str, str]:
+async def run(argv: list[str], env: dict[str, str], limit: float = 20, *, cwd: str | None = None) -> tuple[int, str, str]:
     """For a program that says something and ends: its number, what it said, and its problems."""
     process = await asyncio.create_subprocess_exec(
         *argv,
+        cwd=cwd,
         env=env,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,

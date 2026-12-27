@@ -952,6 +952,10 @@ enum Copy {
     /// settings of the Mac app. Someone who is signed in to them on the Mac is ready without a
     /// click. What is wrong and what helps comes from the Mac as a sentence.
     enum Agents {
+        static func versions(_ old: String, _ new: String) -> String { tr("Agents.versions", "{1} → {2}", old, new) }  // words: draft
+        static var noUpdate: String { tr("Agents.noUpdate", "No update found.") }  // words: draft
+        static var checkUpdate: String { tr("Agents.checkUpdate", "Check for updates") }  // words: draft
+        static var updateAgent: String { tr("Agents.updateAgent", "Update") }  // words: draft
         /// Where: the name of the page in the settings of the Mac app, and its title. Longest: 14.
         static var name: String { tr("Agents.name", "Agents") }
         /// Where: one or two sentences below that title. It has to say that these run on this Mac

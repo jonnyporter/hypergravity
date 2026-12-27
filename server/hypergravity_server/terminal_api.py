@@ -499,6 +499,57 @@ def register_terminal_routes(
 
     setup_lock = asyncio.Lock()
 
+    @app.get("/api/agents/{id}/update", dependencies=terminal_guards)
+    async def agent_release(id: str, request: Request) -> dict[str, Any]:
+        from .agents.process import AgentProblem
+
+        catalog = request.app.state.agent.agents
+        try:
+            offer = await catalog.release(id)
+        except (AgentProblem, OSError, TimeoutError, ValueError) as exc:
+            raise HTTPException(503, words.SURE_UNAVAILABLE) from exc
+        return {"latest": offer.latest if offer and catalog.offers.get(id) == offer else None}
+
+    @app.post("/api/agents/{id}/update", dependencies=terminal_guards)
+    async def update_agent(id: str, request: Request) -> dict[str, Any]:
+        from .agents.adapters import ADAPTERS
+        from .agents.programs import marks_of, search_path
+        from .sure import recheck
+
+        if not getattr(request.state, "receipt", None):
+            raise HTTPException(409, words.SURE_UNAVAILABLE)
+        state = request.app.state
+        catalog = state.agent.agents
+        async with setup_lock:
+            path = await search_path()
+            await recheck(request)
+            offer = catalog.offers.get(id)
+            spec = ADAPTERS.get(id)
+            if not spec or not offer or offer.marks != marks_of(spec.program, path) + marks_of("npm", path):
+                raise HTTPException(409, words.SURE_CHANGED)
+            if getattr(state, "terminals_closing", False):
+                raise HTTPException(503, words.SURE_UNAVAILABLE)
+            busy = catalog.updating.get(id)
+            if busy and busy():
+                raise HTTPException(409, words.AGENT_RUNNING_UNDO)
+            catalog.updating[id] = lambda: True
+            try:
+                ids = {id, *(info.id for info in catalog.infos() if info.parent_id == id)}
+                sessions = await state.db.list_sessions(include_deleted=True)
+                if any(s.agent_id in ids and state.agent.is_running(s.id) for s in sessions):
+                    raise HTTPException(409, words.AGENT_RUNNING_UNDO)
+                state.terminals.logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                term = await state.terminals.create(
+                    "install-" + id, state.terminals.logs_dir, title=spec.name, shell="/bin/bash",
+                    setup_command=offer.command, setup_path=path,
+                )
+            except BaseException:
+                catalog.updating.pop(id, None)
+                raise
+            catalog.updating[id] = lambda: term.status == "running"
+            catalog.offers.pop(id, None)
+            return term.info().to_dict()
+
     @app.post("/api/agents/{id}/install", dependencies=terminal_guards)
     async def install_agent(id: str, request: Request) -> dict[str, Any]:
         from .agents.adapters import ADAPTERS

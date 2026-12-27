@@ -33,6 +33,7 @@ ROUTES = {
     "POST /api/races/{race_id}/remove-loser": "copy",
     "POST /api/running/stop": "stop",
     "POST /api/agents/{id}/install": "install_agent",
+    "POST /api/agents/{id}/update": "update_agent",
     "DELETE /api/terminals/{terminal_id}": "terminal",
     "POST /api/files/delete": "file",
     "POST /api/files/dropped/{id}/back": "restore",

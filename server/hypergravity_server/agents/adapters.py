@@ -102,7 +102,7 @@ ADAPTERS: dict[str, AdapterSpec] = {
     "copilot": AdapterSpec(
         id="copilot",
         install_page="https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
-        install_command="npm install -g @github/copilot",
+        install_command="npm install -g @github/copilot --registry=https://registry.npmjs.org/",
         name="GitHub Copilot",
         program="copilot",
         driver_kind="acp",
@@ -113,7 +113,7 @@ ADAPTERS: dict[str, AdapterSpec] = {
     ),
     "pi": AdapterSpec(
         id="pi", name="Pi", program="pi", driver_kind="pi", oldest=(0, 84, 3),
-        install_command="npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
+        install_command="npm install -g --ignore-scripts @earendil-works/pi-coding-agent --registry=https://registry.npmjs.org/",
         install_page="https://pi.dev", update_command="pi update",
     ),
     "muse": AdapterSpec(

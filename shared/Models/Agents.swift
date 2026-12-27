@@ -180,6 +180,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     /// Sanitized endpoint origin and path prefix, without credentials, query, or fragment.
     var baseURL: String?
     var hasKey = false
+    var canCheckUpdate: Bool? = nil
     var updateCommand: String?
     var supportsHelpers = false
     /// Set when this agent belongs to a remote place rather than this Mac.
@@ -198,6 +199,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         case endpointProtocol = "protocol"
         case baseURL = "base_url"
         case hasKey = "has_key"
+        case canCheckUpdate = "can_check_update"
         case updateCommand = "update_command"
         case supportsHelpers = "supports_helpers"
         case placeID = "place_id"
@@ -281,6 +283,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         endpointProtocol = (c.kindly(.endpointProtocol) as String?).flatMap(EndpointProtocol.init(rawValue:))
         baseURL = Self.sanitizedBaseURL(c.kindly(.baseURL))
         hasKey = c.kindly(.hasKey) ?? false
+        canCheckUpdate = c.kindly(.canCheckUpdate)
         updateCommand = Self.nonEmpty(c.kindly(.updateCommand))
         supportsHelpers = c.kindly(.supportsHelpers) ?? false
         placeID = Self.nonEmpty(c.kindly(.placeID))
