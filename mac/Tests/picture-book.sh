@@ -17,12 +17,11 @@ if [[ ${1:-} == --duo ]]; then
     printf '%s\n' "$HG_PICTURE_BOOK"
     exit 0
 fi
-made="${TMPDIR:-/tmp}/hypergravity-mac-tests/book"
-mkdir -p "$made"
-export HG_BOOK_LIBRARY="$made/Book.metallib"
-xcrun metal -fmodules-cache-path="$made/cache" -c shared/Shaders/BlackHoleShader.metal -o "$made/Book.air"
-xcrun metallib "$made/Book.air" -o "$HG_BOOK_LIBRARY"
-bash mac/run-tests.sh PictureBookTests/testPages
+if [[ ${X_HG_PICTURES:-} != built ]]; then bash mac/run-tests.sh --build-pictures; fi
+bundle="${TMPDIR:?}/hypergravity-mac-tests/HypergravityTests.xctest"
+export HG_BOOK_LIBRARY="$bundle/Contents/Resources/default.metallib"
+test -s "$HG_BOOK_LIBRARY"
+xcrun xctest -XCTest HypergravityTests.PictureBookTests/testPages "$bundle"
 if [[ -n ${HG_README:-} ]]; then
     mkdir -p docs/pictures
     for page in mac phone; do

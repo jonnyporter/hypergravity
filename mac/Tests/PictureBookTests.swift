@@ -1,4 +1,6 @@
 import AppKit
+import Metal
+import QuartzCore
 import SwiftUI
 import XCTest
 
@@ -293,7 +295,7 @@ import XCTest
 
     func testPages() async throws {
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
-        try registerFonts()
+        try Self.registerFonts()
         let library = try XCTUnwrap(ProcessInfo.processInfo.environment["HG_BOOK_LIBRARY"])
         BlackHoleView.bookLibrary = ShaderLibrary(url: URL(fileURLWithPath: library))
         BlackHoleView.bookPicture = { shader, size in
@@ -310,10 +312,12 @@ import XCTest
             BlackHoleView.bookLibrary = nil
         }
 
-        try await pages(output: URL(fileURLWithPath: destination))
+        let folder = URL(fileURLWithPath: destination)
+        try checkShader(in: folder)
+        try await pages(output: folder)
     }
 
-    private func registerFonts() throws {
+    static func registerFonts() throws {
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         for name in ["Geist-Regular", "GeistMono-Regular", "Newsreader-Regular", "Newsreader-Italic"] {
             let url = root.appendingPathComponent("shared/Fonts/\(name).ttf")
@@ -326,7 +330,7 @@ import XCTest
 
     func testDuoPages() async throws {
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
-        try registerFonts()
+        try Self.registerFonts()
         try await pages(output: nil, duo: true)
         try await pages(output: URL(fileURLWithPath: destination), duo: true)
     }
@@ -737,6 +741,89 @@ import XCTest
             }
         }
     }
+
+    /// Bitmap caching drops shaders. ImageRenderer alone drops native controls.
+    static func snapshot(_ host: NSView, width: Int, height: Int) throws -> NSBitmapImageRep {
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let queue = try XCTUnwrap(device.makeCommandQueue())
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
+            width: width, height: height, mipmapped: false)
+        descriptor.usage = [.renderTarget, .shaderRead, .shaderWrite]
+        descriptor.storageMode = .shared
+        let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+        let renderer = CARenderer(mtlTexture: texture, options: [kCARendererMetalCommandQueue: queue])
+        host.wantsLayer = true
+        let root = CALayer()
+        root.frame = host.bounds
+        root.sublayerTransform = CATransform3DMakeScale(1, -1, 1)
+        root.addSublayer(try XCTUnwrap(host.layer))
+        renderer.layer = root
+        renderer.bounds = root.bounds
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
+        CATransaction.flush()
+        renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+        renderer.addUpdate(root.bounds)
+        renderer.render()
+        renderer.endFrame()
+        let fence = try XCTUnwrap(queue.makeCommandBuffer())
+        fence.commit()
+        fence.waitUntilCompleted()
+        if let error = fence.error { throw error }
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue))
+        texture.getBytes(try XCTUnwrap(context.data), bytesPerRow: context.bytesPerRow,
+                         from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        return NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+    }
+
+    /// A missing library, an invisible view and a stopped capture clock must all fail the book.
+    private func checkShader(in folder: URL) throws {
+        let mixed = Clip(width: 180, height: 90, duration: 1, layered: true) { _ in
+            HStack(spacing: 0) {
+                BlackHoleView(state: .running, size: 90)
+                NativeSwatch().frame(width: 90, height: 90)
+            }
+        }
+        let page = NSBitmapImageRep(cgImage: try mixed.image(at: 0))
+        XCTAssertEqual(page.pixelsWide, 360)
+        let swatch = try XCTUnwrap(page.colorAt(x: 270, y: 90)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(swatch.greenComponent, 0.9)
+        XCTAssertLessThan(swatch.redComponent, 0.1)
+        let disk = (0..<180).compactMap { page.colorAt(x: $0, y: 90)?.usingColorSpace(.sRGB)?.redComponent }
+        XCTAssertGreaterThan(disk.max() ?? 0, 0.5)
+        for scale in 1...3 {
+            let shot = Clip(width: 280, height: 280, duration: 1, scale: scale) { _ in
+                BlackHoleView(state: .running, size: 280)
+            }
+            func frame(_ seconds: Double) throws -> Data {
+                let rep = NSBitmapImageRep(cgImage: try shot.image(at: seconds))
+                let row = (0..<rep.pixelsWide).compactMap { rep.colorAt(x: $0, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB)?.redComponent }
+                XCTAssertGreaterThan(row.max() ?? 0, 0.5)
+                XCTAssertLessThan(row.min() ?? 1, 0.1)
+                return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            }
+            let start = try frame(0)
+            XCTAssertEqual(start, try frame(0))
+            XCTAssertNotEqual(start, try frame(0.5))
+            try start.write(to: folder.appendingPathComponent("hole-\(scale)x.png"))
+        }
+    }
+}
+
+private struct NativeSwatch: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.green.cgColor
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
 }
 
 /// The panels are shared views. The phone host itself needs UIKit.

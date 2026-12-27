@@ -57,6 +57,22 @@ cat > "$bundle/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>BNDL</string>
 </dict></plist>
 PLIST
+if [[ ${1:-} == --build-pictures ]]; then
+  # Keep ordinary test runs independent of the optional Metal toolchain.
+  sdk=$(xcrun --sdk macosx --show-sdk-path) || exit 1
+  compiler=(xcrun --sdk macosx metal); linker=(xcrun --sdk macosx metallib)
+  if [[ -n ${METAL_TOOLCHAIN_BIN:-} ]]; then
+    compiler=("$METAL_TOOLCHAIN_BIN/metal"); linker=("$METAL_TOOLCHAIN_BIN/metallib")
+  fi
+  objects=()
+  while IFS= read -r file; do
+    object="$made/parts/${file//\//_}.air"
+    "${compiler[@]}" -target air64-apple-macos14.0 -isysroot "$sdk" -c "$file" -o "$object" || exit 1
+    objects+=("$object")
+  done < <(find shared -name '*.metal' | sort)
+  "${linker[@]}" "${objects[@]}" -o "$bundle/Resources/default.metallib"
+  exit $?
+fi
 # One list with commas: of several -XCTest only the last would count.
 only=(); if (($#)); then names="$(printf "HypergravityTests.%s," "$@")"; only=(-XCTest "${names%,}"); fi
 xcrun xctest "${only[@]}" "$made/HypergravityTests.xctest" > "$made/run.txt" 2>&1; code=$?

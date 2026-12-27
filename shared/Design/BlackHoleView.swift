@@ -219,19 +219,26 @@ private final class BlackHoleDynamics {
     private var orbitVelocity = SIMD2<Double>.zero
     private var lastDate: Date?
 
-    func still(state: BlackHoleState, kelvin: Double, orbit: SIMD2<Double>, framing: BlackHoleFraming) -> Frame {
-        speed = state.speed
+    /// `seconds` turn the disk on by as much as it would have moved in them.
+    func still(
+        state: BlackHoleState, kelvin: Double, orbit: SIMD2<Double>, framing: BlackHoleFraming,
+        speed: Double? = nil, after seconds: Double = 0
+    ) -> Frame {
+        let speed = speed ?? state.speed
+        self.speed = speed
         brightness = state.brightness
         self.kelvin = kelvin
         self.orbit = orbit
         orbitVelocity = .zero
         lastDate = nil
-        return frame(phase: Self.stillPhase, time: 0, shockAge: -1, framing: framing)
+        let phase = (Self.stillPhase + seconds * speed).truncatingRemainder(dividingBy: Self.phasePeriod)
+        return frame(phase: phase, time: seconds, shockAge: -1, framing: framing)
     }
 
     func advance(
         to date: Date,
         state: BlackHoleState,
+        speed wanted: Double,
         kelvin targetKelvin: Double,
         orbitTarget: SIMD2<Double>,
         isDragging: Bool,
@@ -244,14 +251,14 @@ private final class BlackHoleDynamics {
         let dt = min(max(lastDate.map { date.timeIntervalSince($0) } ?? 0, 0), 0.2)
 
         if lastDate == nil, speed == nil {
-            speed = state.speed
+            speed = wanted
             brightness = state.brightness
             kelvin = targetKelvin
         }
         lastDate = date
         let ease = 1 - exp(-3.2 * dt)
-        var current = speed ?? state.speed
-        current += ((isStopping ? 0 : state.speed) - current) * (isStopping ? 1 - exp(-1.1 * dt) : ease)
+        var current = speed ?? wanted
+        current += ((isStopping ? 0 : wanted) - current) * (isStopping ? 1 - exp(-1.1 * dt) : ease)
         speed = current
         brightness += (state.brightness - brightness) * ease
         kelvin += (targetKelvin - kelvin) * (1 - exp(-9 * dt))
@@ -324,6 +331,10 @@ struct BlackHoleView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.screenPull) private var pull
     @Environment(\.isInFront) private var isInFront
+    /// Set where a picture is wanted without a window: the same time gives the same picture.
+    @Environment(\.depthTime) private var depthTime
+    /// How fast the disk turns, where something was measured. Otherwise the state says it.
+    @Environment(\.diskSpeed) private var diskSpeed
 
     private enum Rest { case awake, stopping, asleep }
 
@@ -378,7 +389,10 @@ struct BlackHoleView: View {
         let kelvin = HG.holeKelvin
         let tempo = pace
         Group {
-            if !isSeen {
+            if let depthTime {
+                let seconds = depthTime.timeIntervalSinceReferenceDate
+                picture(dynamics.still(state: state, kelvin: kelvin, orbit: .zero, framing: framing, speed: diskSpeed, after: seconds), quality)
+            } else if !isSeen {
                 #if HG_TESTING
                 if let render = Self.bookPicture {
                     let frame = dynamics.still(state: state, kelvin: kelvin, orbit: .zero, framing: framing)
@@ -469,6 +483,7 @@ struct BlackHoleView: View {
         return dynamics.advance(
             to: date,
             state: state,
+            speed: diskSpeed ?? state.speed,
             kelvin: kelvin,
             orbitTarget: orbitTarget(drag),
             isDragging: drag != nil,
@@ -487,7 +502,7 @@ struct BlackHoleView: View {
 
     private func shader(for frame: BlackHoleDynamics.Frame, quality: BlackHoleQuality) -> Shader {
         #if HG_TESTING
-        let library = Self.bookLibrary ?? .default
+        let library = Self.bookLibrary ?? Depth.library
         #else
         let library = ShaderLibrary.default
         #endif

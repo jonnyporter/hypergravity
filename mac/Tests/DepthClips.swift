@@ -1,0 +1,172 @@
+import AVFoundation
+import SwiftUI
+import XCTest
+
+/// Add a case here. Return any SwiftUI view built from local fixtures and elapsed seconds.
+@MainActor final class DepthClips: XCTestCase {
+    private func clip(named name: String) throws -> Clip {
+        switch name {
+        case "depth-1":
+            return Clip(width: 280, height: 280, duration: 2) { seconds in
+                BlackHoleView(state: .running, size: 280)
+            }
+        default:
+            throw CaptureError("Unknown clip \(name). Add it to DepthClips.swift.")
+        }
+    }
+
+    func testCapture() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let name = env["HG_CLIP_NAME"] else { return }
+        try PictureBookTests.registerFonts()
+        let shot = try clip(named: name)
+        let folder = URL(fileURLWithPath: try XCTUnwrap(env["HG_CLIP_DIR"]))
+        let base = folder.appendingPathComponent(name)
+        if env["HG_CLIP_MODE"] == "cost" {
+            let result = try await shot.measure()
+            try result.write(to: base.appendingPathExtension("txt"), atomically: true, encoding: .utf8)
+            return
+        }
+        let times = try (env["HG_CLIP_TIMES"] ?? "").split(separator: " ").map { value -> Double in
+            guard let t = Double(value), (0...shot.duration).contains(t) else {
+                throw CaptureError("Expected a still time from 0 to \(shot.duration) seconds.")
+            }
+            return t
+        }
+        for (index, time) in (times.isEmpty ? shot.stills : times).enumerated() {
+            let image = try shot.image(at: time)
+            let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+            try png.write(to: folder.appendingPathComponent("\(name)-\(index + 1).png"), options: .atomic)
+        }
+        try await shot.movie(to: base.appendingPathExtension("mp4"))
+    }
+}
+
+struct CaptureError: Error, CustomStringConvertible {
+    let description: String
+    init(_ reason: String) { description = reason }
+}
+
+@MainActor struct Clip {
+    let width, height: Int
+    let duration: Double
+    let scale: Int
+    let stills: [Double]
+    let pace: BlackHolePace
+    let layered: Bool
+    private let view: (Double) -> AnyView
+
+    init<Content: View>(width: Int, height: Int, duration: Double, scale: Int = 2,
+                        stills: [Double]? = nil, pace: BlackHolePace = Depth.pace(.init(isWorking: true)),
+                        layered: Bool = false,
+                        @ViewBuilder view: @escaping (Double) -> Content) {
+        self.width = width
+        self.height = height
+        self.duration = duration
+        self.scale = scale
+        self.stills = stills ?? [0, duration / 2, duration - 1 / 60]
+        self.pace = pace
+        self.layered = layered
+        self.view = { AnyView(view($0)) }
+    }
+
+    var pixelsWide: Int { width * scale }
+    var pixelsHigh: Int { height * scale }
+
+    func image(at seconds: Double) throws -> CGImage {
+        let body = view(seconds)
+            .frame(width: CGFloat(width), height: CGFloat(height))
+            .background(HG.background)
+            .environment(\.depthTime, Date(timeIntervalSinceReferenceDate: seconds))
+            .environment(\.displayScale, CGFloat(scale))
+            .environment(\.colorScheme, .dark)
+        if layered {
+            let page = body.scaleEffect(CGFloat(scale)).frame(width: CGFloat(pixelsWide), height: CGFloat(pixelsHigh))
+            let host = NSHostingView(rootView: page)
+            host.appearance = NSAppearance(named: .darkAqua)
+            host.frame = NSRect(x: 0, y: 0, width: pixelsWide, height: pixelsHigh)
+            let rep = try PictureBookTests.snapshot(host, width: pixelsWide, height: pixelsHigh)
+            return try XCTUnwrap(rep.cgImage)
+        }
+        let renderer = ImageRenderer(content: body.drawingGroup(opaque: true))
+        renderer.scale = CGFloat(scale)
+        let image = try XCTUnwrap(renderer.cgImage)
+        guard image.width == pixelsWide, image.height == pixelsHigh else {
+            throw CaptureError("The image is the wrong size.")
+        }
+        return image
+    }
+
+    /// ImageRenderer may defer its Metal work until the first read.
+    func draw(at seconds: Double, into context: CGContext) throws {
+        let image = try image(at: seconds)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: pixelsWide, height: pixelsHigh))
+    }
+
+    func bitmap(data: UnsafeMutableRawPointer? = nil, row: Int = 0) throws -> CGContext {
+        try XCTUnwrap(CGContext(data: data, width: pixelsWide, height: pixelsHigh, bitsPerComponent: 8,
+            bytesPerRow: row, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue))
+    }
+
+    private func movieBuffer(_ pool: CVPixelBufferPool, frame: Int) throws -> CVPixelBuffer {
+        var new: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &new)
+        let buffer = try XCTUnwrap(new)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let context = try bitmap(data: XCTUnwrap(CVPixelBufferGetBaseAddress(buffer)), row: CVPixelBufferGetBytesPerRow(buffer))
+        try draw(at: Double(frame) / 60, into: context)
+        return buffer
+    }
+
+    func movie(to url: URL) async throws {
+        let scratch = url.deletingLastPathComponent().appendingPathComponent("\(UUID()).mp4")
+        let writer = try AVAssetWriter(outputURL: scratch, fileType: .mp4)
+        defer {
+            if writer.status == .writing { writer.cancelWriting() }
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: pixelsWide, AVVideoHeightKey: pixelsHigh,
+            AVVideoCompressionPropertiesKey: [AVVideoExpectedSourceFrameRateKey: 60,
+                                              AVVideoAverageBitRateKey: max(2_000_000, pixelsWide * pixelsHigh * 16)]
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: pixelsWide, kCVPixelBufferHeightKey as String: pixelsHigh
+        ])
+        guard writer.canAdd(input) else { throw CaptureError("No H.264 encoder.") }
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? CaptureError("Cannot start recording.") }
+        writer.startSession(atSourceTime: .zero)
+        let pool = try XCTUnwrap(adaptor.pixelBufferPool)
+        let count = Int((duration * 60).rounded())
+        for frame in 0..<count {
+            let limit = ContinuousClock.now + .seconds(5)
+            while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing, ContinuousClock.now < limit else {
+                    throw writer.error ?? CaptureError("The encoder stalled.")
+                }
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            try autoreleasepool {
+                let buffer = try movieBuffer(pool, frame: frame)
+                guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 60)) else {
+                    throw writer.error ?? CaptureError("Cannot write frame \(frame).")
+                }
+            }
+        }
+        writer.endSession(atSourceTime: CMTime(value: Int64(count), timescale: 60))
+        input.markAsFinished()
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? CaptureError("Cannot finish recording.") }
+        let tracks = try await AVURLAsset(url: scratch).loadTracks(withMediaType: .video)
+        let track = try XCTUnwrap(tracks.first)
+        let (rate, range, formats) = try await track.load(.nominalFrameRate, .timeRange, .formatDescriptions)
+        XCTAssertEqual(rate, 60, accuracy: 0.01)
+        XCTAssertEqual(range.duration.seconds, Double(count) / 60, accuracy: 0.001)
+        XCTAssertEqual(formats.first?.mediaSubType, .h264)
+        try Data(contentsOf: scratch, options: .mappedIfSafe).write(to: url, options: .atomic)
+    }
+}
