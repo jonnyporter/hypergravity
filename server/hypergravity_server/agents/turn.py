@@ -1406,6 +1406,11 @@ class AgentTurn:
                             self._created[id] = {p for p in effects.made if not Path(p).is_relative_to(session.workspace_path)}
                     if command and command.startswith("rm "):
                         await self._kept_removal(session, command, folder or self.folder)
+                    fresh = await self.session_now()
+                    if (fresh.agent_mode != "auto" or fresh.workspace_path != session.workspace_path
+                            or fresh.sandbox_policy != session.sandbox_policy):
+                        await self.refuse_step(id, "Blocked: what this session may do was changed meanwhile.")
+                        return False
                     return True
         else:
             taint_gated = start_tainted and is_taint_gated(tool.name, command=command)
@@ -1432,14 +1437,16 @@ class AgentTurn:
         raw_summary = why or (self._protected_summary(tool) if touches_protected else _in_short(tool))
         if others:
             raw_summary += " " + words.other_processes(", ".join(map(str, others)))
-        summary = " ".join(plain(raw_summary, strict=True).split())
+        summary = " ".join(plain(self.scrub_text(raw_summary), strict=True).split())
         if tainted and (not automatic or review == "helper"):
             source = clean_taint_source(self._runner.nets.out_of(session.id, tainted[0]))
             if source:
                 summary = words.after_reading(source, summary)
         runner = self._runner
-        start_policy_rev = runner._rt(session.id).policy_revision
-        start_session_policy_rev = runner._rt(session.id).session_policy_revision
+        native = automatic and review != "helper"
+        rt = runner._rt(session.id)
+        start_policy_rev = rt.policy_revision
+        start_session_policy_rev = rt.session_policy_revision
         approval = ApprovalRequest(
             id=str(uuid.uuid4()),
             session_id=session.id,
@@ -1459,10 +1466,13 @@ class AgentTurn:
         future = await runner.wait_for_approval(
             approval,
             self._run_id,
-            expected_policy_rev=start_policy_rev,
+            expected_policy_rev=None if native else start_policy_rev,
             expected_session_policy_rev=start_session_policy_rev,
             was_tainted=None if automatic else start_tainted,
+            folder=folder,
         )
+        if native:
+            rt.native_questions.add(approval.id)
         created_in_db = False
         shown = False
         try:
@@ -1473,6 +1483,8 @@ class AgentTurn:
             else:
                 await runner.db.create_approval(approval)
                 created_in_db = True
+                if not future.done():
+                    await runner.approval_saved(session, approval)
                 if future.done():
                     if future.cancelled():
                         raise asyncio.CancelledError()
@@ -1493,6 +1505,7 @@ class AgentTurn:
             await runner.db.cancel_approval(approval.id)
             raise
         finally:
+            rt.native_questions.discard(approval.id)
             runner.approvals.cleanup(approval.id)
         if decision in ("approve", "approve_session", "approve_always"):
             if is_rule and decision != "approve":
@@ -1509,8 +1522,8 @@ class AgentTurn:
                 or (fresh_session.sandbox_policy == "read_only" and is_change and not fresh_session.bypass)
                 or fresh_session.workspace_path != session.workspace_path
                 or fresh_session.sandbox_policy != session.sandbox_policy
-                or runner._rt(session.id).session_policy_revision != start_session_policy_rev
-                or runner._rt(session.id).policy_revision != start_policy_rev
+                or rt.session_policy_revision != start_session_policy_rev
+                or (not native and rt.policy_revision != start_policy_rev)
                 or tainted_meanwhile
             ):
                 await self.refuse_step(

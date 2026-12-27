@@ -24,6 +24,7 @@ import sys
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,33 @@ def told(name: str, otherwise: str = "") -> str:
     """What a test has put there for it."""
     file = HERE / name
     return file.read_text().strip() if file.exists() else otherwise
+
+
+def in_command() -> None:
+    note(command_started=True)
+    for _ in range(1000):
+        if (HERE / "finish").exists():
+            note(command_finished=True)
+            return
+        time.sleep(0.01)
+    raise TimeoutError("No reply during the test command")
+
+
+def trials(mode: str, request: Callable[[str, str], bool] | None = None) -> None:
+    """Replay a recorded review or send a real permission request. Never run these commands."""
+    if not (table := told("trials")):
+        return
+    asked, allowed = [], []
+    for index, (command, escalated) in enumerate(json.loads(table)):
+        if request is None:
+            continue
+        if mode == "bypassPermissions" or (mode == "auto" and not escalated):
+            allowed.append(command)
+        else:
+            asked.append(command)
+            if request(f"trial{index}", command):
+                allowed.append(command)
+    note(trials={"mode": mode, "asked": asked, "allowed": allowed})
 
 
 def signs_in() -> bool:
@@ -433,6 +461,18 @@ def claude() -> None:
                 result("task", "done")
             else:
                 result(step, folder, answer["behavior"] != "allow")
+        def permission(id: str, command: str) -> bool:
+            given = {"command": command, "description": "Claude needs a decision."}
+            assistant(id, {"type": "tool_use", "id": id, "name": "Bash", "input": given})
+            answer = ask_permission(server, "Bash", given, id)
+            result(id, answer["behavior"], answer["behavior"] != "allow")
+            return answer["behavior"] == "allow"
+
+        if word == "working":
+            assistant("work", {"type": "tool_use", "id": "work", "name": "Bash", "input": {"command": "npm test"}})
+            in_command()
+            result("work", "ok")
+        trials(actual, permission)
         if word.startswith("check "):
             given = {"command": word.removeprefix("check "), "description": "Claude needs a decision."}
             assistant(f"m{count}a", {"type": "tool_use", "id": f"c{count}", "name": "Bash", "input": given})
@@ -609,6 +649,22 @@ def codex() -> None:
                 write_file()
             status = "completed" if allowed else "declined"
             item("completed", type="fileChange", id="f1", changes=[change], status=status)
+        def permission(id: str, command: str) -> bool:
+            call = {"id": id, "type": "commandExecution", "command": command, "commandActions": []}
+            item("started", **call, status="inProgress")
+            reply = line.ask("item/commandExecution/requestApproval", threadId=thread, turnId="turn-1",
+                             itemId=id, command=command, cwd=os.getcwd(), reason="Codex needs a decision.")
+            allowed = reply["decision"] == "accept"
+            item("completed", **call, status="completed" if allowed else "declined")
+            return allowed
+
+        if word == "working":
+            call = {"id": "work", "type": "commandExecution", "command": "npm test", "commandActions": []}
+            item("started", **call, status="inProgress")
+            in_command()
+            item("completed", **call, status="completed", exitCode=0)
+        reviewer = params.get("approvalsReviewer")
+        trials("auto" if reviewer == "auto_review" else params["sandboxPolicy"]["type"], permission)
         if word.startswith("review "):
             status = word.split()[1]
             command = {"type": "commandExecution", "id": "c3", "command": told("command", "npm ci"), "commandActions": []}
@@ -971,6 +1027,15 @@ def _run_acp(
             if allowed:
                 write_file()
             update("tool_call_update", toolCallId="w1", status="completed" if allowed else "failed")
+        def permission(id: str, command: str) -> bool:
+            call = {"toolCallId": id, "kind": "execute", "title": command, "rawInput": {"CommandLine": command}}
+            choices = [{"optionId": "yes", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]
+            reply = line.ask("session/request_permission", sessionId=session, toolCall=call, options=choices)
+            allowed = reply["outcome"].get("optionId") == "yes"
+            update("tool_call_update", toolCallId=id, status="completed" if allowed else "failed")
+            return allowed
+
+        trials(mode, permission)
         if word == "leave":
             # As the real one asks: the command under a name of its own, and no folder.
             text = told("command", "git status --short")
@@ -1069,6 +1134,7 @@ elif NAME == "pi":
         out(dict(type="response", command="set_model", id=request["id"], success=True))
         request = json.loads(sys.stdin.readline())
     assert request["type"] == "prompt" and "hello" in request["message"]
+    trials("no-tools")
     out(dict(type="response", command="prompt", id=request["id"], success=True))
     out(dict(type="message_end", message=dict(role="assistant", content=[dict(type="text", text="Fruit")])))
     out(dict(type="agent_end", messages=[], willRetry=False))
@@ -1098,12 +1164,13 @@ elif NAME == "muse":
                 params = request["params"]
                 assert params["permissionProfile"] == ":ask-me"
                 note(muse_start=params, muse_args=sys.argv[1:])
+            review = "auto" if params.get("permissionProfile") == ":auto-review" else params["approvalMode"]
             result = {"session": {"sessionId": params["sessionId"]}}
         else:
             assert "hello" in params["displayText"]
-            if command := told("command"):
+            def permission(id: str, command: str) -> bool:
                 requirement = {"sourceIndex": 0}
-                data = {"approvalId": "one", "sessionId": params["sessionId"], "currentRequirementId": requirement,
+                data = {"approvalId": id, "sessionId": params["sessionId"], "currentRequirementId": requirement,
                         "reviewerReason": "Muse needs a decision.", "subject": {"kind": "shell", "command": command},
                         "availableChoices": [
                             {"decision": "approvedForSession", "scope": "session", "choiceId": "always"},
@@ -1116,6 +1183,11 @@ elif NAME == "muse":
                 assert response["params"]["requirementId"] == requirement
                 assert response["params"]["sessionId"] == params["sessionId"]
                 note(muse_decision=response["params"]["choiceId"])
+                return response["params"]["choiceId"] == "once"
+
+            if command := told("command"):
+                permission("one", command)
+            trials(review, permission if "--disable-shell" not in sys.argv else None)
             result = {"turnId": "one"}
         out(dict(jsonrpc="2.0", id=request["id"], result=result))
     out(dict(jsonrpc="2.0", method="item/completed", params={"item": {"kind": "agentMessage", "text": "Fruit"}}))

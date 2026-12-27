@@ -314,8 +314,8 @@ class WorkKeeper:
         agent.broadcaster.on_event = self.hear
         base_register = getattr(agent.approvals.register, "__hg_base__", agent.approvals.register)
 
-        def register(approval: ApprovalRequest, *, run_id: str) -> asyncio.Future[str]:
-            fut = base_register(approval, run_id=run_id)
+        def register(approval: ApprovalRequest, *, run_id: str, folder: str = "") -> asyncio.Future[str]:
+            fut = base_register(approval, run_id=run_id, folder=folder)
             if agent.keeper is not None:
                 agent.keeper._record_raw_approval(approval)
             return fut
@@ -1036,14 +1036,16 @@ class WorkKeeper:
         return record is not None and bool(record.tainted_by)
 
     def _invalidate_approvals_sync(self, session_id: str) -> list[str]:
-        self._agent._rt(session_id).policy_revision += 1
-        fut_ids = self._agent.approvals.invalidate_for_session(session_id)
+        rt = self._agent._rt(session_id)
+        rt.policy_revision += 1
+        # A provider's own review has already asked the person.
+        fut_ids = self._agent.approvals.invalidate_for_session(session_id, keep=rt.native_questions)
         live = self.live(session_id)
         asking = live.asking
         asking_ids: list[str] = []
         keys_to_tell: set[tuple[str, str]] = set()
         for aid, (asks, _, _) in list(asking.items()):
-            if asks.kind == "approval":
+            if asks.kind == "approval" and aid not in rt.native_questions:
                 asking.pop(aid, None)
                 live.asking_preview.pop(aid, None)
                 self._preview_hints.pop(aid, None)

@@ -1,5 +1,6 @@
 """Mode changes at provider boundaries, using only the local stand-ins."""
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -21,7 +22,7 @@ def permission(args: list[str]) -> str:
 @pytest.mark.parametrize("bypass", [False, True])
 async def test_claude_leaves_a_native_question_to_the_person(desk: Desk, bypass: bool) -> None:
     session = await desk.session("claude", agent_mode="auto", bypass=bypass, sandbox_policy="unrestricted")
-    await desk.runner.handle_user_message(session.id, "check pwd")
+    await desk.runner.handle_user_message(session.id, "check rm -rf .." if bypass else "check pwd")
     asked = (await desk.until(lambda: desk.event("approval_required")))["approval"]
     assert asked["summary"] == "Claude needs a decision."
     assert (await desk.runner.resolve_approval(asked["id"], "reject")).ok
@@ -73,9 +74,13 @@ async def test_claude_resumes_without_bypass(desk: Desk, mode: str, expected: st
     driver = ClaudeCode(str(home / "claude"), surroundings(str(home)), turn, None)
     await driver.open()
     try:
-        assert (await driver.prompt("hello", [])).outcome == "completed"
+        work = asyncio.create_task(driver.prompt("working", []))
+        await desk.until(lambda: desk.notes("command_started"))
         before = driver._process
         await desk.runner.db.update_session(session.id, agent_mode=mode)
+        assert not work.done() and driver._process is before
+        (home / "finish").touch()
+        assert (await work).outcome == "completed" and desk.notes("command_finished") == [True]
         assert (await driver.prompt("again", [])).outcome == "completed"
         assert driver._process is not before
         first, last = desk.notes("args")
@@ -140,9 +145,13 @@ async def test_codex_resumes_without_bypass(desk: Desk, mode: str) -> None:
     driver = Codex(f"{home}/codex", surroundings(home), AgentTurn(desk.runner, session, "one"), None)
     await driver.open()
     try:
-        assert (await driver.prompt("hello", [])).outcome == "completed"
+        work = asyncio.create_task(driver.prompt("working", []))
+        await desk.until(lambda: desk.notes("command_started"))
         first = driver._peer
         await desk.runner.db.update_session(session.id, agent_mode=mode)
+        assert not work.done() and driver._peer is first
+        (Path(home) / "finish").touch()
+        assert (await work).outcome == "completed" and desk.notes("command_finished") == [True]
         assert (await driver.prompt("again", [])).outcome == "completed"
         assert driver._peer is not first
         start, before, resume, after = [p for p in desk.notes("params") if p and "approvalPolicy" in p]

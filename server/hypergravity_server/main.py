@@ -854,7 +854,7 @@ async def dispatch_ws_client_event(
             mode = payload.get("agent_mode")
             bypass = payload.get("bypass")
             code = payload.get("code")
-            if not mode or (code is not None and (not isinstance(code, str) or not code.isascii())):
+            if (mode is None and bypass is None) or (code is not None and (not isinstance(code, str) or not code.isascii())):
                 raise ValueError()
             await change_mode(UpdateSessionRequest(agent_mode=mode, bypass=bypass), code)
         except (ValueError, Confirm, HTTPException) as exc:

@@ -701,6 +701,7 @@ class _WaiterEntry:
     future: asyncio.Future[str]
     session_id: str
     run_id: str
+    folder: str = ""
 
 
 class ApprovalManager:
@@ -709,11 +710,15 @@ class ApprovalManager:
     def __init__(self) -> None:
         self._waiters: dict[str, _WaiterEntry] = {}
 
-    def register(self, approval: ApprovalRequest, *, run_id: str) -> asyncio.Future[str]:
+    def folder_of(self, approval_id: str) -> str:
+        entry = self._waiters.get(approval_id)
+        return entry.folder if entry else ""
+
+    def register(self, approval: ApprovalRequest, *, run_id: str, folder: str = "") -> asyncio.Future[str]:
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[str] = loop.create_future()
         self._waiters[approval.id] = _WaiterEntry(
-            future=fut, session_id=approval.session_id, run_id=run_id
+            future=fut, session_id=approval.session_id, run_id=run_id, folder=folder
         )
         return fut
 
@@ -747,10 +752,10 @@ class ApprovalManager:
                     entry.future.cancel()
         return cancelled
 
-    def invalidate_for_session(self, session_id: str) -> list[str]:
+    def invalidate_for_session(self, session_id: str, *, keep: set[str] | None = None) -> list[str]:
         invalidated: list[str] = []
         for aid, entry in list(self._waiters.items()):
-            if entry.session_id == session_id:
+            if entry.session_id == session_id and (not keep or aid not in keep):
                 self._waiters.pop(aid, None)
                 invalidated.append(aid)
                 if not entry.future.done():
@@ -1110,6 +1115,7 @@ class _SessionRuntime:
     active_started_at: str | None = None
     policy_revision: int = 0
     session_policy_revision: int = 0
+    native_questions: set[str] = field(default_factory=set)
     model_revision: int = 0
     in_flight_commit: asyncio.Task[Any] | None = None
     steer_queue: list[QueuedSteer] = field(default_factory=list)
@@ -1521,7 +1527,7 @@ class AgentRunner:
         rt = self._runtimes.get(session_id)
         if rt is None or rt.guard is None or rt.guard_run_id != run_id:
             return None
-        session = await self.db.get_session(session_id)
+        session = await self.session_for_step(session_id)
         if session is None or session.bypass:
             return None
         return await asyncio.to_thread(
@@ -1889,29 +1895,47 @@ class AgentRunner:
                 {"type": "error", "message": app_words.AUDIO_UNSUPPORTED},
             )
 
-    async def mode_changed(self, session: SessionSummary) -> None:
+    async def session_for_step(self, session_id: str) -> SessionSummary | None:
+        session = await self.db.get_session(session_id)
+        return session.for_turn(self._rt(session_id).worker) if session else None
+
+    async def approval_saved(self, before: SessionSummary, approval: ApprovalRequest) -> None:
+        # A mode change can miss a live waiter while its row is being inserted.
+        fresh = await self.session_for_step(before.id)
+        if fresh and not before.bypass and (before.agent_mode != fresh.agent_mode or fresh.bypass):
+            await self.mode_changed(fresh, only=approval.id)
+
+    async def mode_changed(self, session: SessionSummary, *, only: str | None = None) -> None:
         """Only outstanding tool permissions can be answered by changing the mode."""
         if session.agent_mode != "auto":
             return
-        session = session.for_turn(self._rt(session.id).worker)
+        rt = self._rt(session.id)
+        worker = rt.worker
+        if session.bypass and worker and worker.agent_id != session.agent_id:
+            return
+        session = session.for_turn(worker)
         for approval in await self.db.list_pending_approvals(session.id):
+            if only is not None and approval.id != only:
+                continue
             if approval.tool_name in COMPUTER_TOOLS or approval.tool_name in PREVIEW_TOOLS or approval.tool_name == "git_hook":
                 continue
             if not self.approvals.has_live_waiter(approval.id, session.id)[0]:
                 continue
             if not session.bypass:
-                # A step asked in Agent has not been through the provider's Auto review.
-                if session.sandbox_policy == "read_only":
+                # Only reconsider a question that never went through native review.
+                if approval.id in rt.native_questions or session.sandbox_policy == "read_only":
                     continue
                 try:
                     given = json.loads(approval.arguments_json)
                 except ValueError:
                     continue
                 if not isinstance(given, dict) or await self.auto_question(
-                    session, approval.tool_name, given, approval.command
+                    session, approval.tool_name, given, approval.command, self.approvals.folder_of(approval.id),
                 ):
                     continue
-            await self.resolve_approval(approval.id, "approve", expected_session_id=session.id)
+            current = await self.session_for_step(session.id)
+            if current and current.agent_mode == "auto" and current.bypass == session.bypass:
+                await self.resolve_approval(approval.id, "approve", expected_session_id=session.id)
 
     async def auto_question(
         self, session: SessionSummary, name: str, given: dict[str, Any], command: str | None, folder: str = "",
@@ -2188,6 +2212,7 @@ class AgentRunner:
         expected_policy_rev: int | None = None,
         expected_session_policy_rev: int | None = None,
         was_tainted: bool | None = None,
+        folder: str = "",
     ) -> asyncio.Future[str]:
         """Before it is stored or shown, so that no answer can come too early."""
         rt = self._rt(approval.session_id)
@@ -2206,7 +2231,7 @@ class AgentRunner:
                 stale: asyncio.Future[str] = loop.create_future()
                 stale.set_result(_APPROVAL_INVALIDATED)
                 return stale
-            return self.approvals.register(approval, run_id=run_id)
+            return self.approvals.register(approval, run_id=run_id, folder=folder)
 
     async def wait_for_answer(self, question: UserQuestion, run_id: str) -> asyncio.Future[str]:
         rt = self._rt(question.session_id)
@@ -6227,7 +6252,7 @@ class AgentRunner:
         delta_scrubber_factory: Callable[[], Any] | None = None,
     ) -> None:
         scrub = scrub_text or (lambda text: text)
-        session = await self.db.get_session(session_id)
+        session = await self.session_for_step(session_id)
         if session is None:
             tc.status = "error"
             tc.output = "Session no longer exists."
@@ -6297,7 +6322,7 @@ class AgentRunner:
             or (bool(tainted) and _is_taint_gated(tc.name))
             or (is_rule and is_taint_gated(tc.name))
         ):
-            session = await self.db.get_session(session_id)
+            session = await self.session_for_step(session_id)
             if session is None:
                 return
             pinned_workspace = session.workspace_path
@@ -6403,7 +6428,7 @@ class AgentRunner:
             mutation_plan = preview.mutation_plan
 
             # Re-fetch session after preview so mode, workspace, or sandbox changes apply.
-            session = await self.db.get_session(session_id)
+            session = await self.session_for_step(session_id)
             if session is None:
                 return
             fresh_read_only, fresh_git_paths, fresh_repos = self._repo_security(session)
@@ -6601,6 +6626,8 @@ class AgentRunner:
                     else:
                         await self.db.create_approval(approval)
                         created_in_db = True
+                        if not fut.done():
+                            await self.approval_saved(session, approval)
                         if fut.done():
                             if fut.cancelled():
                                 raise asyncio.CancelledError()
@@ -6721,7 +6748,7 @@ class AgentRunner:
                     return
 
                 # Re-verify session policy, workspace, and taint state after approval wait (H04).
-                fresh_session = await self.db.get_session(session_id)
+                fresh_session = await self.session_for_step(session_id)
                 await self._wait_pending_taint(session_id)
                 fresh_tainted = self.tainted_by(session_id)
                 tainted_meanwhile = not start_tainted and bool(fresh_tainted)
@@ -6865,7 +6892,7 @@ class AgentRunner:
         )
         await self._wait_pending_taint(session_id)
         if session.agent_mode == "auto" and not is_rule:
-            current = await self.db.get_session(session_id)
+            current = await self.session_for_step(session_id)
             if current is None:
                 return
             if current.workspace_path != pinned_workspace or current.sandbox_policy != pinned_sandbox_policy:

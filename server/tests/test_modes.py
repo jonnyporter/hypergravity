@@ -121,6 +121,15 @@ def test_socket_uses_the_same_confirmation_once(client: TestClient, tmp_path: Pa
         ws.send_json({"type": "set_mode", **BYPASS, "code": grant["code"]})
         _receive_until(ws, lambda e: e["type"] == "error")
         assert not client.get(path).json()["session"]["bypass"]
+        grant = see(client, "PATCH", path, {"bypass": True})
+        ws.send_json({"type": "set_mode", "bypass": True, "code": grant["code"]})
+        ws.send_json({"type": "ping"})
+        _receive_until(ws, lambda e: e["type"] == "pong")
+        assert client.get(path).json()["session"]["bypass"]
+        ws.send_json({"type": "set_mode", "bypass": False})
+        ws.send_json({"type": "ping"})
+        _receive_until(ws, lambda e: e["type"] == "pong")
+        assert not client.get(path).json()["session"]["bypass"]
 
 
 def test_switch_while_two_permissions_wait(client: TestClient, tmp_path: Path) -> None:

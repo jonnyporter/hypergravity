@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import json
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
-from hypergravity_server.hyg.confirm import NotConfirmed
+from hypergravity_server.hyg.confirm import NotConfirmed, Review
+from hypergravity_server.hyg.screen import Keyboard, Screen
 from hypergravity_server.hyg.mac import Mac
 from tests.contracts import swift_sites
 from tests.test_client_inventory import direct_calls, serious_examples, swift_review
@@ -28,7 +31,8 @@ def test_direct_hyg_write_fails() -> None:
         assert direct_calls(f'{call}("/api/guests")') == [call]
 
 
-async def test_every_terminal_write_stops_at_the_question() -> None:
+@pytest.mark.parametrize("terminal", [False, True])
+async def test_every_terminal_write_stops_at_the_question(terminal: bool) -> None:
     examples = serious_examples()
     previews: list[dict[str, object]] = []
 
@@ -41,9 +45,25 @@ async def test_every_terminal_write_stops_at_the_question() -> None:
     url = "http://example.invalid"
     async with httpx.AsyncClient(base_url=url, transport=httpx.MockTransport(respond)) as wire:
         mac = Mac(url, "test", client=wire)
+        keys = AsyncMock(spec=Keyboard)
+        keys.key.return_value = "n"
+        keys.line.return_value = "no"
+        if terminal:
+            mac.review = Review(Screen(io.StringIO(), io.StringIO()), keys)
         for route, body in examples.items():
             method, path = route.split()
-            with pytest.raises(NotConfirmed):
+            keys.reset_mock()
+            with pytest.raises(NotConfirmed) as exc:
                 await mac.call(method, path, json=body)
+            if terminal:
+                assert exc.value.status == 1
+                if body.get("bypass"):
+                    keys.line.assert_awaited_once_with(or_empty=True)
+                else:
+                    keys.key.assert_awaited_once()
+            elif body.get("bypass"):
+                # Without a terminal, even preparing a Bypass grant is forbidden.
+                assert not previews and exc.value.status == 3
+                continue
             assert previews == [{"method": method, "path": path, "body": body}]
             previews.clear()

@@ -901,8 +901,11 @@ class Codex:
         self, step: str, *, command: str | None = None, why: str = "", always_ask: bool = False, folder: str = ""
     ) -> bool:
         try:
+            # A switch to Auto can happen before the next thread/resume.
+            native = self._started_limits is None or self._started_limits[2] == "auto_review"
             return await self._turn.may(
-                step, command=command, why=why, always_ask=always_ask, folder=folder, review="person"
+                step, command=command, why=why, always_ask=always_ask, folder=folder,
+                review="person" if native else "helper",
             )
         except asyncio.CancelledError:
             if (task := asyncio.current_task()) is not None and task.cancelling():
