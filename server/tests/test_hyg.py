@@ -26,7 +26,7 @@ import httpx
 import pytest
 from test_agents import put_stand_in
 
-from hypergravity_server import words as texts
+from hypergravity_server import tools, words as texts
 from hypergravity_server.engine import find_engine
 from hypergravity_server.hyg import words, work
 from hypergravity_server.hyg.__main__ import read
@@ -360,13 +360,25 @@ def test_a_command_cannot_hide_behind_escape_codes(home: Home) -> None:
 
 def test_an_answer_from_the_phone_ends_the_question(home: Home) -> None:
     folder = home.folder("phone")
+    # Inside another macOS sandbox the helper must refuse shell commands.
+    can_run = sys.platform != "darwin" or tools._probe_sandbox_exec()
+    there = home.terminal(folder, "[edit days.py]")
+    there.sees("Edit days.py?")
+    waiting = home.api("GET", f"/api/sessions/{home.last()['id']}")["pending_approvals"][0]
+    home.api("POST", f"/api/approvals/{waiting['id']}", json={"decision": "approve"})
+    there.sees("Answered on another device.")
+    there.sees("Changed days.py +1 -1")
+    assert there.ends() == 0
+    assert 'row.get("date")' in (folder / "days.py").read_text()
+
     there = home.terminal(folder, "[run touch made.txt]")
     there.sees("Run this command?")
     waiting = home.api("GET", f"/api/sessions/{home.last()['id']}")["pending_approvals"][0]
     home.api("POST", f"/api/approvals/{waiting['id']}", json={"decision": "approve"})
     there.sees("Answered on another device.")
-    there.sees("Ran touch made.txt")
+    there.sees("Ran touch made.txt" if can_run else "Didn’t run touch made.txt, not allowed")
     assert there.ends() == 0
+    assert (folder / "made.txt").exists() == can_run
 
     # Also while the command still runs.
     there = home.terminal(folder, "[run sleep 4]")
@@ -374,7 +386,7 @@ def test_an_answer_from_the_phone_ends_the_question(home: Home) -> None:
     waiting = home.api("GET", f"/api/sessions/{home.last()['id']}")["pending_approvals"][0]
     home.api("POST", f"/api/approvals/{waiting['id']}", json={"decision": "approve"})
     there.sees("Answered on another device.", seconds=3)
-    there.sees("Ran sleep 4")
+    there.sees("Ran sleep 4" if can_run else "Didn’t run sleep 4, not allowed")
     assert there.ends() == 0
 
 
