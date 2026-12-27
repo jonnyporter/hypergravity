@@ -2185,6 +2185,30 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(reopenModel.haltedLostLines, 4)
     }
 
+    func testQueuedEditSurvivesDeliveryWhileTypingOrSaving() {
+        var box = "Next question"
+        func recover(_ text: String) { box = QueueEdit.keeping(text, in: box) }
+        let typing = QueueEdit("Original")
+        typing.text = "Half written"
+        typing.leave(recover: recover)
+        typing.leave(recover: recover)
+        XCTAssertEqual(box, "Next question\n\nHalf written")
+        for saved in [true, false] {
+            let edit = QueueEdit("Original")
+            edit.text = "Updated"
+            edit.saving = true
+            edit.leave(recover: recover)
+            XCTAssertFalse(box.contains("Updated"))
+            edit.finish(saved: saved, submitted: edit.text, recover: recover)
+        }
+        let cancelled = QueueEdit("Original")
+        cancelled.text = "Discard"
+        cancelled.cancel()
+        cancelled.leave(recover: recover)
+        QueueEdit("Same").leave(recover: recover)
+        XCTAssertEqual(box, "Next question\n\nHalf written\n\nUpdated")
+    }
+
     func testPullRequestPanelPolicyAndFallbackMode() {
         let open = PullRequestDetail(
             request: PullRequestSummary(number: 214, title: "Rate limits", state: "open", failed: 1, waitsFor: "checks", unresolvedComments: 1, headSHA: "sha-1", host: .github),

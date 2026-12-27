@@ -365,6 +365,41 @@ private struct ClipLabels: View {
     }
 }
 
+// The queue event can remove the row before the save request answers.
+@Observable
+final class QueueEdit {
+    private(set) var original: String?
+    var text: String
+    var saving = false
+    private var left = false
+
+    init(_ original: String? = nil) {
+        self.original = original
+        text = original ?? ""
+    }
+
+    func cancel() { original = nil }
+
+    func leave(recover: (String) -> Void) {
+        left = true
+        guard !saving, let original else { return }
+        cancel()
+        if text != original, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            recover(text)
+        }
+    }
+
+    func finish(saved: Bool, submitted: String, recover: (String) -> Void) {
+        saving = false
+        if saved, text == submitted { cancel() }
+        if left { leave(recover: recover) }
+    }
+
+    static func keeping(_ edit: String, in draft: String) -> String {
+        draft.isEmpty || draft == edit ? edit : draft + "\n\n" + edit
+    }
+}
+
 /// A message that waits its turn. It has a broken outline until it is on its way.
 struct QueuedMessage: View {
     let text: String
@@ -376,8 +411,8 @@ struct QueuedMessage: View {
     var isBusy = false
     let canChange: Bool
     let onChange: (String, String?) async -> Bool
-    @State private var original: String?
-    @State private var edit = ""
+    var onRecover: (String) -> Void = { _ in }
+    @State private var draft = QueueEdit()
     @FocusState private var isEditing: Bool
 
     let onRemove: () -> Void
@@ -389,20 +424,22 @@ struct QueuedMessage: View {
     @ViewBuilder
     private var actions: some View {
         Group {
-            if let original {
-                Button(Copy.Screen.labelCancel) { self.original = nil }
+            if let original = draft.original {
+                Button(Copy.Screen.labelCancel) { draft.cancel() }
                 Button(Copy.Screen.labelSave) {
+                    let submitted = draft.text
+                    draft.saving = true
                     Task {
-                        if await onChange(original, edit) { self.original = nil }
+                        let saved = await onChange(original, submitted)
+                        draft.finish(saved: saved, submitted: submitted, recover: onRecover)
                     }
                 }
-                .disabled(edit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !KeyFinder.keys(in: edit).isEmpty)
+                .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !KeyFinder.keys(in: draft.text).isEmpty)
             } else {
                 if canChange {
                     Button(Copy.Screen.labelSendNow) { Task { _ = await onChange(text, nil) } }
                     IconButton(.edit, Copy.Screen.labelEdit, size: Sized.iconSmall) {
-                        edit = text
-                        original = text
+                        draft = QueueEdit(text)
                     }
                 }
                 IconButton(.close, Copy.Screen.labelRemove, size: Sized.iconSmall, action: onRemove)
@@ -414,17 +451,17 @@ struct QueuedMessage: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 2) {
             VStack(alignment: .leading, spacing: 4) {
-                if original != nil {
+                if draft.original != nil {
                     // Edited where it stands, so the old words are not read beside the new ones.
-                    TextField(Copy.Screen.labelEdit, text: $edit, axis: .vertical)
+                    TextField(Copy.Screen.labelEdit, text: $draft.text, axis: .vertical)
                         .textFieldStyle(.plain)
                         .type(.body)
                         .foregroundStyle(HG.ink)
                         .focused($isEditing)
-                        .disabled(isBusy)
+                        .disabled(isBusy || draft.saving)
                         .onAppear { isEditing = true }
                         #if os(macOS)
-                        .onExitCommand { original = nil }
+                        .onExitCommand { draft.cancel() }
                         #endif
                 } else if !text.isEmpty {
                     Text(text).type(.body).foregroundStyle(HG.ink)
@@ -460,9 +497,9 @@ struct QueuedMessage: View {
                 }
             }
             .buttonStyle(.quiet(HG.muted, .label))
-            .disabled(isBusy)
-            if original != nil {
-                if !KeyFinder.keys(in: edit).isEmpty {
+            .disabled(isBusy || draft.saving)
+            if draft.original != nil {
+                if !KeyFinder.keys(in: draft.text).isEmpty {
                     Text(Copy.Env.keyInMessage("…", isStopped: true)).type(.label)
                 }
             }
@@ -470,6 +507,7 @@ struct QueuedMessage: View {
         .frame(maxWidth: 290, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 40)
+        .onDisappear { draft.leave(recover: onRecover) }
     }
 }
 
