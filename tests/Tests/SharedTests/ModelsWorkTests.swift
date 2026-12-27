@@ -1448,7 +1448,7 @@ struct ModelsWorkTests {
         try await Task.sleep(for: .milliseconds(60))
         #expect(await helper.downloadPolls == before)
         work.setInBackground(false)
-        try await Task.sleep(for: .milliseconds(150))
+        await until { await helper.downloadPolls > before }
         work.leave()
         #expect(await helper.downloadPolls > before)
     }
