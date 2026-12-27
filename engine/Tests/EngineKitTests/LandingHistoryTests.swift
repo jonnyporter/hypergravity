@@ -258,3 +258,22 @@ extension LandingHistoryTests {
         #expect(detail.lost.items.flatMap { $0.lines.items.map(\.words) } == ["original line 20 and what the copy wrote"])
     }
 }
+
+extension LandingHistoryTests {
+    @Test("Lines that a merge gave up for a file without text are not said to be there", arguments: [true, false])
+    func givenUpForAFileWithoutText(isTheirs: Bool) async throws {
+        let talk = try Talk("""
+        print base > old; commit Base
+        copy first; copy second
+        (cd ../first; print 'what the first copy wrote' > same; commit Mine)
+        (cd ../second; head -c 400 /dev/zero > same; commit Theirs)
+        git merge -q --no-ff --no-edit first
+        git merge -q --no-ff --no-commit second || true
+        head -c \(isTheirs ? 400 : 500) /dev/zero > same; commit Merge
+        """)
+        let start = try talk.run("git rev-parse first^")
+        let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("first"))", "target": "main", "from": start]).ok
+        #expect(detail.state.words == (isTheirs ? "lost" : "unclear"))
+        #expect(detail.lost.items.map(\.path.words) == (isTheirs ? ["same"] : []))
+    }
+}

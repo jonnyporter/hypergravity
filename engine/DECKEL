@@ -114,4 +114,5 @@ Part operations (in EngineKit, not yet in DeckelCore)
   LandedVerdict.swift               Look behind a merge for the revert that took back a file without lines, a name or permissions.
   LandedRun.swift                   Never take one empty file for another under a new name.
   LandedRun.swift, LandedVerdict.swift  Look for taken back lines under every name that the target had for the file.
+  LandedPath.swift                  Never find a line in a file without text.
   WorktreeWatcher.swift             A new list of folders begins with what the old one was not told yet.

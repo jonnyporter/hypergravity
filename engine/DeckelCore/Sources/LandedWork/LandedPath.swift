@@ -488,7 +488,10 @@ extension LandedRun {
         case .content: return change.map { $0.newOID == item.value } ?? true
         case .line:
             guard let change, change.oldOID != change.newOID else { return true }
-            let map = LineMap(try await hunks(from: own, to: side, path: item.path))
+            // Two different files without a line that differs: one of them is no text, and has no lines either.
+            let hunks = try await hunks(from: own, to: side, path: item.path)
+            guard !hunks.isEmpty else { return false }
+            let map = LineMap(hunks)
             return item.numbers.allSatisfy { map.place($0) != nil }
         }
     }
@@ -514,6 +517,7 @@ extension LandedRun {
         case .line:
             guard change.oldOID != change.newOID else { return result }
             let hunks = try await self.hunks(of: change.oldOID, change.newOID)
+            guard !hunks.isEmpty else { return nil }
             let numbers = item.numbers.compactMap(LineMap(hunks).reversed.place)
             if numbers.count == item.numbers.count {
                 result.numbers = numbers
@@ -657,6 +661,13 @@ extension LandedRun {
             }
             return result
         case .line:
+            if edit.file.isBinary {
+                // There are no lines to compare in what stands there now. It is the file of another side, or nobody can tell.
+                for side in edit.step.others where try await !rawChanges(side, edit.step.oid).contains(where: { $0.path == edit.file.path }) {
+                    return [(ids, missing("\(targetName) has another version.", "replaced it with a version that was made without it."))]
+                }
+                return [(ids, Verdict(status: .unclear, reason: "Merge \(merge.title) made this file too large to compare, or no text.", commit: merge))]
+            }
             var hunks = edit.file.hunks, path = edit.file.path
             if edit.file.isDeletedFile, let raw = try await renamed(path, by: edit.step) { (hunks, path) = (try await self.hunks(of: raw.oldOID, raw.newOID), raw.path) }
             if lost.group.isLayout {
