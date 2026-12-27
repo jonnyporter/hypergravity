@@ -420,6 +420,7 @@ struct ComposerBar: View {
 
     @ViewBuilder
     private var notices: some View {
+        ComputerNotice(socket: chat.socket, onList: { navigator.open(.otherApps(chat)) }, onStop: chat.stop)
         if !chat.isInReach {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(connectionText)

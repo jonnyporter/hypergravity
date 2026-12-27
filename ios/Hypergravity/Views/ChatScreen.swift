@@ -1585,6 +1585,18 @@ struct ReachSheet: View {
                     sandbox: Binding(get: { session.sandboxPolicy }, set: { chat.choose(SessionChanges(sandbox: $0)) })
                 )
                 .padding(.top, 16)
+                if ComputerSwitch(about: chat.socket.computer.about, state: chat.socket.computer.state) != .hidden {
+                    Button {
+                        dismiss()
+                        navigator.open(.otherApps(chat))
+                    } label: {
+                        LinkRowLabel(
+                            title: Copy.Computer.switchName,
+                            note: chat.socket.computer.state?.isOn == true ? Copy.Computer.switchOn : Copy.Computer.switchOff
+                        )
+                    }
+                    .buttonStyle(.row)
+                }
                 // A copy belongs to its session, so that one stays where it is.
                 if session.copyOf == nil {
                     Button {

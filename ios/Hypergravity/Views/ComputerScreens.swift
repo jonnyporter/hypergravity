@@ -193,3 +193,140 @@ struct ComputerStepsList: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+/// What runs in other apps, said above the message field, with Stop at hand.
+struct ComputerNotice: View {
+    @ObservedObject var socket: SessionSocket
+    let onList: () -> Void
+    let onStop: () -> Void
+
+    var body: some View {
+        let state = socket.computer.state
+        if let app = state?.appAtWork {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 12) {
+                    StatusMark(kind: .working, size: 12)
+                    Text(verbatim: state.flatMap { $0.now.isEmpty ? nil : $0.now } ?? app.name)
+                        .type(.small).foregroundStyle(HG.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(Copy.Computer.stop, action: onStop).buttonStyle(.quiet(HG.bad, .small))
+                }
+                if let list = socket.computer.workList, !list.words.isEmpty {
+                    Button(list.words, action: onList)
+                        .buttonStyle(.quiet(HG.accentText, .label, alignment: .leading))
+                        .accessibilityLabel("\(Copy.Computer.workList), \(list.words)")
+                }
+            }
+            .padding(.bottom, 8)
+        }
+    }
+}
+
+/// The switch of a session, what macOS still has to allow, what is allowed, and the work list.
+struct ComputerScreen: View {
+    @ObservedObject var chat: ChatModel
+    @ObservedObject var socket: SessionSocket
+
+    init(chat: ChatModel) { (self.chat, socket) = (chat, chat.socket) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScreenHead(title: Copy.Computer.pageName)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    ComputerSwitchRows(socket: socket)
+                    ForEach(socket.computer.about?.permissions.filter { !$0.isGiven } ?? []) { permission in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(verbatim: permission.title).type(.body).foregroundStyle(HG.ink)
+                            note(permission.text)
+                            note(Copy.Computer.atTheMac)
+                        }
+                    }
+                    if socket.computer.state?.isThere == true { allowed }
+                    if let list = socket.computer.workList, !list.items.isEmpty { work(list) }
+                    if let error = socket.lastError { ProblemText(error) }
+                }
+                .frame(maxWidth: ScreenWidth.column, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .padding(Space.side)
+            }
+        }
+        .screen()
+        .task { await socket.loadComputer() }
+        // What is allowed does not come with the event, so it is read again when something changes.
+        .onChange(of: socket.computer.state) { _, _ in Task { await socket.loadComputer() } }
+    }
+
+    @ViewBuilder
+    private var allowed: some View {
+        if !socket.computer.allowed.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(Copy.Computer.given).type(.label).foregroundStyle(HG.muted)
+                ForEach(socket.computer.allowed) { one in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: one.line).type(.body).foregroundStyle(HG.ink)
+                            if let until = one.untilWords { note(until) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Button(Copy.Computer.takeBack) { Task { await socket.forbidComputer(one.what) } }
+                            .buttonStyle(.quiet(HG.accentText, .small))
+                            .accessibilityLabel("\(Copy.Computer.takeBack), \(one.line)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func work(_ list: ComputerWorkList) -> some View {
+        let parts = list.parts(isWorking: socket.computer.state?.isWorking == true)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(Copy.Computer.workList).type(.label).foregroundStyle(HG.muted)
+            note(list.words)
+            if let now = parts.now { items(Copy.Computer.now, [now]) }
+            if !parts.open.isEmpty { items(Copy.Computer.open, parts.open) }
+            if !parts.done.isEmpty { items(Copy.Computer.done, parts.done) }
+        }
+    }
+
+    private func items(_ title: String, _ list: [ComputerWorkList.Item]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).type(.label).foregroundStyle(HG.dim)
+            ForEach(Array(list.enumerated()), id: \.offset) { _, item in
+                Text(verbatim: item.text).type(.small).foregroundStyle(HG.ink)
+                if let why = item.note { note(why) }
+            }
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(verbatim: text).type(.label).foregroundStyle(HG.muted).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The switch itself. An older helper shows nothing; a Mac that can't do it says why.
+private struct ComputerSwitchRows: View {
+    @ObservedObject var socket: SessionSocket
+
+    var body: some View {
+        let value = ComputerSwitch(about: socket.computer.about, state: socket.computer.state)
+        switch value {
+        case .hidden:
+            EmptyView()
+        case let .unavailable(why):
+            Text(verbatim: why).type(.small).foregroundStyle(HG.muted)
+        default:
+            // Turning it on asks first, on the screen for serious steps.
+            Toggle(isOn: Binding(get: { value.isOn }, set: { on in
+                Task { await socket.setComputer(isOn: on) }
+            })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Copy.Computer.switchName).type(.body).foregroundStyle(HG.ink)
+                    Text(value.isOn ? Copy.Computer.switchOn : Copy.Computer.switchOff)
+                        .type(.label).foregroundStyle(HG.muted)
+                }
+            }
+            .tint(HG.accent)
+        }
+    }
+}

@@ -51252,6 +51252,17 @@
           }
         }
       }
+    },
+    "Computer.atTheMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can only give this at the Mac."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

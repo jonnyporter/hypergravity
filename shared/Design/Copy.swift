@@ -5101,6 +5101,8 @@ enum Copy {
         // words: draft
         static var lookAgain: String { tr("Computer.lookAgain", "Look again") }
         // words: draft
+        static var atTheMac: String { tr("Computer.atTheMac", "You can only give this at the Mac.") }
+        // words: draft
         static var pictureOfWindow: String { tr("Computer.pictureOfWindow", "Image of the window") }
         // words: draft
         static var pictureMarked: String { tr("Computer.pictureMarked", "Image of the window. The target is marked.") }
