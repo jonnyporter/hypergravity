@@ -91,3 +91,8 @@ model format and the installed engines. External agents may require accounts and
 Checks can miss mistakes. Read the changes before merging.
 
 See [contributing](CONTRIBUTING.md) and [the contracts](docs/contracts.md).
+
+## License
+
+Hypergravity is open source under the [Apache License 2.0](LICENSE). Copyright 2026 Oovra Corp.
+Parts made by others keep their own licenses. [NOTICE](NOTICE) names them.
