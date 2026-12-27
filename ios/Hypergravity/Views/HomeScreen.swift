@@ -29,6 +29,20 @@ struct HomeScreen: View {
             }
             if let issue = appState.connectionIssue, !appState.isConnected {
                 OfflineHome(issue: issue)
+            } else if let list = appState.launchList, !list.rows.isEmpty {
+                Text(Copy.Terminal.connecting).foregroundStyle(HG.muted)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(list.rows) { row in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: row.title).lineLimit(1)
+                                if let folder = row.folder {
+                                    Text(verbatim: folder).font(.footnote).foregroundStyle(HG.muted).lineLimit(1)
+                                }
+                            }
+                        }
+                    }.padding()
+                }
             } else if !hasLoadedHome {
                 LoadingHome(isCovered: !isOnTop)
             } else if hasNoSessionsAtAll {

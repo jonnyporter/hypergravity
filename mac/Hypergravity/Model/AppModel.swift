@@ -405,9 +405,14 @@ final class AppModel {
         return name
     }
 
+    private let launchStore = LaunchListStore()
+    private(set) var launchList: LaunchList?
+
     func start() {
         guard loop == nil else { return }
-        supervisor.start()
+        supervisor.onChange = { [weak self] in self?.refresh() }
+        if supervisor.running == nil { supervisor.start() }
+        launchList = launchStore.read(serverID: supervisor.readSettings()?.serverID)
         activityTask = Task { [weak self] in
             while !Task.isCancelled, let delay = await self?.readActivity() {
                 try? await Task.sleep(for: delay)
@@ -467,7 +472,8 @@ final class AppModel {
 
     private func lookAndPlan() async -> Double? {
         await look()
-        guard supervisor.running != nil, isConnected else { return 0.3 }
+        guard supervisor.running != nil else { return nil }
+        guard isConnected else { return 0.3 }
         if visibleWindows > 0, loading != nil { return 0.4 }
         let isWorking = sessions.contains { $0.isActive || $0.isWaiting }
         return Self.nextRead(visible: visibleWindows > 0, working: isWorking,
@@ -501,6 +507,9 @@ final class AppModel {
         #endif
         guard let client else { return }
         let savedCount = savedCount
+        let visible = visibleWindows > 0
+        if visible { scheduleProjectsRefresh(client, running: running) }
+        async let overview: Void = visible ? lookAtModels(client) : ()
         do {
             async let sessionsReply = client.fetchSessionsList()
             async let pending = pending(client)
@@ -526,16 +535,17 @@ final class AppModel {
             nextNightCheck = Date().addingTimeInterval(20)
             Task { await refreshNight() }
         }
-        if visibleWindows > 0 {
-            scheduleProjectsRefresh(client, running: running)
-            await lookAtModels(client)
-        }
+        await overview
         // Its person stands there with the phone.
         if hadPhonesBefore { await lookForPhones() }
     }
 
     private func connect(_ running: HelperSupervisor.Running) async {
         guard let settings = supervisor.readSettings() else { return }
+        if let launchList, launchList.serverID != running.serverID {
+            self.launchList = nil
+            launchStore.clear()
+        }
         let config = settings.connection(port: running.port)
         #if HYPERGRAVITY_WIDGETS
         glanceWriter.connect(.init(macName: config.macName, loopbackPort: running.port,
@@ -730,7 +740,11 @@ final class AppModel {
         }
         confirmed = new
         showSessions()
-        if !hasSessions { hasSessions = true }
+        if !hasSessions {
+            hasSessions = true
+            launchList = nil
+            if connected != nil { saveLaunchList() }
+        }
         onNotificationSnapshot(new, rawApprovals, pending.questions, isAfterLoss)
         updateKeepAwake()
         for id in toVerify {
@@ -762,11 +776,19 @@ final class AppModel {
         let sorted = groupCache.groups(order: preferences.listOrder, kept: kept) {
             SessionGroups(shown, kept: kept, order: preferences.listOrder, projects: projects)
         }
-        if groups != sorted { groups = sorted }
+        if groups != sorted {
+            groups = sorted
+            if hasSessions, connected != nil { saveLaunchList() }
+        }
         // Reconcile queued merges even when neither ProjectView nor ProjectSidePanel is mounted.
         for work in projectWorks.values where work.isMerging {
             work.syncSessions(shown)
         }
+    }
+
+    private func saveLaunchList() {
+        guard let connected, supervisor.running == connected else { return launchStore.clear() }
+        launchStore.save(LaunchList(serverID: connected.serverID, groups: groups))
     }
 
     func setListOrder(_ order: ListOrder) {
@@ -2713,6 +2735,8 @@ final class AppModel {
     /// Merges late `kept`/`note` fields from a helper `session_purged` event into the active undo entry,
     /// or displays them immediately when the undo window is no longer holding that session.
     func applySessionPurged(sessionID: String, kept: String?, note: String?) {
+        launchStore.forget(sessionID)
+        if launchList?.rows.contains(where: { $0.id == sessionID }) == true { launchList = nil }
         listUndo.updateDeleteNotice(sessionID: sessionID, kept: kept, note: note)
         let isHeld = listUndo.current?.sessionID == sessionID || undoingSessionIDs[sessionID, default: 0] > 0
         if !isHeld && session(sessionID) == nil {

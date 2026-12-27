@@ -39,6 +39,7 @@
 		18079C1B2FD7394F445A5EAC /* LiveState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AD667F3EE2F1370E7DD1154 /* LiveState.swift */; };
 		18AF0360852A8B2D2D2EAE0F /* Sure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1215E4C91642A8ABFF821A26 /* Sure.swift */; };
 		192E36F9AA7763D451AA91F2 /* DecisionsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A53329B7E738E6785B459574 /* DecisionsModel.swift */; };
+		194944313C3145557AA29F94 /* LaunchList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC8E5001C7D76195A9F2E69 /* LaunchList.swift */; };
 		199092569C91040D1ECED6DF /* ImportScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB76833972FDBE30A3EC89AE /* ImportScreen.swift */; };
 		1C026622A812E18078D7F838 /* KeyFinder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12951231A8557364B935181 /* KeyFinder.swift */; };
 		1C238E23C99D923B05261A09 /* TipJarManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC7075BE81BC2505100046D5 /* TipJarManager.swift */; };
@@ -556,6 +557,7 @@
 		5AECA79EBEAC4E107F1C33D3 /* Outbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Outbox.swift; sourceTree = "<group>"; };
 		5B362303B56E0CFCCFDCC454 /* Work.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Work.swift; sourceTree = "<group>"; };
 		5B935435C6B8B479C8CBE1C5 /* PreviewCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewCalls.swift; sourceTree = "<group>"; };
+		5CC8E5001C7D76195A9F2E69 /* LaunchList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchList.swift; sourceTree = "<group>"; };
 		5DD630C6F3133423C6D14CE3 /* VoiceControlState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceControlState.swift; sourceTree = "<group>"; };
 		5E9145C17B6186FF0446B136 /* PageEnd.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageEnd.swift; sourceTree = "<group>"; };
 		5F17F5F3E866ADF8D52BA0DE /* RWLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RWLock.swift; sourceTree = "<group>"; };
@@ -971,6 +973,7 @@
 				738496E22EBFB24E7F78B2B0 /* GitWork.swift */,
 				12CFF91B86AEF65A477435D4 /* ImportedWork.swift */,
 				D2B04A98DEB5A169C72449D5 /* Keybindings.swift */,
+				5CC8E5001C7D76195A9F2E69 /* LaunchList.swift */,
 				03AAC470B771A31890F81E25 /* LineOrigin.swift */,
 				F31B7C1E97D4C3F9B35E4D10 /* ListFreeze.swift */,
 				2811082FB1BAE466E495C4A3 /* MainWork.swift */,
@@ -1731,6 +1734,7 @@
 				845708364568EB7E90A4ACE2 /* KeyNotice.swift in Sources */,
 				6C6296F832259755F361BEDD /* Keybindings.swift in Sources */,
 				C2BBBB57D981D01993CB6119 /* LanguageScreen.swift in Sources */,
+				194944313C3145557AA29F94 /* LaunchList.swift in Sources */,
 				CB67C24B8A1153E7ECE0DAC0 /* LineChange.swift in Sources */,
 				C1E5172D1509094B0E2E6BAE /* LineOrigin.swift in Sources */,
 				BB3D54BBD3269FD9C29DB768 /* LineStarts.swift in Sources */,

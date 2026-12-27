@@ -28,7 +28,7 @@ struct Sidebar: View {
 
     var body: some View {
         let displayed = freeze.hasDisplayed ? freeze.groups : app.groups.groups
-        let showsOrderToggle = !displayed.isEmpty || !app.groups.later.isEmpty || (app.archivedCount ?? 0) > 0
+        let showsOrderToggle = app.launchList?.rows.isEmpty == false || !displayed.isEmpty || !app.groups.later.isEmpty || (app.archivedCount ?? 0) > 0
         let showsFooterDisclosures = app.supportsOrganization && (!app.groups.later.isEmpty || (app.archivedCount ?? 0) > 0)
 
         VStack(alignment: .leading, spacing: 0) {
@@ -57,7 +57,7 @@ struct Sidebar: View {
                 .padding(.horizontal, 20)
 
             if showsOrderToggle {
-                orderToggle
+                orderToggle.disabled(app.launchList != nil)
                     .padding(.horizontal, 20)
                     .padding(.top, 14)
             }
@@ -91,7 +91,11 @@ struct Sidebar: View {
                             .buttonStyle(.macQuiet(HG.accentText, .macRowStrong))
                             .padding(.horizontal, 20)
                         }
-                        lists(displayed, proxy: proxy)
+                        if let list = app.launchList {
+                            savedRows(list)
+                        } else {
+                            lists(displayed, proxy: proxy)
+                        }
                         // By project, the projects without a session still have their place.
                         if app.preferences.listOrder == .project, app.supportsProjects, !quietProjects.isEmpty {
                             projects
@@ -197,11 +201,35 @@ struct Sidebar: View {
 
     // MARK: - Fixed header
 
+    private func savedRows(_ list: LaunchList) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(list.rows) { row in
+                if row.startsGroup {
+                    Rule().padding(.horizontal, 20).frame(height: row.id == list.rows.first?.id ? 22 : 40)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: row.title).type(.macRow).foregroundStyle(HG.ink)
+                    if let folder = row.folder {
+                        Text(verbatim: folder).type(.macNote).foregroundStyle(HG.muted)
+                    }
+                }
+                .lineLimit(1)
+                .padding(.leading, 44).padding(.trailing, 20)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            }
+        }
+    }
+
     private var mac: some View {
         Button { window.showMac() } label: {
             HStack(spacing: 13) {
                 HoleOfThisMac(size: 62)
-                MacLines()
+                if app.firstStartLayout == .loading {
+                    Text(Copy.Places.thisMac).type(.macBar).foregroundStyle(HG.ink)
+                } else {
+                    MacLines()
+                }
             }
         }
         .buttonStyle(.row)

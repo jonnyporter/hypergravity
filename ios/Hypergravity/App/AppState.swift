@@ -51,6 +51,8 @@ final class AppState: ObservableObject {
     var sessionGroups: SessionGroups {
         groupCache.groups(order: listOrder) { SessionGroups(sessions, order: listOrder, projects: projects) }
     }
+    private let launchStore = LaunchListStore()
+    @Published private(set) var launchList: LaunchList?
     @Published private(set) var hasLoadedSessions = false
     @Published private(set) var listOrder: ListOrder
     /// Archived session count reported by the helper; `nil` on older helpers without organization support.
@@ -235,6 +237,7 @@ final class AppState: ObservableObject {
                 let client = APIClient(config: saved)
                 let work = ModelsWork(client, device: .phone)
                 self.connectionConfig = saved
+                launchList = launchStore.read(serverID: saved.serverID)
                 self.apiClient = client
                 self.modelsWork = work
                 observeModelsWork(work)
@@ -845,6 +848,8 @@ final class AppState: ObservableObject {
         if let previous = self.connectionConfig, previous.serverID != updated.serverID || previous.token != updated.token {
             MessageDrafts.shared.erase()
             bypassDefault = nil
+            launchStore.clear()
+            launchList = nil
             Outbox.shared.forget(serverID: previous.serverID)
         }
         self.connectionConfig = updated
@@ -962,6 +967,8 @@ final class AppState: ObservableObject {
     private func disconnectAndUnpair() {
         MessageDrafts.shared.erase()
         bypassDefault = nil
+        launchStore.clear()
+        launchList = nil
         Outbox.shared.forget(serverID: connectionConfig?.serverID)
         pairingGeneration += 1
         refreshTask?.cancel()
@@ -2742,6 +2749,7 @@ final class AppState: ObservableObject {
         guard listOrder != order else { return }
         listOrder = order
         defaults.set(order.rawValue, forKey: Key.listOrder)
+        if hasLoadedSessions { saveLaunchList() }
     }
 
     func session(id: String) -> SessionSummary? {
@@ -3003,6 +3011,8 @@ final class AppState: ObservableObject {
     /// Merges late `kept`/`note` fields from a helper `session_purged` event into the active undo
     /// entry, or displays them immediately when the undo window no longer holds that session.
     func applySessionPurged(sessionID: String, kept: String?, note: String?) {
+        launchStore.forget(sessionID)
+        if launchList?.rows.contains(where: { $0.id == sessionID }) == true { launchList = nil }
         listUndo.updateDeleteNotice(sessionID: sessionID, kept: kept, note: note)
         let isHeld = listUndo.current?.sessionID == sessionID || undoingSessionIDs[sessionID, default: 0] > 0
         if !isHeld && session(id: sessionID) == nil {
@@ -3215,8 +3225,10 @@ final class AppState: ObservableObject {
     }
 
     private func applySessionsSnapshot(_ reply: SessionsResponse, startedSavedCount: Int) {
-        if !hasLoadedSessions { hasLoadedSessions = true }
         guard startedSavedCount == savedCount else { return }
+        let first = !hasLoadedSessions
+        hasLoadedSessions = true
+        launchList = nil
         let new = reply.sessions
         let newIDs = Set(new.map(\.id))
         MessageDrafts.shared.reconcile(newIDs, archived: reply.archivedCount, client: apiClient)
@@ -3249,6 +3261,7 @@ final class AppState: ObservableObject {
         }
         confirmedSessions = new
         applyConfirmedSessions()
+        if first { saveLaunchList() }
     }
 
     private func applyConfirmedSessions() {
@@ -3270,7 +3283,13 @@ final class AppState: ObservableObject {
             }
             #endif
             sessions = shown
+            if hasLoadedSessions { saveLaunchList() }
         }
+    }
+
+    private func saveLaunchList() {
+        guard let serverID = connectionConfig?.serverID else { return }
+        launchStore.save(LaunchList(serverID: serverID, groups: sessionGroups))
     }
 
     private func upsertArchivedSession(_ summary: SessionSummary) {

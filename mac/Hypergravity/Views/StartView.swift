@@ -19,12 +19,18 @@ struct StartView: View {
         let selectedFolder = window.new.folder ?? app.suggestedFolder
         let selectedDownload = window.selectedDownload(in: app)
         let worker = window.new.worker ?? app.suggestedWorker
-        let layout = app.firstStartLayout
+        let waiting = app.firstStartLayout == .loading
+        let layout = waiting && (app.launchList != nil || app.hasSessions) ? FirstStartState.Layout.returning : app.firstStartLayout
         let notice = HelperNotice(app.supervisor.state)
         let canSend = window.canSendFromStart(app: app)
 
         VStack(spacing: 0) {
-            TopBar(hasRule: false) { Spacer() }
+            TopBar(hasRule: false) {
+                Spacer()
+                if waiting, layout == .returning, notice == nil {
+                    Text(Copy.Terminal.connecting).type(.macNote).foregroundStyle(HG.muted)
+                }
+            }
             if let source = window.preparedSource {
                 HStack {
                     Text(source).foregroundStyle(HG.muted)
@@ -81,8 +87,9 @@ struct StartView: View {
                     selectedFolder: selectedFolder,
                     selectedDownload: selectedDownload,
                     worker: worker,
-                    canSend: canSend
+                    canSend: canSend && !waiting
                 )
+                .disabled(waiting)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -614,7 +621,7 @@ struct StartView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             ReachHint()
-            if showsModelNotice { ModelNotice() }
+            if showsModelNotice && app.hasOverview { ModelNotice() }
             if let problem = app.problem {
                 ProblemLine(text: problem) { app.problem = nil }
             } else if let news = app.news {

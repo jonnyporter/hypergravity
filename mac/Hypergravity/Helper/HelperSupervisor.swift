@@ -43,7 +43,10 @@ final class HelperSupervisor {
         var watch: Double = 3
     }
 
-    private(set) var state: State = .starting
+    @ObservationIgnored var onChange: () -> Void = {}
+    private(set) var state: State = .starting {
+        didSet { if state != oldValue { onChange() } }
+    }
     /// How often a helper went away that was not asked to. What it did then was cut off.
     private(set) var losses = 0
 

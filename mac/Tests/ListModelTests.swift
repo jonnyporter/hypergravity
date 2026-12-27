@@ -13,6 +13,38 @@ final class ListModelTests: XCTestCase {
         return (desk, app, defaults)
     }
 
+    func testLaunchListIsPrivateAndForgetsRemovedRowsImmediately() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = LaunchListStore(folder: folder)
+        let groups = SessionGroups([
+            session("older", workState: "done"),
+            session("urgent", workState: "working", why: "private command"),
+        ])
+        let list = LaunchList(serverID: "mac", groups: groups)
+        store.save(list)
+        let file = folder.appending(path: "launch.json")
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
+        let contents = try String(contentsOf: file, encoding: .utf8)
+        for secret in ["someone", "private command", "working", "coder-30b", "message_count"] {
+            XCTAssertFalse(contents.contains(secret))
+        }
+        XCTAssertEqual(LaunchListStore(folder: folder).read(serverID: "mac")?.rows.map(\.id), ["urgent", "older"])
+        store.forget("urgent")
+        store.save(list)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        store.save(LaunchList(serverID: "mac", groups: SessionGroups([])))
+        XCTAssertEqual(LaunchListStore(folder: folder).read(serverID: "mac")?.rows, [])
+        store.save(list)
+        XCTAssertNil(store.read(serverID: "another"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        store.save(list)
+        try Data("broken".utf8).write(to: file)
+        XCTAssertNil(store.read(serverID: "mac"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     private func session(
         _ id: String,
         title: String? = nil,
