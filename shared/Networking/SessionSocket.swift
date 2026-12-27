@@ -57,13 +57,20 @@ final class SessionSocket: ObservableObject {
     func keepIfOffline(_ text: String, images: [String], hasExtras: Bool, interrupt: Bool = false) async -> Bool? {
         let box = Outbox.shared
         let worker = turnWorker
+        let generation = MessageDrafts.shared.generation
+        // The first draft can arrive while the socket is opening, before we know the delivery stamp.
+        if !hasHistory, delivery == nil, let opening = connectTask {
+            await opening.value
+            guard !Task.isCancelled, generation == MessageDrafts.shared.generation, worker == turnWorker else {
+                return false
+            }
+        }
         let online = connectionState.isConnected && hasActiveTransport && connectionError == nil
         guard !online || box.messages.contains(where: { $0.sessionID == sessionID }) else { return nil }
         guard !hasExtras, !interrupt else {
             lastError = Copy.Screen.extrasOnline
             return false
         }
-        let generation = MessageDrafts.shared.generation
         guard let serverID = await apiClient.currentConfig().serverID, !serverID.isEmpty,
               generation == MessageDrafts.shared.generation,
               let target = delivery ?? (hasHistory ? nil : DeliveryAddress(serverID: serverID, stamp: "")),
