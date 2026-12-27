@@ -2251,7 +2251,7 @@
   "resolving_clash": "Resolving clash, round {number} of {of}",
   "retry_repo": "Retry {cleaned}",
   "reverted_files": "Reverted {count}",
-  "rounds_exhausted": "{failed} of {count} failed after {count2}",
+  "rounds_exhausted": "{failed} of {count} still failing, no closer after {count2}",
   "rule_delete_ask": "Delete “{name}”?",
   "rule_failed_stop": "Failed {count}, stopped.",
   "rule_protected_change": "Change protected file {name}",
@@ -2508,5 +2508,6 @@
   "you_stopped_it.2": "Stopped by you{value}, {count} changed",
   "file_now_empty": "{name} is now empty.",
   "file_now_empty.2": "{said} Undo changes brings it back.",
-  "file_now_empty.3": "{said} The text from before is kept in {kept}."
+  "file_now_empty.3": "{said} The text from before is kept in {kept}.",
+  "hyg.fix_round_open": "Asked agent to fix failed checks, round {number}"
 }

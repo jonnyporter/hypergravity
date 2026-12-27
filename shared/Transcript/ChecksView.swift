@@ -30,14 +30,15 @@ struct ChecksGuardSection: Equatable, Sendable {
 
 /// Allowed values for the project automatic fix rounds picker.
 enum CheckRoundsOptions {
-    static let all = [0, 1, 2, 3]
+    /// Off, or on. The number is what the helper stores; any but 0 means on.
+    static let all = [0, 3]
 
     static func clamp(_ value: Int) -> Int {
-        min(max(value, all.first ?? 0), all.last ?? 3)
+        value > 0 ? 3 : 0
     }
 
     static func label(_ value: Int) -> String {
-        value == 0 ? Copy.Review.noRounds : CountWords.number(value)
+        value > 0 ? Copy.Review.roundsOn : Copy.Review.roundsOff
     }
 }
 
@@ -259,7 +260,6 @@ struct ChecksView: View {
                 label: Copy.Review.rounds,
                 options: CheckRoundsOptions.all,
                 selection: selection,
-                isMono: true,
                 title: CheckRoundsOptions.label
             )
             .disabled(!isMacInReach)

@@ -194,7 +194,7 @@ struct AskedSeparator: Equatable, Sendable {
     init(_ asked: Asked) {
         line = asked.line
         isAutoFixRound = asked.auto && asked.step == "fix_checks"
-            && (asked.round ?? 0) > 0 && (asked.ofRounds ?? 0) > 0
+            && (asked.round ?? 0) > 0
     }
 }
 

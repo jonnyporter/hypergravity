@@ -62,6 +62,10 @@ class Landed(BaseModel):
     is_replaced: bool = False
 
 
+# Fixing goes on as long as a round comes closer. So many in a row that do not, and it is the person's turn.
+IDLE_ROUNDS = 2
+
+
 class CheckResult(BaseModel):
     """What a check said about exactly one content."""
 
@@ -372,6 +376,10 @@ class WorkRecord(BaseModel):
     # Automatic check fix rounds used so far, and the tree that started the last one.
     fix_round: int = 0
     fix_tree: str | None = None
+    # Rounds in a row that came no closer, what the checks have said so far, and the fewest failures seen.
+    fix_idle: int = 0
+    fix_seen: list[str] = Field(default_factory=list)
+    fix_best: int = 0
     agreed: Agreed | None = None
     failed_tries: list[FailedTry] = Field(default_factory=list)
     seen_tests: list[str] = Field(default_factory=list)
@@ -1102,9 +1110,10 @@ def _failed_checks(record: WorkRecord, now: Now, facts: dict[str, Any]) -> Work 
     bad = [result for result in _known_results(known, now) if result.state != "passed"]
     if not bad:
         return None
-    if now.rounds > 0 and record.fix_round >= now.rounds and any(result.is_counted for result in bad):
+    given_up = now.rounds > 0 and record.fix_idle >= IDLE_ROUNDS
+    if given_up and any(result.is_counted for result in bad):
         line = words.rounds_exhausted(checks.failed, checks.passed + checks.failed, record.fix_round)
-    elif now.rounds > 0 and record.fix_round >= now.rounds:
+    elif given_up:
         line = words.rounds_exhausted(len(bad), len(now.checks), record.fix_round)
     elif any(result.is_counted for result in bad):
         line = words.checks_failed(checks.failed, checks.passed + checks.failed)

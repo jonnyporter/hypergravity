@@ -610,11 +610,12 @@ class Follower:
                 number = (asked or {}).get("round") or checks.get("fix_round", 0)
                 if number > self._round and (asked or checks.get("failed")):
                     self._round = number
-                    total = (asked or {}).get("of_rounds") or checks.get("fix_rounds", 3)
+                    total = (asked or {}).get("of_rounds")
                     self._is_checking = False
                     self._screen.status(None)
                     line = i18n.t("hyg.fix_round", "Asked agent to fix failed checks, round {number} of {total}",
-                                  number=number, total=total)
+                                  number=number, total=total) if total else i18n.t(
+                        "hyg.fix_round_open", "Asked agent to fix failed checks, round {number}", number=number)  # words: draft
                     self._note(f"{sentence(texts.check_failed(one_line(name), 0))} {line}" if name else line)
                     for pending in replay:
                         self._take(pending)

@@ -935,6 +935,10 @@ enum Copy {
         static func fixChecksAuto(round: Int, of total: Int) -> String {
             tr("Asked.fixChecksAuto", "Asked agent to fix failed checks, round {1} of {2}", "\(CountWords.number(round))", "\(CountWords.number(total))")
         }
+        // words: draft
+        static func fixChecksRound(_ round: Int) -> String {
+            tr("Asked.fixChecksRound", "Asked agent to fix failed checks, round {1}", "\(CountWords.number(round))") // words: draft
+        }
         /// When: the button was "Sort it out". The agent got both versions of the lines. `branch` is
         /// usually "main".
         static func fixClash(_ branch: String) -> String { tr("Asked.fixClash", "Asked agent to resolve the clash with {1}", "\(branch)") }
@@ -3219,10 +3223,11 @@ enum Copy {
         // words: draft
         static var noAgent: String { tr("Review.noAgent", "No agent ready on this Mac to review these changes.") }
         // words: draft
-        static var rounds: String { tr("Review.rounds", "Automatic fix rounds") }
-        static var noRounds: String { tr("Review.noRounds", "Off") } // words: draft
+        static var rounds: String { tr("Review.rounds", "Fix failed checks") } // words: draft
+        static var roundsOff: String { tr("Review.roundsOff", "Off") } // words: draft
+        static var roundsOn: String { tr("Review.roundsOn", "On") } // words: draft
         // words: draft
-        static var roundsNote: String { tr("Review.roundsNote", "Sends failed checks back to the agent up to this many times.") }
+        static var roundsNote: String { tr("Review.roundsNote", "Sends failed checks back to the agent as long as each try comes closer.") } // words: draft
         // words: draft
         static var readFirstLabel: String { tr("Review.readFirstLabel", "Read first") }
         // words: draft
