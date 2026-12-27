@@ -44,6 +44,7 @@ from .work_agreed import _fresh_values, _merge_net_values
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
+    from .models import SessionSummary
     from .work_keeper import WorkKeeper
 
 logger = logging.getLogger(__name__)
@@ -423,6 +424,7 @@ class RulesRunner:
         gate_executor: GateExecutor | None = None,
         notify_fn: NotifyFn | None = None,
         on_event: EventFn | None = None,
+        default_model_of: Callable[[str], Awaitable[str]] | None = None,
         is_git_repo_fn: Callable[[str], Awaitable[bool]] | None = None,
         make_copy_fn: Callable[..., Awaitable[str]] | None = None,
         sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -440,6 +442,7 @@ class RulesRunner:
         self._gate_executor = gate_executor
         self._notify_fn = notify_fn
         self._on_event = on_event
+        self._default_model_of = default_model_of
         self._is_git_repo_fn = is_git_repo_fn or _default_is_git_repo
         self._make_copy_fn = make_copy_fn or make_copy
         self._sleep_fn = sleep_fn
@@ -899,6 +902,20 @@ class RulesRunner:
             return None, None
         return (str(row["session_id"]), str(row["copy_path"]) if row["copy_path"] else None)
 
+    async def _who_works(self, spec: RuleSpec, session: SessionSummary | None) -> dict[str, Any]:
+        """Agent, model and level for the session of a run. Only what differs, for one that goes on."""
+        agent_id, model_id = spec.who.agent, spec.who.model
+        if agent_id == LOCAL_AGENT and model_id == "default":
+            # "default" is the name of no model on this Mac. One that has begun with a model keeps it.
+            if session is not None and session.agent_id == agent_id:
+                model_id = session.model_id
+            elif self._default_model_of is not None:
+                model_id = await self._default_model_of(agent_id)
+        wanted = {"agent_id": agent_id, "model_id": model_id, "reasoning_effort": spec.who.effort}
+        if session is None:
+            return wanted
+        return {key: value for key, value in wanted.items() if value and value != getattr(session, key)}
+
     async def _prepare_workspace_and_session(
         self,
         spec: RuleSpec,
@@ -929,15 +946,14 @@ class RulesRunner:
 
         if self._agent is not None:
             existing = await self._agent.db.get_session(session_id)
+            who = await self._who_works(spec, existing)
             mode = "auto" if spec.may_do.mode == "agent" else spec.may_do.mode
             policy = "read_only" if mode in ("ask", "plan") else "workspace"
             if existing is None:
                 created = await self._agent.db.create_session(
                     title=spec.name,
                     workspace_path=work_folder,
-                    agent_id=spec.who.agent,
-                    model_id=spec.who.model,
-                    reasoning_effort=spec.who.effort,  # type: ignore[arg-type]
+                    **who,
                     agent_mode=mode,  # type: ignore[arg-type]
                     sandbox_policy=policy,  # type: ignore[arg-type]
                     auto_approve=False,
@@ -947,7 +963,9 @@ class RulesRunner:
                 if self._keeper is not None:
                     await self._keeper.created(created)
             else:
-                await self._agent.db.update_session(session_id, agent_mode=mode, bypass=False, sandbox_policy=policy)
+                await self._agent.db.update_session(
+                    session_id, agent_mode=mode, bypass=False, sandbox_policy=policy, **who
+                )
             self._mark_rule_session(session_id)
             if self._keeper is not None and prior_tainted:
                 for source in prior_tainted:

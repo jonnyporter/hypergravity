@@ -1330,6 +1330,7 @@ def create_app(
             keeper=work,
             power_probe=night_probe,
             on_event=events.broadcast,
+            default_model_of=lambda agent_id: default_model_of(agent_id, app),
         )
         rules_triggers = RulesTriggers(
             rules_store,
