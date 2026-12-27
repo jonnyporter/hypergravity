@@ -1014,12 +1014,14 @@ final class AppModel {
     }
 
     /// For as long as a list of them can be seen, so that it shows at once when someone has signed in
-    /// or installed one.
-    func watchAgents() async {
+    /// or installed one. `andLimits` where it also says what is left of their plans, which goes on changing.
+    func watchAgents(andLimits: Bool = false) async {
         while !Task.isCancelled {
             if let new = try? await client?.fetchAgentsResponse(inView: true) {
                 take(new)
-                guard new.agents.contains(where: { $0.looksByItself || $0.state == .checking }) else { return }
+                guard andLimits || new.agents.contains(where: \.isAboutToChange) else { return }
+                await AgentInfo.pause { agents }
+                continue
             }
             try? await Task.sleep(for: .seconds(2))
         }

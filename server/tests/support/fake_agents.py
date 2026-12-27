@@ -276,12 +276,18 @@ def _claude_init_probe(gone: list[str]) -> None:
         print("not json at all sam@example.com Sam", flush=True)
         return
     for message in lines():
-        if (
-            message.get("type") != "control_request"
-            or (message.get("request") or {}).get("subtype") != "initialize"
-        ):
+        request = message.get("request") or {}
+        if message.get("type") != "control_request" or request.get("subtype") not in ("initialize", "get_usage"):
             continue
         req_id = message.get("request_id") or "models"
+        if request["subtype"] == "get_usage":
+            note(asks="usage", request=request)
+            limits = json.loads(told("claude-usage") or "null")
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": req_id, "response": {
+                "rate_limits_available": limits is not None, "rate_limits": limits, "subscription_type": "max",
+                "session": {"cost": 1.5}, "behaviors": None,
+            }}})
+            continue
         if mode == "error":
             out(
                 {
@@ -840,7 +846,8 @@ def codex() -> None:
             ]
             return {"data": models}
         if method == "account/rateLimits/read":
-            return {"rateLimits": {"primary": {"usedPercent": 84, "windowDurationMins": 10080}}}
+            used = int(told("codex-used", "84"))
+            return {"rateLimits": {"primary": {"usedPercent": used, "windowDurationMins": 10080}}}
         if method in ("thread/start", "thread/resume"):
             if "mcp" in gone and "config" in params:
                 return {"code": -32600, "message": "Invalid request: unknown field `config`"}

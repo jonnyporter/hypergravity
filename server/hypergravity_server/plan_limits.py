@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import math
 import re
 import sys
 import time
@@ -80,9 +81,10 @@ def span(usage: dict[str, Any], now: float) -> dict[str, Any]:
         resets = None
     if resets and resets <= now:
         return {"name": usage["name"], "state": "started_over", "used": None, "resets_at": None}
-    # Only a full one says "Used up", so 99.6 percent stays 99.
+    # Only a full one says "Used up", so 99.6 percent stays 99. What is left is rounded down, as the
+    # agents do it: of 12.9 percent there are 12.
     state = "used_up" if used >= 1 else "used"
-    percent = 100 if used >= 1 else min(99, max(0, int(used * 100 + 0.5)))
+    percent = 100 if used >= 1 else min(99, max(0, 100 - math.floor((1 - used) * 100 + 1e-6)))
     return {"name": usage["name"], "state": state, "used": percent, "resets_at": resets}
 
 

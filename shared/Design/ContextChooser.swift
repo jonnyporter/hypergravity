@@ -794,7 +794,7 @@ private struct ContextSlider: View {
                         .frame(width: Self.handleSize, height: Self.handleSize)
                         .scaleEffect(isDragging ? 1.2 : 1)
                         .position(x: handleX, y: Self.trackY)
-                    ContextSlideArea(inset: Self.inset, onMove: onDrag, onEnd: onEnd)
+                    ContextSlideArea(inset: Self.inset, place: handlePlace, onMove: onDrag, onEnd: onEnd)
                 }
                 .animation(reduceMotion || isDragging ? nil : .snappy(duration: 0.2), value: handlePlace)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: isDragging)
@@ -1012,10 +1012,12 @@ struct LoadedContextTracker: Equatable, Sendable {
 // MARK: - Slider gesture and iOS keyboard area
 
 #if canImport(UIKit)
-/// Turns a sideways drag into a place along a line, 0...1, without stealing taps or vertical
-/// scrolling from the page around it.
+/// Turns a drag into a place along a line, 0...1, without stealing taps or vertical scrolling
+/// from the page around it. Whoever has taken the knob keeps it, whichever way the finger goes.
 private struct ContextSlideArea: UIViewRepresentable {
     let inset: CGFloat
+    /// Where the knob is, 0...1.
+    let place: Double
     let onMove: (Double) -> Void
     let onEnd: (Bool) -> Void
 
@@ -1060,10 +1062,10 @@ private struct ContextSlideArea: UIViewRepresentable {
             guard recognizer === pan, let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view else {
                 return true
             }
-            return ContextChooserModel.isHorizontalSlide(
-                translation: pan.translation(in: view),
-                velocity: pan.velocity(in: view)
-            )
+            let translation = pan.translation(in: view), velocity = pan.velocity(in: view)
+            let start = pan.location(in: view).x - translation.x
+            return SlideArea.isOnKnob(start, place: parent.place, width: view.bounds.width, inset: parent.inset)
+                || ContextChooserModel.isHorizontalSlide(translation: translation, velocity: velocity)
         }
 
         func gestureRecognizer(
@@ -1155,6 +1157,7 @@ private struct KeepsKeyboard: ViewModifier {
 #else
 private struct ContextSlideArea: View {
     let inset: CGFloat
+    let place: Double
     let onMove: (Double) -> Void
     let onEnd: (Bool) -> Void
 

@@ -594,7 +594,8 @@ final class AppState: ObservableObject {
     }
 
     /// For as long as a list of them can be seen, so that it shows at once when someone has signed in.
-    func watchAgents() async {
+    /// `andLimits` where it also says what is left of their plans, which goes on changing.
+    func watchAgents(andLimits: Bool = false) async {
         let expectedGeneration = pairingGeneration
         while !Task.isCancelled, pairingGeneration == expectedGeneration {
             if let client = apiClient {
@@ -608,7 +609,9 @@ final class AppState: ObservableObject {
                     switch result {
                     case let .loaded(found):
                         takeAgents(found, unsupported: false)
-                        guard found.contains(where: { $0.looksByItself || $0.state == .checking || $0.signIn != nil }) else { return }
+                        guard andLimits || found.contains(where: \.isAboutToChange) else { return }
+                        await AgentInfo.pause { agents }
+                        continue
                     case .unsupported:
                         takeAgents([], unsupported: true)
                         return

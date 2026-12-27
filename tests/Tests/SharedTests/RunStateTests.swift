@@ -180,4 +180,20 @@ struct SlideAreaTests {
         #expect(SlideArea.place(x: 900, width: 222, inset: 11) == 1)
         #expect(SlideArea.place(x: 5, width: 10, inset: 11) == 0)
     }
+
+    /// A thumb goes in an arc, and what it does first is often more up or down than sideways.
+    @Test func aThumbKeepsTheKnobItHasTaken() {
+        let down = CGPoint(x: -40, y: 160), along = CGPoint(x: 160, y: 40)
+        func keeps(_ start: CGFloat, _ speed: CGPoint, _ grip: SlideArea.Grip) -> Bool {
+            SlideArea.keeps(from: start, speed: speed, width: 222, inset: 11, grip: grip)
+        }
+        // The knob is at 111.
+        #expect(keeps(111, down, .knob(0.5)))
+        #expect(keeps(135, down, .knob(0.5)))
+        // Anywhere else the page scrolls, unless the finger goes along the line.
+        #expect(!keeps(30, down, .knob(0.5)))
+        #expect(keeps(30, along, .knob(0.5)))
+        // At the foot of a sheet nothing scrolls, so the sheet never takes a finger away.
+        #expect(keeps(30, down, .line))
+    }
 }

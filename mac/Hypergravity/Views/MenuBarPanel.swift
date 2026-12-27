@@ -98,6 +98,7 @@ struct MenuBarPanel: View {
         .padding(.top, 20)
         .padding(.bottom, 10)
         .frame(width: 360)
+        .modifier(WatchAgents(evenBehind: true, andLimits: true))
         .windowLife(isPanel: true)
         .macLook()
         .onHover { hovering in

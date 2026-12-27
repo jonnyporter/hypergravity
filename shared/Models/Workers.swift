@@ -137,7 +137,8 @@ struct PlanLimits: Equatable, Sendable {
                 case .startedOver, .noNumbers: return false
                 }
             }
-            if counts, let seen = outlook?.seenAt, seen > 0, time - seen > Self.freshFor { row.asOf = seen }
+            let read = (agent.usage.isEmpty ? nil : agent.usageAt) ?? outlook?.seenAt
+            if counts, let read, read > 0, time - read > Self.freshFor { row.asOf = read }
             if stopped == nil, main.amount != .usedUp, let out = outlook?.runsOutAt, out > time,
                let ends = outlook?.resetsAt, out < ends {
                 row.lastsUntil = out

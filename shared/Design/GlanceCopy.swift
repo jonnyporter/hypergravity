@@ -232,7 +232,9 @@ enum PlanReading {
         if let resetsAt, resetsAt <= now { return .startedOver }
         guard used.isFinite else { return .noNumbers }
         if used >= 1 { return .usedUp }
-        return .used(min(99, Int((max(0, used) * 100).rounded())))
+        // What is left is rounded down, as the agents do it: of 12.9 percent there are 12.
+        let left = Int(((1 - max(0, used)) * 100 + 1e-6).rounded(.down))
+        return .used(min(99, 100 - left))
     }
 
     static func words(_ amount: Amount) -> String {

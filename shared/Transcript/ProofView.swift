@@ -586,7 +586,7 @@ private struct ProofComparisonView: View {
                 .overlay(alignment: .topTrailing) { ProofCornerLabel(text: Copy.Proof.after) }
                 .opacity(isDimmed ? ProofDisplayState.staleOpacity : 1)
                 .overlay {
-                    SlideArea(inset: 0) { value in
+                    SlideArea(inset: 0, grip: .knob(slider.position)) { value in
                         isDragging = true
                         slider.set(value)
                     } onEnd: { _ in

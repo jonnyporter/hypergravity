@@ -91,6 +91,26 @@ struct PlanLimitsTests {
         #expect(row.lastsUntil == at + 3000)
     }
 
+    @Test func theAgentSaysFromWhenItsNumbersAre() {
+        let entry = WorkerEntry(id: "claude", name: "Claude", outlook: WorkerOutlook(left: 0.2, seenAt: at - 7200))
+        func row(_ read: Double?) -> PlanLimits.Row {
+            var agent = AgentInfo(id: "claude", name: "Claude", usage: [usage("Week", 0.8)])
+            agent.usageAt = read
+            return PlanLimits(agents: [agent], workers: [entry], now: now).rows[0]
+        }
+        #expect(row(at - 5).asOf == nil)
+        #expect(row(at - 3600).asOf == at - 3600)
+        #expect(row(nil).asOf == at - 7200)
+    }
+
+    /// As the agents do it: of 12.9 percent there are 12 left.
+    @Test func whatIsLeftIsRoundedDown() {
+        func percent(_ used: Double) -> PlanReading.Amount {
+            PlanLimits(agents: [AgentInfo(id: "claude", name: "Claude", usage: [usage("Week", used)])], now: now).rows[0].main.amount
+        }
+        #expect([0, 0.17, 0.29, 0.8707, 0.93, 0.9999].map(percent) == [.used(0), .used(17), .used(29), .used(88), .used(93), .used(99)])
+    }
+
     @Test func onlyAFullPlanIsUsedUp() {
         let rows = PlanLimits(agents: [
             AgentInfo(id: "codex", name: "Codex", usage: [usage("Week", 1)]),

@@ -1,7 +1,11 @@
 """`hyg limits`: one row for each plan, and never a number that no longer counts."""
 from __future__ import annotations
 
-from hypergravity_server.hyg import limits
+from typing import Any
+
+import pytest
+
+from hypergravity_server.hyg import commands, limits
 
 NOW = 1_798_000_000.0
 
@@ -38,6 +42,40 @@ def test_old_and_passed_numbers_are_said() -> None:
     passed = limits.rows([agent("claude", usage("Week", 0.8, NOW - 1))], workers, NOW)[0]
     assert limits.column(passed["main"]) == "Limit reset" and passed["as_of"] is None
     assert "Not checked since reset" in limits.notes(passed, NOW, False)
+
+
+@pytest.mark.parametrize(("used", "shown"), [(0.93, "93%"), (0.8707, "88%"), (0.17, "17%"), (0.29, "29%"), (0, "0%"), (0.9999, "99%")])
+def test_what_is_left_is_rounded_down_as_the_agents_do_it(used: float, shown: str) -> None:
+    found = limits.rows([agent("claude", usage("Week", used))], [], NOW)
+    assert limits.column(found[0]["main"]) == shown
+
+
+def test_the_agent_says_from_when_its_numbers_are() -> None:
+    workers = [{"id": "claude", "usage": [], "outlook": {"seen_at": NOW - 7200, "resets_at": None, "runs_out_at": None}}]
+    fresh = limits.rows([agent("claude", usage("Week", 0.8), usage_at=NOW - 5)], workers, NOW)[0]
+    assert fresh["as_of"] is None
+    old = limits.rows([agent("claude", usage("Week", 0.8), usage_at=NOW - 3600)], workers, NOW)[0]
+    assert old["as_of"] == NOW - 3600
+
+
+async def test_it_waits_until_the_numbers_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def at_once(_: float) -> None: ...
+
+    asked: list[str] = []
+
+    class Mac:
+        async def get(self, path: str) -> dict[str, Any]:
+            asked.append(path)
+            used = min(len(asked), 3) / 10
+            return {"agents": [agent("claude", usage("Week", used), reads_usage=len(asked) < 3)]}
+
+    monkeypatch.setattr(commands.asyncio, "sleep", at_once)
+    found = await commands.all_agents(Mac(), with_limits=True)  # type: ignore[arg-type]
+    assert found[0]["usage"][0]["used"] == 0.3 and asked == ["/api/agents?in_view=true"] * 3
+    # Whoever only wants to know who is there waits for no numbers.
+    asked.clear()
+    await commands.all_agents(Mac())  # type: ignore[arg-type]
+    assert asked == ["/api/agents"]
 
 
 def test_the_table_fits_78_columns() -> None:

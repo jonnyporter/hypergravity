@@ -37,7 +37,7 @@ def rows(agents: list[dict[str, Any]], workers: list[dict[str, Any]], now: float
         if not (usage or agent.get("plan") or outlook or base in _PLAN_AGENTS):
             continue
         outlook = outlook or {}
-        seen = outlook.get("seen_at") or 0
+        seen = (agent.get("usage") and agent.get("usage_at")) or outlook.get("seen_at") or 0
         stopped = outlook.get("used_up_until")
         stopped = stopped if stopped and stopped > now else None
         spans = [_span(one, now) for one in usage]
@@ -116,7 +116,7 @@ def table(found: list[dict[str, Any]], now: float, military: bool, width: int = 
 async def limits(desk: Desk) -> int:
     screen = desk.screen
     screen.status(i18n.t("hyg.commands.agents", "Checking agents"))
-    agents = await all_agents(desk.mac)
+    agents = await all_agents(desk.mac, with_limits=True)
     try:
         workers = (await desk.mac.get("/api/workers")).get("agents") or []
     except HygProblem:

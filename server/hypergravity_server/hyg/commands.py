@@ -298,12 +298,13 @@ def find_download(rows: list[dict[str, Any]], do: str, named: str) -> dict[str, 
 # ---------------------------------------------------------------- who does the work
 
 
-async def all_agents(mac: Mac) -> list[dict[str, Any]]:
-    """Once it is known which of them can work here."""
+async def all_agents(mac: Mac, *, with_limits: bool = False) -> list[dict[str, Any]]:
+    """Once it is known which of them can work here, and with `with_limits` what is left now."""
     agents: list[dict[str, Any]] = []
+    path = "/api/agents?in_view=true" if with_limits else "/api/agents"
     for _ in range(60):
-        agents = (await mac.get("/api/agents"))["agents"]
-        if all(a["state"] != "checking" for a in agents):
+        agents = (await mac.get(path))["agents"]
+        if not any(a["state"] == "checking" or with_limits and a.get("reads_usage") for a in agents):
             break
         await asyncio.sleep(0.25)
     return agents

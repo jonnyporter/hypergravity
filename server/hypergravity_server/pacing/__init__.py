@@ -184,6 +184,10 @@ class Pacer:
             if now is None or not limit["ends"] or limit["ends"] > now
         ]
 
+    def seen_at(self, plan: str) -> float | None:
+        known = self._plans.get(plan)
+        return known["at"] or None if known else None
+
     def outlook(self, plan: str, now: float) -> Outlook | None:
         """Nothing when it was never read."""
         known = self._plans.get(plan)

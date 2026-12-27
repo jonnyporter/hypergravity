@@ -558,7 +558,11 @@ async def test_driver_callbacks_write_pacer_and_drop_stale_account(
     driver = await catalog.driver("claude", turn_stub, None)  # type: ignore[arg-type]
     assert isinstance(driver, ClaudeCode)
     now = time.time()
+    known.info.usage = [AgentUsage(name=name, used=1) for name in ("5 hours", "Week", "seven day fable")]
     driver._note_usage([{"name": "5 hours", "used": 0.5, "resets_at": now + 3 * HOUR}])
+    # A turn says nothing about the limit of another model, so that one stays.
+    assert [(u.name, u.used) for u in known.info.usage] == [("5 hours", 0.5), ("seven day fable", 1)]
+    assert known.info.usage_at is not None and known.info.usage_at >= now
     plans_file = get_config_path().parent / "pacing" / "plans.json"
     stored = json.loads(plans_file.read_text())["plans"]["claude"]
     assert set(stored.keys()) == {"at", "limits", "no", "saves"}
