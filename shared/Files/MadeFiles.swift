@@ -34,7 +34,7 @@ struct MadeFiles: Equatable, Sendable {
     /// `begun` counts once the folder has become a project, where other conversations make files too.
     init(_ entries: [FolderFile] = [], since begun: Date? = nil) {
         let made = entries
-            .filter { !$0.isIgnored && !$0.name.hasPrefix(".") && !Self.aids.contains($0.name) }
+            .filter { !$0.isIgnored && $0.isGiven != true && !$0.name.hasPrefix(".") && !Self.aids.contains($0.name) }
             .filter { file in
                 guard let begun, let changed = file.changedAt else { return true }
                 return changed >= begun.timeIntervalSince1970.rounded(.down)

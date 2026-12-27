@@ -1,4 +1,3 @@
-import PhotosUI
 import SwiftUI
 
 /// Everything until the first message is sent: the box to write in, above it what could be begun with, and in it as chips
@@ -38,9 +37,6 @@ struct FirstMessage<More: View>: View {
     /// Copies and branches are only for a folder with Git.
     @State private var hasGit = false
     @State private var room: CGFloat = 0
-    @State private var picksPictures = false
-    @State private var picked: [PhotosPickerItem] = []
-    @State private var adding: Task<Void, Never>?
     @State private var isAddingPictures = false
     @State private var picturesProblem: String?
     @FocusState private var isTyping: Bool
@@ -164,15 +160,6 @@ struct FirstMessage<More: View>: View {
         }
         .onChange(of: message) { _, message in first.keep(only: message, from: draft) }
         .onChange(of: appState.modelsWork?.rows) { _, _ in appState.syncModelsFromWork() }
-        .photosPicker(isPresented: $picksPictures, selection: $picked,
-                      maxSelectionCount: max(1, ChatModel.mostPictures - draft.pictures.count), matching: .images)
-        .onChange(of: picked) { _, items in
-            guard !items.isEmpty else { return }
-            picked = []
-            adding?.cancel()
-            adding = Task { await add(items) }
-        }
-        .onDisappear { adding?.cancel() }
         .sheet(item: $choice, onDismiss: { if isOnTop { isTyping = true } }) { choice in
             switch choice {
             case .freely:
@@ -229,16 +216,16 @@ struct FirstMessage<More: View>: View {
     }
 
     private var points: some View {
-        StartPoints(points: StartPage.points(in: folder, starters: starters, sessions: appState.sessions), text: draft.prompt, begin: begin)
+        StartPoints(points: StartPage.points(in: folder, starters: starters, sessions: appState.sessions), text: PastedDraft(draft.prompt).prompt, begin: begin)
     }
 
     private func begin(_ point: StartPage.Point) {
         switch point.does {
         case let .write(words):
-            draft.prompt = words
+            draft.prompt = PastedDraft(draft.prompt).saying(words)
             isTyping = true
         case let .writeInFolder(words):
-            draft.prompt = words
+            draft.prompt = PastedDraft(draft.prompt).saying(words)
             wasTyping = true
             navigator.open(.folder(draft))
         case let .open(session):
@@ -279,10 +266,8 @@ struct FirstMessage<More: View>: View {
                 PasteFiles(draft: said.inBox($draft.prompt))
                 HStack(alignment: .top, spacing: 8) {
                     field
-                    IconButton(.picture, Copy.Box.addPicture) { picksPictures = true }
-                        .disabled(worker?.seesPictures(models: models) == false || draft.pictures.count >= ChatModel.mostPictures || isAddingPictures)
-                        .padding(.vertical, -11)
-                        .padding(.trailing, -11)
+                    AttachButton(documents: appState.takesDocuments, seesPictures: worker?.seesPictures(models: models) != false,
+                                 draft: $draft.prompt, pictures: $draft.pictures, isAddingPictures: $isAddingPictures) { picturesProblem = $0 }
                 }
                 chips.padding(.top, 8)
             }
@@ -477,32 +462,6 @@ struct FirstMessage<More: View>: View {
         guard !Task.isCancelled, work.supportsLocalModels else { return }
         await work.refreshDownloads()
         if !Task.isCancelled, work.needsSuggestedLoad { await work.loadSuggested() }
-    }
-
-    private func add(_ items: [PhotosPickerItem]) async {
-        isAddingPictures = true
-        defer { isAddingPictures = false }
-        var failed = 0, skipped = 0
-        for item in items {
-            if Task.isCancelled { return }
-            var data = try? await item.loadTransferable(type: Data.self)
-            if data == nil { data = try? await item.loadTransferable(type: FirstPicture.self)?.data }
-            guard let data, let encoded = await ImageEncodingHelper.encodeJPEGDataURLOffMain(from: data) else {
-                failed += 1
-                continue
-            }
-            if Task.isCancelled { return }
-            guard draft.pictures.count < ChatModel.mostPictures else {
-                skipped += 1
-                continue
-            }
-            if !draft.pictures.contains(encoded) { draft.pictures.append(encoded) }
-        }
-        if failed > 0 {
-            picturesProblem = failed == 1 ? Copy.Screen.labelCouldnTReadImage : Copy.Screen.labelCouldnTReadImages("\(failed)")
-        } else if skipped > 0 {
-            picturesProblem = Copy.Screen.labelAMessageCanIncludeAtMostImages("\(ChatModel.mostPictures)")
-        }
     }
 }
 

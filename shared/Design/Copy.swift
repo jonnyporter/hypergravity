@@ -740,17 +740,15 @@ enum Copy {
     }
 
     enum Box {
-        /// Where: VoiceOver only, for the small drawing of a picture in the box on the iPhone. It
-        /// opens the photo library. Longest: 30.
-        static var addPicture: String { tr("Box.addPicture", "Add image") }
-        /// Where: the same drawing. When: a picture is being made smaller for sending. Longest: 40.
+        /// Where: VoiceOver only, in the row of pictures in the box on the iPhone. When: a picture is being
+        /// made smaller for sending. Longest: 40.
         static var addingPicture: String { tr("Box.addingPicture", "Adding image") }
         /// Where: VoiceOver only, for the choice of who works, in the box. What is chosen is read
         /// after it, a model or an agent. Longest: 20.
         static var worker: String { tr("Box.worker", "Agent or model") }
         /// Where: under the pointer and VoiceOver, for the paper clip in the box on the Mac. It opens
-        /// the list of files of the Mac. Images are attached, of other files the name goes into the
-        /// text. Longest: 30.
+        /// the list of files of the Mac. Images and documents are attached, of folders the name goes into
+        /// the text. Longest: 30.
         static var attach: String { tr("Box.attach", "Attach files or images") } // words: draft
     }
 
@@ -1892,6 +1890,44 @@ enum Copy {
         static var notYet: String { tr("Made.notYet", "Appears with its first file") }
     }
 
+    /// A document that goes along with a message: a small chip in the message box, and in the message itself.
+    enum Given {
+        // words: draft
+        /// Where: under its name, while it is sent to the Mac. {1} is "40%", {2} the whole size. Longest: 24.
+        static func sending(_ part: String, of size: String) -> String { tr("Given.sending", "{1} of {2}", part, size) }
+        // words: draft
+        /// Where: the same line. When: keys or passwords in it were left out, and the agent gets a copy without them.
+        /// {1} is "Document, 12 KB". Longest without it: 16.
+        static func hidden(_ about: String) -> String { tr("Given.hidden", "{1}, values hidden", about) }
+        // words: draft
+        /// Where: the same line, in red. When: it can’t be sent. Why stands below. Longest: 16.
+        static var failed: String { tr("Given.failed", "Not sent") }
+        // words: draft
+        /// Where: below the documents. When: the app can’t open the file, or it is gone. Longest without the name: 40.
+        static func cantRead(_ name: String) -> String { tr("Given.cantRead", "Couldn’t open {1}, choose it again", name) }
+        // words: draft
+        /// Where: the line for problems. When: the connection was gone for a minute, and the message is still in the box.
+        /// Longest without the name: 60.
+        static func notSent(_ name: String) -> String { tr("Given.notSent", "{1} hasn’t reached your Mac yet, send again to go on", name) }
+        // words: draft
+        /// Where: under the box. When: more documents were chosen than one message takes. Longest: 50.
+        static func most(_ count: Int) -> String { tr("Given.most", "A message can include at most {1} files", CountWords.number(count)) }
+        // words: draft
+        /// Where: VoiceOver and under the pointer, for the small x beside a document. Longest without the name: 12.
+        static func remove(_ name: String) -> String { tr("Given.remove", "Remove {1}", name) }
+        // words: draft
+        /// Where: iPhone, VoiceOver only, for the paper clip in the box. It opens the three choices below. Longest: 30.
+        static var add: String { tr("Given.add", "Add photos or files") }
+        // words: draft
+        /// Where: iPhone, the menu behind the paper clip: the photo library, the camera, and the Files app. Longest: 16 each.
+        static var photos: String { tr("Given.photos", "Photos") }
+        static var camera: String { tr("Given.camera", "Camera") } // words: draft
+        static var files: String { tr("Given.files", "Files") } // words: draft
+        // words: draft
+        /// Where: iPhone, above the box. When: “Camera” was chosen, but iOS doesn’t let the app use it. Longest: 90.
+        static var cameraOff: String { tr("Given.cameraOff", "Camera access is off for Hypergravity, turn it on in Settings") }
+    }
+
     /// The page for a file that one can type in, the list of files, and finding in them. A file
     /// saves by itself a moment after the last letter. An agent can write into it at the same time.
     enum Files {
@@ -2998,7 +3034,7 @@ enum Copy {
         static var macLocalNetworkHint: String { tr("FirstStart.macLocalNetworkHint", "macOS may ask for local network access so your iPhone can connect on Wi-Fi.") }
         // words: draft
         /// Where: pre-prompt on PairScreen below Scan pairing code. Longest: 50.
-        static var iosCameraHint: String { tr("FirstStart.iosCameraHint", "Your camera is only used to scan the code.") }
+        static var iosCameraHint: String { tr("FirstStart.iosCameraHint", "Here your camera only scans the code.") }
         // words: draft
         /// Where: pre-prompt on PairScreen and ScanScreen before local network prompt. Longest: 74.
         static var iosLocalNetworkHint: String { tr("FirstStart.iosLocalNetworkHint", "iOS may ask for local network access to reach your Mac on Wi-Fi.") }

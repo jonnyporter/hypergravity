@@ -10,6 +10,8 @@ struct MessageBox<Choices: View, Actions: View>: View {
     @Binding var pictures: [String]
     /// File names are written relative to it.
     var folder: String?
+    /// The project, when `folder` is a copy of it.
+    var copyOf: String? = nil
     /// Only some models can look at pictures.
     var seesPictures = true
     var recall: ((Bool, Bool) -> Bool)? = nil
@@ -36,8 +38,10 @@ struct MessageBox<Choices: View, Actions: View>: View {
     var dropped: DroppedThings? = nil
     /// Something is held over the page.
     var isHeld = false
-    /// Where a folder says where to work. In a conversation it is a name in the text, like a file.
+    /// Where a folder says where to work. In a conversation it is a name in the text.
     var onFolder: ((URL) -> Void)? = nil
+    /// Where documents go before their message. An older helper takes none, and gets their names.
+    var documents: (any GivenService)? = nil
     let onSend: () -> Void
     @ViewBuilder let choices: Choices
     @ViewBuilder let actions: Actions
@@ -66,6 +70,8 @@ struct MessageBox<Choices: View, Actions: View>: View {
     @State private var isTyping = false
 
     var body: some View {
+        // Documents stand above the words, and the hint is only about these.
+        let hasNoWords = text.isEmpty || PastedDraft(text).prompt.isEmpty
         VStack(alignment: .leading, spacing: 0) {
             if let pins, !pins.wrappedValue.isEmpty {
                 PinLines(pins: pins.wrappedValue, showsRules: true) { pin in
@@ -105,7 +111,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
             )
             .frame(height: height)
             .overlay(alignment: .topLeading) {
-                if text.isEmpty {
+                if hasNoWords {
                     HStack(spacing: 8) {
                         Text(suggestion ?? prompt).lineLimit(1)
                             .type(.macBody)
@@ -413,18 +419,26 @@ struct MessageBox<Choices: View, Actions: View>: View {
         if let onFolder, files.count == 1, DroppedFiles.isFolder(files[0]) { onFolder(files[0]) } else { add(files: files) }
     }
 
-    /// Pictures are attached. Of anything else the path goes into the text.
+    /// Pictures and documents are attached. Of a folder, and of what lies where the agent works, the name goes into the text.
     private func add(files: [URL]) {
-        var names: [String] = []
-        for file in files {
-            let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize
-            if PastedDraft.useInPlace(bytes: size) {
-                names.append(Copy.Docs.inPlace + " " + DroppedFiles.name(file.path, in: folder))
-            } else if UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true, let data = try? Data(contentsOf: file) {
-                add([data])
-            } else {
+        var names: [String] = [], given: [GivenFile] = []
+        let room = GivenFile.most - PastedDraft(text).given.count
+        problem = nil
+        for file in files.map({ DroppedFiles.same($0, in: folder, copyOf: copyOf) }) {
+            switch DroppedFiles.way(of: file, in: folder, takesFiles: documents != nil) {
+            case .picture:
+                if let data = try? Data(contentsOf: file) { add([data]) }
+            case .document:
+                if given.count < room { given.append(GivenFiles.shared.keep(file)) } else { problem = Copy.Given.most(GivenFile.most) }
+            case .name:
                 names.append(DroppedFiles.name(file.path, in: folder))
+            case .inPlace:
+                names.append(Copy.Docs.inPlace + " " + DroppedFiles.name(file.path, in: folder))
             }
+        }
+        if !given.isEmpty {
+            text = PastedDraft.add(given, to: text)
+            GivenFiles.shared.begin(given, through: documents)
         }
         guard !names.isEmpty else { return }
         var draft = PastedDraft(text)
@@ -462,9 +476,29 @@ enum DroppedFiles {
         return name.contains(where: \.isWhitespace) ? "\"\(name)\"" : name
     }
 
+    /// Some documents are folders too, but nobody sees them as one.
     static func isFolder(_ url: URL) -> Bool {
-        var isFolder: ObjCBool = false
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) && isFolder.boolValue
+        let about = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        return about?.isDirectory == true && about?.isPackage != true
+    }
+
+    /// Whoever picks a file in the project means the same one in the copy where the agent works, as long as both say the same.
+    static func same(_ url: URL, in folder: String?, copyOf: String?) -> URL {
+        guard let folder, let copyOf, url.path.hasPrefix(copyOf + "/") else { return url }
+        let there = URL(fileURLWithPath: folder + url.path.dropFirst(copyOf.count)), files = FileManager.default
+        let isSame = isFolder(url) ? isFolder(there) : files.contentsEqual(atPath: url.path, andPath: there.path)
+        return isSame ? there : url
+    }
+
+    /// What a file becomes in a message.
+    enum Way: Equatable { case picture, document, name, inPlace }
+
+    static func way(of url: URL, in folder: String?, takesFiles: Bool) -> Way {
+        let isLarge = PastedDraft.useInPlace(bytes: try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        if !isLarge, GivenFile.isPicture(url) { return .picture }
+        let lies = folder.map { url.path.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") } == true
+        if takesFiles, !lies, !isFolder(url) { return .document }
+        return isLarge ? .inPlace : .name
     }
 
     /// Files as they lie on the disk, and pictures that come from an app without a file.

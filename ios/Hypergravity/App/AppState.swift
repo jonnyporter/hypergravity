@@ -146,6 +146,8 @@ final class AppState: ObservableObject {
     #endif
 
     @Published private(set) var apiClient: APIClient?
+    /// Where documents go before their message, once the helper takes them.
+    var takesDocuments: APIClient? { serverStatus?.takesFiles == true ? apiClient : nil }
     private var projectWorks: [String: ProjectWork] = [:]
     private var projectActionsModels: [String: ProjectActionsSpaceModel] = [:]
     private var shouldResetProjectCapabilities = false

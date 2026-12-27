@@ -213,7 +213,7 @@ import XCTest
                     host.frame = NSRect(x: 0, y: 0, width: width, height: height)
                     host.layoutSubtreeIfNeeded()
                     // What was made is asked for once the page is there.
-                    RunLoop.main.run(until: Date().addingTimeInterval(name == "made" ? 0.6 : 0.05))
+                    RunLoop.main.run(until: Date().addingTimeInterval(name == "made" || name.hasPrefix("document") ? 0.6 : 0.05))
                     host.layoutSubtreeIfNeeded()
                     let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * detail, pixelsHigh: height * detail, bitsPerSample: 8,
                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
@@ -300,6 +300,28 @@ import XCTest
             window.new.text = "Check the cutoff for Boise"
             window.isStarting = true
         }
+        // Documents that go along: one is there, one on its way, and one that this Mac can't take.
+        let desk = URL.temporaryDirectory.appendingPathComponent("given-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: desk) }
+        try FileManager.default.createDirectory(at: desk, withIntermediateDirectories: true)
+        func given(_ name: String, _ bytes: Int, _ way: MadeUpMac.Way) throws -> GivenFile {
+            let url = desk.appendingPathComponent(name), mac = MadeUpMac(way)
+            try Data(count: bytes).write(to: url)
+            let file = GivenFiles.shared.keep(url)
+            GivenFiles.shared.begin([file], through: mac)
+            addTeardownBlock { @MainActor in GivenFiles.shared.remove(file) }
+            return file
+        }
+        let contract = try given("Rental contract Harbor Street 12, signed copy from the agency.pdf", 1_240_000, .all)
+        add("document", try app([], [claudeWithPlan()])) { window in
+            window.new.folder = WithoutProject.folder
+            window.new.text = PastedDraft.add([contract], to: "Read this contract and tell me what I sign")
+        }
+        let several = try [contract, given("Costs.xlsx", 640_000, .half), given("Film of the flat.mov", 900, .none("Film of the flat.mov needs 9.2 GB, and this Mac has 4.1 GB free"))]
+        add("documents", try app(sessions, [claudeWithPlan()])) { $0.new.text = PastedDraft.add(several, to: "") }
+        let handed = try app(sessions, [claudeWithPlan()])
+        try XCTUnwrap(handed.conversation("1")).socket.says(PastedDraft.add(Array(several.prefix(2)), to: "Read both and tell me what I sign"), pictures: [], audio: nil)
+        add("document-sent", handed) { $0.show("1") }
         // The same words right after it, before the Mac has told anything about them.
         let sent = try app(sessions, [claudeWithPlan()])
         let latest = try XCTUnwrap(sessions.first)

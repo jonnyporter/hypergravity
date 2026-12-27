@@ -1117,8 +1117,16 @@ final class ChatModel: ObservableObject, Hashable {
                 sendingDraft = false
             }
             guard !session.isImportedPhone, audio == nil || acceptsAudio, socket.turnWorker == worker else { return }
+            var steer = steer, isComplete = true
+            if !PastedDraft(words).given.isEmpty {
+                // They can take a while, and what the agent does by then says how the message goes.
+                isComplete = await socket.bringDocuments(of: words)
+                steer = socket.agentState.canSteer ? steer ?? .queue : nil
+            }
             if let kept = await socket.keepIfOffline(words, images: sentPictures, hasExtras: !sentPins.isEmpty || audio != nil, interrupt: steer == .interrupt) {
                 arrived = kept
+            } else if !isComplete {
+                return
             } else if !(await socket.checkWorker(worker)) {
                 return
             } else if let steer {

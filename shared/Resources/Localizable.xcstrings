@@ -4660,18 +4660,6 @@
       },
       "comment": "Where: under the switch. When: another stop than \"Agent\" is chosen, so the switch rests. Longest: 60."
     },
-    "Box.addPicture": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add image"
-          }
-        }
-      },
-      "comment": "Where: VoiceOver only, for the small drawing of a picture in the box on the iPhone. It opens the photo library. Longest: 30."
-    },
     "Box.addingPicture": {
       "extractionState": "manual",
       "localizations": {
@@ -13594,7 +13582,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your camera is only used to scan the code."
+            "value": "Here your camera only scans the code."
           }
         }
       },
@@ -55259,6 +55247,138 @@
           "stringUnit": {
             "state": "translated",
             "value": "Other computers"
+          }
+        }
+      }
+    },
+    "Given.sending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} of {2}"
+          }
+        }
+      }
+    },
+    "Given.hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}, values hidden"
+          }
+        }
+      }
+    },
+    "Given.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent"
+          }
+        }
+      }
+    },
+    "Given.cantRead": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open {1}, choose it again"
+          }
+        }
+      }
+    },
+    "Given.notSent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} hasn’t reached your Mac yet, send again to go on"
+          }
+        }
+      }
+    },
+    "Given.most": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A message can include at most {1} files"
+          }
+        }
+      }
+    },
+    "Given.remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove {1}"
+          }
+        }
+      }
+    },
+    "Given.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add photos or files"
+          }
+        }
+      }
+    },
+    "Given.photos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos"
+          }
+        }
+      }
+    },
+    "Given.camera": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera"
+          }
+        }
+      }
+    },
+    "Given.files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files"
+          }
+        }
+      }
+    },
+    "Given.cameraOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera access is off for Hypergravity, turn it on in Settings"
           }
         }
       }

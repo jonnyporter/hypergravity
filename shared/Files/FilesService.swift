@@ -220,9 +220,13 @@ struct FolderFile: Decodable, Equatable, Identifiable, Sendable {
     /// In bytes, and in seconds since 1970. An older helper says neither.
     var size: Int64?
     var changedAt: Double?
+    /// It only came along with a message, and nobody has changed it.
+    var isGiven: Bool?
     var id: String { path }
 
-    enum CodingKeys: String, CodingKey { case name, path, state, size, isFolder = "is_folder", isIgnored = "is_ignored", changedAt = "changed_at" }
+    enum CodingKeys: String, CodingKey {
+        case name, path, state, size, isFolder = "is_folder", isIgnored = "is_ignored", changedAt = "changed_at", isGiven = "is_given"
+    }
 }
 
 struct WordSearch: Equatable, Sendable {

@@ -1580,6 +1580,7 @@ private struct Conversation: View {
             QueuedMessage(
                 text: queued.content,
                 pictureCount: queued.imageDataURLs.count,
+                attachments: queued.attachments,
                 audio: queued.audioClips,
                 place: index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
                 isBusy: chat.socket.cancellingSteerIDs.contains(queued.id),
@@ -1590,7 +1591,7 @@ private struct Conversation: View {
                 onRecover: { chat.draft = QueueEdit.keeping($0, in: chat.draft) },
                 // Taking it back keeps the words: they return to the box if it is free.
                 onRemove: { Task {
-                    if await chat.socket.cancelSteer(steerID: queued.id), chat.draft.isEmpty { chat.draft = queued.content }
+                    if await chat.socket.cancelSteer(steerID: queued.id), chat.draft.isEmpty { chat.draft = await chat.socket.again(queued) }
                 } }
             )
         }
@@ -1650,9 +1651,9 @@ private struct BlankConversation: View {
                         .padding(.top, 8)
                         .padding(.bottom, 20)
                     if !chat.session.isImportedPhone {
-                        StartPoints(points: StartPage.points(for: chat.session, starters: starters), text: chat.draft) { point in
+                        StartPoints(points: StartPage.points(for: chat.session, starters: starters), text: PastedDraft(chat.draft).prompt) { point in
                             guard case let .write(words) = point.does else { return }
-                            chat.draft = words
+                            chat.draft = PastedDraft(chat.draft).saying(words)
                             write()
                         }
                         .disabled(chat.voice.isBusy)

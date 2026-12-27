@@ -56,14 +56,18 @@ extension WorkPlace {
 struct Flow: Layout {
     var spacing: CGFloat = 16
     var lineSpacing: CGFloat = 0
+    /// Every line ends at the right edge.
+    var isTrailing = false
 
     /// The places of boxes of these sizes, and how high all of it gets.
-    static func places(_ sizes: [CGSize], in width: CGFloat, spacing: CGFloat, lineSpacing: CGFloat) -> (points: [CGPoint], size: CGSize) {
-        var points: [CGPoint] = []
+    static func places(_ sizes: [CGSize], in width: CGFloat, spacing: CGFloat, lineSpacing: CGFloat,
+                       isTrailing: Bool = false) -> (points: [CGPoint], size: CGSize) {
+        var points: [CGPoint] = [], lines: [Range<Int>] = []
         var (x, y, lineHeight, widest) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
         var first = 0
         func center() {
             for index in first..<points.count { points[index].y += (lineHeight - sizes[index].height) / 2 }
+            lines.append(first..<points.count)
             first = points.count
         }
         for size in sizes {
@@ -78,6 +82,10 @@ struct Flow: Layout {
             lineHeight = max(lineHeight, size.height)
         }
         center()
+        for line in lines where isTrailing && !line.isEmpty {
+            let left = widest - points[line.upperBound - 1].x - sizes[line.upperBound - 1].width
+            for index in line { points[index].x += left }
+        }
         return (points, CGSize(width: widest, height: y + lineHeight))
     }
 
@@ -95,7 +103,7 @@ struct Flow: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let sizes = sizes(subviews, in: bounds.width)
-        let places = Self.places(sizes, in: bounds.width, spacing: spacing, lineSpacing: lineSpacing).points
+        let places = Self.places(sizes, in: bounds.width, spacing: spacing, lineSpacing: lineSpacing, isTrailing: isTrailing).points
         for (index, view) in subviews.enumerated() {
             view.place(at: CGPoint(x: bounds.minX + places[index].x, y: bounds.minY + places[index].y), proposal: ProposedViewSize(sizes[index]))
         }

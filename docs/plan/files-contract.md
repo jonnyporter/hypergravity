@@ -81,7 +81,7 @@ None of the three looks through a home folder, also not when a session works in 
 A contract, a table, a letter: the agent gets a copy that it can open, in every mode and without a question. What the person picked is not touched. `takes_files` in `/api/status` says that the helper knows this. Without it an app offers no files. All four calls need full rights and a safe way.
 
 1. `POST /api/given` `{"name", "size"}` begins: `{"id", "name", "size", "has", "hides_values"}`. 413 with a sentence when this Mac has no room for it. There is no other limit.
-2. `PUT /api/given/{id}?at=` with the bytes from there, 1 MB at a time, 8 MB at most. The answer is the same as above. `has` is how much has arrived, and the app goes on there. The same part may come again, and one that leaves a gap changes nothing. After a lost connection `GET /api/given/{id}` says where to go on.
+2. `PUT /api/given/{id}?at=` with the bytes from there, 8 MB at most in one call. The apps begin with 256 KB and go on with as much as gets through in a second. The answer is the same as above. `has` is how much has arrived, and the app goes on there. The same part may come again, and one that leaves a gap changes nothing. After a lost connection `GET /api/given/{id}` says where to go on.
 3. The message names it: `attachments: [{"kind": "file", "id", "title"}]`, up to 20, also in a message that waits, and in the `file_message` of the outbox. When one is missing or not whole, the message isn't taken, and the session hears `error` with a sentence. The app keeps the message then. The same message again finds its file.
 4. `DELETE /api/given/{id}` takes back what was not sent. What is never sent goes after seven days.
 
@@ -91,6 +91,8 @@ In the message it is `{"kind": "file", "title", "source", "size", "id"}` from th
 - The copies go when the session is gone for good. As long as it can be brought back they stay. In a folder of its own only the ones go that nobody has changed since, and none after it became a project.
 - In `/api/files/folder` of a session without a project, `is_given` marks what came along and is unchanged, so that nobody takes it for something the agent made.
 - A session that goes on from another one has copies of its own.
+
+In the apps a document stands at the end of the draft's text (`shared/Models/GivenFile.swift`), so whatever keeps a draft keeps it too: a page that closes, a message that waits, one that could not be sent. `shared/Networking/GivenFiles.swift` has a copy of the file until its message has arrived, so the original can be moved or thrown away. The upload begins when the file is chosen. Send waits for it, and when the connection goes meanwhile, the message is one of those that wait and goes out from there. What lies in the folder where the agent works is only named, because the agent has it already.
 
 ## `.env`
 

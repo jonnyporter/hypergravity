@@ -1079,6 +1079,8 @@ struct ServerStatus: Codable, Equatable, Sendable {
     let bypassModes: Bool
     /// Work without a project gets a folder of its own there. An older helper only answers questions.
     let workWithoutProject: Bool
+    /// Documents can go along with a message. An older helper takes only pictures.
+    let takesFiles: Bool
     let serverID: String?
     let hostname: String
     let lanURL: String?
@@ -1125,6 +1127,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         case lastModel = "last_model"
         case bypassModes = "bypass_modes"
         case workWithoutProject = "work_without_project"
+        case takesFiles = "takes_files"
         case pushReady = "push_ready"
         case pushDevices = "push_devices"
     }
@@ -1152,6 +1155,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         lastModel = c.kindly(.lastModel)
         bypassModes = c.kindly(.bypassModes) ?? false
         workWithoutProject = c.kindly(.workWithoutProject) ?? false
+        takesFiles = c.kindly(.takesFiles) ?? false
         pushReady = c.kindly(.pushReady) ?? false
         pushDevices = max(0, c.kindly(.pushDevices) ?? 0)
     }
@@ -1801,7 +1805,7 @@ struct CreateSessionRequest: Codable, Sendable {
         self.fast = fast
         self.workspacePath = workspacePath
         // The helper takes no more than it needs for a name.
-        self.firstWords = workspacePath == WithoutProject.folder ? firstWords.map { String($0.prefix(400)) } : nil
+        self.firstWords = workspacePath == WithoutProject.folder ? firstWords.map { String(PastedDraft.name(of: $0).prefix(400)) } : nil
         self.agentID = agentID
         self.ownCopy = ownCopy
         self.repos = repos

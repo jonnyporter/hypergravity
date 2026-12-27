@@ -32,7 +32,7 @@ extension WindowModel {
         let task = Self.isTonight(text) ? String(prompt.dropFirst(Copy.Night.slashCommand.count)) : prompt
         let voice = conversation?.voice ?? startVoice
         guard !voice.isBusy, voice.state.attachedClip == nil,
-              (conversation?.pictures ?? new.pictures).isEmpty, conversation?.pins.isEmpty != false,
+              (conversation?.pictures ?? new.pictures).isEmpty, conversation?.pins.isEmpty != false, PastedDraft(text).given.isEmpty,
               !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             nightNotice = Copy.Screen.labelEnterATextTaskWithoutAttachments // words: draft
             return

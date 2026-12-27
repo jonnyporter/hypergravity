@@ -46,6 +46,8 @@ final class AppModel {
     }
 
     private(set) var status: ServerStatus?
+    /// Where documents go before their message, once the helper takes them.
+    var takesDocuments: APIClient? { status?.takesFiles == true ? client : nil }
     private(set) var models: [ModelInfo] = []
     private var modelLoadedContexts: [String: Int] = [:]
     private var statusLoadedContext: LoadedContext?

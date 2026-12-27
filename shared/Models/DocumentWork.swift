@@ -370,13 +370,13 @@ struct MCPAppDescriptor: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// Structured attachment sent with a message or queued steer (for example a captured window).
+/// Structured attachment sent with a message or queued steer: a captured window, or a document.
 struct MessageAttachment: Codable, Equatable, Hashable, Sendable {
     static let maxCount = 4
     static let maxTextBytes = 16 * 1024
 
     enum Kind: String, Codable, Equatable, Hashable, Sendable {
-        case window
+        case window, file
     }
 
     /// Raw wire string so unrecognized kinds survive round-trips unchanged.
@@ -384,11 +384,19 @@ struct MessageAttachment: Codable, Equatable, Hashable, Sendable {
     var title: String
     var source: String
     var text: String
+    /// Of a document: what the helper knows it by until the message has it, and its bytes.
+    var id: String?
+    var size: Int?
 
     var knownKind: Kind? { Kind(rawValue: kind) }
 
     enum CodingKeys: String, CodingKey {
-        case kind, title, source, text
+        case kind, title, source, text, id, size
+    }
+
+    init(given id: String, name: String, size: Int) {
+        self.init(kind: .file, title: name)
+        (self.id, self.size) = (id, size)
     }
 
     init(kind: Kind = .window, title: String = "", source: String = "", text: String = "") {
@@ -419,6 +427,8 @@ struct MessageAttachment: Codable, Equatable, Hashable, Sendable {
         title = c.kindly(.title) ?? ""
         source = c.kindly(.source) ?? ""
         text = Self.clampedText(c.kindly(.text) ?? "")
+        id = c.kindly(.id)
+        size = c.kindly(.size)
     }
 
     /// Cuts at grapheme boundaries so multi-byte characters are never split.
@@ -437,8 +447,14 @@ struct MessageAttachment: Codable, Equatable, Hashable, Sendable {
     }
 
     static func capped(_ attachments: [MessageAttachment]) -> [MessageAttachment] {
-        attachments.prefix(maxCount).map {
-            MessageAttachment(rawKind: $0.kind, title: $0.title, source: $0.source, text: $0.text)
+        var files = 0, others = 0
+        return attachments.filter {
+            if $0.knownKind == .file { files += 1 } else { others += 1 }
+            return $0.knownKind == .file ? files <= GivenFile.most : others <= maxCount
+        }.map { attachment in
+            var attachment = attachment
+            attachment.text = clampedText(attachment.text)
+            return attachment
         }
     }
 }

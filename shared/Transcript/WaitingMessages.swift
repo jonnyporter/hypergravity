@@ -67,6 +67,7 @@ private struct WaitingRow: View {
     @State private var editing = false
     @State private var draft = ""
     private var box: Outbox { .shared }
+    private var files: [GivenFile] { PastedDraft(row.text).given }
 
     private var reason: String {
         switch row.state {
@@ -90,6 +91,7 @@ private struct WaitingRow: View {
                     }
                 }
             }
+            GivenRow(files: files)
             if editing {
                 TextField("", text: $draft, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
@@ -100,18 +102,19 @@ private struct WaitingRow: View {
                 HStack {
                     Button(Copy.Screen.labelCancel) { close() }
                     Button(Copy.Rules.saveChanges) {
-                        if box.edit(row, text: draft) { close() }
+                        if box.edit(row, text: PastedDraft(row.text).saying(draft)) { close() }
                     }
-                    .disabled((row.images == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled((row.images == nil && files.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                               || !KeyFinder.keys(in: draft).isEmpty)
                 }
             } else {
-                Text(verbatim: row.text).textSelection(.enabled)
+                let said = PastedDraft(row.text).said
+                if !said.isEmpty { Text(verbatim: said).textSelection(.enabled) }
                 if row.state != .checking {
                     HStack(spacing: 16) {
                         Button(Copy.Screen.labelEdit, .edit) {
                             box.pause(row)
-                            draft = row.text
+                            draft = PastedDraft(row.text).said
                             editing = true
                         }
                         Button(Copy.Computer.takeBack) { _ = box.withdraw(row) }

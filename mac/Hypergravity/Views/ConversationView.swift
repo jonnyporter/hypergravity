@@ -182,7 +182,7 @@ struct ConversationView: View {
         .sheet(isPresented: $showsStartRace) {
             StartRaceSheet(
                 projectPath: session.effectiveProjectPath,
-                initialPrompt: conversation.draft,
+                initialPrompt: PastedDraft(conversation.draft).said,
                 current: session.worker,
                 isGitRepo: conversation.changes?.isGitRepo ?? conversation.git.state?.isRepo ?? false
             ) { race in
@@ -577,6 +577,7 @@ struct ConversationView: View {
                         QueuedMessage(
                             text: steer.content,
                             pictureCount: steer.imageDataURLs.count,
+                            attachments: steer.attachments,
                             audio: steer.audioClips,
                             place: index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
                             isBusy: socket.cancellingSteerIDs.contains(steer.id),
@@ -587,7 +588,9 @@ struct ConversationView: View {
                             onRecover: { conversation.draft = QueueEdit.keeping($0, in: conversation.draft) },
                             // Taking it back keeps the words: they return to the box if it is free.
                             onRemove: { Task {
-                                if await socket.cancelSteer(steerID: steer.id), conversation.draft.isEmpty { conversation.draft = steer.content }
+                                if await socket.cancelSteer(steerID: steer.id), conversation.draft.isEmpty {
+                                    conversation.draft = await socket.again(steer)
+                                }
                             } }
                         )
                     }
@@ -803,7 +806,7 @@ struct ConversationView: View {
             }
             QuoteLinks(text: conversation.draft, socket: socket) { window.setTargetMessage($0) }
             box(now)
-                .modifier(SnippetMenu(client: app.client, text: conversation.draft))
+                .modifier(SnippetMenu(client: app.client, text: PastedDraft(conversation.draft).said))
                 .looksForKeys(in: conversation.draft, window.keys)
                 .task(id: isWorking) { app.files?.runChanged(in: .session(session.id), isWorking: isWorking) }
             if isSteering {
@@ -872,6 +875,7 @@ struct ConversationView: View {
             text: socket.firstWords.inBox($conversation.draft),
             pictures: socket.firstWords.inBox($conversation.pictures),
             folder: session.workspacePath,
+            copyOf: session.copyOf,
             seesPictures: session.worker.seesPictures(models: app.models),
             recall: conversation.recall,
             suggestion: hint, dismissSuggestion: { ignoredPrompt = last?.id },
@@ -881,6 +885,7 @@ struct ConversationView: View {
             voiceSource: dictationSource,
             acceptsAudio: acceptsAudio,
             isImportedPhoneSession: session.isImportedPhone,
+            documents: app.takesDocuments,
             onSend: { send(now: false) }
         ) {
             ModeChoice(
@@ -1510,9 +1515,9 @@ private struct BlankSession: View {
     }
 
     private var points: some View {
-        StartPoints(points: StartPage.points(for: session, starters: starters), text: conversation.draft) { point in
+        StartPoints(points: StartPage.points(for: session, starters: starters), text: PastedDraft(conversation.draft).prompt) { point in
             guard case let .write(words) = point.does else { return }
-            conversation.draft = words
+            conversation.draft = PastedDraft(conversation.draft).saying(words)
             window.focus()
         }
         .fixedSize(horizontal: true, vertical: false)

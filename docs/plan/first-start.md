@@ -25,6 +25,7 @@ Clicks are counted from the open app until the answer begins. Return counts as a
 | Claude Code is there and not signed in | 77 words. `Copy command`, then Terminal, paste and back again, then `Without a project`: 2 clicks here and 3 steps elsewhere | 58 words. Return, then `Sign in`: 1 click, then the page of its maker in the browser |
 | One can work already | 70 words. `Without a project`: 1 click, then Return | 28 words. Return |
 | A letter as a file at the end | Not possible. Without a project there were only answers | It stands at the end of the conversation, with its name, its kind and its size |
+| A contract somebody got, read by the agent | On the Mac only its path stood in the text, and nobody could be sure that the agent may open it. On the iPhone not possible | On the Mac drop it and press Return. On the iPhone the paper clip, `Files`, the contract, `Open`, then the arrow |
 | A new session on the iPhone | 62 words, 3 taps and a scroll, because the box stood below the edge | 30 words. The arrow. Once there is a list, 1 tap on its box before that |
 
 ### Somebody with five agents and thirty projects
@@ -81,7 +82,7 @@ A small sign stands in front of each: a document, a table, a folder, a plan, a b
 | An empty folder | What anybody can make: a document, a table, a plan, and a small website |
 | Below, in all of them | The names of the last three projects, each one click away, and "No folder" while a project is chosen |
 
-Dropping a file anywhere on the page attaches it. Dropping a folder works in it.
+Dropping a file anywhere on the page attaches it, and the agent gets a copy that it can open, wherever the file lay. Dropping a folder works in it.
 
 ### Nobody can work yet
 
@@ -204,7 +205,7 @@ Things to begin with never change the stop.
 | New line | Option-Return | Return |
 | A new session | Command-N | the box at the foot of the list, or the plus of a project |
 | Another folder | Command-O, the chip, one of the last projects, or drop a folder | the chip |
-| Attach | the paperclip, drop, or paste | the picture button, or paste |
+| Attach a picture or a document | the paper clip, drop, or paste | the paper clip with `Photos`, `Camera` and `Files`, or paste a picture |
 | Who, how freely | their chips | their chips |
 | A thing to begin with | fills the box, the cursor stands at its end | the same |
 | `Sign in` | starts the login, and `Cancel` stops it | the same |

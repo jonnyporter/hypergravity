@@ -119,6 +119,7 @@ struct StartView: View {
             dropped: dropped,
             isHeld: isOver,
             onFolder: { window.work(in: $0.path) },
+            documents: app.takesDocuments,
             onSend: { window.send(now: false, app) }
         ) {
             ModeChoice(mode: onlyAsks ? .ask : window.new.mode, bypassModes: app.status?.bypassModes == true,
@@ -264,20 +265,21 @@ struct StartView: View {
     @ViewBuilder
     private func toBeginWith(folder: String) -> some View {
         let points = StartPage.points(in: folder, starters: starters, sessions: app.sessions)
-        if !points.isEmpty { StartPoints(points: points, text: window.new.text, begin: begin) }
+        let words = PastedDraft(window.new.text).prompt
+        if !points.isEmpty { StartPoints(points: points, text: words, begin: begin) }
         // The box names the folder too, and other folders behind it.
-        others(folder: folder).modifier(StepsBack(isBack: !StartPage.mayFill(window.new.text, with: points)))
+        others(folder: folder).modifier(StepsBack(isBack: !StartPage.mayFill(words, with: points)))
     }
 
     private func begin(_ point: StartPage.Point) {
         switch point.does {
         case let .write(words):
-            window.new.text = words
+            window.new.text = PastedDraft(window.new.text).saying(words)
             window.focus()
         case let .writeInFolder(words):
             FolderPanel.choose { chosen in
                 window.work(in: chosen)
-                window.new.text = words
+                window.new.text = PastedDraft(window.new.text).saying(words)
                 window.focus()
             }
         case let .open(session):

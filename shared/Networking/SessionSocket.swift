@@ -108,7 +108,8 @@ final class SessionSocket: ObservableObject {
             return false
         }
         lastError = nil
-        if connectionState.isConnected { Outbox.shared.connected(apiClient) }
+        // Whoever has left the page while a document was on its way doesn't come back to send it.
+        if connectionState.isConnected || !shouldStayConnected { Outbox.shared.connected(apiClient) }
         return true
     }
 
@@ -1568,6 +1569,33 @@ final class SessionSocket: ObservableObject {
         return false
     }
 
+    /// Takes the documents of a draft to the Mac, however long that is. False when one isn't there, and why as `lastError`.
+    /// Whoever leaves the page meanwhile, or has no connection, finds the message among those that wait.
+    func bringDocuments(of draft: String) async -> Bool {
+        guard !PastedDraft(draft).given.isEmpty else { return true }
+        if let opening = connectTask { await opening.value }
+        guard connectionState.isConnected, hasActiveTransport else { return false }
+        return await withDocuments(draft, []) != nil
+    }
+
+    /// A message that was taken back, as it stood in the box.
+    func again(_ steer: QueuedSteer) async -> String {
+        let server = await apiClient.givenServer()
+        return PastedDraft.add(steer.attachments.compactMap { GivenFiles.shared.again($0, on: server) }, to: steer.content)
+    }
+
+    /// The documents of a draft go first, and the message names them. Until all of them are there it stays in the box.
+    private func withDocuments(_ draft: String, _ attachments: [MessageAttachment]) async -> (String, [MessageAttachment])? {
+        let parts = PastedDraft(draft)
+        guard !parts.given.isEmpty else { return (draft, attachments) }
+        do {
+            return (parts.said, attachments + (try await GivenFiles.shared.arrived(parts.given, through: apiClient)))
+        } catch {
+            if !(error is CancellationError) { lastError = error.localizedDescription }
+            return nil
+        }
+    }
+
     @discardableResult
     func sendMessage(
         content: String,
@@ -1581,6 +1609,8 @@ final class SessionSocket: ObservableObject {
             lastError = Copy.Preview.pinLimit
             return false
         }
+        let documents = PastedDraft(content).given
+        guard let (content, attachments) = await withDocuments(content, attachments) else { return false }
         guard let event = Self.outgoingSendMessageEvent(
             content: content,
             images: images,
@@ -1619,6 +1649,7 @@ final class SessionSocket: ObservableObject {
                 activityStartedAt = Date()
             }
             lastError = nil
+            GivenFiles.shared.sent(documents)
             return true
         } catch {
             lastError = Copy.Socket.yourMessageIsntSentYet("\(error.localizedDescription)")
@@ -1641,6 +1672,8 @@ final class SessionSocket: ObservableObject {
             lastError = Copy.Preview.pinLimit
             return false
         }
+        let documents = PastedDraft(content).given
+        guard let (content, attachments) = await withDocuments(content, attachments) else { return false }
         guard let event = Self.outgoingSteerEvent(
             content: content,
             mode: mode,
@@ -1677,6 +1710,7 @@ final class SessionSocket: ObservableObject {
         do {
             try await sendEncodedEvent(encodedData)
             lastError = nil
+            GivenFiles.shared.sent(documents)
             return true
         } catch {
             lastError = Copy.Socket.yourMessageIsntSentYet("\(error.localizedDescription)")

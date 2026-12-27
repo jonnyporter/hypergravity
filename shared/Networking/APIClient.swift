@@ -555,7 +555,18 @@ actor APIClient {
         queryItems: [URLQueryItem] = [],
         timeout: TimeInterval = 30
     ) async throws -> Response {
-        try await sendRaw(method: method, path: path, queryItems: queryItems, bodyData: nil, timeout: timeout)
+        try await send(method: method, path: path, queryItems: queryItems, bytes: nil, timeout: timeout)
+    }
+
+    /// `bytes` go as they are, such as a part of a document.
+    func send<Response: Decodable>(
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        bytes: Data?,
+        timeout: TimeInterval
+    ) async throws -> Response {
+        try await sendRaw(method: method, path: path, queryItems: queryItems, bodyData: bytes, timeout: timeout)
     }
 
     func send<Body: Encodable, Response: Decodable>(
