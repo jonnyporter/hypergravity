@@ -781,6 +781,17 @@ private struct PhoneOfferRow: View {
             .accessibilityValue(presentation.sizeText)
             .accessibilityHint(isExpanded ? Copy.Models.hidesDetails : Copy.Models.showsDetails)
 
+            if let choice = presentation.alternative {
+                Button {
+                    onSelectVariant(choice.id)
+                } label: {
+                    Text(verbatim: [choice.title, choice.sizeText, choice.note ?? Copy.Models.fitYes].joined(separator: ", "))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.quiet())
+            }
             if presentation.action != nil || (typeSize.isAccessibilitySize && !presentation.sizeText.isEmpty) {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: 18) {

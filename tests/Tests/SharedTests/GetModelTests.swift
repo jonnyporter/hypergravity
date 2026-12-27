@@ -438,6 +438,14 @@ struct GetModelTests {
             return
         }
         #expect(!bf16Row.isFilled)
+        guard case let .offer(phone) = GetModelRow.make(offer: gguf, selectedVariantID: bf16ID, device: .phone) else {
+            Issue.record("expected phone offer")
+            return
+        }
+        #expect(phone.action == nil)
+        #expect(phone.subtitle == Copy.Models.fitTooLarge)
+        #expect(phone.alternative?.id == q8ID)
+        #expect(phone.alternative?.note == Copy.Models.fitTight)
         #expect(bf16Row.subtitle == "Too large for your Mac’s memory")
 
         // MLX variants each have their own repo: choosing 8-bit switches both download repo and page URL.
