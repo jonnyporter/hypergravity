@@ -89,6 +89,10 @@ final class ModelTests: XCTestCase {
         stopped.lastRun = LastRun(outcome: .stopped)
         XCTAssertEqual(stopped.mark, .unfinished)
         XCTAssertEqual(SessionLine(stopped).plain, "field-notes, stopped by you")
+        XCTAssertEqual(SessionLine(stopped).stackedReason, "field-notes\nstopped by you")
+        var fresh = session("new")
+        fresh.messageCount = 0
+        XCTAssertEqual(SessionLine(fresh).stackedReason, "field-notes\nnot started")
         var done = session("d")
         done.lastRun = LastRun(outcome: .completed)
         XCTAssertEqual(done.mark, .done)
@@ -2937,6 +2941,10 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(MultiRepoHeaderText.multiRepoCount(in: multi), 3)
         XCTAssertEqual(MultiRepoHeaderText.subtitle(place: "harbor, Codex", isInCopy: true, repoCount: 3), "harbor, Codex, 3 repositories in a copy")
         XCTAssertEqual(MultiRepoHeaderText.subtitle(place: "harbor, Codex", isInCopy: false, repoCount: 3), "harbor, Codex, 3 repositories")
+        XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "", isInCopy: false, repoCount: 1), "")
+        XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: " ", fast: true, isInCopy: false, repoCount: 1), ", " + Copy.Agents.speedFast)
+        XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "", isInCopy: true, repoCount: 1), ", in its own copy")
+        XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "", isInCopy: false, repoCount: 3), ", 3 repositories")
         XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "Codex", isInCopy: true, repoCount: 3), ", Codex, 3 repositories in a copy")
         XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "Codex", isInCopy: false, repoCount: 1), ", Codex")
     }

@@ -234,14 +234,9 @@ struct ConversationView: View {
 
     private func header(_ now: Standing) -> some View {
         let facts = now.work.map(WorkFact.all) ?? []
-        let workerName = app.name(session.worker) + (session.fast ? " · " + Copy.Agents.speedFast : "")
-        let multiCount = MultiRepoHeaderText.multiRepoCount(in: now.work)
-        let suffix: String
-        if let multiCount {
-            suffix = MultiRepoHeaderText.suffix(workerName: workerName, isInCopy: session.isInCopy, repoCount: multiCount)
-        } else {
-            suffix = session.isInCopy ? Copy.Head.inOwnCopy(", \(workerName)") : ", \(workerName)"
-        }
+        let suffix = MultiRepoHeaderText.suffix(
+            workerName: app.name(session.worker), fast: session.fast, isInCopy: session.isInCopy,
+            repoCount: MultiRepoHeaderText.multiRepoCount(in: now.work) ?? 1)
         return TopBar(height: facts.isEmpty ? 52 : 76) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -264,10 +259,7 @@ struct ConversationView: View {
                                 .foregroundStyle(HG.muted)
                                 .lineLimit(1)
                         } else {
-                            let place = "\(session.workspaceName), \(workerName)"
-                            let line = multiCount.flatMap { MultiRepoHeaderText.subtitle(place: place, isInCopy: session.isInCopy, repoCount: $0) }
-                                ?? (session.isInCopy ? Copy.Head.inOwnCopy(place) : place)
-                            Text(line)
+                            Text(session.workspaceName + suffix)
                                 .type(.macNote)
                                 .foregroundStyle(HG.muted)
                                 .lineLimit(1)

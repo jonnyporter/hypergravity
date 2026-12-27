@@ -3,31 +3,6 @@ import SwiftUI
 
 // MARK: - View-free decisions and state
 
-/// Header subtitle formatting for sessions spanning two or more repositories.
-enum MultiRepoHeaderText {
-    static func multiRepoCount(in work: Work?) -> Int? {
-        guard let count = work?.repos?.count, count >= 2 else { return nil }
-        return count
-    }
-
-    static func subtitle(place: String, isInCopy: Bool, repoCount: Int) -> String? {
-        guard repoCount >= 2 else { return nil }
-        return isInCopy
-            ? Copy.Multi.inCopy(place, count: repoCount)
-            : Copy.Multi.plainHeader(place, count: repoCount)
-    }
-
-    static func suffix(workerName: String, isInCopy: Bool, repoCount: Int) -> String {
-        let base = ", \(workerName)"
-        guard repoCount >= 2 else {
-            return isInCopy ? Copy.Head.inOwnCopy(base) : base
-        }
-        return isInCopy
-            ? Copy.Multi.inCopy(base, count: repoCount)
-            : Copy.Multi.plainHeader(base, count: repoCount)
-    }
-}
-
 /// Added and removed line counts for one repository.
 struct MultiRepoLineTotals: Equatable, Sendable {
     var added: Int

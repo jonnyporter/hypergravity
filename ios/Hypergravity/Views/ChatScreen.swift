@@ -577,7 +577,6 @@ struct ChatScreen: View {
 
     private var head: some View {
         let facts = chat.work.map(WorkFact.all) ?? []
-        let speed = chat.session.fast ? " · " + Copy.Agents.speedFast : ""
         return VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
                 BackButton { navigator.back() }
@@ -591,9 +590,9 @@ struct ChatScreen: View {
                         navigator.open(.project(ProjectWork.projectPath(of: chat.session)))
                     } label: {
                         ViewThatFits(in: .horizontal) {
-                            Text(place(appState.name(chat.session.worker) + speed))
+                            Text(place(appState.name(chat.session.worker)))
                             // The box below names the model as well.
-                            Text(place(agentName + speed))
+                            Text(place(agentName))
                         }
                         .type(.label)
                         .foregroundStyle(HG.muted)
@@ -793,13 +792,9 @@ struct ChatScreen: View {
     }
 
     private func place(_ worker: String) -> String {
-        let base = "\(chat.session.workspaceName), \(worker)"
-        if let repos = chat.work?.repos, repos.count >= 2 {
-            return chat.session.isInCopy
-                ? Copy.Multi.inCopy(base, count: repos.count)
-                : Copy.Multi.plainHeader(base, count: repos.count)
-        }
-        return chat.session.isInCopy ? Copy.Head.inOwnCopy(base) : base
+        chat.session.workspaceName + MultiRepoHeaderText.suffix(
+            workerName: worker, fast: chat.session.fast, isInCopy: chat.session.isInCopy,
+            repoCount: chat.work?.repos?.count ?? 1)
     }
 
     /// What is not committed in the folder, where the Mac says nothing about the work itself.

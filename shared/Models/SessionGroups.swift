@@ -570,11 +570,35 @@ extension SessionSummary {
     }
 }
 
+/// Header subtitle formatting for sessions spanning two or more repositories.
+enum MultiRepoHeaderText {
+    static func multiRepoCount(in work: Work?) -> Int? {
+        guard let count = work?.repos?.count, count >= 2 else { return nil }
+        return count
+    }
+
+    static func subtitle(place: String, isInCopy: Bool, repoCount: Int) -> String? {
+        guard repoCount >= 2 else { return nil }
+        return isInCopy
+            ? Copy.Multi.inCopy(place, count: repoCount)
+            : Copy.Multi.plainHeader(place, count: repoCount)
+    }
+
+    static func suffix(workerName: String, fast: Bool = false, isInCopy: Bool, repoCount: Int) -> String {
+        let name = workerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let worker = [name, fast ? Copy.Agents.speedFast : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let base = worker.isEmpty ? "" : ", \(worker)"
+        return subtitle(place: base, isInCopy: isInCopy, repoCount: repoCount)
+            ?? (isInCopy ? Copy.Head.inOwnCopy(base) : base)
+    }
+}
+
 /// The line under a title in a list: why the session stands where it stands, then the folder it
 /// works in, which goes first where there is no room.
 struct SessionLine: Equatable, Sendable {
     /// Code stands between backticks.
     let reason: String
+    private(set) var stackedReason: String?
     var folder: String?
 
     /// - Parameters:
@@ -608,11 +632,14 @@ struct SessionLine: Equatable, Sendable {
             } else {
                 reason = session.activeState == .runningTool && !focus.isEmpty ? focus : session.activeState.workWords
             }
-        } else if case let .ended(ending) = RunState(session: session) {
-            // As it was before there were reasons.
-            reason = Copy.Summary.ended(session.workspaceName, ending.short)
         } else {
-            reason = Copy.Summary.notStarted(session.workspaceName)
+            let name = session.workspaceName
+            if case let .ended(ending) = RunState(session: session) {
+                reason = Copy.Summary.ended(name, ending.short)
+            } else {
+                reason = Copy.Summary.notStarted(name)
+            }
+            stackedReason = reason.replacingOccurrences(of: name + ", ", with: name + "\n", options: .anchored)
         }
     }
 

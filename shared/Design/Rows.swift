@@ -438,19 +438,22 @@ struct SessionReason: View {
     var lines: Int?
     var folder = HG.dim
 
+    private func withFolder(_ text: Text, separator: String) -> Text {
+        guard let name = line.folder, !name.isEmpty else { return text }
+        return text + Text(verbatim: separator + name).foregroundStyle(folder)
+    }
+
     var body: some View {
         let reason = Text.marked(line.reason, code: code, HG.muted)
-        let whole = line.folder.map { reason + Text(verbatim: ", \($0)").foregroundStyle(folder) } ?? reason
-        Group {
+        let stacked = line.stackedReason.map { Text.marked($0, code: code, HG.muted) } ?? reason
+        ViewThatFits(in: .horizontal) {
+            withFolder(reason, separator: ", ").lineLimit(1)
             if lines == 1 {
-                ViewThatFits(in: .horizontal) {
-                    whole.lineLimit(1)
-                    reason.lineLimit(1)
-                    // The folder can go, but not the end of the reason.
-                    reason.lineLimit(2)
-                }
+                reason.lineLimit(1)
+                // The folder can go, but not the end of the reason.
+                stacked.lineLimit(2)
             } else {
-                whole.lineLimit(lines)
+                withFolder(stacked, separator: "\n").lineLimit(lines)
             }
         }
         .foregroundStyle(HG.muted)
