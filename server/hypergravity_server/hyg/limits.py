@@ -104,9 +104,10 @@ def table(found: list[dict[str, Any]], now: float, military: bool, width: int = 
     first = max(8, min(max(len(row["name"]) for row in found), width - second - third - 4))
     lines = [("head", f"{'':<{first}}  {used:>{second}}  {resets}".rstrip())]
     for row, value, time in zip(found, values, times, strict=True):
-        name = textwrap.shorten(row["name"], first, placeholder="…") if len(row["name"]) > first else row["name"]
+        name, *rest = textwrap.wrap(row["name"], first, break_on_hyphens=False) or [""]
         kind = "full" if row["main"]["state"] == "used_up" else "row"
         lines.append((kind, f"{name:<{first}}  {value:>{second}}  {time}".rstrip()))
+        lines.extend((kind, part) for part in rest)
         for note in notes(row, now, military):
             lines += [("note", part) for part in textwrap.wrap(note, width, initial_indent="  ", subsequent_indent="    ")]
     return lines
