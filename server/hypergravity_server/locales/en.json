@@ -901,9 +901,9 @@
   "group_waiting_for.2": "{waiting} waiting",
   "group_working_count": "{working} working",
   "guard_blocked_write_bytes": "a file",
-  "guard_blocked_write_bytes.2": "Stopped before emptying {name} ({count} to {new_bytes}). File is unchanged. Edit only the part you mean to change.",
+  "guard_blocked_write_bytes.2": "Did not empty {name} ({count} to {new_bytes}), because keys are never copied for Undo. File is unchanged.",
   "guard_blocked_write_lines": "a file",
-  "guard_blocked_write_lines.2": "Stopped before emptying {name} ({count} to {new_lines}). File is unchanged. Edit only the lines you mean to change.",
+  "guard_blocked_write_lines.2": "Did not empty {name} ({count} to {new_lines}), because keys are never copied for Undo. File is unchanged.",
   "guard_disk_dropped": " {at}",
   "guard_disk_dropped.2": "Stopped{when}, disk space dropped {number_of_gigabytes} GB",
   "guard_disk_low": " {at}",
@@ -913,7 +913,7 @@
   "guard_file_emptied.3": "after",
   "guard_file_emptied.4": "Stopped {value} emptying {name}",
   "guard_no_progress": " {at}",
-  "guard_no_progress.2": "Stopped{when}, {count} with no progress",
+  "guard_no_progress.2": "Stopped{when}, same step {count}",
   "guard_same_error": " {at}",
   "guard_same_error.2": "Stopped{when}, same error {count}",
   "guard_same_error_saved": "{guard_same_error}, files are saved",
@@ -2505,5 +2505,8 @@
   "writes": "a file",
   "writes.2": "Writing {value}",
   "you_stopped_it": " at {step}",
-  "you_stopped_it.2": "Stopped by you{value}, {count} changed"
+  "you_stopped_it.2": "Stopped by you{value}, {count} changed",
+  "file_now_empty": "{name} is now empty.",
+  "file_now_empty.2": "{said} Undo changes brings it back.",
+  "file_now_empty.3": "{said} The text from before is kept in {kept}."
 }

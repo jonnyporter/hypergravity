@@ -9,7 +9,7 @@ This part keeps work moving across Claude Code, Codex, Antigravity, and models o
 What a person can do here that they cannot do today:
 - See remaining limit against reset pace, routine-task suggestions, estimated API-equivalent cost, and per-project track record in This Mac (today `WorkerChoice` and `SettingsView` only print raw `AgentInfo.Usage.words()` strings, with no pacing, persistence across restarts, or outcome record).
 - Hand off step 4 of 6 to Codex or a model on this Mac in the same copy within a minute, carrying what was agreed and what failed, or switch cleanly without dead ends (today `agents/run.py` `catching_up()` sends raw transcript excerpts up to 40,000 characters, and `WorkSteps` only offers manual `Use Codex` after a limit error).
-- Stop repeated failures, stalled turns, emptied files, and filling disks from outside the model while keeping every file recoverable where snapshots exist.
+- Help a model out of a circle before anything is stopped, never stop for silence or long work, keep every emptied file recoverable, and stop only when the disk is nearly full.
 - Run two agents side by side on the same task with the same checks, keep the winner with one click, and turn a plan into linked parts whose disjoint steps run together and merge into `main` as one verified merge.
 
 ## 2. What one sees
@@ -48,7 +48,7 @@ Look stays unchanged: `HG.background` near-black, `Newsreader` (`.brand`) only f
 |                            |                                                                             |
 |                            | Stop guards                                                  Settings       |
 |                            | --------------------------------------------------------------------------- |
-| Search      Phone paired   | Same error 4 times, 7 turns without progress, emptied file, under 2 GB free |
+|                            | Circle told after 4 times, under 2 GB free                                  |
 +----------------------------+-----------------------------------------------------------------------------+
 ```
 
@@ -105,6 +105,17 @@ Inline inside `ConversationView` and `SidePanel` (shown only when a session uses
 | `ConversationView` / `ChatScreen` transcript | Quiet hand-over line with expandable brief (existing single-row `helper` tool calls stay as-is) | `ChatMessage.asked` (`do: "hand_over"`) | `Copy.swift` note style, `StepList`, `Rule` |
 | `SidePanel` / sheet `Race` | Side-by-side comparison of 2 copies: checks, `+added -removed`, duration, est. cost, reason, `Keep <agent>` | `GET /api/races/{race_id}`, `/ws/events` | `SectionLabel`, `Rule`, `TypeStyle.monoSmall`, `PillButtonStyle` |
 | `SidePanel` / sheet `Plan` (`Split plan`) | Draft parts with `touches`, `after`, agent picker, `Start N parts`; live part list and `Merge into main` | `POST /api/groups/propose`, `GET /api/groups/{id}`, `/ws/events` | `StatusMark`, `RowText`, `ChoiceButton`, `Rule`, `PillButtonStyle` |
+
+## Guards: help before stopping
+
+No limit on steps. These apply to models on this Mac. Agents with their own loop (Claude Code, Codex, Antigravity, ACP) handle circles themselves.
+
+- **Circles:** the same call with the same arguments and result, alone or as a cycle of two or three calls, `same_error_limit` times in a row: the model gets a note with the step's result. After three notes the fourth round ends the work (`no_progress`). Different files, pages or searches are never a circle. A successful step that took 20 seconds or more was waiting and does not count.
+- **Equal errors:** every `same_error_limit` equal errors since the last changed file give a note; the fourth round ends the work (`same_error`).
+- **Silence** is no error. Commands have no time limit unless the model sets one. A process that died or a broken connection ends at once with its reason.
+- **Emptied files** never stop the work. The step says so; the text from before is copied to `kept_before/<session>` beside the database, also where no snapshot holds the file. Keys and passwords are never copied, so emptying a large key file is refused as a single step (not in Bypass). External agents that write without asking are covered by the snapshot only.
+- **Disk:** work ends only under `min_free_disk_gb`. What one run uses does not matter.
+- A stop keeps the messages that wait in line.
 
 ## 3. Every state
 
@@ -188,7 +199,7 @@ Capability probe: `GET /api/workers` returning `200` advertises Step 5 support (
 - **`work.why` strings**: add `guard` (`Work.Reason.guard`, ordered right after `limit` in `work.py:_ORDER`). Existing `limit` carries optional `handover`. Races and groups attach optional `work.race` / `work.group` alongside normal states (`ready`, `working`, `done`, `failed`).
 - **`Work.Action` additions** (mapped in `hyg/follow.py:_COMMANDS`): `clean_switch` (`hyg go --clean`, triggers `switch` with `clean: true` inside `work.also` slot 2 or menu), `keep_race` (`hyg race keep`), `remove_loser` (`hyg race remove-loser`), `split_plan` (`hyg split`), `start_group` (`hyg split --start`), `land_group` (`hyg land --group`). Existing `switch`, `wait`, and `go_on` stay reused.
 - **`server/hypergravity_server/pacing/` (already implemented and tested in `server/tests/test_pacing.py`)**: do not create `pacing.py`. Call `Pacer.saw(plan, limits, at)` when agents report usage, `Pacer.said_no(plan, until, at)` on limit errors, `Pacer.outlook(plan, now)` (`left`, `resets_at`, `to_come`, `used_up_until`, `runs_out_at`, `seen_at`), and `Pacer.advise(Piece(is_hard, choice, tried), plans, local, now)` (`because`: `"chosen" | "plenty" | "hard" | "saving" | "failed" | "used up" | "nothing" | "unknown"` with `_SLACK = 0.1` and `_EARLY = 1 / 7`). Extend `pacing/__init__.py` in `l5-1` in two small ways while keeping its `plans.json` schema unchanged (one plan-level `at` timestamp, no per-limit `read_at`): (1) pace `"5 hours"` windows too (inferring a 5-hour span when `name == "5 hours"` or `ends - at <= 6 * _HOUR`) so non-hard work gets an early `"saving"` warning and `runs_out_at` even before `"Week"` runs behind (without altering `"Week"`/`"Month"` cases in `test_pacing.py`), and (2) add optional `plan: str | None = None` to `Pacer.forget(plan)`, popping that entry and calling `self._save()` instead of `unlink()` when other plans remain.
-- **`guards` and `fallback_order` bounds** (422 if outside): `same_error_limit` 2..20 (4), `no_progress_turns` 3..30 (7), `no_progress_share` 0.01..0.50 (0.05), `stall_seconds` 60..1800 (180), `emptied_min_lines` 20..5000 (200), `emptied_min_bytes` 512..1048576 (8192), `min_free_disk_gb` 0.5..50.0 (2.0), `max_run_disk_drop_gb` 1.0..100.0 (5.0). `fallback_order`: unique list of known agent IDs (may include `"local"`).
+- **`guards` and `fallback_order` bounds** (422 if outside): `same_error_limit` 2..20 (4), `emptied_min_lines` 20..5000 (200), `emptied_min_bytes` 512..1048576 (8192), `min_free_disk_gb` 0.5..50.0 (2.0).
 - **Hand-over helper & clean rules**: `WorkKeeper._helpers()` includes ready external agents plus ready local models (meeting `fit` and `uses_tools`), excludes `from_agent` until its `resets_at`, respects `fallback_order` then `Pacer.advise`, and enforces `attempted_agents` + max 2 auto switches per user turn (cleared on user message or after reset). When `clean: true`: `Asked.clean = True` and `Work.handover.clean = True`, `run_agent()` clears/bypasses `ref` (including on `SessionGone` retry), and `conversation.write_out()` cuts local history before the latest clean hand-over message.
 - **Storage, locking, and secret scrubbing**: `Pacer` persists usage in `<config_dir>/pacing/plans.json` (no `agent_usage` table). Agreed state (`goal`, `decisions`, `boundaries`, `checks`, `revision`, `failed_tries[]`) comes from `s3-2a` (`work_agreed.py`, no `agreement.py` or `session_agreements` table). `outcomes.py`, `races.py`, and `groups.py` create tables lazily and execute every write through `Database._run_write()` under `self._write_lock`. Scrub `races`, `plan_groups`, `plan_parts`, and `session_outcomes` against freshly loaded project `Values` via `files_with_keys` (never relying solely on in-memory `Nets._of`). Await `nets.begin()` before storing run text, and scrub `role="user"` messages whose `asked.do == "hand_over"` in `Database._said()` and `Nets.events()`. `session_outcomes` uses no cascading FK on `sessions` so deleted sessions keep aggregate stats.
 - **Git & landing rules**: `git_work.make_copy()` accepts optional `base_commit` and `branch_name`. `POST /api/races/{race_id}/remove-loser` never touches `DELETE /api/sessions/{id}` directly: it runs `remove_copy()` / Trash first, then archives the session (keeping `session_outcomes` and race metrics); if removal fails, session, snapshots, and copy all stay intact. Groups land `hyg/group-<short>` via `WorkLander.land_branch(project, branch, target)` over `git_merge.put_into()`, and part-copy `clean_up()` plus `"In main"` status stay blocked until `group.state == "landed"`.
@@ -208,7 +219,7 @@ Capability probe: `GET /api/workers` returning `200` advertises Step 5 support (
   "cost": {"tokens_in": 1200000, "tokens_cached": 1008000, "tokens_out": 84000, "estimated_usd": 14.2, "is_estimate": true, "by_day": [{"day": "2026-12-25", "tokens_in": 180000, "estimated_usd": 2.1}]}}],
  "advice": {"worker": "local", "others": ["codex", "claude"], "because": "saving", "plan": "claude", "until": 1798256880, "line": "Small fixes suggest Qwen3 14B while Claude Code catches up"},
  "settings": {"hand_over_auto": false, "suggest_local_when_low": true, "fallback_order": ["codex", "antigravity", "local"],
-  "guards": {"same_error_limit": 4, "no_progress_turns": 7, "no_progress_share": 0.05, "stall_seconds": 180, "emptied_min_lines": 200, "emptied_min_bytes": 8192, "min_free_disk_gb": 2.0, "max_run_disk_drop_gb": 5.0}}}
+  "guards": {"same_error_limit": 4, "emptied_min_lines": 200, "emptied_min_bytes": 8192, "min_free_disk_gb": 2.0}}
 
 // Optional fields on Work (older apps decode kindly via c.kindly)
 {"guard": {"kind": "same_error", "count": 4, "at": "2026-12-25T02:14:00Z", "file": null, "saved": true, "line": "Stopped at 2:14 AM, same error 4 times, files are saved"},
@@ -247,11 +258,11 @@ Voice follows [voice.md](../voice.md): US English, curly apostrophes, sentence c
 | `MacOverview` / `MacScreen` local / missing | `420K read, $0` / `Does not report cost` | Line, 30 chars |
 | `MacOverview` switches | `Auto hand-over when limit is reached` / `Suggest a model on this Mac when a limit is low` | Switch label |
 | `MacScreen` read-only switch note | `Change defaults on your Mac.` | Note |
-| `MacOverview` guards summary | `Same error 4 times, 7 turns without progress, emptied file, under 2 GB free` | Line |
+| `MacOverview` guards summary | `A model going in circles is told after 4 times. Work ends under 2 GB free` | Line |
 | `NextStep` guard (`same_error`) | `Stopped at 2:14 AM, same error 4 times, files are saved` | Line, 60 chars |
-| `NextStep` guard (`no_progress`) | `Stopped at 2:14 AM, 7 turns with no progress` | Line, 60 chars |
-| `NextStep` guard (`stall`) | `Stopped at 2:14 AM, no output for 3 min` | Line, 60 chars |
-| `NextStep` guard (`file_emptied`) | `Stopped before emptying router.ts` | Line, 60 chars |
+| `NextStep` guard (`no_progress`) | `Stopped at 2:14 AM, same step 16 times` | Line, 60 chars |
+| `NextStep` guard (`stall`, only in older records) | `Stopped at 2:14 AM, no output for 3 min` | Line, 60 chars |
+| Step line when a large file is emptied | `router.ts is now empty. Undo changes brings it back.` | Sentence |
 | `NextStep` guard (`disk_low`) | `Stopped at 2:14 AM, only 1.8 GB disk space left` | Line, 60 chars |
 | `NextStep` no-snapshot error | `No undo snapshot for this folder. Check changed files before continuing.` | Error |
 | `NextStep` hand-over button / clean | `Use Codex` / `Clean hand-over` | Button, 2 words |

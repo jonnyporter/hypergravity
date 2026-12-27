@@ -222,7 +222,7 @@ struct LimitsTests {
         #expect(response.settings.handOverAuto == false)
         #expect(response.settings.suggestLocalWhenLow == true)
         #expect(response.settings.guards.isValid)
-        #expect(response.settings.guards.summaryLine == "Same error 4 times, 7 turns without progress, emptied file, under 2 GB free")
+        #expect(response.settings.guards.summaryLine == "A model going in circles is told after 4 times. Work ends under 2 GB free")
     }
 
     @Test func pacingAdviceCostRecordAndBoundsHandleEdgeCases() throws {

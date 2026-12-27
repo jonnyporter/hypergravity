@@ -1593,12 +1593,6 @@ class WorkKeeper:
         if rt is not None:
             if rt.guard is not None:
                 rt.guard.reset(kind)
-            if kind == "no_progress":
-                rt.guard_limit_baselines.clear()
-                rt.guard_limit_dirty = bool(
-                    rt.guard_agent_id
-                    and self._agent._has_other_guard_run(session_id, rt.guard_agent_id)
-                )
         await self.clear_guard(session_id)
 
     def worker_settings(self) -> dict[str, Any]:

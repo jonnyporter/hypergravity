@@ -27,7 +27,7 @@ import httpx
 from fastapi import WebSocket
 from pydantic import BaseModel, ValidationError
 
-from . import conversation, disk_space, guards, instructions, mcp_client, skills, tools_web
+from . import conversation, disk_space, git_work, guards, instructions, mcp_client, skills, tools_web
 from . import i18n
 from . import words as app_words
 from .docs.extract import with_ocr_status
@@ -39,7 +39,6 @@ from .agents.turn import (
     check_post_step_baseline,
     Ending, is_taint_gated,
     scan_file_baseline,
-    workspace_fingerprint,
 )
 from .computer.local import do_in_apps, pictures_for
 from .computer.tools import COMPUTER_TOOLS
@@ -53,7 +52,7 @@ from .files.rules import WITHOUT_PROJECT
 from .work_agreed import _merge_net_values
 from .git_multi import take_multi_snapshot
 from .git_work import GitProblem, name_copy, take_snapshot
-from .guards import FileEmptiedError, GuardSettings, SessionGuard
+from .guards import GuardSettings, SessionGuard
 from .lmstudio import DEFAULT_CONTEXT, AccumulatedToolCall, LMStudioClient, LMStudioError, StreamEvent
 from .localmodels import words as model_words
 from .localmodels.process import ConversationTooLong, EngineError
@@ -129,10 +128,18 @@ EMPTY_REPLY_NUDGE = (
     "[Hypergravity]: Your last reply was empty, so nothing happened. If the work is not done, "
     "go on with the next step now. If it is done, say in a few words what you did."
 )
+# Said to a model when the same steps come back, before anything is stopped.
+CIRCLE_NOTE = (
+    "[Hypergravity]: These same steps have now come back {times} times with the same results. "
+    "Try another way, or say what is missing."
+)
+ERROR_NOTE = (
+    "[Hypergravity]: This same error has now come back {times} times. "
+    "Try another way, or say what is missing."
+)
 SUBSCRIBER_QUEUE_MAXSIZE = 256
 SUBSCRIBER_SEND_TIMEOUT_SECONDS = 5.0
 _GUARD_POLL_SECONDS = 5.0
-_GUARD_PAUSE_STATES = frozenset({"waiting_approval", "waiting_answer", "loading_model"})
 
 MAX_AUDIO_BYTES = 4 * 1024 * 1024
 MAX_AUDIO_BASE64_CHARS = ((MAX_AUDIO_BYTES + 2) // 3) * 4
@@ -1134,10 +1141,10 @@ class _SessionRuntime:
     guard: SessionGuard | None = None
     guard_run_id: str | None = None
     guard_agent_id: str | None = None
-    guard_limit_dirty: bool = False
     guard_baseline: dict[str, FileEntry] = field(default_factory=dict)
+    # Copies of files that were about to be emptied, by file name.
+    kept_before: dict[str, str] = field(default_factory=dict)
     initial_limits: dict[tuple[str, float], float] = field(default_factory=dict)
-    guard_limit_baselines: dict[str, float] = field(default_factory=dict)
     guard_tripped: Guard | None = None
     guard_trip_run_id: str | None = None
     guard_cancelled_secrets: list[str] = field(default_factory=list)
@@ -1293,28 +1300,6 @@ class AgentRunner:
             if reading["resets_at"] and reading["name"] in ("5 hours", "Week")
         }
 
-    def limit_windows_of(self, agent_id: str) -> dict[str, float]:
-        """Current subscription utilization keyed by quota window name."""
-        known_map = getattr(self.agents, "_known", None)
-        known = known_map.get(agent_id) if isinstance(known_map, dict) else None
-        if known is None or not known.info.usage:
-            return {}
-        windows: dict[str, float] = {}
-        for entry in known.info.usage:
-            value = float(entry.used)
-            prev = windows.get(entry.name)
-            windows[entry.name] = value if prev is None else max(prev, value)
-        return windows
-
-    def limit_used_of(self, agent_id: str) -> float | None:
-        """Current subscription utilization in [0, 1], preferring the 5-hour window when present."""
-        windows = self.limit_windows_of(agent_id)
-        if not windows:
-            return None
-        if "5 hours" in windows:
-            return windows["5 hours"]
-        return max(windows.values())
-
     def guard_trip_of(self, session_id: str, run_id: str) -> Guard | None:
         rt = self._runtimes.get(session_id)
         if rt is None or rt.guard_trip_run_id != run_id:
@@ -1331,20 +1316,6 @@ class AgentRunner:
         ) or WorkRecord(can_go_back=guard.saved)
         return line_of(self.nets.out_of(session_id, render_guard(guard, record, {}).line))
 
-    def note_guard_activity(self, session_id: str) -> None:
-        rt = self._runtimes.get(session_id)
-        if rt is not None and rt.guard is not None:
-            rt.guard.record_activity()
-
-    def _has_other_guard_run(self, session_id: str, agent_id: str) -> bool:
-        return any(
-            sid != session_id
-            and other.guard is not None
-            and other.guard_run_id is not None
-            and other.guard_agent_id == agent_id
-            for sid, other in self._runtimes.items()
-        )
-
     async def _start_guard(self, session: SessionSummary, run_id: str) -> Guard | None:
         rt = self._rt(session.id)
         settings = self.guard_settings()
@@ -1353,21 +1324,14 @@ class AgentRunner:
             settings,
             saved=saved,
             workspace=session.workspace_path,
-            clock=lambda: time.monotonic(),
             free_disk=lambda path: guards.free_disk_gb(path),
         )
-        fingerprint = await asyncio.to_thread(workspace_fingerprint, session.workspace_path)
-        guard.set_baseline(state_fingerprint=fingerprint, limit_used=None)
         baseline = await asyncio.to_thread(scan_file_baseline, session.workspace_path, settings)
         rt.guard = guard
         rt.guard_run_id = run_id
         rt.guard_agent_id = session.agent_id
-        rt.guard_limit_dirty = False
         rt.initial_limits = self._measured_limits(session.agent_id) if session.agent_id != LOCAL_AGENT else {}
         rt.guard_baseline = baseline
-        rt.guard_limit_baselines = (
-            self.limit_windows_of(session.agent_id) if session.agent_id != LOCAL_AGENT else {}
-        )
         if session.agent_id != LOCAL_AGENT:
             for sid, other in self._runtimes.items():
                 if (
@@ -1378,8 +1342,6 @@ class AgentRunner:
                 ):
                     other.initial_limits.clear()
                     rt.initial_limits.clear()
-                    other.guard_limit_dirty = True
-                    rt.guard_limit_dirty = True
         rt.guard_tripped = None
         rt.guard_trip_run_id = None
         if rt.guard_watch_task is not None and not rt.guard_watch_task.done():
@@ -1404,54 +1366,58 @@ class AgentRunner:
                 except asyncio.CancelledError:
                     pass
         if rt.guard_run_id == run_id:
-            stopped_agent_id = rt.guard_agent_id
             rt.guard = None
             rt.guard_run_id = None
             rt.guard_agent_id = None
-            rt.guard_limit_dirty = False
             rt.guard_baseline = {}
-            rt.guard_limit_baselines = {}
             rt.initial_limits.clear()
-            if stopped_agent_id and stopped_agent_id != LOCAL_AGENT:
-                for sid, other in self._runtimes.items():
-                    if (
-                        sid != session_id
-                        and other.guard is not None
-                        and other.guard_run_id is not None
-                        and other.guard_agent_id == stopped_agent_id
-                    ):
-                        other.guard_limit_dirty = True
 
     async def _watch_guard(self, session_id: str, run_id: str) -> None:
+        """A full disk is noticed also in the middle of a long command."""
         try:
             while True:
+                await asyncio.sleep(_GUARD_POLL_SECONDS)
                 rt = self._runtimes.get(session_id)
                 if rt is None or rt.guard is None or rt.guard_run_id != run_id:
                     return
-                stall_seconds = float(rt.guard.settings.stall_seconds)
-                poll = min(_GUARD_POLL_SECONDS, max(0.02, stall_seconds / 4.0))
-                await asyncio.sleep(poll)
-                if rt.guard is None or rt.guard_run_id != run_id:
-                    return
                 if rt.guard_tripped is not None or rt.stopping_run_id is not None:
                     return
-                if rt.active_state in _GUARD_PAUSE_STATES:
-                    rt.guard.record_activity()
-                    continue
-                tripped = rt.guard.check_stall() or rt.guard.check_disk()
-                if tripped is not None:
+                if (tripped := rt.guard.check_disk()) is not None:
                     await self.trip_guard(session_id, run_id, tripped, cancel_run=True)
                     return
         except asyncio.CancelledError:
             return
 
-    def record_guard_error(
-        self, session_id: str, run_id: str, tool_name: str, error_text: str
-    ) -> Guard | None:
+    async def _watch_circles(
+        self, session_id: str, run_id: str, assistant_msg: ChatMessage, tc: ToolCallItem, seconds: float
+    ) -> None:
+        """Count a finished step of a model on this Mac. A note goes to the model with the step's result,
+        and only after several notes the work ends."""
         rt = self._runtimes.get(session_id)
         if rt is None or rt.guard is None or rt.guard_run_id != run_id:
-            return None
-        return rt.guard.record_error(tool_name, error_text)
+            return
+        marks = self.computer.window_marks(session_id) if self.computer else None
+        stuck = rt.guard.record_step(
+            tc.name, tc.arguments_json or "", tc.output or "", failed=tc.status != "completed",
+            seconds=seconds, mark=str(marks or ""),
+        )
+        if stuck is None:
+            return
+        if stuck.guard is not None:
+            await self.trip_guard(session_id, run_id, stuck.guard, cancel_run=False)
+            return
+        note = (ERROR_NOTE if stuck.error else CIRCLE_NOTE).format(times=stuck.times)
+        await self._add_to_step(session_id, assistant_msg, tc, note)
+
+    async def _add_to_step(
+        self, session_id: str, assistant_msg: ChatMessage, tc: ToolCallItem, line: str
+    ) -> None:
+        tc.output = f"{tc.output}\n\n{line}" if tc.output else line
+        await self.db.update_message(assistant_msg)
+        await self.broadcaster.broadcast(
+            session_id,
+            {"type": "tool_call_updated", "message_id": assistant_msg.id, "tool_call": tc.model_dump()},
+        )
 
     def check_guard_disk(self, session_id: str, run_id: str) -> Guard | None:
         rt = self._runtimes.get(session_id)
@@ -1459,61 +1425,37 @@ class AgentRunner:
             return None
         return rt.guard.check_disk()
 
-    async def record_guard_turn(
-        self,
-        session_id: str,
-        run_id: str,
-        *,
-        session: SessionSummary | None = None,
-        made_progress: bool = False,
-    ) -> Guard | None:
-        rt = self._runtimes.get(session_id)
-        if rt is None or rt.guard is None or rt.guard_run_id != run_id:
-            return None
-        current = session or await self.db.get_session(session_id)
-        if (
-            current is None
-            or current.agent_mode in ("ask", "plan")
-            or current.sandbox_policy == "read_only"
-        ):
-            return None
-        fingerprint = await asyncio.to_thread(workspace_fingerprint, current.workspace_path)
-        if self.computer and (marks := self.computer.window_marks(session_id)):
-            fingerprint = f"{fingerprint}:{marks}"
-        had_state = bool(rt.guard._seen_states)
-        # Trust the fingerprint when available so oscillating edits still trip `no_progress`.
-        # Compare quota utilization per window here so unrelated windows never mix.
-        turn_guard = rt.guard.record_turn(
-            made_progress=(False if fingerprint is not None else made_progress),
-            state_fingerprint=fingerprint,
-            limit_used=None,
-        )
-        if turn_guard is not None or current.agent_id == LOCAL_AGENT:
-            return turn_guard
-        current_windows = self.limit_windows_of(current.agent_id)
-        other_active = self._has_other_guard_run(session_id, current.agent_id)
-        if (
-            other_active
-            or rt.guard_limit_dirty
-            or (not had_state and fingerprint is not None)
-            or rt.guard._turns_without_progress == 0
-        ):
-            rt.guard_limit_dirty = other_active
-            rt.guard_limit_baselines = dict(current_windows)
-            return None
-        threshold = rt.guard.settings.no_progress_share - 1e-9
-        for window, used in current_windows.items():
-            base = rt.guard_limit_baselines.get(window)
-            if base is None or used < base:
-                rt.guard_limit_baselines[window] = used
-            elif used - base >= threshold:
-                return Guard(
-                    kind="no_progress",
-                    count=rt.guard._turns_without_progress,
-                    at=utc_now(),
-                    saved=self.is_guard_saved(session_id),
-                )
-        return None
+    def keep_before(self, session_id: str, folder: str, path: str, data: bytes | None = None) -> str:
+        """Keep the text a large file had before it is emptied, also where no snapshot holds it (an ignored
+        or a very large file, a folder that cannot be noted). Empty when it was not kept: keys and passwords
+        are never copied to another place."""
+        try:
+            if data is None:
+                data = (Path(folder) / path).read_bytes()
+            if git_work.looks_secret(path) or has_secret(data.decode("utf-8", errors="replace")):
+                return ""
+            place = self.db.db_path.parent / "kept_before" / session_id
+            place.mkdir(mode=0o700, parents=True, exist_ok=True)
+            copy = place / f"{uuid.uuid4().hex[:8]}-{Path(path).name}"
+            with os.fdopen(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+                out.write(data)
+        except OSError as exc:
+            logger.warning("Could not keep a file from before (%s)", type(exc).__name__)
+            return ""
+        self._rt(session_id).kept_before[Path(path).name] = str(copy)
+        return str(copy)
+
+    async def say_emptied(
+        self, session_id: str, assistant_msg: ChatMessage, tc: ToolCallItem, guard: Guard
+    ) -> None:
+        """A large file is empty now. The step says so and how to get it back. The work goes on."""
+        session = await self.session_for_step(session_id)
+        name = guard.file or ""
+        if session is None or not (Path(session.workspace_path) / name).is_file():
+            return
+        kept = self._rt(session_id).kept_before.get(Path(name).name, "")
+        line = app_words.file_now_empty(name, self.is_guard_saved(session_id), kept)
+        await self._add_to_step(session_id, assistant_msg, tc, self.nets.out_of(session_id, line))
 
     async def check_post_step_files(
         self,
@@ -1526,7 +1468,7 @@ class AgentRunner:
         if rt is None or rt.guard is None or rt.guard_run_id != run_id:
             return None
         session = await self.session_for_step(session_id)
-        if session is None or session.bypass:
+        if session is None:
             return None
         return await asyncio.to_thread(
             check_post_step_baseline,
@@ -4805,7 +4747,6 @@ class AgentRunner:
         try:
             async with aclosing(stream) as events:  # type: ignore[type-var]
                 async for event in events:
-                    self.note_guard_activity(session.id)
                     if event.kind in ("waiting", "loading", "remembering", "reading"):
                         await self._tell_before_words(session, event)
                     elif event.kind == "speed":
@@ -4997,7 +4938,6 @@ class AgentRunner:
                     await self.trip_guard(session_id, run_id, disk_guard, cancel_run=False)
                     await self._finalize_guard_stop(session_id, run_id, session)
                     return
-                self.note_guard_activity(session_id)
 
                 # Apply any queued steering updates before starting the next LLM step.
                 await self._drain_steers(session_id, run_id=run_id)
@@ -5089,14 +5029,6 @@ class AgentRunner:
 
                     # Some models end a turn without a word although the work is not done.
                     if outcome == "empty" and empty_replies < MAX_EMPTY_REPLIES:
-                        if (
-                            turn_guard := await self.record_guard_turn(
-                                session_id, run_id, session=session
-                            )
-                        ) is not None:
-                            await self.trip_guard(session_id, run_id, turn_guard, cancel_run=False)
-                            await self._finalize_guard_stop(session_id, run_id, session)
-                            return
                         empty_replies += 1
                         continue
 
@@ -5167,6 +5099,7 @@ class AgentRunner:
 
                 any_tool_interrupted = False
                 for idx, tc in enumerate(assistant_msg.tool_calls):
+                    began = time.monotonic()
                     tool_interrupted, _ = await self._run_cancellable_step(
                         session_id,
                         run_id,
@@ -5199,6 +5132,9 @@ class AgentRunner:
                             rem.stop_reason = "Skipped"
                             rem.output = "Skipped due to user steering interrupt."
                         break
+
+                    if not tool_interrupted and tc.name not in ("ask_user", "ask_for_key"):
+                        await self._watch_circles(session_id, run_id, assistant_msg, tc, time.monotonic() - began)
 
                     if (tripped := self.guard_trip_of(session_id, run_id)) is not None:
                         why = self.guard_line(session_id, tripped)
@@ -5243,27 +5179,10 @@ class AgentRunner:
                     await self._finalize_guard_stop(session_id, run_id, session)
                     return
 
-                if not any_tool_interrupted:
-                    counts_turn = any(
-                        tc.name not in ("ask_user", "ask_for_key")
-                        for tc in assistant_msg.tool_calls
-                    )
-                    guard_hit: Guard | None = None
-                    if counts_turn:
-                        made_progress = any(
-                            tc.name in ("edit_file", "write_file") and tc.status == "completed"
-                            for tc in assistant_msg.tool_calls
-                        )
-                        guard_hit = await self.record_guard_turn(
-                            session_id, run_id, session=session, made_progress=made_progress
-                        )
-                    if guard_hit is None:
-                        guard_hit = self.check_guard_disk(session_id, run_id)
-                    if guard_hit is not None:
-                        await self.trip_guard(session_id, run_id, guard_hit, cancel_run=False)
-                        await self._finalize_guard_stop(session_id, run_id, session)
-                        return
-
+                if not any_tool_interrupted and (guard_hit := self.check_guard_disk(session_id, run_id)) is not None:
+                    await self.trip_guard(session_id, run_id, guard_hit, cancel_run=False)
+                    await self._finalize_guard_stop(session_id, run_id, session)
+                    return
 
         except asyncio.CancelledError:
             tripped = self.guard_trip_of(session_id, run_id)
@@ -6043,7 +5962,6 @@ class AgentRunner:
         *,
         status: Literal["error", "rejected"] = "error",
         run_id: str | None = None,
-        record_error: bool = True,
     ) -> None:
         tc.status = status
         tc.output = message
@@ -6064,9 +5982,6 @@ class AgentRunner:
                 "tool_call": tc.model_dump(),
             },
         )
-        if record_error and run_id is not None:
-            if (err_guard := self.record_guard_error(session_id, run_id, tc.name, tc.output or "")) is not None:
-                await self.trip_guard(session_id, run_id, err_guard, cancel_run=False)
 
     async def call_from_app(
         self, session: SessionSummary, server: str, tool: str, arguments: dict[str, Any],
@@ -6199,6 +6114,7 @@ class AgentRunner:
 
         rt = self._rt(session_id)
         mutation_plan = None
+        emptied: Guard | None = None
         mcp_target: tuple[ServerRecord, ToolRecord] | None = None
         pinned_mcp_client: Any = None
         pinned_server_fingerprint: str | None = None
@@ -6297,9 +6213,8 @@ class AgentRunner:
                 pinned_server_fingerprint = _server_fingerprint(mcp_target[0])
                 pinned_mcp_client = self.tools._clients.get(mcp_target[0].id)
 
-            guard_cfg = self.guard_settings()
-            if bypass:
-                guard_cfg = guard_cfg.allowing_empty_files()
+            # An emptied file is kept and said below. Nothing is refused for it here.
+            guard_cfg = self.guard_settings().allowing_empty_files()
             try:
                 preview = await asyncio.to_thread(
                     build_tool_preview,
@@ -6310,17 +6225,6 @@ class AgentRunner:
                     read_only_paths=() if bypass else read_only_paths,
                     guard_settings=guard_cfg,
                 )
-            except FileEmptiedError as exc:
-                await self._emit_tool_validation_error(
-                    session_id, assistant_msg, tc, scrub(str(exc)), run_id=run_id, record_error=False
-                )
-                await self.trip_guard(
-                    session_id,
-                    run_id,
-                    exc.guard.model_copy(update={"saved": self.is_guard_saved(session_id)}),
-                    cancel_run=False,
-                )
-                return
             except Exception as exc:
                 await self._emit_tool_validation_error(
                     session_id, assistant_msg, tc, scrub(f"Error: {exc}"), run_id=run_id
@@ -6331,6 +6235,26 @@ class AgentRunner:
                 scrub(preview.diff_preview) if preview.diff_preview is not None else None
             )
             mutation_plan = preview.mutation_plan
+            emptied = None
+            if mutation_plan is not None:
+                emptied = guards.check_file_emptied(
+                    mutation_plan.rel_path, mutation_plan.before, mutation_plan.proposed_bytes,
+                    settings=self.guard_settings(),
+                )
+                if emptied is not None:
+                    kept = await asyncio.to_thread(
+                        self.keep_before, session_id, pinned_workspace, mutation_plan.rel_path, mutation_plan.before
+                    )
+                    # Keys are never copied, so there would be no way back. Only this step is refused.
+                    if not kept and not bypass:
+                        refused = guards.emptied_message(
+                            mutation_plan.rel_path, mutation_plan.before, mutation_plan.proposed_bytes,
+                            settings=self.guard_settings(),
+                        )
+                        await self._emit_tool_validation_error(
+                            session_id, assistant_msg, tc, scrub(refused), run_id=run_id
+                        )
+                        return
 
             # Re-fetch session after preview so mode, workspace, or sandbox changes apply.
             session = await self.session_for_step(session_id)
@@ -6838,7 +6762,6 @@ class AgentRunner:
         )
 
         async def _on_output_delta(delta: str) -> None:
-            self.note_guard_activity(session_id)
             if command_watch is not None:
                 command_watch.check()
             if delta_scrubber is not None:
@@ -6877,10 +6800,7 @@ class AgentRunner:
         def _is_cancelled() -> bool:
             return rt.stopping_run_id == run_id or rt.pending_interrupt
 
-        guard_cfg = self.guard_settings()
-        if bypass:
-            guard_cfg = guard_cfg.allowing_empty_files()
-        emptied_guard: Guard | None = None
+        guard_cfg = self.guard_settings().allowing_empty_files()
         try:
             if tc.name in PREVIEW_TOOLS:
                 from .preview.dispatch import dispatch
@@ -6957,10 +6877,6 @@ class AgentRunner:
             if tc.name in ("read_file", "edit_file", "write_file") and not exec_res.is_error:
                 if told := await self._instructions_below(session, str(arguments.get("path") or "")):
                     tc.output += f"\n\n{scrub(told)}"
-        except FileEmptiedError as exc:
-            tc.status = "error"
-            tc.output = scrub(str(exc))
-            emptied_guard = exc.guard.model_copy(update={"saved": self.is_guard_saved(session_id)})
         except FilePreimageMismatchError as exc:
             tc.status = "error"
             tc.output = scrub(f"Error: {exc}")
@@ -6973,7 +6889,6 @@ class AgentRunner:
                 tc.stop_reason = "Blocked"
             tc.output = scrub(f"Error: {exc}")
 
-        self.note_guard_activity(session_id)
         await self.db.update_message(assistant_msg)
         await self.broadcaster.broadcast(
             session_id,
@@ -6983,17 +6898,10 @@ class AgentRunner:
                 "tool_call": tc.model_dump(),
             },
         )
-        if emptied_guard is not None:
-            await self.trip_guard(session_id, run_id, emptied_guard, cancel_run=False)
-            return
-        if tc.name in ("run_command", "write_file", "edit_file"):
-            paths = [str(arguments.get("path"))] if tc.name in ("write_file", "edit_file") and arguments.get("path") else None
-            if (post_guard := await self.check_post_step_files(session_id, run_id, paths=paths)) is not None:
-                await self.trip_guard(session_id, run_id, post_guard, cancel_run=False)
-                return
-        if tc.status == "error":
-            if (err_guard := self.record_guard_error(session_id, run_id, tc.name, tc.output or "")) is not None:
-                await self.trip_guard(session_id, run_id, err_guard, cancel_run=False)
-                return
+        if tc.status == "completed" and emptied is not None:
+            await self.say_emptied(session_id, assistant_msg, tc, emptied)
+        elif tc.name == "run_command":
+            if (found := await self.check_post_step_files(session_id, run_id)) is not None:
+                await self.say_emptied(session_id, assistant_msg, tc, found)
         if (disk_guard := self.check_guard_disk(session_id, run_id)) is not None:
             await self.trip_guard(session_id, run_id, disk_guard, cancel_run=False)

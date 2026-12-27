@@ -638,18 +638,6 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
                     await runner.asked.stop(session_id)
                 await turn.settle("stopped", "Interrupted by user steering.")
             else:
-                if (
-                    ending.outcome == "completed"
-                    and not turn.counted_step_turn
-                    and runner._has_queued_steers(session_id)
-                ):
-                    if (
-                        turn_guard := await runner.record_guard_turn(
-                            session_id, run_id, session=await turn.session_now()
-                        )
-                    ) is not None:
-                        await runner.trip_guard(session_id, run_id, turn_guard, cancel_run=False)
-                        raise asyncio.CancelledError()
                 if (disk_guard := runner.check_guard_disk(session_id, run_id)) is not None:
                     await runner.trip_guard(session_id, run_id, disk_guard, cancel_run=False)
                     raise asyncio.CancelledError()

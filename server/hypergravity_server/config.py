@@ -35,23 +35,15 @@ DEFAULT_WORMHOLE_URL = "https://oovra-relay.pages.dev"
 DEFAULT_FALLBACK_ORDER: tuple[str, ...] = ("codex", "antigravity", "local")
 DEFAULT_GUARD_SETTINGS: dict[str, int | float] = {
     "same_error_limit": 4,
-    "no_progress_turns": 7,
-    "no_progress_share": 0.05,
-    "stall_seconds": 180,
     "emptied_min_lines": 200,
     "emptied_min_bytes": 8192,
     "min_free_disk_gb": 2.0,
-    "max_run_disk_drop_gb": 5.0,
 }
 _GUARD_BOUNDS: dict[str, tuple[type[int | float], int | float, int | float]] = {
     "same_error_limit": (int, 2, 20),
-    "no_progress_turns": (int, 3, 30),
-    "no_progress_share": (float, 0.01, 0.50),
-    "stall_seconds": (int, 60, 1800),
     "emptied_min_lines": (int, 20, 5000),
     "emptied_min_bytes": (int, 512, 1048576),
     "min_free_disk_gb": (float, 0.5, 50.0),
-    "max_run_disk_drop_gb": (float, 1.0, 100.0),
 }
 
 

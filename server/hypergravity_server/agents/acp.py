@@ -776,10 +776,8 @@ class AcpAgent:
                     or (command and update_paths.mentions(command, place or self._turn.folder))):
                 await self._turn.refuse_step(id, UPDATE_PRIVATE)
                 return choose(False)
-            if not session.bypass and (hit := await self._check_pre_write(step_data)):
-                guard, message = hit
-                await self._turn.refuse_step(id, message)
-                await self._turn.trip_guard(guard)
+            if (hit := await self._check_pre_write(step_data)) and not await self._turn.keep_emptied(hit[0]):
+                await self._turn.refuse_step(id, hit[1])
                 return choose(False)
             outside = is_change and session.sandbox_policy != "unrestricted" and any(
                 resolve_guard_path(self._turn.folder, p) is None for p in paths

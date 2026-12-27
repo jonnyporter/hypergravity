@@ -4151,13 +4151,13 @@ final class ModelTests: XCTestCase {
             handOverAuto: false,
             suggestLocalWhenLow: true,
             fallbackOrder: ["codex", "antigravity", "local"],
-            guards: GuardSettings(noProgressShare: 0.025)
+            guards: GuardSettings(minFreeDiskGB: 2.5)
         )
         var draft = GuardSettingsDraft(settings: settings, availableAgentIDs: ["claude", "codex", "local"])
         XCTAssertTrue(draft.isValid)
         XCTAssertEqual(draft.fallbackOrder, ["codex", "antigravity", "local"])
         XCTAssertEqual(draft.unrankedAgentIDs, ["claude"])
-        XCTAssertEqual(draft.noProgressShare, "0.025")
+        XCTAssertEqual(draft.minFreeDiskGB, "2.5")
         XCTAssertFalse(draft.hasChanges(from: settings))
         XCTAssertNil(draft.makeUpdate(from: settings))
 
@@ -4188,7 +4188,6 @@ final class ModelTests: XCTestCase {
 
         let update = draft.makeUpdate(from: settings)
         XCTAssertEqual(update?.guards?.sameErrorLimit, 5)
-        XCTAssertEqual(update?.guards?.noProgressShare, 0.025)
         XCTAssertEqual(update?.guards?.minFreeDiskGB, 3.5)
         XCTAssertEqual(update?.fallbackOrder, ["codex", "local", "antigravity"])
     }

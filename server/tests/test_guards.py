@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from datetime import datetime, timedelta
 from functools import partial
@@ -11,7 +12,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from hypergravity_server import words
+from hypergravity_server import tools, words
 from hypergravity_server.guards import (
     FileEmptiedError,
     GuardSettings,
@@ -84,37 +85,14 @@ def _large_lines(n: int = 220) -> str:
 
 
 def test_guard_settings_defaults_and_bounds() -> None:
-    cfg = GuardSettings()
-    assert cfg.model_dump() == {
+    assert GuardSettings().model_dump() == {
         "same_error_limit": 4,
-        "no_progress_turns": 7,
-        "no_progress_share": 0.05,
-        "stall_seconds": 180,
         "emptied_min_lines": 200,
         "emptied_min_bytes": 8192,
         "min_free_disk_gb": 2.0,
-        "max_run_disk_drop_gb": 5.0,
     }
-    GuardSettings(
-        same_error_limit=2,
-        no_progress_turns=3,
-        no_progress_share=0.01,
-        stall_seconds=60,
-        emptied_min_lines=20,
-        emptied_min_bytes=512,
-        min_free_disk_gb=0.5,
-        max_run_disk_drop_gb=1.0,
-    )
-    GuardSettings(
-        same_error_limit=20,
-        no_progress_turns=30,
-        no_progress_share=0.50,
-        stall_seconds=1800,
-        emptied_min_lines=5000,
-        emptied_min_bytes=1048576,
-        min_free_disk_gb=50.0,
-        max_run_disk_drop_gb=100.0,
-    )
+    GuardSettings(same_error_limit=2, emptied_min_lines=20, emptied_min_bytes=512, min_free_disk_gb=0.5)
+    GuardSettings(same_error_limit=20, emptied_min_lines=5000, emptied_min_bytes=1048576, min_free_disk_gb=50.0)
 
 
 @pytest.mark.parametrize(
@@ -122,13 +100,6 @@ def test_guard_settings_defaults_and_bounds() -> None:
     [
         ("same_error_limit", 1),
         ("same_error_limit", 21),
-        ("no_progress_turns", 2),
-        ("no_progress_turns", 31),
-        ("no_progress_share", 0.009),
-        ("no_progress_share", 0.51),
-        ("no_progress_share", float("nan")),
-        ("stall_seconds", 59),
-        ("stall_seconds", 1801),
         ("emptied_min_lines", 19),
         ("emptied_min_lines", 5001),
         ("emptied_min_bytes", 511),
@@ -136,8 +107,6 @@ def test_guard_settings_defaults_and_bounds() -> None:
         ("min_free_disk_gb", 0.4),
         ("min_free_disk_gb", 50.1),
         ("min_free_disk_gb", float("inf")),
-        ("max_run_disk_drop_gb", 0.9),
-        ("max_run_disk_drop_gb", 100.1),
     ],
 )
 def test_guard_settings_rejects_out_of_range(field: str, value: Any) -> None:
@@ -159,102 +128,58 @@ def test_same_error_normalizes_volatile_tokens_and_resets() -> None:
         error_signature("run_command", "Failed pid=998 id 987e6543-e21b-12d3-a456-426614174000")
     )
 
-    guard = SessionGuard(GuardSettings(same_error_limit=4), now_iso=lambda: STAMP)
-    assert guard.record_error("run_command", a) is None
-    assert guard.record_error("edit_file", "different error") is None
-    assert guard.record_error("run_command", b) is None
-    assert guard.record_error("run_command", a) is None
-    tripped = guard.record_error("run_command", b)
-    assert tripped == Guard(kind="same_error", count=4, at=STAMP, saved=True)
-
-    guard.reset("same_error")
-    assert guard.record_error("run_command", a) is None
 
 
-def test_no_progress_turn_count_oscillation_and_reset() -> None:
-    guard = SessionGuard(GuardSettings(no_progress_turns=3), now_iso=lambda: STAMP)
-    guard.set_baseline("tree-a")
-    assert guard.record_turn(state_fingerprint="tree-a") is None
-    assert guard.record_turn(state_fingerprint="tree-b") is None  # New state resets counter.
-    assert guard.record_turn(state_fingerprint="tree-a") is None  # Reverted to seen state (1).
-    assert guard.record_turn(state_fingerprint="tree-b") is None  # Seen again (2).
-    tripped = guard.record_turn(state_fingerprint="tree-a")
-    assert tripped == Guard(kind="no_progress", count=3, at=STAMP, saved=True)
+def _guard(limit: int = 4) -> SessionGuard:
+    return SessionGuard(GuardSettings(same_error_limit=limit), now_iso=lambda: STAMP)
 
-    # Reset keeps current state (tree-a) as baseline, so three more unchanged turns trip again.
+
+def _step(guard: SessionGuard, name: str, args: str, output: str = "ok", **more: Any) -> Any:
+    return guard.record_step(name, args, output, failed=more.pop("failed", False), **more)
+
+
+def test_equal_errors_are_told_three_times_and_only_then_end_the_work() -> None:
+    guard = _guard()
+    said = []
+    for number in range(16):
+        stuck = _step(guard, "run_command", str(number), "Failed pid=412 in 1.25s", failed=True)
+        if stuck:
+            said.append((number + 1, stuck.times, stuck.error, stuck.guard))
+    assert [row[:3] for row in said] == [(4, 4, True), (8, 8, True), (12, 12, True), (16, 16, True)]
+    assert [row[3] for row in said[:3]] == [None, None, None]
+    assert said[3][3] == Guard(kind="same_error", count=16, at=STAMP, saved=True)
+
+
+def test_a_changed_file_starts_the_count_of_errors_anew() -> None:
+    guard = _guard()
+    for round_ in range(40):
+        assert _step(guard, "run_command", "pytest", "1 failed", failed=True) is None
+        assert _step(guard, "edit_file", f"change {round_}") is None
+
+
+def test_different_steps_are_never_a_circle() -> None:
+    guard = _guard()
+    for number in range(300):
+        assert _step(guard, "read_file", f"part{number}", "the same words") is None
+
+
+@pytest.mark.parametrize("cycle", [["a"], ["a", "b"], ["a", "b", "c"]])
+def test_a_circle_is_told_first_and_ends_only_when_it_goes_on(cycle: list[str]) -> None:
+    guard = _guard()
+    said = [stuck for number in range(100) if (stuck := _step(guard, "read_file", cycle[number % len(cycle)]))][:4]
+    assert [stuck.times for stuck in said] == [4, 8, 12, 16]
+    assert [stuck.guard is None for stuck in said] == [True, True, True, False]
+    assert said[-1].guard == Guard(kind="no_progress", count=16, at=STAMP, saved=True)
     guard.reset("no_progress")
-    assert guard.record_turn(state_fingerprint="tree-a") is None
-    assert guard.record_turn(state_fingerprint="tree-a") is None
-    assert guard.record_turn(state_fingerprint="tree-a") == Guard(kind="no_progress", count=3, at=STAMP, saved=True)
+    assert _step(guard, "read_file", cycle[0]) is None
 
 
-def test_no_progress_without_baseline_and_limit_share() -> None:
-    no_base = SessionGuard(GuardSettings(no_progress_turns=3), now_iso=lambda: STAMP)
-    assert no_base.record_turn(state_fingerprint="same") is None
-    assert no_base.record_turn(state_fingerprint="same") is None
-    assert no_base.record_turn(state_fingerprint="same") == Guard(kind="no_progress", count=3, at=STAMP, saved=True)
-
-    by_flags = SessionGuard(GuardSettings(no_progress_turns=3), now_iso=lambda: STAMP)
-    assert by_flags.record_turn(made_progress=False) is None
-    assert by_flags.record_turn(made_progress=True) is None
-    assert by_flags.record_turn(made_progress=False) is None
-    assert by_flags.record_turn(made_progress=False) is None
-    assert by_flags.record_turn(made_progress=False) is not None
-
-    by_share = SessionGuard(GuardSettings(no_progress_turns=10, no_progress_share=0.05), now_iso=lambda: STAMP)
-    assert by_share.record_turn(limit_used=0.25) is None
-    # 0.30 - 0.25 has IEEE-754 rounding slightly under 0.05, so tolerance matters.
-    tripped = by_share.record_turn(limit_used=0.30)
-    assert tripped == Guard(kind="no_progress", count=2, at=STAMP, saved=True)
-
-    # Reset preserves the last limit reading so a second jump after Continue trips immediately.
-    by_share.reset("no_progress")
-    assert by_share.record_turn(limit_used=0.30) is None
-    assert by_share.record_turn(limit_used=0.40) == Guard(kind="no_progress", count=2, at=STAMP, saved=True)
-
-    # A lower reading indicates a window reset and restarts the share baseline.
-    by_share.reset("no_progress")
-    assert by_share.record_turn(limit_used=0.02) is None
-    assert by_share.record_turn(limit_used=0.06) is None
-    assert by_share.record_turn(limit_used=0.07) is not None
-
-    # Preserved limit baseline also applies when repeating the same state after reset.
-    same_state = SessionGuard(GuardSettings(no_progress_turns=7, no_progress_share=0.05), now_iso=lambda: STAMP)
-    same_state.set_baseline("tree-a", limit_used=0.25)
-    assert same_state.record_turn(state_fingerprint="tree-a", limit_used=0.31) == Guard(
-        kind="no_progress", count=1, at=STAMP, saved=True
-    )
-    same_state.reset("no_progress")
-    assert same_state.record_turn(state_fingerprint="tree-a", limit_used=0.31) is None
-    assert same_state.record_turn(state_fingerprint="tree-a", limit_used=0.41) == Guard(
-        kind="no_progress", count=2, at=STAMP, saved=True
-    )
-
-    # Seeding limit_used without a state fingerprint must not trip on the first observed state.
-    late_state = SessionGuard(GuardSettings(no_progress_turns=7, no_progress_share=0.05), now_iso=lambda: STAMP)
-    late_state.set_baseline(limit_used=0.25)
-    assert late_state.record_turn(state_fingerprint="after-edit", limit_used=0.30) is None
-    assert late_state.record_turn(state_fingerprint="after-edit", limit_used=0.35) == Guard(
-        kind="no_progress", count=2, at=STAMP, saved=True
-    )
-
-
-def test_stall_timer_and_reset() -> None:
-    now = [100.0]
-    guard = SessionGuard(GuardSettings(stall_seconds=180), clock=lambda: now[0], now_iso=lambda: STAMP)
-    now[0] = 279.0
-    assert guard.check_stall() is None
-    now[0] = 280.0
-    assert guard.check_stall() == Guard(kind="stall", count=180, seconds=180, at=STAMP, saved=True)
-
-    guard.record_activity()
-    now[0] = 400.0
-    assert guard.check_stall() is None
-    now[0] = 465.0
-    assert guard.check_stall() == Guard(kind="stall", count=185, seconds=185, at=STAMP, saved=True)
-
-    guard.reset("stall")
-    assert guard.check_stall() is None
+def test_other_results_and_long_waits_are_no_circle() -> None:
+    guard = _guard()
+    for number in range(100):
+        assert _step(guard, "run_command", "status", f"{number} of 100 done") is None
+    for _ in range(100):
+        assert _step(guard, "run_command", "make status", "still building", seconds=30.0) is None
 
 
 def test_file_emptied_cases() -> None:
@@ -293,26 +218,19 @@ def test_file_emptied_cases() -> None:
     assert check_file_emptied("bundle.js", huge_minified, b"x" * 257, at=STAMP) is not None
 
 
-def test_disk_low_floor_drop_and_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    reading = [20.0]
+def test_only_a_nearly_full_disk_ends_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reading = [100.0]
     guard = SessionGuard(
-        GuardSettings(min_free_disk_gb=2.0, max_run_disk_drop_gb=5.0),
+        GuardSettings(min_free_disk_gb=2.0),
         workspace=tmp_path,
         free_disk=lambda _: reading[0],
         now_iso=lambda: STAMP,
     )
     assert guard.check_disk() is None
-    reading[0] = 22.0
-    assert guard.check_disk() is None
-    reading[0] = 15.0
-    assert guard.check_disk() == Guard(kind="disk_low", count=0, at=STAMP, saved=True, free_gb=15.0, drop_gb=5.0)
-
-    guard.reset("disk_low")
-    reading[0] = 14.0
+    reading[0] = 40.0  # A run may use what it needs.
     assert guard.check_disk() is None
     reading[0] = 1.96
-    assert guard.check_disk() == Guard(kind="disk_low", count=0, at=STAMP, saved=True, free_gb=1.9, drop_gb=None)
-
+    assert guard.check_disk() == Guard(kind="disk_low", count=0, at=STAMP, saved=True, free_gb=1.9)
     missing_child = tmp_path / "does" / "not" / "exist"
     assert (value := free_disk_gb(missing_child)) is not None and value >= 0.0
 
@@ -573,3 +491,19 @@ def test_tools_block_env_emptying_without_leaking_values(tmp_path: Path) -> None
     assert secret not in str(exc.value)
     assert exc.value.guard.file == ".env"
     assert env_file.read_text(encoding="utf-8") == content
+
+
+async def test_a_command_takes_the_time_it_needs_and_what_it_leaves_running_does_not_hold_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tools, "LEFT_RUNNING_SECONDS", 0.2)
+    assert tools.validate_tool_arguments("run_command", {"command": "make"})["timeout_seconds"] is None
+    assert tools.validate_tool_arguments("run_command", {"command": "make", "timeout_seconds": 3600})["timeout_seconds"] == 3600
+    quiet = await tools.run_command_detailed(tmp_path, "sleep 1; echo done", sandbox_policy="unrestricted")
+    assert "done" in quiet.output and not quiet.timed_out
+    left = await asyncio.wait_for(
+        tools.run_command_detailed(tmp_path, "sleep 30 & echo started", sandbox_policy="unrestricted"), 10
+    )
+    assert "started" in left.output and left.exit_code == 0 and not left.timed_out
+    slow = await tools.run_command_detailed(tmp_path, "sleep 30", timeout_seconds=1, sandbox_policy="unrestricted")
+    assert slow.timed_out

@@ -18593,7 +18593,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Same error {1} times, {2} turns without progress, emptied file, under {3} GB free"
+            "value": "A model going in circles is told after {1} times. Work ends under {2} GB free"
           }
         }
       }
@@ -40090,7 +40090,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Same error limit (2 to 20)"
+            "value": "Tell a model after the same thing came back this often (2 to 20)"
           }
         }
       },

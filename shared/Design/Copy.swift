@@ -4046,9 +4046,9 @@ enum Copy {
             tr("Workers.handOverFailed", "Couldn’t hand over to {1}. Files are unchanged. Try again or pick another agent.", "\(agent)") // words: draft
         }
         // words: draft
-        static func guardsSummary(sameError: Int, noProgress: Int, minFreeGB: Double) -> String {
+        static func guardsSummary(sameError: Int, minFreeGB: Double) -> String {
             let free = MemoryWords.number(minFreeGB)
-            return tr("Workers.guardsSummary", "Same error {1} times, {2} turns without progress, emptied file, under {3} GB free", "\(CountWords.number(sameError))", "\(CountWords.number(noProgress))", "\(free)") // words: draft
+            return tr("Workers.guardsSummary", "A model going in circles is told after {1} times. Work ends under {2} GB free", "\(CountWords.number(sameError))", "\(free)") // words: draft
         }
         // words: draft
         static func record(
@@ -10563,14 +10563,10 @@ extension Copy {
         static var labelEmptiedFileMinLinesTo: String { tr("Screen.labelEmptiedFileMinLinesTo", "Emptied file, minimum lines (20 to 5,000)") }
         static var labelEnableTaps: String { tr("Screen.labelEnableTaps", "Allow taps") }
         static var labelEndToEndEncryptedThroughTheRelay: String { tr("Screen.labelEndToEndEncryptedThroughTheRelay", "End-to-end encrypted through the relay") }
-        static var labelEnterTo3: String { tr("Screen.labelEnterTo3", "Enter 0.01 to 0.5.") }
         static var labelEnterTo7: String { tr("Screen.labelEnterTo7", "Enter 0.5 to 50.") }
-        static var labelEnterTo8: String { tr("Screen.labelEnterTo8", "Enter 1 to 100.") }
         static var labelEnterTo: String { tr("Screen.labelEnterTo", "Enter 2 to 20.") }
         static var labelEnterTo5: String { tr("Screen.labelEnterTo5", "Enter 20 to 5,000.") }
-        static var labelEnterTo2: String { tr("Screen.labelEnterTo2", "Enter 3 to 30.") }
         static var labelEnterTo6: String { tr("Screen.labelEnterTo6", "Enter 512 to 1,048,576.") }
-        static var labelEnterTo4: String { tr("Screen.labelEnterTo4", "Enter 60 to 1,800.") }
         static var labelEnterAWiFiAddressOrThe: String { tr("Screen.labelEnterAWiFiAddressOrThe", "Enter a Wi-Fi address, or a relay and relay room.") }
         static var labelEnterANameForThisAddressBefore: String { tr("Screen.labelEnterANameForThisAddressBefore", "Enter a name for this address before saving.") }
         static var labelEnterATextTaskWithoutAttachments: String { tr("Screen.labelEnterATextTaskWithoutAttachments", "Enter a task without attachments.") }
@@ -10715,7 +10711,6 @@ extension Copy {
         static var labelMain: String { tr("Screen.labelMain", "Main") }
         static var labelMainWindow: String { tr("Screen.labelMainWindow", "Main window") }
         static var labelMakesNoChanges: String { tr("Screen.labelMakesNoChanges", "Makes no changes.") }
-        static var labelMaxDiskDropPerRunGbTo: String { tr("Screen.labelMaxDiskDropPerRunGbTo", "Maximum disk space drop per session, GB (1 to 100)") }
         static var labelMediumTip: String { tr("Screen.labelMediumTip", "Medium tip") }
         static var labelMemory: String { tr("Screen.labelMemory", "Memory") }
         static var labelMentionsCommands: String { tr("Screen.labelMentionsCommands", "Mentions commands") }
@@ -10733,7 +10728,6 @@ extension Copy {
         static var labelMessage: String { tr("Screen.labelMessage", "Message") }
         static var labelMinimize: String { tr("Screen.labelMinimize", "Minimize") }
         static var labelMinimumFreeDiskGbTo: String { tr("Screen.labelMinimumFreeDiskGbTo", "Minimum free disk space, GB (0.5 to 50)") }
-        static var labelMinimumProgressShareTo: String { tr("Screen.labelMinimumProgressShareTo", "Minimum progress share (0.01 to 0.5)") }
         static var labelModeAndAccess: String { tr("Screen.labelModeAndAccess", "Mode and access") }
         static var labelModel: String { tr("Screen.labelModel", "Model") }
         static var labelModelFailedToLoad: String { tr("Screen.labelModelFailedToLoad", "Model failed to load.") }
@@ -10964,7 +10958,7 @@ extension Copy {
         static var labelSkillMd: String { tr("Screen.labelSkillMd", "SKILL.md") }
         static var labelSkillMdPreview: String { tr("Screen.labelSkillMdPreview", "SKILL.md preview") }
         static var labelSshAlias: String { tr("Screen.labelSshAlias", "SSH alias") }
-        static var labelSameErrorLimitTo: String { tr("Screen.labelSameErrorLimitTo", "Same error limit (2 to 20)") }
+        static var labelSameErrorLimitTo: String { tr("Screen.labelSameErrorLimitTo", "Tell a model after the same thing came back this often (2 to 20)") } // words: draft
         static var labelSameNetwork: String { tr("Screen.labelSameNetwork", "Same network") }
         static var labelSat: String { tr("Screen.labelSat", "Sat") }
         static var labelSave: String { tr("Screen.labelSave", "Save") }
@@ -11055,7 +11049,6 @@ extension Copy {
         static var labelSmallTip: String { tr("Screen.labelSmallTip", "Small tip") }
         static var labelSource: String { tr("Screen.labelSource", "Source") }
         static var labelSpace: String { tr("Screen.labelSpace", "Space") }
-        static var labelStallTimeoutSecondsTo: String { tr("Screen.labelStallTimeoutSecondsTo", "Stall timeout, seconds (60 to 1,800)") }
         static var labelStart: String { tr("Screen.labelStart", "Start") }
         static var labelStartLmStudio: String { tr("Screen.labelStartLmStudio", "Start LM Studio") }
         static var labelStarted: String { tr("Screen.labelStarted", "Started") }
@@ -11130,7 +11123,6 @@ extension Copy {
         static var labelTurnOnAuto: String { tr("Screen.labelTurnOnAuto", "Turn on Auto?") }
         static var labelTurnsTheCameraLightOff: String { tr("Screen.labelTurnsTheCameraLightOff", "Turns the camera light off") }
         static var labelTurnsTheCameraLightOn: String { tr("Screen.labelTurnsTheCameraLightOn", "Turns the camera light on") }
-        static var labelTurnsWithoutProgressTo: String { tr("Screen.labelTurnsWithoutProgressTo", "Turns without progress (3 to 30)") }
         static var labelTypeAtTheLastTap: String { tr("Screen.labelTypeAtTheLastTap", "Type where you last tapped") }
         static func labelUncommittedChangesOn(_ value: String, _ summary: String) -> String { tr("Screen.labelUncommittedChangesOn", "Uncommitted changes on {1}. {2}.", value, summary) }
         static func labelUncommittedChanges(_ value1: String) -> String { tr("Screen.labelUncommittedChanges", "Uncommitted changes. {1}.", value1) }

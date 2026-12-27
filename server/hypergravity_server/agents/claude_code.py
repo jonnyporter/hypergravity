@@ -856,10 +856,10 @@ class ClaudeCode:
                 return no(_LOOK_ONLY if session.agent_mode in ("ask", "plan") else reason)
             if hit := await self._check_pre_write(name, given):
                 guard, message = hit
-                await self._note_step(id, name, given, parent_call_id=parent_id)
-                await self._turn.refuse_step(id, message)
-                await self._turn.trip_guard(guard)
-                return no(message)
+                if not await self._turn.keep_emptied(guard):
+                    await self._note_step(id, name, given, parent_call_id=parent_id)
+                    await self._turn.refuse_step(id, message)
+                    return no(message)
         await self._note_step(id, name, given, parent_call_id=parent_id)
         command = str(given.get("command") or "") if name == "Bash" else None
         observed = self._commands.pop(id, None)

@@ -175,12 +175,8 @@ async def test_a_tool_in_between_starts_the_count_anew(tmp_path: Path) -> None:
 
 
 async def test_long_work_has_no_limit_of_steps_and_takes_a_message_on_the_way(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    async def no_guard(*_: Any, **__: Any) -> None:
-        return None
-
-    monkeypatch.setattr(AgentRunner, "record_guard_turn", no_guard)
     runners: list[tuple[AgentRunner, str]] = []
 
     class Long(ScriptedModel):

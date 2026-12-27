@@ -499,7 +499,7 @@ def guard_same_error_saved(at: str, times: int) -> Line:
 # Stopped after turns with no progress. `at` comes from `at_a_time`, or is empty.
 def guard_no_progress(at: str, turns: int) -> Line:
     when = _i.t("guard_no_progress", " {at}", at=at) if at else ""
-    return _i.t("guard_no_progress.2", "Stopped{when}, {count} with no progress", when=when, count=count(turns, 'turn'))  # words: draft
+    return _i.t("guard_no_progress.2", "Stopped{when}, same step {count}", when=when, count=count(turns, 'time'))  # words: draft
 
 
 # Stopped after no output for `seconds`. `at` comes from `at_a_time`, or is empty.
@@ -512,6 +512,17 @@ def guard_stall(at: str, seconds: int) -> Line:
 def guard_file_emptied(file: str, before: bool) -> Line:
     name = Path(file).name or file or _i.t("guard_file_emptied", "a file")
     return _i.t("guard_file_emptied.4", "Stopped {value} emptying {name}", value=_i.t("guard_file_emptied.2", 'before') if before else _i.t("guard_file_emptied.3", 'after'), name=name)  # words: draft
+
+
+# A large file was emptied. It is only said, the work goes on.
+def file_now_empty(file: str, undo: bool, kept: str) -> Sentence:
+    name = Path(file).name or file
+    said = _i.t("file_now_empty", "{name} is now empty.", name=name)  # words: draft
+    if undo:
+        said = _i.t("file_now_empty.2", "{said} Undo changes brings it back.", said=said)  # words: draft
+    if kept:
+        said = _i.t("file_now_empty.3", "{said} The text from before is kept in {kept}.", said=said, kept=kept)  # words: draft
+    return said
 
 
 # Stopped because disk space fell below the guard floor or dropped too fast.
@@ -530,7 +541,7 @@ def guard_disk_dropped(at: str, drop_gb: float) -> Line:
 def guard_blocked_write_lines(file: str, old_lines: int, new_lines: int) -> Sentence:
     name = Path(file).name or file or _i.t("guard_blocked_write_lines", "a file")
     return (  # words: draft
-        _i.t("guard_blocked_write_lines.2", "Stopped before emptying {name} ({count} to {new_lines}). File is unchanged. Edit only the lines you mean to change.", name=name, count=count(old_lines, 'line'), new_lines=_i.number(new_lines, ","))
+        _i.t("guard_blocked_write_lines.2", "Did not empty {name} ({count} to {new_lines}), because keys are never copied for Undo. File is unchanged.", name=name, count=count(old_lines, 'line'), new_lines=_i.number(new_lines, ","))
     )
 
 
@@ -538,7 +549,7 @@ def guard_blocked_write_lines(file: str, old_lines: int, new_lines: int) -> Sent
 def guard_blocked_write_bytes(file: str, old_bytes: int, new_bytes: int) -> Sentence:
     name = Path(file).name or file or _i.t("guard_blocked_write_bytes", "a file")
     return (  # words: draft
-        _i.t("guard_blocked_write_bytes.2", "Stopped before emptying {name} ({count} to {new_bytes}). File is unchanged. Edit only the part you mean to change.", name=name, count=count(old_bytes, 'byte'), new_bytes=_i.number(new_bytes, ","))
+        _i.t("guard_blocked_write_bytes.2", "Did not empty {name} ({count} to {new_bytes}), because keys are never copied for Undo. File is unchanged.", name=name, count=count(old_bytes, 'byte'), new_bytes=_i.number(new_bytes, ","))
     )
 
 

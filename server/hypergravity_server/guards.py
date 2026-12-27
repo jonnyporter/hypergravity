@@ -1,4 +1,6 @@
-"""Stop guards checked outside the model: repeated errors, no progress, stalls, emptied files, and low disk space."""
+"""Guards checked outside the model. They help before they stop: a model that goes in circles is told so
+several times first, an emptied file is only named (and kept), and only a full disk ends work at once.
+Silence is never a reason to stop."""
 
 from __future__ import annotations
 
@@ -6,8 +8,8 @@ import hashlib
 import math
 import re
 import shutil
-import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -32,21 +34,15 @@ def _utc_now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _state_hash(fingerprint: str) -> str:
-    return hashlib.sha256(fingerprint.encode("utf-8", errors="replace")).hexdigest()
-
-
 class GuardSettings(BaseModel):
-    """Thresholds for stop guards, with validated bounds matching docs/plan/limits.md."""
+    """Thresholds for the guards, with validated bounds matching docs/plan/limits.md."""
 
+    # How often the same error, or the same steps with the same results, come back before the model is told.
     same_error_limit: int = Field(default=4, ge=2, le=20)
-    no_progress_turns: int = Field(default=7, ge=3, le=30)
-    no_progress_share: float = Field(default=0.05, ge=0.01, le=0.50)
-    stall_seconds: int = Field(default=180, ge=60, le=1800)
     emptied_min_lines: int = Field(default=200, ge=20, le=5000)
     emptied_min_bytes: int = Field(default=8192, ge=512, le=1048576)
+    # Only when so little is left that the Mac itself gets into trouble.
     min_free_disk_gb: float = Field(default=2.0, ge=0.5, le=50.0)
-    max_run_disk_drop_gb: float = Field(default=5.0, ge=1.0, le=100.0)
 
     _allow_empty: bool = False
 
@@ -54,6 +50,23 @@ class GuardSettings(BaseModel):
         settings = self.model_copy()
         settings._allow_empty = True
         return settings
+
+
+# So often a model is told that it goes in circles. When it still does after that, the work ends.
+NOTES_BEFORE_STOP = 3
+# A cycle of this many different steps is a circle too.
+_LONGEST_CYCLE = 3
+# A step that took this long waited for something, such as a build. Looking again is no circle.
+_WAITING_SECONDS = 20.0
+
+
+@dataclass(frozen=True)
+class Stuck:
+    """What a step that came back leads to: a note to the model, or the end of the work."""
+
+    times: int
+    error: bool
+    guard: Guard | None = None
 
 
 class FileEmptiedError(ValueError):
@@ -168,7 +181,7 @@ def reject_emptying_write(
 
 
 class SessionGuard:
-    """Tracks the five stop guards for one session run."""
+    """Tracks the guards for one session run."""
 
     def __init__(
         self,
@@ -176,183 +189,81 @@ class SessionGuard:
         *,
         saved: bool = True,
         workspace: str | Path | None = None,
-        clock: Callable[[], float] = time.monotonic,
         free_disk: Callable[[str | Path], float | None] = free_disk_gb,
         now_iso: Callable[[], str] = _utc_now,
     ) -> None:
         self.settings = settings or GuardSettings()
         self.saved = saved
         self._workspace = workspace
-        self._clock = clock
         self._free_disk = free_disk
         self._now_iso = now_iso
         self._error_counts: dict[str, int] = {}
-        self._turns_without_progress = 0
-        self._seen_states: set[str] = set()
-        self._last_state: str | None = None
-        self._progress_limit_used: float | None = None
-        self._last_limit_used: float | None = None
-        self._last_activity = self._clock()
-        self._start_free_gb: float | None = None
+        self._recent: list[str] = []
+        self._circle_notes: dict[frozenset[str], int] = {}
 
-    def set_baseline(
+    def record_step(
         self,
-        state_fingerprint: str | None = None,
+        tool_name: str,
+        arguments: str,
+        output: str,
         *,
-        limit_used: float | None = None,
-        free_gb: float | None = None,
-    ) -> None:
-        """Seed initial state, limit share, and free disk space before the first turn."""
-        if state_fingerprint is not None:
-            digest = _state_hash(state_fingerprint)
-            self._seen_states = {digest}
-            self._last_state = digest
-        if limit_used is not None:
-            self._progress_limit_used = limit_used
-            self._last_limit_used = limit_used
-        if free_gb is not None:
-            self._start_free_gb = free_gb
-
-    def record_activity(self, now: float | None = None) -> None:
-        """Note live output or tool progress to push back the stall timer."""
-        self._last_activity = self._clock() if now is None else now
-
-    def record_error(
-        self, tool_name: str, error_text: str, *, at: str | None = None
-    ) -> Guard | None:
-        """Count a tool failure under its normalized signature."""
-        sig = error_signature(tool_name, error_text)
-        count = self._error_counts.get(sig, 0) + 1
-        self._error_counts[sig] = count
-        if count >= self.settings.same_error_limit:
-            return Guard(kind="same_error", count=count, at=at or self._now_iso(), saved=self.saved)
-        return None
-
-    def record_turn(
-        self,
-        *,
-        made_progress: bool = False,
-        state_fingerprint: str | None = None,
-        limit_used: float | None = None,
-        at: str | None = None,
-    ) -> Guard | None:
-        """Record one turn and check turn-count and limit-share no-progress stops."""
-        progressed = made_progress
-        seeded_first_state = False
-        if state_fingerprint is not None:
-            digest = _state_hash(state_fingerprint)
-            is_first = not self._seen_states
-            is_new = digest not in self._seen_states
-            self._seen_states.add(digest)
-            self._last_state = digest
-            if is_first:
-                seeded_first_state = True
-            elif is_new:
-                progressed = True
-
-        if progressed:
-            self._turns_without_progress = 0
-            self._progress_limit_used = limit_used
-            if limit_used is not None:
-                self._last_limit_used = limit_used
+        failed: bool,
+        seconds: float = 0.0,
+        mark: str = "",
+    ) -> Stuck | None:
+        """Look at one finished step. Equal errors are counted until a file changes; equal calls with equal
+        results, one or a cycle of two or three, make a circle. Different calls never do."""
+        limit = self.settings.same_error_limit
+        if not failed and tool_name in ("edit_file", "write_file"):
+            self._error_counts.clear()
+        if not failed and seconds >= _WAITING_SECONDS:
+            self._recent.clear()
             return None
+        raw = f"{tool_name}\0{arguments}\0{failed}\0{mark}\0{normalize_error(output)}"
+        self._recent.append(hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest())
+        del self._recent[: -_LONGEST_CYCLE * limit]
 
-        self._turns_without_progress += 1
-        share_tripped = False
-        if limit_used is not None:
-            self._last_limit_used = limit_used
-            # A lower reading or the first observed state restarts the share baseline.
-            if (
-                seeded_first_state
-                or self._progress_limit_used is None
-                or limit_used < self._progress_limit_used
-            ):
-                self._progress_limit_used = limit_used
-            elif limit_used - self._progress_limit_used >= self.settings.no_progress_share - _EPS:
-                share_tripped = True
+        if failed:
+            sig = error_signature(tool_name, output)
+            count = self._error_counts.get(sig, 0) + 1
+            self._error_counts[sig] = count
+            if count % limit == 0:
+                self._recent.clear()
+                return self._stuck("same_error", count, error=True, over=count > limit * NOTES_BEFORE_STOP)
 
-        if share_tripped or self._turns_without_progress >= self.settings.no_progress_turns:
-            return Guard(
-                kind="no_progress",
-                count=self._turns_without_progress,
-                at=at or self._now_iso(),
-                saved=self.saved,
-            )
+        for length in range(1, _LONGEST_CYCLE + 1):
+            tail = self._recent[-length * limit :]
+            if len(tail) == length * limit and all(tail[i] == tail[i % length] for i in range(len(tail))):
+                key = frozenset(tail)
+                notes = self._circle_notes.get(key, 0) + 1
+                self._circle_notes[key] = notes
+                self._recent.clear()
+                return self._stuck("no_progress", notes * limit, error=False, over=notes > NOTES_BEFORE_STOP)
         return None
 
-    def check_stall(self, now: float | None = None, *, at: str | None = None) -> Guard | None:
-        """Return a `stall` guard once silence meets or exceeds `stall_seconds`."""
-        current = self._clock() if now is None else now
-        elapsed = current - self._last_activity
-        if elapsed >= self.settings.stall_seconds:
-            seconds = int(elapsed)
-            return Guard(
-                kind="stall",
-                count=seconds,
-                seconds=seconds,
-                at=at or self._now_iso(),
-                saved=self.saved,
-            )
-        return None
-
-    def check_write(
-        self,
-        path: str,
-        old_data: bytes,
-        new_data: bytes,
-        *,
-        before: bool = True,
-        at: str | None = None,
-    ) -> Guard | None:
-        """Check whether a file change empties a large file."""
-        return check_file_emptied(
-            path,
-            old_data,
-            new_data,
-            settings=self.settings,
-            saved=self.saved,
-            before=before,
-            at=at or self._now_iso(),
-        )
+    def _stuck(self, kind: GuardKind, times: int, *, error: bool, over: bool) -> Stuck:
+        guard = Guard(kind=kind, count=times, at=self._now_iso(), saved=self.saved) if over else None
+        return Stuck(times=times, error=error, guard=guard)
 
     def check_disk(self, free_gb: float | None = None, *, at: str | None = None) -> Guard | None:
-        """Check free disk space floor and per-run drop."""
+        """Whether so little disk space is left that the Mac gets into trouble. What one run uses does not count."""
         reading = free_gb
         if reading is None:
             if self._workspace is None:
                 return None
             reading = self._free_disk(self._workspace)
-        if reading is None:
+        if reading is None or reading >= self.settings.min_free_disk_gb:
             return None
-        if self._start_free_gb is None:
-            self._start_free_gb = reading
-        drop_gb = self._start_free_gb - reading
-        below_floor = reading < self.settings.min_free_disk_gb
-        if below_floor or drop_gb >= self.settings.max_run_disk_drop_gb:
-            # Floor to tenths so values just under the limit never display as meeting it.
-            free_tenths = math.floor((max(0.0, reading) + _EPS) * 10) / 10
-            drop_tenths = None if below_floor else math.floor((max(0.0, drop_gb) + _EPS) * 10) / 10
-            return Guard(
-                kind="disk_low",
-                count=0,
-                at=at or self._now_iso(),
-                saved=self.saved,
-                free_gb=free_tenths,
-                drop_gb=drop_tenths,
-            )
-        return None
+        # Floor to tenths so values just under the limit never display as meeting it.
+        free_tenths = math.floor((max(0.0, reading) + _EPS) * 10) / 10
+        return Guard(
+            kind="disk_low", count=0, at=at or self._now_iso(), saved=self.saved, free_gb=free_tenths
+        )
 
     def reset(self, kind: GuardKind | None = None) -> None:
-        """Reset one tripped guard counter, or all counters when `kind` is None."""
+        """Start counting again, for one kind of guard or for all."""
         if kind in (None, "same_error"):
             self._error_counts.clear()
         if kind in (None, "no_progress"):
-            self._turns_without_progress = 0
-            self._progress_limit_used = None if kind is None else self._last_limit_used
-            self._seen_states = {self._last_state} if self._last_state is not None else set()
-            if kind is None:
-                self._last_limit_used = None
-        if kind in (None, "stall"):
-            self._last_activity = self._clock()
-        if kind in (None, "disk_low"):
-            self._start_free_gb = None
+            self._recent.clear()
+            self._circle_notes.clear()

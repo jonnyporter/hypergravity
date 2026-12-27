@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from hypergravity_server import agent as agent_module
 from hypergravity_server import git_work, guards, words
 from hypergravity_server.agent import (
     AgentRunner,
@@ -21,15 +22,12 @@ from hypergravity_server.agent import (
     SessionBroadcaster,
 )
 from hypergravity_server.agents import catalog, turn as agent_turn
-from hypergravity_server.agents.checks import AgentUsage
-from hypergravity_server.agents.turn import AgentTurn
 from hypergravity_server.db import Database
 from hypergravity_server.engine import Engine
 from hypergravity_server.guards import GuardSettings
 from hypergravity_server.lmstudio import AccumulatedToolCall, LMStudioClient, StreamEvent
 from hypergravity_server.models import PreviewPin, QueuedSteer, SessionSummary, Work
 from hypergravity_server.projects import Projects
-from hypergravity_server.tools import find_git_binary
 from hypergravity_server.work_keeper import WorkKeeper
 
 LARGE_LINES = "".join(f"line_{idx} = {idx}\n" for idx in range(220))
@@ -503,7 +501,7 @@ async def test_guard_settings_defaults_when_l5_1_missing(tmp_path: Path) -> None
 
         runner.guard_settings_provider = lambda: {"same_error_limit": 2}
         assert runner.guard_settings().same_error_limit == 2
-        assert runner.guard_settings().no_progress_turns == 7
+        assert runner.guard_settings().min_free_disk_gb == 2.0
 
         runner.guard_settings_provider = lambda: None
         assert runner.guard_settings() == GuardSettings()
@@ -534,9 +532,12 @@ async def test_local_same_error_saves_guard_and_stops_run(tmp_path: Path) -> Non
         assert work.why == "guard"
         assert work.guard is not None
         assert work.guard.kind == "same_error"
-        assert work.guard.count == 4
+        assert work.guard.count == 16
         assert work.guard.saved is True
         assert [step.do for step in work.also] == ["go_back"]
+        outputs = [c.output for m in await runner.db.list_messages(session.id) for c in m.tool_calls]
+        assert len(outputs) == 16
+        assert sum("[Hypergravity]: This same error" in (text or "") for text in outputs) == 3
         assert any(e["type"] == "error" for e in listener.events)
 
         # Next run clears WorkRecord.guard before starting.
@@ -547,99 +548,66 @@ async def test_local_same_error_saves_guard_and_stops_run(tmp_path: Path) -> Non
         await _shutdown(runner, keeper)
 
 
-async def test_local_no_progress_oscillation_and_readonly_skip(tmp_path: Path) -> None:
+async def test_local_circle_of_two_is_told_first_and_then_stopped(tmp_path: Path) -> None:
     folder = tmp_path / "osc"
     folder.mkdir()
     (folder / "state.txt").write_text("a\n", encoding="utf-8")
-    turns = [
-        _tool_turn("write_file", {"path": "state.txt", "content": "b\n"}),
-        _tool_turn("write_file", {"path": "state.txt", "content": "a\n"}),
-        _tool_turn("write_file", {"path": "state.txt", "content": "b\n"}),
-        _tool_turn("write_file", {"path": "state.txt", "content": "a\n"}),
-        _text_turn("never"),
-    ]
-    runner, keeper, session, _, _ = await _make_local_env(tmp_path, turns, workspace=folder)
+    there = _tool_turn("write_file", {"path": "state.txt", "content": "b\n"})
+    back = _tool_turn("write_file", {"path": "state.txt", "content": "a\n"})
+    runner, keeper, session, _, _ = await _make_local_env(tmp_path, [there, back] * 40, workspace=folder)
     try:
-        runner.guard_settings_provider = lambda: GuardSettings(no_progress_turns=3)
         await runner.handle_user_message(session.id, "oscillate")
         ended = await _wait_done(runner, session.id)
         work = _work_of(runner, keeper, ended)
         assert work.why == "guard"
         assert work.guard is not None and work.guard.kind == "no_progress"
-        assert work.guard.count == 3
+        outputs = [c.output for m in await runner.db.list_messages(session.id) for c in m.tool_calls]
+        assert sum("These same steps" in (text or "") for text in outputs) == 3
     finally:
         await _shutdown(runner, keeper)
 
-    # Read-only ask mode must not trip no_progress.
-    read_turns = [_tool_turn("read_file", {"path": "state.txt"}) for _ in range(4)] + [_text_turn("done")]
-    runner2, keeper2, session2, _, _ = await _make_local_env(
-        tmp_path, read_turns, workspace=folder, mode="ask"
-    )
+
+async def test_reading_sixty_documents_is_left_alone(tmp_path: Path) -> None:
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    for number in range(60):
+        (folder / f"{number}.txt").write_text("minutes of the meeting\n", encoding="utf-8")
+    turns = [_tool_turn("read_file", {"path": f"{number}.txt"}) for number in range(60)] + [_text_turn("done")]
+    runner, keeper, session, _, _ = await _make_local_env(tmp_path, turns, workspace=folder)
     try:
-        runner2.guard_settings_provider = lambda: GuardSettings(no_progress_turns=3)
-        await runner2.handle_user_message(session2.id, "inspect")
-        ended2 = await _wait_done(runner2, session2.id)
-        assert ended2.last_run is not None and ended2.last_run.outcome == "completed"
-        assert _work_of(runner2, keeper2, ended2).why != "guard"
-    finally:
-        await _shutdown(runner2, keeper2)
-
-
-async def test_local_stall_watchdog_and_approval_pause(tmp_path: Path) -> None:
-    async def hang(_: int) -> AsyncIterator[StreamEvent]:
-        await asyncio.sleep(5.0)
-        yield StreamEvent(kind="done", finish_reason="stop")
-
-    runner, keeper, session, _, _ = await _make_local_env(tmp_path, [hang])
-    try:
-        runner.guard_settings_provider = lambda: GuardSettings.model_construct(
-            same_error_limit=4,
-            no_progress_turns=7,
-            no_progress_share=0.05,
-            stall_seconds=0.15,
-            emptied_min_lines=200,
-            emptied_min_bytes=8192,
-            min_free_disk_gb=0.0,
-            max_run_disk_drop_gb=100.0,
-        )
-        await runner.handle_user_message(session.id, "hang")
+        await runner.handle_user_message(session.id, "read all")
         ended = await _wait_done(runner, session.id)
-        work = _work_of(runner, keeper, ended)
-        assert ended.last_run is not None and ended.last_run.outcome == "stopped"
-        assert work.why == "guard"
-        assert work.guard is not None and work.guard.kind == "stall"
+        assert ended.last_run is not None and ended.last_run.outcome == "completed"
+        calls = [c for m in await runner.db.list_messages(session.id) for c in m.tool_calls]
+        assert len(calls) == 60 and not any("[Hypergravity]" in (c.output or "") for c in calls)
     finally:
         await _shutdown(runner, keeper)
 
-    # Waiting on a human approval pauses the stall timer.
-    runner2, keeper2, session2, listener2, _ = await _make_local_env(
-        tmp_path,
-        [_tool_turn("write_file", {"path": "ok.txt", "content": "hi\n"}), _text_turn("done")],
-        mode="agent",
-    )
+
+async def test_silence_and_a_dead_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A model or a command may be quiet for long. A command that dies ends at once, with its reason."""
+    monkeypatch.setattr(agent_module, "_GUARD_POLL_SECONDS", 0.02)
+
+    async def quiet(idx: int) -> AsyncIterator[StreamEvent]:
+        await asyncio.sleep(0.5)
+        async for event in _tool_turn("run_command", {"command": "sleep 1"})(idx):
+            yield event
+
+    turns = [quiet, _tool_turn("run_command", {"command": "kill -9 $$"}), _text_turn("done")]
+    runner, keeper, session, listener, _ = await _make_local_env(tmp_path, turns)
     try:
-        runner2.guard_settings_provider = lambda: GuardSettings.model_construct(
-            same_error_limit=4,
-            no_progress_turns=7,
-            no_progress_share=0.05,
-            stall_seconds=0.15,
-            emptied_min_lines=200,
-            emptied_min_bytes=8192,
-            min_free_disk_gb=0.0,
-            max_run_disk_drop_gb=100.0,
-        )
-        await runner2.handle_user_message(session2.id, "ask")
+        await runner.handle_user_message(session.id, "wait")
         asked = await _wait_until(
-            lambda: next((e for e in listener2.events if e["type"] == "approval_required"), None),
-            "approval",
+            lambda: next((e for e in listener.events if e["type"] == "approval_required"), None), "approval"
         )
-        await asyncio.sleep(0.35)
-        assert runner2.is_running(session2.id)
-        await runner2.resolve_approval(asked["approval"]["id"], "approve")
-        ended2 = await _wait_done(runner2, session2.id)
-        assert ended2.last_run is not None and ended2.last_run.outcome == "completed"
+        await runner.resolve_approval(asked["approval"]["id"], "approve")
+        ended = await _wait_done(runner, session.id)
+        assert ended.last_run is not None and ended.last_run.outcome == "completed"
+        first, second = [c for m in await runner.db.list_messages(session.id) for c in m.tool_calls]
+        assert first.status == "completed" and not first.timed_out
+        assert second.status == "error" and not second.timed_out and "exit_code: -9" in (second.output or "")
     finally:
-        await _shutdown(runner2, keeper2)
+        await _shutdown(runner, keeper)
 
 
 async def test_local_disk_low_stops_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -669,48 +637,49 @@ async def test_local_disk_low_stops_run(tmp_path: Path, monkeypatch: pytest.Monk
         await _shutdown(runner, keeper)
 
 
-async def test_local_file_emptied_pre_write_and_shell_redir_restore(tmp_path: Path) -> None:
+async def test_local_emptied_file_is_said_and_kept_and_the_work_goes_on(tmp_path: Path) -> None:
     folder = tmp_path / "local_empty"
     folder.mkdir()
     router = folder / "router.ts"
     router.write_text(LARGE_LINES, encoding="utf-8")
+    # Also a file that no snapshot holds, because the folder's own rules leave it out.
+    subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
+    (folder / ".gitignore").write_text("notes.log\n", encoding="utf-8")
+    (folder / "notes.log").write_text(LARGE_LINES, encoding="utf-8")
 
-    # 1. Pre-write block on write_file.
-    runner, keeper, session, _, _ = await _make_local_env(
-        tmp_path,
-        [_tool_turn("write_file", {"path": "router.ts", "content": ""}), _text_turn("never")],
-        workspace=folder,
-    )
+    turns = [
+        _tool_turn("write_file", {"path": "router.ts", "content": ""}),
+        _tool_turn("write_file", {"path": "notes.log", "content": ""}),
+        _text_turn("done"),
+    ]
+    runner, keeper, session, _, _ = await _make_local_env(tmp_path, turns, workspace=folder)
     try:
         await runner.handle_user_message(session.id, "wipe")
         ended = await _wait_done(runner, session.id)
-        work = _work_of(runner, keeper, ended)
+        assert ended.last_run is not None and ended.last_run.outcome == "completed"
+        assert router.read_text(encoding="utf-8") == "" and (folder / "notes.log").read_text() == ""
+        calls = [c for m in await runner.db.list_messages(session.id) for c in m.tool_calls]
+        assert [c.status for c in calls] == ["completed", "completed"]
+        for call, name in zip(calls, ("router.ts", "notes.log")):
+            assert f"{name} is now empty. Undo changes brings it back." in (call.output or "")
+        kept = list((runner.db.db_path.parent / "kept_before" / session.id).iterdir())
+        assert len(kept) == 2 and all(copy.read_text(encoding="utf-8") == LARGE_LINES for copy in kept)
+        first_user = next(m for m in await runner.db.list_messages(session.id) if m.role == "user")
+        await git_work.go_back(str(folder), session.id, first_user.id)
         assert router.read_text(encoding="utf-8") == LARGE_LINES
-        assert work.why == "guard"
-        assert work.guard is not None and work.guard.kind == "file_emptied"
-        assert work.guard.saved is True
-        assert work.line == words.guard_file_emptied("router.ts", True)
-        assert [step.do for step in work.also] == ["go_back"]
     finally:
         await _shutdown(runner, keeper)
 
-    # 2. Shell redirection detected post-step with snapshot restore.
-    runner2, keeper2, session2, listener2, _ = await _make_local_env(
-        tmp_path,
-        [_tool_turn("run_command", {"command": ": > router.ts"}), _text_turn("never")],
-        workspace=folder,
+    # A shell redirection is noticed after the step.
+    runner2, keeper2, session2, _, _ = await _make_local_env(
+        tmp_path, [_tool_turn("run_command", {"command": ": > router.ts"}), _text_turn("done")], workspace=folder
     )
     try:
         await runner2.handle_user_message(session2.id, "redir")
         ended2 = await _wait_done(runner2, session2.id)
-        assert not any(e["type"] == "approval_required" for e in listener2.events)
-        work2 = _work_of(runner2, keeper2, ended2)
-        assert router.read_text(encoding="utf-8") == ""
-        assert work2.why == "guard"
-        assert work2.guard is not None and work2.guard.kind == "file_emptied"
-        assert work2.guard.saved is True
-        assert work2.line == words.guard_file_emptied("router.ts", False)
-        assert [step.do for step in work2.also] == ["go_back"]
+        assert ended2.last_run is not None and ended2.last_run.outcome == "completed"
+        [call] = [c for m in await runner2.db.list_messages(session2.id) for c in m.tool_calls]
+        assert "router.ts is now empty. Undo changes brings it back." in (call.output or "")
         first_user = next(m for m in await runner2.db.list_messages(session2.id) if m.role == "user")
         await git_work.go_back(str(folder), session2.id, first_user.id)
         assert router.read_text(encoding="utf-8") == LARGE_LINES
@@ -735,7 +704,7 @@ async def test_local_file_emptied_pre_write_and_shell_redir_restore(tmp_path: Pa
         ("antigravity", "acp_delete_empty"),
     ],
 )
-async def test_external_pre_write_intercepts_and_stops(
+async def test_external_emptying_write_is_kept_and_not_stopped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent_id: str, prompt: str
 ) -> None:
     folder = tmp_path / f"ext_{prompt}"
@@ -748,7 +717,7 @@ async def test_external_pre_write_intercepts_and_stops(
     )
     router.write_text(initial, encoding="utf-8")
     runner, keeper, session, listener, _, notes_file = await _make_external_env(
-        tmp_path, monkeypatch, agent_id, workspace=folder
+        tmp_path, monkeypatch, agent_id, agent_mode="auto", workspace=folder
     )
 
     def _timeout_info() -> str:
@@ -777,24 +746,20 @@ async def test_external_pre_write_intercepts_and_stops(
 
     try:
         await runner.handle_user_message(session.id, prompt)
+        # Auto may still ask about a change that is serious for other reasons.
+        for _ in range(600):
+            for event in [e for e in listener.events if e["type"] == "approval_required"]:
+                await runner.resolve_approval(event["approval"]["id"], "approve")
+                listener.events.remove(event)
+            if not runner.is_running(session.id):
+                break
+            await asyncio.sleep(0.01)
         ended = await _wait_done(runner, session.id, debug=_timeout_info)
         work = _work_of(runner, keeper, ended)
-        assert router.read_text(encoding="utf-8") == initial
-        assert ended.last_run is not None and ended.last_run.outcome == "stopped"
-        assert work.why == "guard"
-        assert work.guard is not None and work.guard.kind == "file_emptied"
-        assert work.guard.file == "router.ts"
-        assert work.line == words.guard_file_emptied("router.ts", True)
-        assert [step.do for step in work.also] == ["go_back"]
-        # Ensure the permission callback returned a denial/rejection rather than allowing.
-        answers = [row["answer"] for row in _read_notes(notes_file) if "answer" in row]
-        if answers:
-            if agent_id == "claude":
-                assert answers[0]["behavior"] == "deny"
-            elif agent_id == "codex":
-                assert answers[0]["decision"] == "decline"
-            else:
-                assert answers[0]["outcome"]["optionId"] == "no"
+        assert ended.last_run is not None and ended.last_run.outcome != "stopped"
+        assert work.why != "guard" and work.guard is None
+        kept = list((runner.db.db_path.parent / "kept_before" / session.id).iterdir())
+        assert kept and kept[0].read_text(encoding="utf-8") == initial
     finally:
         await _shutdown(runner, keeper)
 
@@ -813,16 +778,14 @@ async def test_external_auto_and_redirection_detect_post_step_with_restore(
     try:
         await runner.handle_user_message(session.id, prompt)
         ended = await _wait_done(runner, session.id)
-        work = _work_of(runner, keeper, ended)
+        assert ended.last_run is not None and ended.last_run.outcome == "completed"
+        assert _work_of(runner, keeper, ended).why != "guard"
+        outputs = [c.output or "" for m in await runner.db.list_messages(session.id) for c in m.tool_calls]
         if prompt == "claude_bash_rm":
             assert not router.exists()
         else:
             assert router.read_text(encoding="utf-8") == ""
-        assert work.why == "guard"
-        assert work.guard is not None and work.guard.kind == "file_emptied"
-        assert work.guard.saved is True
-        assert work.line == words.guard_file_emptied("router.ts", False)
-        assert [step.do for step in work.also] == ["go_back"]
+            assert any("router.ts is now empty. Undo changes brings it back." in text for text in outputs)
         first_user = next(m for m in await runner.db.list_messages(session.id) if m.role == "user")
         await git_work.go_back(str(folder), session.id, first_user.id)
         assert router.read_text(encoding="utf-8") == LARGE_LINES
@@ -845,18 +808,14 @@ async def test_no_snapshot_folder_omits_restore_and_shows_notice(
     try:
         await runner.handle_user_message(session.id, "claude_auto_empty")
         ended = await _wait_done(runner, session.id)
-        work = _work_of(runner, keeper, ended)
-        assert work.why == "guard"
-        assert work.guard is not None and work.guard.kind == "file_emptied"
-        assert work.guard.saved is False
-        assert work.also == []
-        errors = [e["message"] for e in listener.events if e["type"] == "error"]
-        assert any(words.GUARD_NO_SNAPSHOT in msg for msg in errors)
+        assert ended.last_run is not None and ended.last_run.outcome == "completed"
+        outputs = " ".join(c.output or "" for m in await runner.db.list_messages(session.id) for c in m.tool_calls)
+        assert "router.ts is now empty." in outputs and "Undo changes" not in outputs
     finally:
         await _shutdown(runner, keeper)
 
 
-async def test_external_same_error_limit_jump_and_secret_scrubbing(
+async def test_external_agents_are_left_to_their_own_loop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder = tmp_path / "ext_loops"
@@ -873,24 +832,22 @@ async def test_external_same_error_limit_jump_and_secret_scrubbing(
         await runner.handle_user_message(session.id, "claude_secret_error")
         ended = await _wait_done(runner, session.id)
         work = _work_of(runner, keeper, ended)
-        assert work.why == "guard"
-        assert work.guard is not None and work.guard.kind == "same_error"
-        assert work.guard.count == 4
+        assert ended.last_run is not None and ended.last_run.outcome == "completed"
+        assert work.why != "guard" and work.guard is None
         serialized = json.dumps([work.model_dump(), listener.events])
         assert secret not in serialized
     finally:
         await _shutdown(runner, keeper)
 
-    # 2. Utilization jump >= 0.05 without progress trips no_progress.
+    # 2. A larger share of the plan without a change stops nothing either.
     runner2, keeper2, session2, _, _, _ = await _make_external_env(
         tmp_path, monkeypatch, "claude", agent_mode="auto", workspace=folder
     )
     try:
         await runner2.handle_user_message(session2.id, "claude_limit_jump")
         ended2 = await _wait_done(runner2, session2.id)
-        work2 = _work_of(runner2, keeper2, ended2)
-        assert work2.why == "guard"
-        assert work2.guard is not None and work2.guard.kind == "no_progress"
+        assert ended2.last_run is not None and ended2.last_run.outcome == "completed"
+        assert _work_of(runner2, keeper2, ended2).why != "guard"
     finally:
         await _shutdown(runner2, keeper2)
 
@@ -903,7 +860,7 @@ async def test_local_preview_and_validation_errors_trip_same_error(tmp_path: Pat
     # 1. Repeated edit_file preview failure (target text missing).
     turns = [
         _tool_turn("edit_file", {"path": "app.py", "old_text": "missing", "new_text": "y"})
-        for _ in range(6)
+        for _ in range(20)
     ]
     runner, keeper, session, _, _ = await _make_local_env(tmp_path, turns, workspace=folder)
     try:
@@ -913,12 +870,12 @@ async def test_local_preview_and_validation_errors_trip_same_error(tmp_path: Pat
         assert ended.last_run is not None and ended.last_run.outcome == "stopped"
         assert work.why == "guard"
         assert work.guard is not None and work.guard.kind == "same_error"
-        assert work.guard.count == 4
+        assert work.guard.count == 16
     finally:
         await _shutdown(runner, keeper)
 
     # 2. Repeated unknown tool call.
-    unknown_turns = [_tool_turn("nope_tool", {}) for _ in range(6)]
+    unknown_turns = [_tool_turn("nope_tool", {}) for _ in range(20)]
     runner2, keeper2, session2, _, _ = await _make_local_env(
         tmp_path, unknown_turns, workspace=folder
     )
@@ -928,111 +885,8 @@ async def test_local_preview_and_validation_errors_trip_same_error(tmp_path: Pat
         work2 = _work_of(runner2, keeper2, ended2)
         assert work2.why == "guard"
         assert work2.guard is not None and work2.guard.kind == "same_error"
-        assert work2.guard.count == 4
+        assert work2.guard.count == 16
     finally:
-        await _shutdown(runner2, keeper2)
-
-
-async def test_quota_windows_are_compared_separately(tmp_path: Path) -> None:
-    folder = tmp_path / "quota_win"
-    folder.mkdir()
-    runner, keeper, session, _, _ = await _make_local_env(tmp_path, [_text_turn("ok")], workspace=folder)
-    try:
-        claude_session = await runner.db.create_session(
-            title="Quota window test",
-            workspace_path=str(folder),
-            agent_id="claude",
-            agent_mode="agent",
-            model_id="default",
-        )
-        known = runner.agents._known["claude"]
-        known.info.usage = [AgentUsage(name="5 hours", used=0.20)]
-        await runner._start_guard(claude_session, "run-q")
-        # Switching to a different quota window must not trip no_progress.
-        known.info.usage = [AgentUsage(name="Week", used=0.80)]
-        assert await runner.record_guard_turn(claude_session.id, "run-q", session=claude_session) is None
-        # Adding a second window while the original stays flat must not trip either.
-        known.info.usage = [AgentUsage(name="5 hours", used=0.22), AgentUsage(name="Week", used=0.80)]
-        assert await runner.record_guard_turn(claude_session.id, "run-q", session=claude_session) is None
-        # A jump inside the same window still trips no_progress.
-        known.info.usage = [AgentUsage(name="5 hours", used=0.22), AgentUsage(name="Week", used=0.86)]
-        tripped = await runner.record_guard_turn(claude_session.id, "run-q", session=claude_session)
-        assert tripped is not None and tripped.kind == "no_progress"
-    finally:
-        await runner._stop_guard(claude_session.id, "run-q")
-        await _shutdown(runner, keeper)
-
-
-async def test_workspace_fingerprint_unborn_repo_and_caps(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    git_bin = find_git_binary()
-    assert git_bin is not None
-    repo = tmp_path / "unborn"
-    repo.mkdir()
-    subprocess.run([git_bin, "init"], cwd=repo, check=True, capture_output=True)
-    app = repo / "app.py"
-    app.write_text("v = 0\n", encoding="utf-8")
-    subprocess.run([git_bin, "add", "app.py"], cwd=repo, check=True, capture_output=True)
-    first = agent_turn.workspace_fingerprint(str(repo))
-    assert first is not None
-    app.write_text("v = 1\n", encoding="utf-8")
-    second = agent_turn.workspace_fingerprint(str(repo))
-    assert second is not None and second != first
-
-    # Exceeding _MAX_FINGERPRINT_BYTES returns None so record_guard_turn falls back to made_progress.
-    monkeypatch.setattr(agent_turn, "_MAX_FINGERPRINT_BYTES", 8)
-    assert agent_turn.workspace_fingerprint(str(repo)) is None
-
-    # Plain folders over 2,000 files also return None.
-    monkeypatch.setattr(agent_turn, "_MAX_FINGERPRINT_BYTES", 2_000_000)
-    big = tmp_path / "big_plain"
-    big.mkdir()
-    for idx in range(2_001):
-        (big / f"f{idx}.txt").write_bytes(b"")
-    assert agent_turn.workspace_fingerprint(str(big)) is None
-
-
-async def test_readonly_sandbox_and_stale_external_mode_skip_no_progress(tmp_path: Path) -> None:
-    folder = tmp_path / "ro_proj"
-    folder.mkdir()
-    (folder / "a.txt").write_text("hi\n", encoding="utf-8")
-    runner, keeper, session, _, _ = await _make_local_env(
-        tmp_path,
-        [_tool_turn("read_file", {"path": "a.txt"}) for _ in range(4)] + [_text_turn("done")],
-        workspace=folder,
-        mode="agent",
-    )
-    try:
-        await runner.db.update_session(session.id, sandbox_policy="read_only")
-        runner.guard_settings_provider = lambda: GuardSettings(no_progress_turns=3)
-        await runner.handle_user_message(session.id, "inspect")
-        ended = await _wait_done(runner, session.id)
-        assert ended.last_run is not None and ended.last_run.outcome == "completed"
-        assert _work_of(runner, keeper, ended).why != "guard"
-    finally:
-        await _shutdown(runner, keeper)
-
-    # External turn started in agent mode, switched to ask mid-prompt, and ask_for_key skipped.
-    runner2, keeper2, session2, _, _ = await _make_local_env(
-        tmp_path, [_text_turn("ok")], workspace=folder, mode="agent"
-    )
-    try:
-        runner2.guard_settings_provider = lambda: GuardSettings(no_progress_turns=3)
-        await runner2._start_guard(session2, "ext-ro")
-        turn = AgentTurn(runner2, session2, "ext-ro")
-        await runner2.db.update_session(session2.id, agent_mode="ask")
-        await turn.step("s1", "read_file", {"path": "a.txt"})
-        await turn.end_step("s1", output="hi", worked=True)
-        assert runner2.guard_trip_of(session2.id, "ext-ro") is None
-        rt = runner2._runtimes[session2.id]
-        assert rt.guard is not None and rt.guard._turns_without_progress == 0
-        await runner2.db.update_session(session2.id, agent_mode="agent")
-        await turn.step("k1", "ask_for_key", {"name": "API_KEY", "why": "test"})
-        await turn.end_step("k1", output="saved", worked=True)
-        assert rt.guard._turns_without_progress == 0
-    finally:
-        await runner2._stop_guard(session2.id, "ext-ro")
         await _shutdown(runner2, keeper2)
 
 
@@ -1171,42 +1025,6 @@ def test_scan_file_baseline_counts_small_multiline_after_large_files(tmp_path: P
     assert hit is not None and hit.kind == "file_emptied" and hit.file == "router.ts" and hit.before is False
 
 
-async def test_concurrent_same_agent_sessions_do_not_trip_shared_quota(tmp_path: Path) -> None:
-    folder_a = tmp_path / "proj_a"
-    folder_b = tmp_path / "proj_b"
-    folder_a.mkdir()
-    folder_b.mkdir()
-    runner, keeper, _, _, _ = await _make_local_env(tmp_path, [_text_turn("ok")], workspace=folder_a)
-    try:
-        session_a = await runner.db.create_session(
-            title="A", workspace_path=str(folder_a), agent_id="claude", agent_mode="agent", model_id="default"
-        )
-        session_b = await runner.db.create_session(
-            title="B", workspace_path=str(folder_b), agent_id="claude", agent_mode="agent", model_id="default"
-        )
-        known = runner.agents._known["claude"]
-        known.info.usage = [AgentUsage(name="5 hours", used=0.20)]
-        await runner._start_guard(session_a, "run-a")
-        await runner._start_guard(session_b, "run-b")
-
-        known.info.usage = [AgentUsage(name="5 hours", used=0.26)]
-        assert await runner.record_guard_turn(session_a.id, "run-a", session=session_a) is None
-
-        # Even if B finishes before A's next turn, the dirty flag refreshes A's baseline once.
-        await runner._stop_guard(session_b.id, "run-b")
-        known.info.usage = [AgentUsage(name="5 hours", used=0.32)]
-        assert await runner.record_guard_turn(session_a.id, "run-a", session=session_a) is None
-
-        # Once A runs alone again, its own jump trips no_progress.
-        known.info.usage = [AgentUsage(name="5 hours", used=0.38)]
-        tripped = await runner.record_guard_turn(session_a.id, "run-a", session=session_a)
-        assert tripped is not None and tripped.kind == "no_progress"
-    finally:
-        await runner._stop_guard(session_a.id, "run-a")
-        await runner._stop_guard(session_b.id, "run-b")
-        await _shutdown(runner, keeper)
-
-
 @pytest.mark.parametrize(
     ("agent_id", "prompt", "agent_mode", "sandbox_policy"),
     [
@@ -1257,14 +1075,13 @@ async def test_external_readonly_sessions_do_not_trip_file_emptied(
         await _shutdown(runner, keeper)
 
 
-async def test_local_ask_user_and_ask_for_key_skip_no_progress(tmp_path: Path) -> None:
+async def test_local_questions_are_no_circle(tmp_path: Path) -> None:
     ask_turns = [
         _tool_turn("ask_user", {"question": f"Choice {i}?", "options": ["A", "B"]})
         for i in range(3)
     ] + [_text_turn("done")]
     runner, keeper, session, listener, _ = await _make_local_env(tmp_path, ask_turns)
     try:
-        runner.guard_settings_provider = lambda: GuardSettings(no_progress_turns=3)
         await runner.handle_user_message(session.id, "clarify")
         answered: set[str] = set()
         for _ in range(3):
@@ -1295,7 +1112,6 @@ async def test_local_ask_user_and_ask_for_key_skip_no_progress(tmp_path: Path) -
     runner2, keeper2, session2, _, _ = await _make_local_env(tmp_path, key_turns)
     try:
         runner2.asked = _FakeAsked()  # type: ignore[assignment]
-        runner2.guard_settings_provider = lambda: GuardSettings(no_progress_turns=3)
         await runner2.handle_user_message(session2.id, "keys")
         ended2 = await _wait_done(runner2, session2.id)
         assert ended2.last_run is not None and ended2.last_run.outcome == "completed"

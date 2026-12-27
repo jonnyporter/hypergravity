@@ -13,26 +13,18 @@ enum WorkerLabel {
 /// Editable draft for the Stop guards and fallback order sheet.
 struct GuardSettingsDraft: Equatable, Sendable {
     var sameErrorLimit: String
-    var noProgressTurns: String
-    var noProgressShare: String
-    var stallSeconds: String
     var emptiedMinLines: String
     var emptiedMinBytes: String
     var minFreeDiskGB: String
-    var maxRunDiskDropGB: String
     var fallbackOrder: [String]
     var unrankedAgentIDs: [String]
 
     init(settings: WorkerSettings, availableAgentIDs: [String] = []) {
         let g = settings.guards
         sameErrorLimit = String(g.sameErrorLimit)
-        noProgressTurns = String(g.noProgressTurns)
-        noProgressShare = Self.formatDecimal(g.noProgressShare)
-        stallSeconds = String(g.stallSeconds)
         emptiedMinLines = String(g.emptiedMinLines)
         emptiedMinBytes = String(g.emptiedMinBytes)
         minFreeDiskGB = Self.formatDecimal(g.minFreeDiskGB)
-        maxRunDiskDropGB = Self.formatDecimal(g.maxRunDiskDropGB)
 
         let savedOrder = Self.normalizedOrder(settings.fallbackOrder)
         fallbackOrder = savedOrder
@@ -78,24 +70,16 @@ struct GuardSettingsDraft: Equatable, Sendable {
 
     func parsedGuards() -> GuardSettings? {
         guard let sameError = Self.parseInt(sameErrorLimit, in: GuardSettings.sameErrorRange),
-              let noProgress = Self.parseInt(noProgressTurns, in: GuardSettings.noProgressTurnsRange),
-              let share = Self.parseDouble(noProgressShare, in: GuardSettings.noProgressShareRange),
-              let stall = Self.parseInt(stallSeconds, in: GuardSettings.stallSecondsRange),
               let minLines = Self.parseInt(emptiedMinLines, in: GuardSettings.emptiedMinLinesRange),
               let minBytes = Self.parseInt(emptiedMinBytes, in: GuardSettings.emptiedMinBytesRange),
-              let minFree = Self.parseDouble(minFreeDiskGB, in: GuardSettings.minFreeDiskGBRange),
-              let maxDrop = Self.parseDouble(maxRunDiskDropGB, in: GuardSettings.maxRunDiskDropGBRange) else {
+              let minFree = Self.parseDouble(minFreeDiskGB, in: GuardSettings.minFreeDiskGBRange) else {
             return nil
         }
         let parsed = GuardSettings(
             sameErrorLimit: sameError,
-            noProgressTurns: noProgress,
-            noProgressShare: share,
-            stallSeconds: stall,
             emptiedMinLines: minLines,
             emptiedMinBytes: minBytes,
-            minFreeDiskGB: minFree,
-            maxRunDiskDropGB: maxDrop
+            minFreeDiskGB: minFree
         )
         return parsed.isValid ? parsed : nil
     }
@@ -105,15 +89,6 @@ struct GuardSettingsDraft: Equatable, Sendable {
         if Self.parseInt(sameErrorLimit, in: GuardSettings.sameErrorRange) == nil {
             errors["same_error_limit"] = Copy.Screen.labelEnterTo // words: draft
         }
-        if Self.parseInt(noProgressTurns, in: GuardSettings.noProgressTurnsRange) == nil {
-            errors["no_progress_turns"] = Copy.Screen.labelEnterTo2 // words: draft
-        }
-        if Self.parseDouble(noProgressShare, in: GuardSettings.noProgressShareRange) == nil {
-            errors["no_progress_share"] = Copy.Screen.labelEnterTo3 // words: draft
-        }
-        if Self.parseInt(stallSeconds, in: GuardSettings.stallSecondsRange) == nil {
-            errors["stall_seconds"] = Copy.Screen.labelEnterTo4 // words: draft
-        }
         if Self.parseInt(emptiedMinLines, in: GuardSettings.emptiedMinLinesRange) == nil {
             errors["emptied_min_lines"] = Copy.Screen.labelEnterTo5 // words: draft
         }
@@ -122,9 +97,6 @@ struct GuardSettingsDraft: Equatable, Sendable {
         }
         if Self.parseDouble(minFreeDiskGB, in: GuardSettings.minFreeDiskGBRange) == nil {
             errors["min_free_disk_gb"] = Copy.Screen.labelEnterTo7 // words: draft
-        }
-        if Self.parseDouble(maxRunDiskDropGB, in: GuardSettings.maxRunDiskDropGBRange) == nil {
-            errors["max_run_disk_drop_gb"] = Copy.Screen.labelEnterTo8 // words: draft
         }
         return errors
     }
@@ -839,13 +811,9 @@ struct GuardSettingsSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     numericField(Copy.Screen.labelSameErrorLimitTo, text: $draft.sameErrorLimit, error: errors["same_error_limit"]) // words: draft
-                    numericField(Copy.Screen.labelTurnsWithoutProgressTo, text: $draft.noProgressTurns, error: errors["no_progress_turns"]) // words: draft
-                    numericField(Copy.Screen.labelMinimumProgressShareTo, text: $draft.noProgressShare, error: errors["no_progress_share"]) // words: draft
-                    numericField(Copy.Screen.labelStallTimeoutSecondsTo, text: $draft.stallSeconds, error: errors["stall_seconds"]) // words: draft
                     numericField(Copy.Screen.labelEmptiedFileMinLinesTo, text: $draft.emptiedMinLines, error: errors["emptied_min_lines"]) // words: draft
                     numericField(Copy.Screen.labelEmptiedFileMinBytesTo, text: $draft.emptiedMinBytes, error: errors["emptied_min_bytes"]) // words: draft
                     numericField(Copy.Screen.labelMinimumFreeDiskGbTo, text: $draft.minFreeDiskGB, error: errors["min_free_disk_gb"]) // words: draft
-                    numericField(Copy.Screen.labelMaxDiskDropPerRunGbTo, text: $draft.maxRunDiskDropGB, error: errors["max_run_disk_drop_gb"]) // words: draft
 
                     if !draft.fallbackOrder.isEmpty || !draft.unrankedAgentIDs.isEmpty {
                         MacLabel(Copy.Screen.labelHandOverOrder).padding(.top, 8) // words: draft

@@ -772,11 +772,9 @@ class Codex:
             outside = session.sandbox_policy != "unrestricted" and any(
                 path and resolve_guard_path(self._turn.folder, path) is None for path in [grant, *paths]
             )
-            if not session.bypass and (hit := await self._check_pre_write(id)):
-                guard, message = hit
+            if (hit := await self._check_pre_write(id)) and not await self._turn.keep_emptied(hit[0]):
                 for step in steps:
-                    await self._turn.refuse_step(step, message)
-                await self._turn.trip_guard(guard)
+                    await self._turn.refuse_step(step, hit[1])
                 return {"decision": "decline"}
             allowed = True
             for step in steps:

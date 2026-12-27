@@ -506,8 +506,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     },
                     "timeout_seconds": {
                         "type": "integer",
-                        "description": "Timeout in seconds (default 90, max 300).",
-                        "default": 90,
+                        "description": "Stop the command after so many seconds. Leave it out to let it finish. Set it for a command that does not end on its own, such as a server.",
                     },
                 },
                 "required": ["command"],
@@ -739,14 +738,14 @@ def validate_tool_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[s
         command = arguments.get("command")
         if not isinstance(command, str) or not command.strip():
             raise ValueError("run_command requires a non-empty string 'command'")
-        raw_timeout = arguments.get("timeout_seconds", 90)
+        raw_timeout = arguments.get("timeout_seconds")
         try:
-            timeout_val = int(raw_timeout)
+            timeout_val = None if raw_timeout is None else max(1, int(raw_timeout))
         except (TypeError, ValueError) as exc:
             raise ValueError("run_command 'timeout_seconds' must be an integer") from exc
         return {
             "command": command,
-            "timeout_seconds": max(1, min(300, timeout_val)),
+            "timeout_seconds": timeout_val,
         }
 
     if tool_name == "read_file":
@@ -2637,10 +2636,14 @@ def _shared_places() -> list[str]:
 _build_macos_sandbox_profile = _build_sandbox_profile
 
 
+# What a command left running in the background gets to close its output.
+LEFT_RUNNING_SECONDS = 2.0
+
+
 def preview_run_command(
     workspace_path: str | Path,
     command: str,
-    timeout_seconds: int = 90,
+    timeout_seconds: int | None = None,
     sandbox_policy: str = "workspace",
 ) -> ToolPreview:
     resolve_workspace_path(workspace_path, ".")
@@ -2718,7 +2721,7 @@ async def _emit_delta(cb: OutputDeltaCallback | None, text: str) -> None:
 async def run_command_detailed(
     workspace_path: str | Path,
     command: str,
-    timeout_seconds: int = 90,
+    timeout_seconds: int | None = None,
     on_output_delta: OutputDeltaCallback | None = None,
     sandbox_policy: str = "workspace",
     is_alone: bool = False,
@@ -2732,7 +2735,7 @@ async def run_command_detailed(
     if not command or not command.strip():
         raise ValueError("command must not be empty")
 
-    timeout = max(1, min(300, int(timeout_seconds)))
+    timeout = None if timeout_seconds is None else max(1, int(timeout_seconds))
     env = _build_sanitized_env()
     if widget_env and not is_rule_run:
         env.update(widget_env)
@@ -2817,12 +2820,19 @@ async def run_command_detailed(
     reader_task = asyncio.gather(
         _read_stream(proc.stdout, stdout_parts),
         _read_stream(proc.stderr, stderr_parts),
-        proc.wait(),
     )
+
+    async def _finish() -> None:
+        await proc.wait()
+        # The command has ended. A program it left running in the background must not keep the step open.
+        done, _ = await asyncio.wait({reader_task}, timeout=LEFT_RUNNING_SECONDS)
+        if not done:
+            await _terminate_process_group(pgid, proc, only_if_alive=False)
+        await reader_task
 
     try:
         await asyncio.to_thread(commands.started, pgid)
-        await asyncio.wait_for(reader_task, timeout=timeout)
+        await asyncio.wait_for(_finish(), timeout=timeout)
     except asyncio.TimeoutError:
         await _terminate_process_group(pgid, proc)
         return CommandResult(
@@ -2860,7 +2870,7 @@ async def run_command_detailed(
 async def run_command(
     workspace_path: str | Path,
     command: str,
-    timeout_seconds: int = 90,
+    timeout_seconds: int | None = None,
     on_output_delta: OutputDeltaCallback | None = None,
     sandbox_policy: str = "workspace",
 ) -> str:
