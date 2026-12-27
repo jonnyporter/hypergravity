@@ -235,6 +235,7 @@ class Live:
     run_started_at: str | None = None
     run_started_mono: float | None = None
     run_agent_id: str | None = None
+    run_directed: bool = False
     run_project: str | None = None
     run_waited_seconds: float = 0.0
     run_wait_started_mono: float | None = None
@@ -2020,6 +2021,7 @@ class WorkKeeper:
                 live.run_started_at = utc_now()
                 live.run_started_mono = time.monotonic()
                 live.run_agent_id = session.agent_id
+                live.run_directed = session.worker is not None
                 live.run_project = record.project or self.project_of(session)
                 live.run_waited_seconds = 0.0
                 live.run_wait_started_mono = None
@@ -2648,7 +2650,12 @@ class WorkKeeper:
                 return
             if run_number is not None and run_number != live.run_number:
                 return
-            limit = self._limit(session, run)
+            worker_id = (span_data or {}).get("agent_id")
+            other = bool(worker_id and worker_id != session.agent_id)
+            limit = self._limit(session.model_copy(update={"agent_id": worker_id}) if other else session, run)
+            if limit and (span_data or {}).get("directed"):
+                self._record_limit_attempt(session_id, limit)
+                limit = None
             record.limit = limit
             if limit is not None:
                 self._record_limit_attempt(session_id, limit)
@@ -2933,6 +2940,7 @@ class WorkKeeper:
         live.run_started_at = None
         live.run_started_mono = None
         live.run_agent_id = None
+        live.run_directed = False
         live.run_project = None
         live.run_waited_seconds = 0.0
         live.run_wait_started_mono = None
@@ -2949,6 +2957,7 @@ class WorkKeeper:
         ended_at = run.ended_at or utc_now()
         run_started_mono = live.run_started_mono
         agent_id = live.run_agent_id
+        directed = live.run_directed
         project = live.run_project or record.project or ""
         folder = live.folder or record.folder or ""
         self._clear_run_timing(live)
@@ -2969,6 +2978,7 @@ class WorkKeeper:
             "project": project,
             "folder": folder,
             "agent_id": agent_id,
+            "directed": directed,
             "started_at": started_at,
             "ended_at": ended_at,
             "wait_seconds": max(0.0, elapsed - waited),

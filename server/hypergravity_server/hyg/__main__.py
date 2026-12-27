@@ -692,13 +692,16 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
     quotes: list[str] = []
     refs: list[tuple[str, str]] = []
     selected: list[str] = []
+    workers: dict[int, dict[str, str]] = {}
+    worker: dict[str, str] | None = None
 
     async def reference(desk: c.Desk) -> int:
         from .references import choices
 
         refs.clear()
-        if session and rest:
-            refs.extend(await choices(desk, session, rest[0], list(parsers or {})))
+        workers.clear()
+        if rest and (session or rest[0].startswith("@")):
+            refs.extend(await choices(desk, session or "", rest[0], list(parsers or {}), workers))
         for index, (label, value) in enumerate(refs, start=1):
             screen.say(f"{index}  {label}  {value}")
         if not refs:
@@ -718,10 +721,12 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         return c.FAILED
 
     async def turn(desk: c.Desk) -> int:
-        nonlocal session
+        nonlocal session, worker
         if session is None:
             session = (await c.begin(desk))["id"]
-        return await c.follow(desk, {"id": session}, desk.args.text)
+        result = await c.follow(desk, {"id": session}, desk.args.text, worker=worker)
+        worker = None
+        return result
 
     while True:
         sys.stderr.write("\n")
@@ -755,13 +760,19 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
             _start(first, insert, screen)
         elif name == "ref":
             if rest and rest[0].isascii() and rest[0].isdigit() and len(rest[0]) < 6 and 0 < int(rest[0]) <= len(refs):
-                value = refs[int(rest[0]) - 1][1]
-                screen.say(value)
-                selected.append(value)
+                index = int(rest[0]) - 1
+                label, value = refs[index]
+                if chosen := workers.get(index):
+                    screen.say(f"{label} · {value}")
+                    worker = {key: chosen[key] for key in ("agent_id", "model_id")}
+                else:
+                    screen.say(value)
+                    selected.append(value)
             else:
                 _start(first, reference, screen)
         elif name == "unref":
             selected.clear()
+            worker = None
             refs.clear()
         elif name == "quote":
             _start(first, quote, screen)
@@ -770,6 +781,7 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         elif name == "new":
             quotes.clear()
             selected.clear()
+            worker = None
             refs.clear()
             session = None
             if readline:

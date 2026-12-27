@@ -928,6 +928,16 @@ struct Restore: Codable, Equatable, Sendable {
 }
 
 extension APIClient {
+    func turnWorkers(_ id: String) async throws -> [TurnWorker] {
+        struct Choices: Decodable {
+            let turnWorkers: [TurnWorker]?
+            enum CodingKeys: String, CodingKey { case turnWorkers = "turn_workers" }
+        }
+        let result: Choices = try await send(method: "GET", path: "/api/agents",
+                                             queryItems: [URLQueryItem(name: "for_message", value: id)], timeout: 10)
+        return result.turnWorkers ?? []
+    }
+
     /// The other agents on the Mac. None from a helper that does not know them.
     ///
     /// - Parameter inView: as long as a list of them can be seen. Only then the Mac looks whether

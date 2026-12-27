@@ -201,7 +201,7 @@ struct ComposerBar: View {
                     }
                 }
                 Group {
-                    ComposerReferences(client: chat.client, session: chat.session, draft: $chat.draft)
+                    ComposerReferences(client: chat.client, session: chat.session, draft: $chat.draft, socket: chat.socket)
                         .id(chat.session.id)
                 }
                 VStack(alignment: .leading, spacing: 0) {

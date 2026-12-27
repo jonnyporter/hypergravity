@@ -56,6 +56,7 @@ final class SessionSocket: ObservableObject {
     /// Return nil when this message belongs on the live connection.
     func keepIfOffline(_ text: String, images: [String], hasExtras: Bool, interrupt: Bool = false) async -> Bool? {
         let box = Outbox.shared
+        let worker = turnWorker
         let online = connectionState.isConnected && hasActiveTransport && connectionError == nil
         guard !online || box.messages.contains(where: { $0.sessionID == sessionID }) else { return nil }
         guard !hasExtras, !interrupt else {
@@ -74,7 +75,9 @@ final class SessionSocket: ObservableObject {
         if delivery == nil { delivery = target }
         // A streaming answer may have changed while keeping the same message ID.
         let address = agentState.isActive && waiting.isEmpty ? DeliveryAddress(serverID: serverID, stamp: "") : target
-        guard box.enqueue(text, images: images, in: sessionID, title: conversationTitle, address: address, lastID: messages.last?.id) else {
+        guard worker == turnWorker, worker?.blocked == nil,
+              box.enqueue(text, images: images, in: sessionID, title: conversationTitle, address: address,
+                          lastID: messages.last?.id, worker: turnWorker) else {
             lastError = Copy.Screen.outboxRefused
             return false
         }
@@ -134,6 +137,7 @@ final class SessionSocket: ObservableObject {
     @Published private(set) var modelSpeed: ModelSpeed?
     /// Only the newest fragment. It may be a command or private file content.
     @Published private(set) var toolDraft: ToolDraft?
+    @Published var turnWorker: TurnWorker?
     /// Something the agent or an action reported. Stays until it is dismissed or superseded.
     @Published var lastError: String?
     /// What to show of it. What the run's own line says already is not said twice.
@@ -1453,7 +1457,7 @@ final class SessionSocket: ObservableObject {
     ) throws -> Data {
         let embeddedAudio: AudioPayload?
         switch event {
-        case let .sendMessage(_, _, _, _, audio), let .steer(_, _, _, _, _, audio):
+        case let .sendMessage(_, _, _, _, audio, _), let .steer(_, _, _, _, _, audio, _):
             embeddedAudio = audio
         default:
             embeddedAudio = nil
@@ -1486,7 +1490,8 @@ final class SessionSocket: ObservableObject {
         images: [String],
         attachments: [MessageAttachment] = [],
         pins: [PreviewPin] = [],
-        audio: AudioPayload? = nil
+        audio: AudioPayload? = nil,
+        worker: TurnWorker? = nil
     ) -> ClientEvent? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let capped = MessageAttachment.capped(attachments)
@@ -1494,7 +1499,7 @@ final class SessionSocket: ObservableObject {
               !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty || !pins.isEmpty || audio != nil else {
             return nil
         }
-        return .sendMessage(content: trimmed, images: images, attachments: capped, pins: pins, audio: audio)
+        return .sendMessage(content: trimmed, images: images, attachments: capped, pins: pins, audio: audio, worker: worker)
     }
 
     nonisolated static func outgoingSteerEvent(
@@ -1503,7 +1508,8 @@ final class SessionSocket: ObservableObject {
         images: [String] = [],
         attachments: [MessageAttachment] = [],
         pins: [PreviewPin] = [],
-        audio: AudioPayload? = nil
+        audio: AudioPayload? = nil,
+        worker: TurnWorker? = nil
     ) -> ClientEvent? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let capped = MessageAttachment.capped(attachments)
@@ -1511,7 +1517,20 @@ final class SessionSocket: ObservableObject {
               !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty || !pins.isEmpty || audio != nil else {
             return nil
         }
-        return .steer(content: trimmed, mode: mode, images: images, attachments: capped, pins: pins, audio: audio)
+        return .steer(content: trimmed, mode: mode, images: images, attachments: capped, pins: pins, audio: audio, worker: worker)
+    }
+
+    /// Check again before clearing any draft, including after a reconnect to an older helper.
+    func checkWorker(_ worker: TurnWorker?) async -> Bool {
+        guard let worker else { return turnWorker == nil }
+        let current = try? await apiClient.turnWorkers(sessionID).first { $0.id == worker.id }
+        guard turnWorker == worker else { return false }
+        if let current {
+            turnWorker = current
+            return current.blocked == nil
+        }
+        turnWorker?.blocked = Copy.Screen.workerGone
+        return false
     }
 
     @discardableResult
@@ -1520,7 +1539,8 @@ final class SessionSocket: ObservableObject {
         images: [String],
         attachments: [MessageAttachment] = [],
         pins: [PreviewPin] = [],
-        audio: AudioPayload? = nil
+        audio: AudioPayload? = nil,
+        worker: TurnWorker? = nil
     ) async -> Bool {
         guard pins.count <= PreviewPin.maxPerMessage else {
             lastError = Copy.Preview.pinLimit
@@ -1531,7 +1551,8 @@ final class SessionSocket: ObservableObject {
             images: images,
             attachments: attachments,
             pins: pins,
-            audio: audio
+            audio: audio,
+            worker: worker
         ) else {
             return false
         }
@@ -1578,7 +1599,8 @@ final class SessionSocket: ObservableObject {
         images: [String] = [],
         attachments: [MessageAttachment] = [],
         pins: [PreviewPin] = [],
-        audio: AudioPayload? = nil
+        audio: AudioPayload? = nil,
+        worker: TurnWorker? = nil
     ) async -> Bool {
         guard pins.count <= PreviewPin.maxPerMessage else {
             lastError = Copy.Preview.pinLimit
@@ -1590,7 +1612,8 @@ final class SessionSocket: ObservableObject {
             images: images,
             attachments: attachments,
             pins: pins,
-            audio: audio
+            audio: audio,
+            worker: worker
         ) else {
             return false
         }

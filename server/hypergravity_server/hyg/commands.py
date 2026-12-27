@@ -640,7 +640,9 @@ async def introduce(desk: Desk, session: dict[str, Any]) -> None:
     desk.screen.say(desk.screen.dim(f"{short_id(session)}  {place_of(session)}. {worker}. {mode.capitalize()}: {hyg_words.MODES[mode]}."))
 
 
-async def follow(desk: Desk, session: dict[str, Any], words: str | None, *, stops: bool = True) -> int:
+async def follow(
+    desk: Desk, session: dict[str, Any], words: str | None, *, stops: bool = True, worker: dict[str, str] | None = None,
+) -> int:
     args = desk.args
     follower = Follower(
         desk.mac,
@@ -651,7 +653,7 @@ async def follow(desk: Desk, session: dict[str, Any], words: str | None, *, stop
         as_json=getattr(args, "json", False),
         thoughts=getattr(args, "thoughts", False),
     )
-    return await follower.run(words)
+    return await follower.run(words, worker=worker) if worker else await follower.run(words)
 
 
 async def leave_working(desk: Desk, session: dict[str, Any], words: str) -> int:

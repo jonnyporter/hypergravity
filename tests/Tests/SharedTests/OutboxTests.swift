@@ -7,6 +7,43 @@ struct OutboxTests {
     let address = DeliveryAddress(serverID: "my-mac", stamp: "history")
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 
+    @Test func chosenWorkerTravelsOnlyWithItsMessage() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let worker = TurnWorker(agentID: "codex", modelID: "luna", name: "Codex", modelName: "Luna")
+        let query = try #require(ReferenceQuery("check @lun"))
+        let item = try #require(ComposerReference.agents([worker], query: query).first)
+        #expect(query.inserting(item, into: "check @lun") == "check ")
+        #expect(item.worker == worker)
+        let directed = try #require(SessionSocket.outgoingSteerEvent(content: "review", mode: .queue, worker: worker))
+        let sent = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(directed)) as? [String: Any])
+        #expect((sent["worker"] as? [String: String])?["model_id"] == "luna")
+        let ordinary = try #require(SessionSocket.outgoingSendMessageEvent(content: "@Codex hello", images: []))
+        let typed = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(ordinary)) as? [String: Any])
+        #expect(typed["worker"] == nil)
+        let box = Outbox(folder: folder)
+        #expect(box.enqueue("review", in: "s", title: "Work", address: address, lastID: nil, worker: worker))
+        #expect(box.edit(box.messages[0], text: "edited"))
+        let saved = try #require(Outbox(folder: folder).messages.first)
+        #expect(saved.worker == worker)
+        let request = saved.request(checkOnly: false)
+        #expect(request.workerMessage?.content == "edited")
+        #expect(request.content == nil && request.pictureMessage == nil)
+        #expect(saved.request(checkOnly: true).workerMessage == nil)
+        // An older helper sees two probes and cannot deliver to the wrong agent.
+        await box.deliver(on: address.serverID) { _, request in
+            #expect(request.content == nil && request.pictureMessage == nil)
+            return .init(state: .ready)
+        }
+        let held = try #require(box.messages.first)
+        #expect(held.state == .blocked && held.worker?.blocked != nil)
+        #expect(box.approve(held, address: address, lastID: nil))
+        #expect(box.messages.first?.worker == worker)
+        await box.deliver(on: address.serverID) { _, request in
+            request.workerMessage == nil ? .init(state: .ready) : .init(state: .blocked, blocked: "Sign in.")
+        }
+        #expect(box.messages.first?.worker?.blocked == "Sign in.")
+    }
+
     @Test func restartEditWithdrawAndStayOnOneMac() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let box = Outbox(folder: folder)

@@ -4653,6 +4653,14 @@ def rewind_path(path: str, kept: bool, removed: bool = False) -> str:
     return _i.t("fork.restore", "Restore · {name}", name=name)  # words: draft
 
 
+def worker_not_ready(name: str) -> str:
+    return _i.t("one.unavailable", "{name} isn’t ready. Choose another agent or model.", name=name)  # words: draft
+
+
+def load_first(name: str) -> str:
+    return _i.t("one.load", "Load {name} first.", name=name)  # words: draft
+
+
 def cloned_folders(names: list[str]) -> str:
     return _i.t("copy.cloned", "Brought over {folders}.", folders=", ".join(names))  # words: draft
 

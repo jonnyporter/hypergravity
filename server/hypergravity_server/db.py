@@ -38,6 +38,7 @@ from .models import (
     AudioClip,
     CatalogSnapshot,
     ChatMessage,
+    TurnWorker,
     CommentSide,
     Instructions,
     LastRun,
@@ -111,6 +112,7 @@ CREATE TABLE IF NOT EXISTS messages (
     by_hand_json TEXT,
     pins_json TEXT,
     attachments_json TEXT,
+    worker_json TEXT,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
@@ -721,6 +723,7 @@ _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("by_hand_json", "TEXT"),
     ("pins_json", "TEXT"),
     ("attachments_json", "TEXT"),
+    ("worker_json", "TEXT"),
     ("audio_clips_json", "TEXT NOT NULL DEFAULT '[]'"),
 )
 
@@ -3022,8 +3025,8 @@ class Database:
                         INSERT INTO messages (
                             id, session_id, role, content, reasoning_content,
                             thinking_seconds, image_data_urls_json, audio_clips_json, tool_calls_json,
-                            agent_mode, created_at, seq, asked_json, instructions_json, catalog_json, by_hand_json, pins_json, attachments_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            agent_mode, created_at, seq, asked_json, instructions_json, catalog_json, by_hand_json, pins_json, attachments_json, worker_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             msg.id,
@@ -3044,6 +3047,7 @@ class Database:
                             json.dumps(msg.by_hand) if msg.by_hand else None,
                             pins_json,
                             attachments_json,
+                            msg.worker.model_dump_json() if msg.worker else None,
                         ),
                     )
                     attached: list[LineComment] = []
@@ -3232,6 +3236,7 @@ class Database:
             comments=list(comments) if comments is not None else [],
             pins=decode_pins(row["pins_json"]),
             attachments=_decode_attachments(row["attachments_json"]),
+            worker=TurnWorker.model_validate_json(row["worker_json"]) if row["worker_json"] else None,
         )
 
     async def last_instructions(self, session_id: str) -> Instructions | None:

@@ -17807,6 +17807,28 @@
         }
       }
     },
+    "Screen.oneMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only this message"
+          }
+        }
+      }
+    },
+    "Screen.workerGone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This agent or model is unavailable. Check the helper and try again."
+          }
+        }
+      }
+    },
     "Screen.sideHint": {
       "extractionState": "manual",
       "localizations": {

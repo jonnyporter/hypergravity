@@ -333,7 +333,10 @@ def catching_up(
         if not words:
             continue
         words = _TAG_OPEN_RE.sub("&lt;", apply_scrub(words))
-        line = f"{'Assistant' if message.role == 'assistant' else 'Person'}: {words}"
+        who = "Assistant" if message.role == "assistant" else "Person"
+        if message.worker and message.role == "assistant":
+            who += f" ({message.worker.agent_id})"
+        line = f"{who}: {words}"
         size += len(line)
         if size > _MOST_CATCHING_UP:
             lines.append("[Earlier parts are left out.]")

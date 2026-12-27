@@ -35,7 +35,7 @@ from .git_run import GitProblem
 from .lifecycle import STARTED_BY_APP
 from .local_api import require_this_mac
 from .models import AGENT_ID_PATTERN, is_valid_agent_id
-from .rights import MAC_ONLY, allow, caller_rights, require_rights
+from .rights import MAC_ONLY, allow, caller_rights, has_rights, require_rights
 from .work_steps import StepRefused
 
 AgentId = Annotated[str, Path(pattern=AGENT_ID_PATTERN)]
@@ -272,7 +272,8 @@ def register_agent_routes(
 
     @app.get("/api/agents", dependencies=look_guards)
     async def list_agents(
-        request: Request, again: bool = False, in_view: bool = False, installable: bool = False
+        request: Request, again: bool = False, in_view: bool = False,
+        installable: bool = False, for_message: str | None = None,
     ) -> dict[str, Any]:
         """The other agents on this Mac. Answers at once, and says which it still looks at.
 
@@ -280,6 +281,14 @@ def register_agent_routes(
         itself when somebody has signed in somewhere else. `again` is for a button."""
         catalog: AgentCatalog = request.app.state.agent.agents
         infos = await catalog.look(again=again, in_view=in_view)
+        if for_message is not None and has_rights(caller_rights(request), "all"):
+            agent = request.app.state.agent
+            if for_message:
+                session = await agent.db.get_session(for_message)
+                if not session or session.agent_id == "phone":
+                    return {"turn_workers": []}
+            choices = await agent.turn_workers(for_message)
+            return {"turn_workers": [row.model_dump() for row in choices]}
         if installable:
             from .agents.checks import missing
 

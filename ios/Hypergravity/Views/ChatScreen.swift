@@ -1413,6 +1413,7 @@ private struct Conversation: View {
         case let .message(message):
             if message.role == .assistant {
                 VStack(alignment: .leading, spacing: 2) {
+                    if let worker = message.worker { Text(verbatim: worker.title).type(Sized.note).foregroundStyle(HG.accentText) }
                     MessageText(text: message.content).equatable()
                     if lastAnswer == message.id {
                         ReadAloudControl(target: .answer(sessionID: chat.session.id)) { chat.readLastAnswer() }
@@ -1504,6 +1505,7 @@ private struct Conversation: View {
             }
         }
         ForEach(Array(chat.socket.queuedSteers.enumerated()), id: \.element.id) { index, queued in
+            if let worker = queued.worker { Text(verbatim: worker.chip).type(Sized.note) }
             QueuedMessage(
                 text: queued.content,
                 pictureCount: queued.imageDataURLs.count,

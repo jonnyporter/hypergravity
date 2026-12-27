@@ -153,6 +153,41 @@ def test_restarting_the_helper_after_acceptance(tmp_path: Path) -> None:
         second.close()
 
 
+def test_one_worker_picture_receipt_fork_and_rewind(client: TestClient, ready: str, monkeypatch) -> None:
+    from hypergravity_server.models import TurnWorker
+
+    worker = TurnWorker(agent_id="codex", model_id="one", name="Codex", model_name="One")
+    picture = "data:image/png;base64,iVBORw0KGgo="
+    available: list[TurnWorker] = []
+
+    async def choices(*args):
+        return available
+
+    monkeypatch.setattr(client.app.state.agent, "turn_workers", choices)
+    body = prepare(client, ready, "review")
+    body["worker_message"] = {"worker": worker.model_dump(), "content": body.pop("content"), "images": [picture]}
+    from hypergravity_server import words
+
+    assert send(client, ready, body) == {"state": "blocked", "blocked": words.NOT_OFFERED}
+    available.append(worker.model_copy(update={"blocked": "Sign in."}))
+    assert send(client, ready, body) == {"state": "blocked", "blocked": "Sign in."}
+    assert history(client, ready) == []
+    available[0] = worker
+    sent = send(client, ready, body)
+    assert sent["state"] == "sent" and send(client, ready, body) == sent
+    fork = client.post(ready + "/fork", json={"message_id": sent["message_id"]})
+    assert fork.status_code == 200
+    older = rewind(client, ready, sent["message_id"])
+    for sid in (older["fork_id"], fork.json()["fork_id"]):
+        detail = client.get("/api/sessions/" + sid).json()
+        assert detail["session"]["agent_id"] != "codex"
+        [message] = detail["messages"]
+        assert (message["content"], message["image_data_urls"]) == ("review", [picture])
+        assert message["worker"] == worker.model_dump()
+    assert send(client, ready, body) == sent
+    assert history(client, ready) == []
+
+
 def test_picture_and_caption_share_one_receipt(client: TestClient, ready: str) -> None:
     picture = "data:image/png;base64,iVBORw0KGgo="
     body = prepare(client, ready, "check")

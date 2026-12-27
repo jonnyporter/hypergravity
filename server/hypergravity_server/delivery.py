@@ -10,6 +10,8 @@ from uuid import UUID
 import aiosqlite
 from pydantic import BaseModel, Field, FiniteFloat
 
+from .models import WorkerChoice
+
 
 async def stamp(conn: aiosqlite.Connection, sid: str) -> str | None:
     rows = await conn.execute_fetchall(
@@ -24,7 +26,15 @@ class PictureMessage(BaseModel):
     images: list[str] = Field(min_length=1, max_length=4)
 
 
+class WorkerMessage(BaseModel):
+    worker: WorkerChoice
+    content: str = Field(max_length=1_000_000)
+    images: list[str] = Field(default_factory=list, max_length=4)
+
+
 class Delivery(BaseModel):
+    # Older helpers see no ordinary content and cannot send it to the default agent.
+    worker_message: WorkerMessage | None = None
     id: UUID
     server_id: str
     stamp: str

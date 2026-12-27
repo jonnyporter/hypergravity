@@ -88,6 +88,7 @@ class Follower:
         self._live: Live | None = None
         self._has_begun = False
         self._own_words: str | None = None
+        self._waiting_for: str | None = None
         self._known: set[str] = set()
         self._shown: set[str] = set()
         self._running: dict[str, dict[str, Any]] = {}
@@ -106,7 +107,7 @@ class Follower:
         self._round = 0
         self._reported: dict[str, Any] | None = None
 
-    async def run(self, words: str | None = None) -> int:
+    async def run(self, words: str | None = None, *, worker: dict[str, str] | None = None) -> int:
         """Sends `words`, if there are any, and stays until the work is over."""
         loop = asyncio.get_running_loop()
         self._leave = loop.create_future()
@@ -120,7 +121,15 @@ class Follower:
             if words is not None:
                 self._own_words = words
                 kind = {"type": "steer", "mode": "queue"} if detail["is_active"] else {"type": "send_message"}
-                await live.send(json.dumps({**kind, "content": words}))
+                frame: dict[str, Any] = {**kind, "content": words}
+                if worker:
+                    items = await self._mac.get("/api/agents", params={"for_message": self._id})
+                    choice = next((row for row in items.get("turn_workers", [])
+                                   if all(row.get(k) == v for k, v in worker.items())), None)
+                    if not choice or choice.get("blocked"):
+                        raise HygProblem(one_line(choice["blocked"]) if choice else texts.NOT_OFFERED)
+                    frame["worker"] = worker
+                await live.send(json.dumps(frame))
                 if detail["is_active"]:
                     self._note("Still working. Your message will run next.")
             listening = asyncio.create_task(self._listen(live, idle=idle))
@@ -192,14 +201,26 @@ class Follower:
         match event.get("type"):
             case "status":
                 if event["state"] == "idle":
-                    return True if self._has_begun else None
+                    return True if self._has_begun and not self._waiting_for else None
                 self._has_begun = True
                 self._state(event["state"], event.get("detail") or "")
             case "model_load_progress":
                 self._status(i18n.t("hyg.follow._take", "Loading model, {value1}%", value1=round(event['progress'] * 100)))
             case "message_created":
                 self._message(event["message"])
+            case "steer_queued":
+                item = event["steer"]
+                if item["id"] == self._waiting_for or (self._own_words and item["content"] == self._own_words):
+                    if reason := (item.get("worker") or {}).get("blocked"):
+                        self._note(self._screen.bad(one_line(reason)))
+                        return False
+                    self._waiting_for = item["id"]
+            case "steer_cancelled":
+                if self._waiting_for and event.get("steer_id") == self._waiting_for:
+                    return False
             case "steer_applied":
+                if event.get("steer_id") == self._waiting_for:
+                    self._waiting_for = None
                 self._their_words(event.get("message", {}).get("content") or "")
             case "reasoning_delta":
                 self._think(event["delta"])
@@ -269,6 +290,8 @@ class Follower:
 
     def _message(self, message: dict[str, Any]) -> None:
         if message["role"] == "assistant":
+            if (worker := message.get("worker")) and message["id"] not in self._known:
+                self._note(one_line(worker["name"], strict=True))
             self._known.add(message["id"])
         elif message["role"] in ("user", "steer"):
             self._has_begun = True

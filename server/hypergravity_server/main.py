@@ -107,6 +107,7 @@ from .local_api import register_local_routes, register_overview_routes, require_
 from .keys_api import register_keys_routes
 from .model_memory import ModelMemory
 from .models import (
+    WorkerChoice,
     NEW_SESSION_TITLE,
     ApprovalDecisionRequest,
     CreateSessionRequest,
@@ -690,6 +691,12 @@ async def dispatch_ws_client_event(
                 await send_json({"type": "error", "message": str(exc)})
                 return
         extra: dict[str, Any] = {}
+        if payload.get("worker") is not None:
+            try:
+                extra["worker"] = WorkerChoice.model_validate(payload["worker"])
+            except ValidationError:
+                await send_json({"type": "error", "message": words.NOT_OFFERED})
+                return
         if raw_pins:
             extra["pins"] = raw_pins
         if raw_attachments:
@@ -739,6 +746,12 @@ async def dispatch_ws_client_event(
                 await send_json({"type": "error", "message": str(exc)})
                 return
         extra = {}
+        if payload.get("worker") is not None:
+            try:
+                extra["worker"] = WorkerChoice.model_validate(payload["worker"])
+            except ValidationError:
+                await send_json({"type": "error", "message": words.NOT_OFFERED})
+                return
         if raw_pins:
             extra["pins"] = raw_pins
         if raw_attachments:

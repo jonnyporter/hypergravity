@@ -849,7 +849,24 @@ struct PlanStep: Codable, Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
+struct TurnWorker: Codable, Identifiable, Hashable, Sendable {
+    let agentID: String
+    let modelID: String
+    let name: String
+    let modelName: String
+    var blocked: String?
+
+    var id: String { agentID + "\n" + modelID }
+    var title: String { name == modelName ? name : name + " · " + modelName }
+
+    enum CodingKeys: String, CodingKey {
+        case agentID = "agent_id", modelID = "model_id", modelName = "model_name"
+        case name, blocked
+    }
+}
+
 struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
+    var worker: TurnWorker?
     let id: String
     let content: String
     var canChange = false
@@ -865,6 +882,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id
         case content
+        case worker
         case canChange = "can_change"
         case mode
         case imageDataURLs = "image_data_urls"
@@ -893,6 +911,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        worker = c.kindly(.worker)
         canChange = try c.decodeIfPresent(Bool.self, forKey: .canChange) ?? false
         let rawMode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "queue"
         mode = SteerMode(rawValue: rawMode) ?? .queue
@@ -2060,6 +2079,7 @@ enum ClientEventValidationError: Error, Equatable, Sendable {
 }
 
 struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
+    var worker: TurnWorker?
     var promptSuggestion: String? = nil
     let id: String
     let sessionID: String
@@ -2101,6 +2121,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         case imageDataURLs = "image_data_urls"
         case toolCalls = "tool_calls"
         case createdAt = "created_at"
+        case worker
         case promptSuggestion = "prompt_suggestion"
         case thinkingSeconds = "thinking_seconds"
     }
@@ -2149,6 +2170,7 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []
         toolCalls = try c.decodeIfPresent([ToolCallItem].self, forKey: .toolCalls) ?? []
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        worker = c.kindly(.worker)
         promptSuggestion = c.kindly(.promptSuggestion)
         thinkingSeconds = try c.decodeIfPresent(Double.self, forKey: .thinkingSeconds)
         asked = try? c.decodeIfPresent(Asked.self, forKey: .asked)
@@ -2436,8 +2458,8 @@ struct BrowserCommand: Codable, Equatable, Hashable, Sendable {
 }
 
 enum ClientEvent: Encodable, Sendable {
-    case sendMessage(content: String, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?)
-    case steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?)
+    case sendMessage(content: String, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?, worker: TurnWorker? = nil)
+    case steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?, worker: TurnWorker? = nil)
     case cancelSteer(steerID: String)
     case approvalDecision(approvalID: String, decision: ApprovalDecision)
     case questionAnswer(questionID: String, answer: String)
@@ -2482,6 +2504,7 @@ enum ClientEvent: Encodable, Sendable {
         case audio
         case pins
         case mode
+        case worker
         case steerID = "steer_id"
         case approvalID = "approval_id"
         case decision
@@ -2494,8 +2517,9 @@ enum ClientEvent: Encodable, Sendable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case let .sendMessage(content, images, attachments, pins, audio):
+        case let .sendMessage(content, images, attachments, pins, audio, worker):
             try c.encode("send_message", forKey: .type)
+            try c.encodeIfPresent(worker, forKey: .worker)
             try c.encode(content, forKey: .content)
             try c.encode(images, forKey: .images)
             if !attachments.isEmpty {
@@ -2505,8 +2529,9 @@ enum ClientEvent: Encodable, Sendable {
             if let audio {
                 try c.encode(audio, forKey: .audio)
             }
-        case let .steer(content, mode, images, attachments, pins, audio):
+        case let .steer(content, mode, images, attachments, pins, audio, worker):
             try c.encode("steer", forKey: .type)
+            try c.encodeIfPresent(worker, forKey: .worker)
             try c.encode(content, forKey: .content)
             try c.encode(mode, forKey: .mode)
             try c.encode(images, forKey: .images)

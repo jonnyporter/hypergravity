@@ -537,6 +537,48 @@ def test_events_for_scripts(home: Home) -> None:
     assert events[-1] == {"type": "ended", "session_id": home.last()["id"], "outcome": "completed", "exit_code": 0}
 
 
+def test_only_the_selected_reference_sends_to_a_worker(home: Home) -> None:
+    folder = home.folder("directed")
+    (folder / "luna.md").write_text("notes")
+    there = home.terminal(folder)
+    try:
+        there.sees("Ctrl-D to exit.")
+        there.type("@Codex hello\n")
+        there.sees("Done")
+        put_stand_in(home.root / "programs" / "codex")
+        home.api("GET", "/api/agents?again=true")
+        until(lambda: any(a["id"] == "codex" and a["state"] == "ready" for a in home.api("GET", "/api/agents")["agents"]))
+        there.type("/ref @luna\n")
+        there.sees("1  Only this message  @Codex")
+        there.sees("Document  @luna.md")
+        there.type("/ref 1\n")
+        there.sees("Only this message · @Codex")
+        there.type("review\n")
+        there.sees("Done with review.")
+        there.sees("Done")
+        there.type("after\n")
+        there.sees("You wrote: after")
+        there.sees("Done")
+        detail = home.api("GET", f"/api/sessions/{home.last()['id']}")
+        assert detail["session"]["agent_id"] == "local"
+        users = [m for m in detail["messages"] if m["role"] == "user"]
+        assert [m["content"] for m in users] == ["@Codex hello", "review", "after"]
+        assert [(u.get("worker") or {}).get("model_id") for u in users] == [None, "gpt-6-luna", None]
+        there.type("/new\n")
+        there.sees("The next message starts a new session.")
+        there.type("/ref @luna\n")
+        there.sees("1  Only this message  @Codex")
+        there.type("/ref 1\n")
+        there.sees("Only this message · @Codex")
+        there.type("first\n")
+        there.sees("Done with first.")
+        there.sees("Done")
+        assert home.last()["agent_id"] == "local"
+    finally:
+        there.type("/exit\n")
+        assert there.ends() == 0
+
+
 def test_document_in_the_next_message(home: Home) -> None:
     folder = home.folder("refs")
     (folder / "roadmap.md").write_text("Long document")

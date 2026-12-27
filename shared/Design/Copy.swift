@@ -10132,6 +10132,8 @@ extension Copy {
         static var extraFolders: String { tr("Screen.extraFolders", "Extra folders for new copies") } // words: draft
         static var extraFolderHint: String { tr("Screen.extraFolderHint", "One ignored folder per line. Include only dependencies or build results.") } // words: draft
         static var ignoredFolders: String { tr("Screen.ignoredFolders", "Ignored folders") } // words: draft
+        static var oneMessage: String { tr("Screen.oneMessage", "Only this message") } // words: draft
+        static var workerGone: String { tr("Screen.workerGone", "This agent or model is unavailable. Check the helper and try again.") } // words: draft
         static func unresolvedNotes(_ count: Int) -> String {
             trPlural("Screen.unresolvedNotes", count, "{1} unresolved comment", "{1} unresolved comments", CountWords.number(count))
         }

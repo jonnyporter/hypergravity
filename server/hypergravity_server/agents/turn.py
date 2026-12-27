@@ -926,7 +926,7 @@ class AgentTurn:
 
     def begins(self, session: SessionSummary) -> None:
         """Before each prompt. What may be done can have changed since the last one."""
-        self.session = session
+        self.session = session.for_turn(self.session.worker)
         self._has_spoken = False
         self._prompt_open = True
         self.counted_step_turn = False
@@ -1022,7 +1022,8 @@ class AgentTurn:
         await self.end_message()
         await self._ensure_nets()
         message = ChatMessage(
-            id=str(uuid.uuid4()), session_id=self.session.id, role="assistant", created_at=utc_now()
+            id=str(uuid.uuid4()), session_id=self.session.id, role="assistant", created_at=utc_now(),
+            worker=self.session.worker,
         )
         self._message = message
         await self._runner.db.add_message(message)
@@ -1303,7 +1304,8 @@ class AgentTurn:
 
     async def session_now(self) -> SessionSummary:
         """With what was changed in it since the turn began."""
-        return await self._runner.db.get_session(self.session.id) or self.session
+        session = await self._runner.db.get_session(self.session.id)
+        return session.for_turn(self.session.worker) if session else self.session
 
     async def may(
         self,
@@ -1876,6 +1878,8 @@ class AgentTurn:
             return blocked
         await self._ensure_nets()
         session = await runner.db.get_session(sid)
+        if session:
+            session = session.for_turn(self.session.worker)
         computer = runner.computer
         if session is None or session.agent_id != self.session.agent_id or computer is None or not self.apps_on():
             return blocked

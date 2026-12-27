@@ -141,20 +141,24 @@ final class Conversation: Identifiable {
         sendingPins += sentPins.count
         defer { sendingPins -= sentPins.count }
         pins = []
+        let worker = socket.turnWorker
         let didSend: Bool
         if let kept = await socket.keepIfOffline(text, images: images, hasExtras: !sentPins.isEmpty || audio != nil, interrupt: now) {
             didSend = kept
+        } else if !(await socket.checkWorker(worker)) {
+            didSend = false
         } else if socket.agentState.canSteer {
             didSend = await socket.sendSteer(
-                content: text, mode: now ? .interrupt : .queue, images: images, pins: sentPins, audio: audio
+                content: text, mode: now ? .interrupt : .queue, images: images, pins: sentPins, audio: audio, worker: worker
             )
         } else {
-            didSend = await socket.sendMessage(content: text, images: images, pins: sentPins, audio: audio)
+            didSend = await socket.sendMessage(content: text, images: images, pins: sentPins, audio: audio, worker: worker)
         }
         guard didSend else {
             pins = Array((sentPins + pins).prefix(PreviewPin.maxPerMessage))
             return
         }
+        if socket.turnWorker?.id == worker?.id { socket.turnWorker = nil }
         if draft == text { draft = history.afterSend() }
         if !socket.waiting.isEmpty { MessageDrafts.shared.flush() }
         if pictures == images { pictures = [] }

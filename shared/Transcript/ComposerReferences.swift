@@ -17,14 +17,17 @@ struct ReferenceQuery: Hashable {
     }
 
     func matching(_ choices: [ComposerReference]) -> [ComposerReference] {
-        choices.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
+        choices.filter {
+            search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)
+                || $0.worker?.id.localizedCaseInsensitiveContains(search) == true
+        }
     }
 
     func inserting(_ item: ComposerReference, into message: String) -> String {
         guard ReferenceQuery(message) == self else { return message }
         if item.isSnippet { return item.text }
         var pasted = PastedDraft(message)
-        pasted.prompt = prefix + item.text + " "
+        pasted.prompt = item.worker == nil ? prefix + item.text + " " : prefix
         return pasted.message
     }
 }
@@ -34,7 +37,14 @@ struct ComposerReference: Identifiable, Hashable {
     let title: String
     let text: String
     var isSnippet = false
-    var id: String { kind + "\n" + (isSnippet ? title : text) }
+    var worker: TurnWorker?
+    var id: String { worker?.id ?? kind + "\n" + (isSnippet ? title : text) }
+
+    static func agents(_ workers: [TurnWorker], query: ReferenceQuery) -> [Self] {
+        query.matching(workers.map {
+            Self(kind: Copy.Screen.labelAgent, title: $0.title, text: "", worker: $0)
+        })
+    }
 
     static func session(_ session: SessionSummary) -> Self {
         let name = String(session.title.prefix(100))
@@ -44,10 +54,15 @@ struct ComposerReference: Identifiable, Hashable {
     }
 }
 
+extension TurnWorker {
+    var chip: String { [title, Copy.Screen.oneMessage, blocked].compactMap { $0 }.joined(separator: " · ") }
+}
+
 struct ComposerReferences: View {
     let client: APIClient
     let session: SessionSummary
     @Binding var draft: String
+    @ObservedObject var socket: SessionSocket
     var commands: [String] = []
     #if HG_TESTING
     var usesExamples = false
@@ -60,16 +75,45 @@ struct ComposerReferences: View {
     var body: some View {
         let query = ReferenceQuery(draft)
         VStack(spacing: 0) {
+            if let worker = socket.turnWorker {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(verbatim: worker.title + " · " + Copy.Screen.oneMessage).type(Sized.note)
+                        if let why = worker.blocked {
+                            Text(verbatim: why).type(Sized.note).foregroundStyle(HG.bad)
+                            Button(Copy.Setup.retry) { Task { _ = await socket.checkWorker(worker) } }
+                        }
+                    }
+                    Button { socket.turnWorker = nil } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 32, height: 36)
+                    }
+                    .accessibilityLabel(Copy.Setup.dismiss)
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .background(HG.accentText.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let query, loaded == query, !rows.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading) {
                         ForEach(rows) { row in
                             Button {
+                                guard ReferenceQuery(draft) == query else { return }
+                                if let worker = row.worker { socket.turnWorker = worker }
                                 draft = query.inserting(row, into: draft)
                             } label: {
                                 HStack {
                                     Text(row.kind).foregroundStyle(HG.muted)
-                                    Text(verbatim: row.title).lineLimit(1)
+                                    if let worker = row.worker {
+                                        VStack(alignment: .leading) {
+                                            Text(verbatim: worker.name).lineLimit(1)
+                                            Text(verbatim: worker.blocked ?? worker.modelName)
+                                                .type(Sized.note).foregroundStyle(HG.muted).lineLimit(1)
+                                        }
+                                    } else {
+                                        Text(verbatim: row.title).lineLimit(1)
+                                    }
                                     Spacer()
                                 }
                                 .frame(minHeight: 44)
@@ -143,6 +187,7 @@ struct ComposerReferences: View {
                 Item(kind: Copy.Screen.referenceRequest, title: "#\($0.number) \($0.title)", text: $0.url)
             })
         default:
+            async let available = try? client.turnWorkers(session.id)
             let matches = try? await FilesCalls(client).names(query.search, in: .session(session.id), limit: 40)
             let files = (matches?.items ?? []).compactMap { file -> Item? in
                 guard file.kind != .env, file.kind != .secret else { return nil }
@@ -153,15 +198,15 @@ struct ComposerReferences: View {
             guard !Task.isCancelled else { return [] }
             let sessions = try? await client.fetchSessions()
             let projects = try? await client.fetchProjects()
-            let agents = try? await client.fetchAgents()
+            let agents = await available ?? []
             let other = (sessions ?? []).filter { $0.id != session.id }.map(Item.session)
             let folders = (projects ?? []).map {
                 Item(kind: Copy.Screen.referenceProject, title: $0.name, text: "@" + $0.path)
             }
-            let workers = (agents ?? []).map {
-                Item(kind: Copy.Screen.labelAgent, title: $0.name, text: "@" + $0.name)
-            }
-            return files + query.matching(other + folders + workers)
+            let workers = Item.agents(agents, query: query)
+            let ready = workers.filter { $0.worker?.blocked == nil }
+            let unavailable = workers.filter { $0.worker?.blocked != nil }
+            return ready + files + query.matching(other + folders) + unavailable
         }
     }
 }
@@ -236,7 +281,8 @@ enum NextPrompt {
 #if HG_TESTING
 extension ComposerReferences {
     init(client: APIClient, session: SessionSummary, examples: [ComposerReference]) {
-        self.init(client: client, session: session, draft: .constant("/"))
+        self.init(client: client, session: session, draft: .constant("/"),
+                  socket: SessionSocket(sessionID: session.id, apiClient: client))
         usesExamples = true
         _rows = State(initialValue: examples)
         _loaded = State(initialValue: ReferenceQuery("/"))

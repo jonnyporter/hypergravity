@@ -24,11 +24,18 @@ struct WaitingMessage: Codable, Equatable, Identifiable, Sendable {
     var writtenAt: Date
     var text: String
     var images: [String]?
+    var worker: TurnWorker?
     var state = State.waiting
 
     func needsConfirmation(at now: Date) -> Bool { now.timeIntervalSince(writtenAt) > 3600 }
 
     var automatic: Bool { state == .waiting || state == .checking }
+
+    struct WorkerMessage: Encodable, Sendable {
+        let worker: TurnWorker
+        let content: String
+        let images: [String]
+    }
 
     struct PictureMessage: Encodable, Sendable {
         let caption: String
@@ -44,9 +51,11 @@ struct WaitingMessage: Codable, Equatable, Identifiable, Sendable {
         let writtenAt: Double
         let content: String?
         var pictureMessage: PictureMessage?
+        var workerMessage: WorkerMessage?
 
         enum CodingKeys: String, CodingKey {
             case id, stamp, content
+            case workerMessage = "worker_message"
             case pictureMessage = "picture_message"
             case serverID = "server_id", lastID = "last_id", afterID = "after_id", writtenAt = "written_at"
         }
@@ -57,14 +66,17 @@ struct WaitingMessage: Codable, Equatable, Identifiable, Sendable {
             case ready, busy, sent, old, changed, gone, blocked, wrong
         }
         let state: State
+        var blocked: String?
     }
 
     func request(checkOnly: Bool) -> Request {
         // Older helpers see a probe, so they cannot deliver a caption without its pictures.
-        let picture = checkOnly ? nil : images.map { PictureMessage(caption: text, images: $0) }
+        let directed = checkOnly ? nil : worker.map { WorkerMessage(worker: $0, content: text, images: images ?? []) }
+        let picture = checkOnly || directed != nil ? nil : images.map { PictureMessage(caption: text, images: $0) }
         return Request(id: id, serverID: address.serverID, stamp: address.stamp, lastID: lastID,
                        afterID: afterID, writtenAt: writtenAt.timeIntervalSince1970,
-                       content: checkOnly || picture != nil ? nil : text, pictureMessage: picture)
+                       content: checkOnly || directed != nil || picture != nil ? nil : text,
+                       pictureMessage: picture, workerMessage: directed)
     }
 }
 
@@ -116,13 +128,13 @@ final class Outbox {
 
     /// The draft can be cleared only once its replacement is on disk.
     func enqueue(_ text: String, images: [String] = [], in sessionID: String, title: String, address: DeliveryAddress,
-                 lastID: String?, now: Date = Date()) -> Bool {
+                 lastID: String?, worker: TurnWorker? = nil, now: Date = Date()) -> Bool {
         if unreadable { load() }
         guard !address.serverID.isEmpty, accepts(text, images) else { return false }
         let previous = waiting(on: address.serverID, in: sessionID).last
         let row = WaitingMessage(id: UUID().uuidString, sessionID: sessionID, title: title, address: address,
                                  lastID: lastID, afterID: previous?.id, writtenAt: now, text: text,
-                                 images: images.isEmpty ? nil : images)
+                                 images: images.isEmpty ? nil : images, worker: worker)
         return save(messages + [row])
     }
 
@@ -154,6 +166,7 @@ final class Outbox {
         new.afterID = nil
         new.writtenAt = now
         new.state = .waiting
+        new.worker?.blocked = nil
         return replace(row, with: new)
     }
 
@@ -204,7 +217,9 @@ final class Outbox {
                             guard replace(row, with: checking) else { break }
                             row = checking
                             reply = try await send(sid, row.request(checkOnly: false))
-                            if reply.state == .ready && row.images != nil { reply = .init(state: .blocked) }
+                            if reply.state == .ready && (row.images != nil || row.worker != nil) {
+                                reply = .init(state: .blocked, blocked: row.worker == nil ? nil : Copy.Screen.workerGone)
+                            }
                         }
                     }
                     guard messages.contains(row) else { break }
@@ -219,7 +234,9 @@ final class Outbox {
                     case .changed: updated.state = .changed
                     case .old: updated.state = .old
                     case .gone: updated.state = .gone
-                    case .wrong, .blocked: updated.state = .blocked
+                    case .wrong, .blocked:
+                        updated.state = .blocked
+                        updated.worker?.blocked = reply.blocked
                     }
                     _ = replace(row, with: updated)
                     break

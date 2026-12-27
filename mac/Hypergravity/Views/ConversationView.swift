@@ -540,6 +540,7 @@ struct ConversationView: View {
                         }
                     }
                     ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
+                        if let worker = steer.worker { Text(verbatim: worker.chip).type(Sized.note) }
                         QueuedMessage(
                             text: steer.content,
                             pictureCount: steer.imageDataURLs.count,
@@ -749,7 +750,7 @@ struct ConversationView: View {
                 KeyNotice(text: Bindable(conversation).draft, keys: window.keys, env: env) { send(now: false) }.padding(.horizontal, 4)
             }
             if let client = app.client {
-                ComposerReferences(client: client, session: session, draft: Bindable(conversation).draft,
+                ComposerReferences(client: client, session: session, draft: Bindable(conversation).draft, socket: socket,
                                    commands: ["/model", "/diff", "/read", "/stop", "/term", "/side"]
                                     + AgentMode.allCases.map { "/mode " + $0.rawValue })
                     .id(session.id)
@@ -1537,6 +1538,7 @@ private struct TranscriptItemView: View {
         switch item {
         case let .message(message) where message.role == .assistant:
             VStack(alignment: .leading, spacing: 4) {
+                if let worker = message.worker { Text(verbatim: worker.title).type(Sized.note).foregroundStyle(HG.accentText) }
                 MessageText(text: message.content)
                     .equatable()
                 if isLastAnswer { AnswerVoice(text: message.content, sessionID: sessionID) }

@@ -170,7 +170,19 @@ class AudioClip(BaseModel):
     size_bytes: int = Field(default=0, ge=0)
 
 
+class WorkerChoice(BaseModel):
+    agent_id: AgentID
+    model_id: str = Field(min_length=1, max_length=512)
+
+
+class TurnWorker(WorkerChoice):
+    name: str
+    model_name: str
+    blocked: str | None = None
+
+
 class QueuedSteer(BaseModel):
+    worker: TurnWorker | None = None
     can_change: bool = True
     id: str
     content: str
@@ -305,6 +317,7 @@ class PreviewPin(BaseModel):
 
 
 class ChatMessage(BaseModel):
+    worker: TurnWorker | None = None
     id: str
     session_id: str
     role: MessageRole
@@ -719,6 +732,13 @@ class SessionMove(BaseModel):
 
 
 class SessionSummary(BaseModel):
+    worker: TurnWorker | None = Field(default=None, exclude=True)
+
+    def for_turn(self, worker: TurnWorker | None) -> SessionSummary:
+        if worker is None:
+            return self
+        return self.model_copy(update={"agent_id": worker.agent_id, "model_id": worker.model_id, "worker": worker})
+
     id: str
     title: str
     title_key: str | None = Field(default=None, exclude=True)

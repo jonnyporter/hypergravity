@@ -81,6 +81,7 @@ private struct WaitingRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let worker = row.worker { Text(verbatim: worker.chip).type(Sized.note) }
             Text(verbatim: reason).foregroundStyle(HG.muted)
             if let images = row.images {
                 HStack {

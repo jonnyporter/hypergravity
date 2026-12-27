@@ -77,6 +77,8 @@ from .models import (
     PlanStepStatus,
     PreviewPin,
     QueuedSteer,
+    TurnWorker,
+    WorkerChoice,
     RunOutcome,
     SessionSummary,
     ToolCallItem,
@@ -1002,7 +1004,7 @@ class _AudioDriverProxy:
             if (
                 fresh is None
                 or not _driver_supports_audio(self._driver)
-                or not await self._runner._session_accepts_audio(fresh)
+                or not await self._runner._session_accepts_audio(fresh.for_turn(self._runner._rt(self._session_id).worker))
             ):
                 self._agents_proxy.suppress_recheck()
                 raise AgentProblem(app_words.AUDIO_UNSUPPORTED)
@@ -1044,7 +1046,7 @@ class _AudioAgentsProxy:
             if (
                 not supports_audio
                 or fresh is None
-                or not await self._runner._session_accepts_audio(fresh)
+                or not await self._runner._session_accepts_audio(fresh.for_turn(self._runner._rt(self._session_id).worker))
             ):
                 await drv.close()
                 self.suppress_recheck()
@@ -1075,10 +1077,21 @@ class _RunUsage:
     tokens: tuple[int | None, int | None, int | None] = (None, None, None)
     five_hours: float | None = None
     week: float | None = None
+    worker: TurnWorker | None = None
 
 
 @dataclass
 class _SessionRuntime:
+    worker: TurnWorker | None = None
+    # A change of agent starts a new run. Later messages keep their place behind it.
+    following: list[QueuedSteer] = field(default_factory=list)
+    following_audio: dict[str, AudioPayload] = field(default_factory=dict)
+
+    def take_following(self) -> list[QueuedSteer]:
+        pending, self.following = self.following, []
+        self.following_audio.clear()
+        return pending
+
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     active_run_id: str | None = None
     widget_run: str | None = None
@@ -1539,7 +1552,7 @@ class AgentRunner:
             rt.guard_tripped = stored
             rt.guard_trip_run_id = run_id
             rt.stopping_run_id = run_id
-            cancelled_steers = list(rt.steer_queue)
+            cancelled_steers = [*rt.steer_queue, *rt.take_following()]
             rt.steer_queue.clear()
             rt.steer_pins.clear()
             rt.pending_steer_audio.clear()
@@ -1572,7 +1585,7 @@ class AgentRunner:
             rt.guard_tripped = None
             rt.guard_trip_run_id = None
             rt.stopping_run_id = run_id
-            cancelled_steers = [*rt.guard_cancelled_steers, *rt.steer_queue]
+            cancelled_steers = [*rt.guard_cancelled_steers, *rt.steer_queue, *rt.take_following()]
             rt.guard_cancelled_steers.clear()
             rt.steer_queue.clear()
             rt.steer_pins.clear()
@@ -1727,16 +1740,80 @@ class AgentRunner:
             }
         )
 
+    async def turn_workers(self, sid: str, only: str | None = None) -> list[TurnWorker]:
+        """Choices for one message. The caller supplies ids, never a program or model path."""
+        choices: list[TurnWorker] = []
+        now = time.time()
+        blocked = self.keeper.live(sid).agent_blocked_until if sid and self.keeper else {}
+        pacer = getattr(self.agents, "pacer", None)
+        for info in self.agents.infos():
+            if (only and only != info.id) or info.id in ("phone", LOCAL_AGENT):
+                continue
+            why = None
+            outlook = pacer.outlook(info.id, now) if pacer else None
+            if info.state != "ready":
+                why = info.detail or app_words.worker_not_ready(info.name)
+            elif (blocked.get(info.id, 0) > now
+                  or any(w.used >= 1 and (not w.resets_at or w.resets_at > now) for w in info.usage)
+                  or (outlook and (outlook.used_up_until or 0) > now)):
+                why = app_words.limit_used_up(info.name)
+            models = {model.id: model.name for model in info.models}
+            models.setdefault(info.default_model, info.name)
+            for key in dict.fromkeys((info.default_model, *models)):
+                if key and len(key) <= 512:
+                    choices.append(TurnWorker(agent_id=info.id, name=info.name, model_id=key,
+                                              model_name=models[key], blocked=why))
+        if only in (None, LOCAL_AGENT):
+            try:
+                async with asyncio.timeout(4):
+                    models_here = await self.lmstudio.list_models()
+            except Exception:
+                models_here = []
+            for model in models_here:
+                if not model.id or len(model.id) > 512:
+                    continue
+                why = None
+                if model.state not in ("ready", "loaded") or not model.uses_tools or model.fit == "no":
+                    why = model.line or app_words.worker_not_ready(model.display_name)
+                elif not model.loaded:
+                    why = app_words.load_first(model.display_name)
+                choices.append(TurnWorker(agent_id=LOCAL_AGENT, name=app_words.THIS_MAC,
+                                          model_id=model.id, model_name=model.display_name, blocked=why))
+        return sorted(choices, key=lambda row: bool(row.blocked))
+
+    async def turn_worker(self, sid: str, choice: WorkerChoice) -> TurnWorker | None:
+        available = await self.turn_workers(sid, choice.agent_id)
+        return next((item for item in available if item.model_id == choice.model_id), None)
+
+    async def _selected(
+        self, sid: str, choice: WorkerChoice, queued: QueuedSteer | None = None
+    ) -> TurnWorker | None:
+        found = await self.turn_worker(sid, choice)
+        if found and not found.blocked:
+            return found
+        reason = found.blocked if found else app_words.NOT_OFFERED
+        if queued and queued.worker:
+            rt = self._rt(sid)
+            async with rt.lock:
+                if not rt.following or rt.following[0] is not queued:
+                    return None
+                queued.worker.blocked = reason
+                queued.mode = "queue"
+                item = self.get_queued_steers(sid)[len(rt.steer_queue)]
+            await self.broadcaster.broadcast(sid, {"type": "steer_queued", "steer": item.model_dump()})
+        await self.broadcaster.broadcast(sid, {"type": "error", "message": reason})
+        return None
+
     def get_queued_steers(self, session_id: str) -> list[QueuedSteer]:
         rt = self._runtimes.get(session_id)
         if rt is None:
             return []
         return [
             item.model_copy(update={
-                "pins": self._scrub_session_pins(session_id, rt.steer_pins.get(item.id, [])),
+                "pins": self._scrub_session_pins(session_id, rt.steer_pins.get(item.id, item.pins)),
                 "attachments": self._scrub_session_attachments(session_id, item.attachments),
             })
-            for item in rt.steer_queue
+            for item in (*rt.steer_queue, *rt.following)
         ]
 
     def _has_queued_steers(self, session_id: str) -> bool:
@@ -1866,7 +1943,7 @@ class AgentRunner:
                 if before is not None and value > before:
                     changes[window[0]] = round(value - before, 8)
             rt.initial_limits.clear()
-        return _RunUsage(usage, changes.get("5 hours"), changes.get("Week"))
+        return _RunUsage(usage, changes.get("5 hours"), changes.get("Week"), rt.worker)
 
     async def _close_run(
         self,
@@ -1919,7 +1996,7 @@ class AgentRunner:
         if self.asked is not None:
             await self.asked.stop(session_id)
         if active_run_id is not None:
-            await self._after_run(session_id, active_run_id)
+            await self._after_run(session_id, active_run_id, usage.worker)
             await self._record_outcome(session_id, active_run_id, run, usage)
 
     async def _end_run(
@@ -1949,6 +2026,7 @@ class AgentRunner:
             session = await self.db.get_session(session_id, include_deleted=True)
             if session is None:
                 return
+            session = session.for_turn(usage.worker)
             project_path = (
                 self.keeper.project_of(session)
                 if self.keeper is not None
@@ -1996,12 +2074,12 @@ class AgentRunner:
             return known.info.name
         return AGENT_NAMES.get(agent_id)
 
-    async def _after_run(self, session_id: str, run_id: str) -> None:
+    async def _after_run(self, session_id: str, run_id: str, worker: TurnWorker | None = None) -> None:
         if self.losses is None:
             return
         try:
             session = await self.db.get_session(session_id)
-            who = self._agent_display_name(session.agent_id) if session is not None else None
+            who = self._agent_display_name(session.for_turn(worker).agent_id) if session is not None else None
             async with asyncio.timeout(MAX_SNAPSHOT_SECONDS):
                 await self.losses.after(session_id, run_id, who)
         except Exception as exc:
@@ -2086,7 +2164,7 @@ class AgentRunner:
             rt.stopping_run_id = target_run_id or "__stopping__"
             rt.pending_interrupt = False
 
-            cancelled_steers = list(rt.steer_queue)
+            cancelled_steers = [*rt.steer_queue, *rt.take_following()]
             rt.steer_queue.clear()
             rt.steer_pins.clear()
             self._clear_run_audio(session_id, steers=True)
@@ -2853,6 +2931,7 @@ class AgentRunner:
         mode: str = "queue",
         images: list[str] | None = None,
         *,
+        worker: WorkerChoice | None = None,
         audio: dict[str, Any] | None = None,
         pins: list[PreviewPin | dict[str, Any]] | None = None,
         attachments: Sequence[MessageAttachment | dict[str, Any]] | None = None,
@@ -2882,6 +2961,7 @@ class AgentRunner:
             content,
             mode=mode,
             images=images,
+            worker=worker,
             audio_input=audio_input,
             pins=pins,
             attachments=attachments,
@@ -2894,6 +2974,7 @@ class AgentRunner:
         mode: str = "queue",
         images: list[str] | None = None,
         *,
+        worker: WorkerChoice | None = None,
         audio_input: AudioPayload | None = None,
         pins: list[PreviewPin | dict[str, Any]] | None = None,
         attachments: Sequence[MessageAttachment | dict[str, Any]] | None = None,
@@ -2910,6 +2991,10 @@ class AgentRunner:
             )
             return
 
+        selected = await self._selected(session_id, worker) if worker else None
+        if worker and not selected:
+            return
+        session = session.for_turn(selected)
         cleaned = content.strip()
         cleaned_images = [img for img in (images or []) if isinstance(img, str) and img]
         try:
@@ -2943,8 +3028,11 @@ class AgentRunner:
 
         scrubbed_pins: list[PreviewPin] = []
         scrubbed_attachments: list[MessageAttachment] = []
-        if normalized_pins or raw_attachments:
+        if selected or normalized_pins or raw_attachments:
             keys_learned = await self._learn_keys(session)
+            if selected and (not keys_learned or has_secret(cleaned) or self.nets.out_of(session_id, cleaned) != cleaned):
+                await self.broadcaster.broadcast(session_id, {"type": "error", "message": app_words.OUTBOX_PRIVATE})
+                return
             if await self.db.get_session(session_id) is None:
                 self.nets.forget(session_id)
                 await self.broadcaster.broadcast(
@@ -2984,6 +3072,7 @@ class AgentRunner:
                 driver_rejected = (
                     rt.active_run_id is not None
                     and session.agent_id != LOCAL_AGENT
+                    and not (selected or rt.worker or rt.following)
                     and rt.active_driver_supports_audio is False
                 )
             if driver_rejected or not await self._session_accepts_audio(session):
@@ -3027,12 +3116,13 @@ class AgentRunner:
                 )
                 return
 
-            if rt.active_run_id is None:
+            if rt.active_run_id is None and not rt.following:
                 start_fresh = True
             else:
                 if (
                     audio_input is not None
                     and session.agent_id != LOCAL_AGENT
+                    and not (selected or rt.worker or rt.following)
                     and rt.active_driver_supports_audio is False
                 ):
                     await self.broadcaster.broadcast(
@@ -3049,10 +3139,18 @@ class AgentRunner:
                     created_at=utc_now(),
                     attachments=scrubbed_attachments,
                 )
-                rt.steer_queue.append(steer)
-                if scrubbed_pins:
+                separate = bool(selected or rt.worker or rt.following)
+                if separate:
+                    steer.worker = selected
+                    steer.pins = scrubbed_pins
+                    rt.following.append(steer)
+                    if audio_input is not None:
+                        rt.following_audio[steer.id] = audio_input
+                else:
+                    rt.steer_queue.append(steer)
+                if not separate and scrubbed_pins:
                     rt.steer_pins[steer.id] = list(scrubbed_pins)
-                if audio_input is not None:
+                if not separate and audio_input is not None:
                     rt.pending_steer_audio[steer.id] = [audio_input]
 
                 if steer_mode == "interrupt":
@@ -3067,6 +3165,7 @@ class AgentRunner:
                 attachments=scrubbed_attachments,
                 audio_input=audio_input,
                 audio_checked_for=audio_checked_for,
+                worker=selected,
             )
             return
 
@@ -3134,14 +3233,16 @@ class AgentRunner:
         async with rt.lock:
             if self._move_lock_reason(session_id) is not None or rt.stopping_run_id is not None:
                 return False
-            for idx, item in enumerate(rt.steer_queue):
+            for idx, item in enumerate((*rt.steer_queue, *rt.following)):
                 if item.id != steer_id:
                     continue
                 if item.content != original or item.mode != "queue":
                     return False
-                if interrupt:
-                    if rt.active_run_id is None:
+                retry = interrupt and rt.active_run_id is None
+                if retry:
+                    if not rt.following or rt.following[0] is not item:
                         return False
+                elif interrupt:
                     item.mode = "interrupt"
                     cancelled = self._interrupt_step(session_id, rt)
                 elif content is not None:
@@ -3150,6 +3251,9 @@ class AgentRunner:
                 break
             else:
                 return False
+        if retry:
+            await self._start_following(session_id)
+            return True
         await self.broadcaster.broadcast(session_id, {"type": "steer_queued", "steer": changed.model_dump()})
         if interrupt:
             await self._finish_interrupt(session_id, *cancelled)
@@ -3158,12 +3262,18 @@ class AgentRunner:
     async def cancel_steer(self, session_id: str, steer_id: str) -> bool:
         rt = self._rt(session_id)
         removed = False
+        first = False
         async with rt.lock:
             if self._move_lock_reason(session_id) is not None:
                 return False
-            for idx, item in enumerate(rt.steer_queue):
+            for idx, item in enumerate((*rt.steer_queue, *rt.following)):
                 if item.id == steer_id:
-                    rt.steer_queue.pop(idx)
+                    if idx < len(rt.steer_queue):
+                        rt.steer_queue.pop(idx)
+                    else:
+                        first = idx == len(rt.steer_queue)
+                        rt.following.pop(idx - len(rt.steer_queue))
+                        rt.following_audio.pop(steer_id, None)
                     rt.steer_pins.pop(steer_id, None)
                     rt.pending_steer_audio.pop(steer_id, None)
                     removed = True
@@ -3173,6 +3283,8 @@ class AgentRunner:
                 session_id,
                 {"type": "steer_cancelled", "steer_id": steer_id},
             )
+            if first:
+                await self._start_following(session_id)
         return removed
 
     async def _drain_steers(
@@ -3706,6 +3818,7 @@ class AgentRunner:
         content: str,
         images: list[str] | None = None,
         *,
+        worker: WorkerChoice | None = None,
         delivery: Delivery | None = None,
         asked: Asked | None = None,
         audio: dict[str, Any] | None = None,
@@ -3738,6 +3851,7 @@ class AgentRunner:
             images=images,
             delivery=delivery,
             asked=asked,
+            worker=worker,
             audio_input=audio_input,
             pins=pins,
             attachments=attachments,
@@ -3749,6 +3863,8 @@ class AgentRunner:
         content: str,
         images: list[str] | None = None,
         *,
+        worker: WorkerChoice | None = None,
+        queued: QueuedSteer | None = None,
         delivery: Delivery | None = None,
         asked: Asked | None = None,
         audio_input: AudioPayload | None = None,
@@ -3756,6 +3872,9 @@ class AgentRunner:
         pins: list[PreviewPin | dict[str, Any]] | None = None,
         attachments: Sequence[MessageAttachment | dict[str, Any]] | None = None,
     ) -> None:
+        selected = await self._selected(session_id, worker, queued) if worker else None
+        if worker and not selected:
+            return
         try:
             normalized_pins = normalize_pins(pins)
         except ValidationError as exc:
@@ -3798,6 +3917,7 @@ class AgentRunner:
             pending = self.keeper.live(session_id).pending_send if self.keeper is not None else None
             if (pending is not None and pending.owner is not asyncio.current_task()) or (
                 rt.active_run_id is not None or (rt.active_task is not None and not rt.active_task.done())
+                or (rt.following and queued is None)
             ):
                 await self.broadcaster.broadcast(
                     session_id,
@@ -3807,6 +3927,13 @@ class AgentRunner:
                     },
                 )
                 return
+            if queued:
+                if not rt.following or rt.following[0] is not queued:
+                    return
+                content = queued.content
+                rt.following.pop(0)
+                rt.following_audio.pop(queued.id, None)
+            rt.worker = selected
             rt.active_run_id = run_id
             rt.active_state = "thinking"
             started_at = utc_now()
@@ -3845,6 +3972,7 @@ class AgentRunner:
                     session_id, {"type": "error", "message": message}
                 )
                 return
+            session = session.for_turn(selected)
             if audio_input is not None and (
                 audio_checked_for is None
                 or (session.agent_id, session.model_id) != audio_checked_for
@@ -3873,11 +4001,13 @@ class AgentRunner:
                 )
                 return
             if self.keeper is not None:
-                session = await self.keeper.lander.made_ready(session)
+                session = (await self.keeper.lander.made_ready(session)).for_turn(selected)
 
             # Learn `.env` values before db.add_message so search indexing and session titles scrub them.
             keys_learned = await self._learn_keys(session)
-            if delivery and (not keys_learned or has_secret(content) or self.nets.out_of(session_id, content) != content):
+            if (delivery or selected) and (
+                not keys_learned or has_secret(content) or self.nets.out_of(session_id, content) != content
+            ):
                 await self.finish_run(session_id, run_id, "error", app_words.OUTBOX_PRIVATE)
                 return
             if asked is not None and asked.do == "hand_over" and not keys_learned:
@@ -3955,6 +4085,7 @@ class AgentRunner:
                 id=str(uuid.uuid4()),
                 session_id=session_id,
                 role="user",
+                worker=selected,
                 content=content,
                 image_data_urls=cleaned_images,
                 audio_clips=[audio_input.clip] if audio_input is not None else [],
@@ -4020,7 +4151,8 @@ class AgentRunner:
 
             await self.broadcaster.broadcast(
                 session_id,
-                {"type": "message_created", "message": user_msg.model_dump()},
+                ({"type": "steer_applied", "steer_id": queued.id, "message": user_msg.model_dump()}
+                 if queued else {"type": "message_created", "message": user_msg.model_dump()}),
             )
             await self._note_files(
                 session, user_msg.id, begins_run=True, run_id=run_id, keys_learned=keys_learned
@@ -4042,7 +4174,7 @@ class AgentRunner:
             if stopped:
                 async with rt.lock:
                     self._clear_run_audio(session_id, run_id=run_id)
-                await self._after_run(session_id, run_id)
+                await self._after_run(session_id, run_id, selected)
                 return
         except GitProblem as exc:
             # Without a folder of its own it must not begin.
@@ -4052,7 +4184,7 @@ class AgentRunner:
                 if not saving and asked is None:
                     self._disk_inputs[session_id] = partial(
                         self._handle_user_message_validated, session_id, content, images,
-                        audio_input=audio_input, pins=pins, attachments=attachments,
+                        audio_input=audio_input, pins=pins, attachments=attachments, worker=selected,
                     )
                 await self._pause_for_disk(session_id, run_id)
                 return
@@ -4330,6 +4462,8 @@ class AgentRunner:
             )
 
         if not is_loaded:
+            if session.worker:
+                raise AgentProblem(app_words.load_first(session.worker.model_name))
             await self._set_status_and_broadcast(
                 session.id, "loading_model", model_words.loading_into_memory(0)
             )
@@ -4793,6 +4927,7 @@ class AgentRunner:
                 if session is None:
                     return
 
+                session = session.for_turn(rt.worker)
                 history = await self._model_history(session_id, scrub_text)
                 prepared = await prepare_step(session, history, bool(empty_replies))
 
@@ -4806,6 +4941,7 @@ class AgentRunner:
                     id=str(uuid.uuid4()),
                     session_id=session_id,
                     role="assistant",
+                    worker=rt.worker,
                     content="",
                     reasoning_content=None,
                     tool_calls=[],
@@ -4839,6 +4975,9 @@ class AgentRunner:
                         },
                     )
                     current_assistant = None
+                    if rt.following and not rt.steer_queue:
+                        await self.finish_run(session_id, run_id, "stopped", None)
+                        return
                     # Reserve an extra turn if interrupted near the ceiling (M01).
                     if turn + 1 >= max_turns and max_turns < most_turns + MAX_STEER_EXTENSION_TURNS:
                         max_turns += 1
@@ -5241,6 +5380,21 @@ class AgentRunner:
     async def _run_loop(self, session_id: str, run_id: str) -> None:
         with i18n.locale("en"):
             await self._run_in_english(session_id, run_id)
+            await self._start_following(session_id)
+
+    async def _start_following(self, session_id: str) -> None:
+        rt = self._rt(session_id)
+        if not rt.following or rt.active_run_id or rt.stopping_run_id:
+            return
+        await self.finish_before_switch(session_id)
+        if not rt.following or rt.active_run_id or rt.stopping_run_id:
+            return
+        item = rt.following[0]
+        await self._handle_user_message_validated(
+            session_id, item.content, item.image_data_urls,
+            worker=item.worker, queued=item, pins=item.pins, attachments=item.attachments,
+            audio_input=rt.following_audio.get(item.id),
+        )
 
     async def _run_in_english(self, session_id: str, run_id: str) -> None:
         rt = self._rt(session_id)
@@ -5249,6 +5403,7 @@ class AgentRunner:
             session = await self.db.get_session(session_id)
             if session is None:
                 return
+            session = session.for_turn(rt.worker)
             if (initial_disk := await self._start_guard(session, run_id)) is not None:
                 await self.trip_guard(session_id, run_id, initial_disk, cancel_run=False)
                 await self._finalize_guard_stop(session_id, run_id, session)
@@ -5490,7 +5645,7 @@ class AgentRunner:
                 )
 
             session = await self.db.get_session(session_id)
-            who = self._agent_display_name(session.agent_id) if session is not None else None
+            who = self._agent_display_name(session.for_turn(self._rt(session_id).worker).agent_id) if session else None
             answer = await self.asked.ask(session_id, name, why, who)
 
             tc.status = "completed"
