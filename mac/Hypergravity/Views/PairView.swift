@@ -264,3 +264,13 @@ struct QRView: View {
         }
     }
 }
+
+#if HG_TESTING
+extension PairView {
+    init(example: PairingWork, offersLogin: Bool = false) {
+        self.init()
+        _work = State(initialValue: example)
+        _offersLogin = State(initialValue: offersLogin)
+    }
+}
+#endif

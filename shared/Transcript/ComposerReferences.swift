@@ -49,6 +49,9 @@ struct ComposerReferences: View {
     let session: SessionSummary
     @Binding var draft: String
     var commands: [String] = []
+    #if HG_TESTING
+    var usesExamples = false
+    #endif
     @State private var rows: [ComposerReference] = []
     @State private var removing: ComposerReference?
     @State private var issue: String?
@@ -99,6 +102,9 @@ struct ComposerReferences: View {
         }
         .alert(issue ?? "", isPresented: Binding(get: { issue != nil }, set: { _ in issue = nil })) {}
         .task(id: query) {
+            #if HG_TESTING
+            if usesExamples { return }
+            #endif
             loaded = nil
             rows = []
             guard let query else { return }
@@ -226,3 +232,14 @@ enum NextPrompt {
         return nil
     }
 }
+
+#if HG_TESTING
+extension ComposerReferences {
+    init(client: APIClient, session: SessionSummary, examples: [ComposerReference]) {
+        self.init(client: client, session: session, draft: .constant("/"))
+        usesExamples = true
+        _rows = State(initialValue: examples)
+        _loaded = State(initialValue: ReferenceQuery("/"))
+    }
+}
+#endif

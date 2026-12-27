@@ -1151,3 +1151,9 @@ struct AgreedDraft: Equatable, Sendable {
         }
     }
 }
+
+#if HG_TESTING
+extension Conversation {
+    func setChangesForTesting(_ value: WorkspaceChangesResponse) { changes = value }
+}
+#endif

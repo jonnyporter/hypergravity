@@ -105,3 +105,14 @@ final class PairingWork {
         known = nil
     }
 }
+
+#if HG_TESTING
+extension PairingWork {
+    static func example(_ kind: DeviceKind, arrived: PairedPhone? = nil) -> PairingWork {
+        let work = PairingWork(kind: kind)
+        work.arrived = arrived
+        if arrived == nil { work.link = "https://example.invalid/demo" }
+        return work
+    }
+}
+#endif

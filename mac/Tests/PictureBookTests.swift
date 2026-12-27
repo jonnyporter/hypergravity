@@ -33,6 +33,13 @@ import XCTest
 
     func testPages() async throws {
         guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
+        let palette = Palette()
+        for foreground in [palette.ink, palette.dim, palette.muted, palette.accentText, palette.bad] {
+            for surface in [palette.background, palette.raised] {
+                XCTAssertGreaterThanOrEqual(foreground.contrast(with: surface), 4.5)
+            }
+        }
+        XCTAssertGreaterThanOrEqual(palette.onAccent.contrast(with: palette.accent), 4.5)
         let output = URL(fileURLWithPath: destination)
         let defaults = try TestDefaults.make(in: self)
         let app = AppModel(preferences: Preferences(defaults: defaults), login: LoginItem(keeper:
@@ -174,9 +181,132 @@ import XCTest
             store.set(page.rawValue, forKey: SettingsPage.key)
             desktop.append((page.rawValue, AnyView(SettingsView().defaultAppStorage(store))))
         }
+        typealias Page = (String, AnyView)
+        let long = "Reconcile delivery windows for international orders across time zones and holiday calendars"
+        let codex = AgentInfo(id: "codex", name: "Codex")
+        let claude = AgentInfo(id: "claude", name: "Claude Code", state: .signedOut, command: "claude auth login")
+        func example(_ items: [SessionSummary], _ agents: [AgentInfo], _ models: [ModelInfo] = []) throws -> AppModel {
+            let settings = try TestDefaults.make(in: self)
+            let model = AppModel(preferences: Preferences(defaults: settings), login: LoginItem(keeper:
+                LoginItem.Keeper(read: { .off }, add: {}, remove: {}, openSettings: {})))
+            model.setClientForTesting(client)
+            model.take(items, PendingWork(), archivedCount: 0)
+            model.setOverviewForTesting(models: models, agents: agents)
+            return model
+        }
+        var confirmations: [Page] = []
+        let actions = [
+            ("delete", "Delete the project copy?", "Delete", "Uncommitted edits will be lost."),
+            ("restore", "Restore Friday’s checkpoint?", "Restore", "Replaces edits in 14 files."),
+            ("access", "Give access to Harbor?", "Give access", "The guest can read the conversation."),
+            ("night", "End tonight’s run?", "End run", "Two tasks are still running."),
+            ("install", "Install the formatting tool?", "Install", "Runs the installer on this Mac."),
+            ("undo", "Undo selected changes?", "Undo changes", "Reverts 3 parts in 2 files.")
+        ]
+        for (name, title, action, note) in actions {
+            let irreversible = name == "delete"
+            let facts = Sure(title: title, action: action, facts: ["Harbor", long, note],
+                             undo: irreversible ? "This cannot be undone." : "You can reverse this later.",
+                             reversible: !irreversible, destructive: irreversible)
+            let prompt = SurePrompt(facts)
+            await prompt.arm()
+            confirmations.append((name, AnyView(SureSheet(prompt: prompt, submit: {}))))
+        }
+        let space = ProjectSpace(copyCount: 4, totalBytes: 9200000000, clearableBytes: 3500000000, folders: [
+            .init(copy: "Harbor", path: ".build", bytes: 3500000000, safe: true),
+            .init(copy: long, path: "Sources/International/Delivery", bytes: 2200000000)
+        ])
+        let tools: [Page] = [
+            ("space", panel { ProjectSpaceSection(state: .init(space: space), onClearCaches: {}) }),
+            ("snippets", panel {
+                ComposerReferences(client: client, session: sessions[0], examples: [
+                    .init(kind: "Command", title: "/plan", text: "/plan"),
+                    .init(kind: "Snippet", title: "Review changes", text: long, isSnippet: true),
+                    .init(kind: "Snippet", title: "Verify the weekend schedule", text: "Check it", isSnippet: true)
+                ])
+            }),
+            ("login", panel {
+                AgentSetup(agent: claude, signIn: { nil }, stop: { nil }, lookAgain: {})
+            })
+        ]
+        let paired = try example([], [codex])
+        paired.setPhonesForTesting([PairedPhone(id: "demo", name: "iPhone", connected: true, route: "lan")])
+        let pairing: [Page] = [
+            ("pair", AnyView(PairView(example: .example(.mac)))),
+            ("scan", AnyView(PairView(example: .example(.phone)))),
+            ("paired", AnyView(PairView(example: .example(.phone, arrived: paired.phones.first),
+                                        offersLogin: true).environment(paired)))
+        ]
+        app.setWorkersForTesting(nil, support: .supported)
+        let group = GroupSummary(id: "draft", title: "Weekend deliveries", parts: [
+            .init(id: "dates", title: "Calculate local dates", agentID: "codex", touches: ["Shipping/Delivery.swift"]),
+            .init(id: "tests", title: long, agentID: "codex", touches: ["Tests/DeliveryTests.swift"], after: ["dates"])
+        ])
+        let workers: [Page] = [
+            ("guest", AnyView(GuestShareSheet(session: sessions[0]))),
+            ("race", AnyView(StartRaceSheet(projectPath: sessions[0].workspacePath, initialPrompt: long,
+                                            isGitRepo: true, onStarted: { _ in }))),
+            ("split", panel { PlanGroupSection(session: sessions[0], example: group) }),
+            ("handover", panel {
+                WorkHead(title: sessions[0].title)
+                HandOverLine(message: c.socket.messages[0], asked: Asked(step: Asked.handOver),
+                             handover: .init(fromAgent: "claude", toAgent: "codex", keptAttempts: 2),
+                             isLatest: true, agents: [claude, codex])
+            })
+        ]
+        var starts: [Page] = []
+        let scenarios: [(String, [AgentInfo], [ModelInfo])] = [
+            ("empty", [], []), ("codex", [codex], []), ("signed-out", [claude], []), ("oversize", [], [models[2]])
+        ]
+        for (name, agents, available) in scenarios {
+            let demo = try example([], agents, available)
+            demo.setOffersForTesting()
+            demo.setClientForTesting(nil)
+            starts.append((name, AnyView(MainWindow(window: WindowModel()).environment(demo))))
+        }
+        var states: [Page] = []
+        for (why, line, action, title) in [
+            ("failed", "The build stopped after a compiler error.", "retry", "Try again"),
+            ("limit", "Claude Code reached its weekly limit.", "switch", "Use Codex"),
+            ("lost", "Connection lost during the check.", "retry", "Try again"),
+            ("scale", "4,000 files changed", "commit", "Commit")
+        ] {
+            let count = why == "scale" ? 300 : 1
+            var items: [SessionSummary] = []
+            for index in 0..<count {
+                var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(sessions[1])) as? [String: Any])
+                object["id"] = "s\(index)"
+                var session = try JSONDecoder().decode(SessionSummary.self, from: JSONSerialization.data(withJSONObject: object))
+                session.title = count == 1 ? rows[0].1 : "\(index) " + long
+                if count > 1 { session.workspacePath = "/example/" + long }
+                items.append(session)
+            }
+            var work = failed
+            work.why = why == "scale" ? "changed" : why
+            work.line = line
+            work.checks = nil
+            work.next = Work.Step(try XCTUnwrap(Work.Action(rawValue: action)), title, agentID: why == "limit" ? "codex" : nil)
+            items[0].work = work
+            let demo = try example(items, [codex])
+            let main = WindowModel()
+            main.show("s0")
+            let chat = try XCTUnwrap(demo.conversation("s0"))
+            chat.socket.messages = [ChatMessage(id: "question", sessionID: "s0", role: .user, content: long)]
+            if why == "lost" { demo.setConnectedForTesting(false) }
+            if why == "scale" {
+                let files = (1...4000).map { ChangedFileItem(path: "Shipping/Region-\($0)/InternationalDeliveryCalendar.swift",
+                                                            status: "M", diff: "@@ -1 +1 @@\n-18\n+17\n") }
+                chat.setChangesForTesting(.init(isGitRepo: true, branch: "weekend", files: files))
+                main.open(.changes)
+            }
+            states.append((why, AnyView(MainWindow(window: main).environment(demo))))
+        }
         for width in [390, 1000, 1440] {
             let height = width == 390 ? 844 : (width == 1000 ? 640 : 900)
-            let groups = width == 390 ? [("shared", shared)] : [("shared", shared), ("mac", desktop)]
+            var groups = [("shared", shared), ("questions", confirmations), ("tools", tools)]
+            if width != 390 {
+                groups += [("mac", desktop), ("pairing", pairing), ("workers", workers), ("starts", starts), ("states", states)]
+            }
             for (group, pages) in groups {
                 let columns = width == 390 ? 3 : 2
                 let w = width == 390 ? 315 : 615

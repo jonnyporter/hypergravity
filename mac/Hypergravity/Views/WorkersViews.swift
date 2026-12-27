@@ -1752,3 +1752,12 @@ struct PlanGroupRow: View {
         .accessibilityHint(isExpanded ? Copy.Screen.labelHidesParts : Copy.Screen.labelShowsParts) // words: draft
     }
 }
+
+#if HG_TESTING
+extension PlanGroupSection {
+    init(session: SessionSummary, example: GroupSummary) {
+        self.init(session: session, steps: session.planSteps, groupRef: nil, isGitRepo: true, isQuiet: false)
+        _draft = State(initialValue: example)
+    }
+}
+#endif

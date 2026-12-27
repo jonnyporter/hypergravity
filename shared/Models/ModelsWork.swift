@@ -2106,3 +2106,12 @@ enum ModelSettingsModel {
         return isLMStudioInstalled || runWith == .lmstudio
     }
 }
+
+#if HG_TESTING
+extension ModelsWork {
+    func setOfferForTesting() {
+        suggested = [ModelOffer(repo: "sample/Bay", displayName: "Bay 3B", engine: "mlx", sizeBytes: 2200000000)]
+        hasLoadedSuggested = true
+    }
+}
+#endif

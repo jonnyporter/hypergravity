@@ -282,6 +282,14 @@ final class AppModel {
     }
 
     #if HG_TESTING
+    func setOffersForTesting() {
+        guard let client else { return }
+        let work = ModelsWork(client)
+        work.take(ModelsResponse(models: models, engines: ["mlx": EngineStatus(there: true)]))
+        work.setOfferForTesting()
+        modelsWork = work
+    }
+
     func setOverviewForTesting(models: [ModelInfo], agents: [AgentInfo]) {
         self.models = models
         self.agents = agents
