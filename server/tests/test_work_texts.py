@@ -74,6 +74,10 @@ class _FakeDriver:
         self._holder["opened"] = True
 
     async def prompt(self, text: str, images: list[str]) -> Any:
+        await self._turn._runner._wait_pending_taint(self._turn.session.id)
+        assert self._turn._runner.tainted_by(self._turn.session.id)
+        assert not await self._turn.approve_outer_proxy_call("command")
+        assert (await self._turn.call_proxy_tool("run_command", {}))[1]
         self._holder["prompt"] = text
         self._holder["images"] = images
         self._holder["may_run"] = await self._turn.may("t1", command="git commit -m bad")
@@ -560,3 +564,41 @@ async def test_agent_closes_before_temp_cwd_is_removed(tmp_path: Path) -> None:
     assert fallback.source == "git"
     assert fail_agents.calls[0]["cwd_exists_at_close"] is True
     assert not Path(fail_agents.calls[0]["cwd"]).exists()
+
+
+async def test_side_question_is_private_and_does_not_interrupt(tmp_path: Path) -> None:
+    secret = "testsidekey0987654321"
+    (tmp_path / ".env").write_text(f"API_TOKEN={secret}\n")
+    db = Database(tmp_path / "side.db")
+    await db.init()
+    session = await db.create_session(title="Test", workspace_path=str(tmp_path), agent_id="local", model_id="default")
+    await db.add_message(ChatMessage(id="prior", session_id=session.id, role="assistant",
+                                     content=f"Use a blue button {secret}", created_at=session.created_at))
+    before = await db.list_messages(session.id)
+    lm = _FakeLM(["loaded"], f"Blue {secret}")
+    writer = WorkTexts(db, lm, None, Nets())
+    answer = await writer.side(session, f"What color? {secret}", None)
+    assert "Blue" in answer and secret not in answer
+    prompt = str(lm.prompts)
+    assert "blue button" in prompt and "What color?" in prompt and secret not in prompt
+    assert before == await db.list_messages(session.id)
+    assert (await db.get_session(session.id)).title == "Test"
+    unavailable = session.model_copy(update={"model_id": "not-loaded"})
+    with pytest.raises(GitProblem):
+        await writer.side(unavailable, "Keep this on the chosen model", None)
+    assert len(lm.prompts) == 1
+
+
+async def test_side_question_never_switches_accounts(tmp_path: Path) -> None:
+    agents = _FakeAgents([AgentInfo(id="claude", name="Claude Code", state="ready")], "ok")
+    from types import SimpleNamespace
+    runner = SimpleNamespace(agents=agents)
+    writer = WorkTexts(None, None, agents, Nets())
+    with pytest.raises(GitProblem):
+        await writer.side(_session(tmp_path), "Which file?", runner)
+    assert not agents.calls
+    assert await writer.side(_session(tmp_path, agent_id="claude"), "Which file?", runner) == "ok"
+    call = agents.calls[0]
+    assert not call["may_run"]
+    assert call["ref"] is None and call["sandbox_policy"] == "read_only"
+    assert call["cwd"] != str(tmp_path) and not Path(call["cwd"]).exists()

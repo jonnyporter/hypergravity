@@ -33,7 +33,7 @@ final class MacTerminal {
 
     var entries: [ComposerSlashModel.ActionEntry] {
         ComposerSlashModel.actionEntries(from: actions?.actions ?? [],
-                                         reservedWords: ["/term", "/diff", "/stop", "/mode", "/model"])
+                                         reservedWords: ["/side", "/term", "/diff", "/stop", "/mode", "/model"])
     }
 
     func pick(_ draft: String) -> Bool {
@@ -396,7 +396,7 @@ struct TerminalChoices: View {
                 ProgressView(Copy.Actions.starting).controlSize(.small)
             } else if choosing {
                 let query = String(conversation.draft.dropFirst())
-                let builtins = ["/diff", "/model", "/stop", "/mode ", "/term"].filter {
+                let builtins = ["/side", "/diff", "/model", "/stop", "/mode ", "/term"].filter {
                     $0.hasPrefix(conversation.draft)
                 }
                 let matches = terminal.entries.filter { $0.word.hasPrefix(conversation.draft.lowercased()) ||

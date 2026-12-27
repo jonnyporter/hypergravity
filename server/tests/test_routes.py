@@ -221,6 +221,7 @@ _ROUTES = {
     f"GET {_SESSION}/dictionary": 404,
     f"GET {_SESSION}/git": 404,
     f"POST {_SESSION}/git/commit": 404,
+    f"POST {_SESSION}/side": 404,
     f"POST {_SESSION}/git/draft": 404,
     f"GET {_SESSION}/request": 404,
     f"POST {_SESSION}/request/{{action}}": 404,

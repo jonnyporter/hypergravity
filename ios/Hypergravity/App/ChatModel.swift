@@ -11,6 +11,7 @@ final class ChatModel: ObservableObject, Hashable {
 
     /// With the choices just made, whether the Mac has confirmed them or not.
     @Published private(set) var session: SessionSummary
+    @Published var sideQuestion: SideQuestion?
     @Published var linkSource: String?
     @Published var draft = "" { didSet { keepDraft() } }
     lazy var voice = VoiceControlsModel()

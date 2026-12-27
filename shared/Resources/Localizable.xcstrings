@@ -17279,6 +17279,28 @@
         }
       }
     },
+    "Screen.sideQuestion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Side question"
+          }
+        }
+      }
+    },
+    "Screen.sideHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uses recent messages. The answer stays out of the conversation."
+          }
+        }
+      }
+    },
     "Tools.tooManyToolsCapped": {
       "extractionState": "manual",
       "localizations": {

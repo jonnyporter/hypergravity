@@ -27,6 +27,10 @@ from .work_texts import Draft, DraftRequest, WorkTexts
 from .work_why import NOTE_MISSING, WhyLine
 
 
+class SideQuestion(BaseModel, extra="forbid"):
+    question: str = Field(min_length=1, max_length=20000)
+
+
 class ProjectBody(BaseModel, extra="forbid"):
     path: str = Field(min_length=1, max_length=4096)
 
@@ -99,6 +103,12 @@ def register_project_routes(app: FastAPI, require_auth: Callable[..., Any]) -> N
     @app.post("/api/project/clone", dependencies=change)
     async def clone(body: CloneRequest) -> ClonePlan | None:
         return await clones.handle(body)
+
+    @app.post("/api/sessions/{session_id}/side", dependencies=change)
+    async def side(session: Session, body: SideQuestion) -> dict[str, str]:
+        state = app.state
+        writer = WorkTexts(state.db, state.lmstudio, state.agent.agents, state.agent.nets)
+        return {"answer": await _ask(writer.side(session, body.question, state.agent))}
 
     @app.post("/api/sessions/{session_id}/git/draft", dependencies=look)
     async def draft(session: Session, body: DraftRequest, request: Request) -> Draft:

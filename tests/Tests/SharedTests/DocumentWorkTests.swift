@@ -3,6 +3,14 @@ import Testing
 @testable import Shared
 
 struct DocumentWorkTests {
+    @Test func sideQuestionPreservesCaseAndBreaks() {
+        #expect(SideQuestion.command("/side Why B?\nWhy A?")?.text == "Why B?\nWhy A?")
+        #expect(SideQuestion.command("/side")?.text == "")
+        #expect(SideQuestion.command("/sideways") == nil)
+        #expect(SideQuestion.keyName(in: "Check " + "AKIA" + "IOSFODNN7EXAMPLE") == "AWS_ACCESS_KEY_ID")
+        #expect(SideQuestion.keyName(in: "Why B?") == nil)
+    }
+
     @Test func largePasteRoundTripsAndCanBecomeTextAgain() {
         var draft = PastedDraft("Before after")
         let lines = String(repeating: "one\r\n", count: 200) + "~~~"

@@ -102,7 +102,7 @@ struct ChatScreen: View {
     }
 
     private var showsSessionMenu: Bool {
-        appState.terminalSupport.showsEntry || showsShareAction || showsMoveAction || showsForkAction
+        chat.isWorking || appState.terminalSupport.showsEntry || showsShareAction || showsMoveAction || showsForkAction
             || offersPreview || chat.work?.proof?.hasProof == true || offersGoal
     }
 
@@ -301,6 +301,9 @@ struct ChatScreen: View {
             showsMoveSheet = false
         }
         // A sheet does not always inherit these, and would crash without them.
+        .sheet(item: $chat.sideQuestion) { side in
+            SideQuestionSheet(client: chat.client, sessionID: chat.session.id, question: side.text)
+        }
         .sheet(isPresented: $showsReach) { ReachSheet(chat: chat).environmentObject(navigator) }
         .sheet(isPresented: $showsTip, onDismiss: tipJar.dismissPrompt) { TipScreen().environmentObject(tipJar) }
         .sheet(isPresented: $showsShareSheet) {
@@ -588,6 +591,7 @@ struct ChatScreen: View {
 
     private var sessionMenu: some View {
         Menu {
+            Button(Copy.Screen.sideQuestion) { chat.sideQuestion = SideQuestion() }
             if offersGoal {
                 Button(Copy.Agreed.goal) {
                     chat.voice.cancelAll()

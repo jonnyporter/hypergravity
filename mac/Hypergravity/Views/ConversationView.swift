@@ -162,6 +162,11 @@ struct ConversationView: View {
                 resetCareProblem = nil
             }
         }
+        .sheet(item: Bindable(conversation).sideQuestion) { side in
+            if let client = app.client {
+                SideQuestionSheet(client: client, sessionID: session.id, question: side.text)
+            }
+        }
         .sheet(item: $quoting) { message in
             QuoteSheet(message: message) { quote in
                 guard message.sessionID == conversation.id else { return }
@@ -273,6 +278,11 @@ struct ConversationView: View {
                 if !facts.isEmpty { FactLine(facts: facts) { window.toggle(WindowModel.Side($0)) } }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if isWorking {
+                Button { conversation.sideQuestion = SideQuestion() } label: {
+                    Image(systemName: "questionmark.bubble").accessibilityLabel(Copy.Screen.sideQuestion)
+                }.buttonStyle(.plain).help(Copy.Screen.sideQuestion)
+            }
             SessionPlacesMenu(session: session).id(session.id)
             // Once the panel shows one of them, it has the same names at its own top.
             if window.side == nil || window.openApproval != nil {
@@ -1570,6 +1580,10 @@ private struct SessionFolder: View {
 enum SlashCommand {
     /// `true` when the text was one of them and nothing has to be sent.
     static func run(_ text: String, session: SessionSummary, window: WindowModel, app: AppModel) -> Bool {
+        if let side = SideQuestion.command(text) {
+            app.conversation(session.id)?.sideQuestion = side
+            return true
+        }
         let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: " ").map(String.init)
         guard let word = parts.first, word.hasPrefix("/"), parts.count <= 2 else { return false }
         switch word {

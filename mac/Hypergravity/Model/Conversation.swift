@@ -26,6 +26,7 @@ final class Conversation: Identifiable {
     @ObservationIgnored private let client: APIClient
 
     /// What is in the message box. It stays when another session is chosen.
+    var sideQuestion: SideQuestion?
     var draft = "" { didSet { keepDraft() } }
     var pictures: [String] = [] { didSet { keepDraft() } }
     var pins: [PreviewPin] = []

@@ -71,6 +71,7 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "POST /api/tools/skill-folders": "mac_only",
     "DELETE /api/tools/skill-folders": "mac_only",
     "POST /api/sessions/{session_id}/reset-care": "all",
+    "POST /api/sessions/{session_id}/side": "all",
     "POST /api/sessions/{session_id}/git/draft": "look",
     "GET /api/project/merge-all": "look",
     "POST /api/project/merge-all": "all",

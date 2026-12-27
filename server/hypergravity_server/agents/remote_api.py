@@ -1008,6 +1008,7 @@ async def stream_endpoint_turn(
     *,
     scrubber: SecretScrubber,
     preview_ready: bool = False,
+    side: tuple[str, str] | None = None,
     nudge: bool = False,
     agreed: Agreed | None = None,
     project_instructions: Instructions | None = None,
@@ -1058,7 +1059,14 @@ async def stream_endpoint_turn(
             reader = AnthropicAnswerReader(source=endpoint.name)
         else:
             raise AgentProblem(words.ENDPOINT_NOT_CONFIGURED)
-        if not preview_ready:
+        if side:
+            system, prompt = map(scrubber.scrub, side)
+            body = {"model": model, "stream": True, "messages": [{"role": "user", "content": prompt}]}
+            if endpoint.protocol == "anthropic":
+                body.update(system=system, max_tokens=2048)
+            else:
+                body["messages"].insert(0, {"role": "system", "content": system})
+        elif not preview_ready:
             body["tools"] = [spec for spec in body["tools"]
                              if spec.get("function", spec).get("name") not in PREVIEW_TOOLS]
     except EndpointURLError as exc:
@@ -1075,6 +1083,25 @@ async def stream_endpoint_turn(
     async with aclosing(stream) as events:  # type: ignore[type-var]
         async for event in events:
             yield event
+
+
+async def side_answer(endpoint: RemoteEndpoint, session: SessionSummary, system: str, prompt: str) -> str | None:
+    try:
+        key = await asyncio.to_thread(KeychainStore().get, endpoint.keychain_ref)
+        if not key:
+            return None
+        scrubber = SecretScrubber(key)
+        answer = ""
+        stream = stream_endpoint_turn(endpoint, key, session, [], scrubber=scrubber, side=(system, prompt))
+        async with asyncio.timeout(40), aclosing(stream) as events:
+            async for event in events:
+                if event.kind == "content_delta" and event.text:
+                    answer += event.text
+                    if len(answer) >= 32000:
+                        break
+        return scrubber.scrub(answer[:32000]).strip()
+    except Exception:
+        return None
 
 
 async def run_remote_api(

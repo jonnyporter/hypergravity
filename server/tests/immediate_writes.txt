@@ -26,7 +26,7 @@ POST project/clone
 # Start work in front of the person. A branch here is a fresh branch. Keeping a winner keeps both copies.
 POST groups groups/propose groups/{}/start imports/scan imports/{}/continue project/checkpoints project/init
 POST races races/{}/keep sessions sessions/import-phone sessions/{}/fix sessions/{}/git/branch
-POST sessions/{}/git/draft sessions/{}/review simulators/boot simulators/{}/tap terminals terminals/{}/excerpt
+POST sessions/{}/side sessions/{}/git/draft sessions/{}/review simulators/boot simulators/{}/tap terminals terminals/{}/excerpt
 
 # Configure, test or sign in. System and provider permission prompts belong to their owners.
 POST agents/accounts agents/acp agents/endpoints agents/endpoints/{}/test agents/{}/sign-in

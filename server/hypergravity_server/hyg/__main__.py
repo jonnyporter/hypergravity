@@ -54,6 +54,7 @@ def _help() -> str:
 hyg, Hypergravity in Terminal
 
   hyg "fix the failing test"      start a new session in this folder
+  hyg side "why this change?"     ask without adding to the session
   hyg ask "why is it slow?"       ask a question without changing files
   hyg plan "split the importer"   make a plan without changing files
   hyg                             start an interactive session
@@ -281,6 +282,9 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     watch = add("watch", c.watch, on_session=True)
     watch.add_argument("--thoughts", action="store_true")
     watch.add_argument("--json", action="store_true")
+    side = add("side", c.side)
+    side.add_argument("question", nargs="+")
+    side.add_argument("-s", "--session", nargs=1, default=[])
     add("stop", c.stop, on_session=True)
     new = add("new", c.new_project)
     new.add_argument("address")

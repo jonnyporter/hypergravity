@@ -10065,6 +10065,8 @@ extension Copy {
     }
 
     enum Screen {
+        static var sideHint: String { tr("Screen.sideHint", "Uses recent messages. The answer stays out of the conversation.") } // words: draft
+        static var sideQuestion: String { tr("Screen.sideQuestion", "Side question") } // words: draft
         static func unresolvedNotes(_ count: Int) -> String {
             trPlural("Screen.unresolvedNotes", count, "{1} unresolved comment", "{1} unresolved comments", CountWords.number(count))
         }

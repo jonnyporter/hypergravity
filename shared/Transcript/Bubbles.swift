@@ -577,3 +577,64 @@ struct PasteFiles: View {
         }
     }
 }
+
+struct SideQuestion: Identifiable {
+    let id = UUID()
+    var text = ""
+
+    static func keyName(in question: String) -> String? {
+        KeyFinder.keys(in: question).first?.name
+    }
+
+    static func command(_ draft: String) -> Self? {
+        let words = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard words.prefix(while: { !$0.isWhitespace }).lowercased() == "/side" else { return nil }
+        return Self(text: String(words.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+struct SideQuestionSheet: View {
+    let client: APIClient
+    let sessionID: String
+    @State var question: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var request: String?
+    @State private var answer = ""
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(Copy.Screen.sideQuestion).font(.headline)
+                Spacer()
+                Button(Copy.List.done) { dismiss() }
+            }
+            Text(Copy.Screen.sideHint).foregroundStyle(HG.muted)
+            TextField(Copy.Screen.sideQuestion, text: $question, axis: .vertical)
+                .lineLimit(1...6).textFieldStyle(.roundedBorder).disabled(request != nil)
+            HStack {
+                Button(Copy.Screen.labelSend) {
+                    answer = ""
+                    error = nil
+                    if let name = SideQuestion.keyName(in: question) {
+                        error = Copy.Env.keyInMessage(name, isStopped: true)
+                        return
+                    }
+                    request = question
+                }.disabled(request != nil || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if request != nil { ProgressView().controlSize(.small) }
+            }
+            if let error { Text(error).foregroundStyle(HG.muted) }
+            ScrollView {
+                Text(verbatim: answer).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(20).frame(minWidth: 300, idealWidth: 480, minHeight: 320, idealHeight: 460)
+        .task(id: request) {
+            guard let request else { return }
+            defer { self.request = nil }
+            do { answer = try await client.askSide(sessionID: sessionID, question: request) }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+}

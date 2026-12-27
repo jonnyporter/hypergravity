@@ -1808,3 +1808,24 @@ async def test_clean_handover_drops_import_and_old_messages(harness: _Harness) -
         ))
     history = await harness.runner._model_history(session.id, None)
     assert [msg.content for msg in history] == ["Start again"]
+
+
+@pytest.mark.parametrize("protocol", ["anthropic", "openai"])
+async def test_side_answer_does_not_offer_tools(harness: _Harness, monkeypatch: pytest.MonkeyPatch, protocol: str) -> None:
+    harness.register_endpoint(protocol=protocol)
+    session = await harness.session()
+    endpoint = remote_api.resolve_endpoint(harness.runner, session.agent_id)
+    assert endpoint
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert not {"tools", "tool_choice"} & body.keys()
+        assert body["messages"][-1]["content"] == "which color?"
+        data = ({"content": [{"type": "text", "text": "blue"}], "stop_reason": "end_turn"}
+                if protocol == "anthropic" else {"choices": [{"message": {"content": "blue"}, "finish_reason": "stop"}]})
+        return httpx.Response(200, json=data)
+
+    requests, _ = _install_mock_httpx(monkeypatch, reply)
+    assert await remote_api.side_answer(endpoint, session, "Answer only", "which color?") == "blue"
+    assert len(requests) == 1
+    assert not await harness.runner.db.list_messages(session.id)

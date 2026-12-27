@@ -237,6 +237,17 @@ def home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Home]:
 # ---------------------------------------------------------------- the whole way
 
 
+def test_side_answer_stays_out_of_session(home: Home) -> None:
+    folder = home.folder("side")
+    assert home.hyg(folder, "cobalt").returncode == 0
+    path = f"/api/sessions/{home.last()['id']}"
+    before = home.api("GET", path)["messages"]
+    answer = home.hyg(folder, "side", "which color?")
+    assert answer.returncode == 0, answer.stderr
+    assert "cobalt" in answer.stdout and "which color?" in answer.stdout
+    assert before == home.api("GET", path)["messages"]
+
+
 def test_the_answer_alone_goes_to_the_output(home: Home) -> None:
     done = home.hyg(home.folder("answer"), "what is this")
     assert done.returncode == 0, done.stderr

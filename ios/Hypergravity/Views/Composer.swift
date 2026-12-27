@@ -4,13 +4,14 @@ import UniformTypeIdentifiers
 
 /// The commands that can be typed instead of a message.
 enum ChatCommand: String, CaseIterable, Identifiable {
-    case model, diff, mode, read, stop, term
+    case model, diff, mode, read, stop, term, side
 
     var id: String { rawValue }
     var word: String { "/" + rawValue }
 
     var note: String {
         switch self {
+        case .side: return Copy.Screen.sideQuestion
         case .model: return Copy.Screen.labelSwitchAgentOrModel
         case .diff: return Copy.Screen.labelShowChanges
         case .mode: return Copy.Screen.labelChangeModeAndAccess
@@ -679,7 +680,8 @@ struct ComposerBar: View {
             _ = run("/read")
             return
         }
-        if isCommand, run(chat.draft) { return }
+        // Keep attachments in the composer. A side question must never become a normal turn.
+        if isCommand || SideQuestion.command(chat.draft) != nil, run(chat.draft) { return }
         // A key belongs into a file and not into a conversation, so a message with one waits.
         guard chat.canSend, keys.maySend(chat.draft) else { return }
         isTyping.wrappedValue = false
@@ -694,6 +696,7 @@ struct ComposerBar: View {
             chat.draft = ""
             isTyping.wrappedValue = false
             switch command {
+            case .side: chat.sideQuestion = SideQuestion.command(typed)
             case .model: navigator.open(.chatModels(chat))
             case .diff: navigator.open(.chatChanges(chat))
             case .read: chat.readLastAnswer()

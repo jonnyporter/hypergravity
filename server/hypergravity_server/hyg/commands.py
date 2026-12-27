@@ -768,6 +768,14 @@ async def watch(desk: Desk) -> int:
     return await follow(desk, session, None, stops=False)
 
 
+async def side(desk: Desk) -> int:
+    session = await desk.session()
+    response = await desk.mac.post(f"/api/sessions/{session['id']}/side",
+                                   {"question": " ".join(desk.args.question)}, limit=65)
+    desk.screen.tell(plain(response["answer"], strict=True))
+    return DONE
+
+
 async def stop(desk: Desk) -> int:
     import json
 
