@@ -81,6 +81,14 @@ It is the app's dot (`HG.dot`), a small hot sphere on a real orbit. In the hole'
 9. **Line and glow.** The rest of the orbit is a line of one pixel with 0.8% of the dot's light. Around the body lies a glow of 3.5% that falls with (1 − d / 6)^5 and is gone after six radii.
 10. **Still.** 45° after the right side, at the upper right. With 30 pictures a second it moves by itself, and it stands still with reduced motion, low power and heat.
 
+**The hole behind a conversation** (`HolePhotograph`, `HoleBehind`, `HoleLeaving`). When the first words are sent, the hole of the start page goes out of focus in 2.8 seconds: the camera rises to 17 degrees beside its axis, the outer disk and the stars go dark, the blur grows and its time runs slower until it stands. What stays is one kept picture, 384 pixels wide, worked out once from sixteen points of light in the shape of the photograph of M87* (Event Horizon Telescope, 2017). No shader, no blur and no clock belong to it, so a conversation at rest draws nothing for it.
+
+- It keeps the hole's own colours, at every setting: cream where the gas is hot and golden brown where it is cooler, measured on our own hole drawn out of focus. It never has the orange of that photograph.
+- It begins where the hole of the start page stands, with the gas and the stars of that moment. The page that is left draws the first part of the way and the conversation the rest, and one takes the place of the other without a slide. Where the page had no hole, such as above the keyboard, it comes out of the dark.
+- While only a few first words stand there it has three quarters of its light. As soon as there is something to read it steps back in 1.2 seconds, to a light on whose brightest place even `HG.dim` keeps 4.5 to 1 (`rest`, `everyWordCanBeReadOnIt`). Long first words and pictures get that light from the start.
+- Reduce Motion shows the picture at once. Increase Contrast shows none.
+- It stays where it is when the keyboard or a long message makes the page shorter. A session that is opened again has it at rest from the start.
+
 **The sky around the hole of a new session** (`HoleSky`, `HoleSwarm`, `hypergravityHoleInSky`). One picture, 3.2 times as wide as the hole and 2.3 times as high, that gets lost towards the outside, sooner below the hole where words stand. Nothing of it takes room or touches. The hole and all stars run by one clock, and the same bent light goes through everything:
 
 - *Far stars* stand behind the hole. The sky turns twice behind it while the clock of the gas goes round once, so one turn takes about 11 minutes at the speed of the start page. Each pixel looks up where its light really comes from, so stars swing round the ring and are drawn out into arcs there. Each has a size of its own, and what is magnified gets larger, not brighter.

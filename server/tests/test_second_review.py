@@ -859,8 +859,10 @@ async def test_review_with_fake_agents_enforces_read_only_mode(
 async def test_a_review_has_an_answer_for_everything_that_an_agent_asks(tmp_path: Path) -> None:
     """The agents work with the usual turn and with this one. What only the usual one has would end every review."""
     agents = Path(work_review.__file__).parent / "agents"
-    code = "\n".join(path.read_text() for path in agents.glob("*.py") if path.name != "turn.py")
-    asked = set(re.findall(r"self\._turn\.(\w+)", code)) - {"process", "preview_ready"}  # One is set, the other asked of the usual turn only.
+    lines = [line for path in agents.glob("*.py") if path.name != "turn.py" for line in path.read_text().splitlines()]
+    # A line that looks which of the two it is may ask for more.
+    code = "\n".join(line for line in lines if "isinstance(self._turn, AgentTurn)" not in line)
+    asked = set(re.findall(r"self\._turn\.(\w+)", code)) - {"process"}  # This one is set.
     assert {"may", "is_given"} <= asked
     db = Database(tmp_path / "sample.db")
     await db.init()

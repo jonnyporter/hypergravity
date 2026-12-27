@@ -118,6 +118,7 @@ struct FirstMessage<More: View>: View {
                     if !isBoxFirst { Spacer(minLength: 16) }
                     if showsHole {
                         BlackHoleView(state: .opening, size: holeSize, framing: .open, touch: .turnAndRipple, hasSky: true)
+                            .leavesFromHere()
                             .frame(maxWidth: .infinity)
                             .accessibilityHidden(true)
                             .transition(.opacity)
@@ -135,6 +136,9 @@ struct FirstMessage<More: View>: View {
             if !isBoxFirst { box }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
+        .background {
+            if hasHole, let said { HoleBehind(leaves: true, isRead: HoleBehind.coversMuch(said.message)) }
+        }
         .disabled(first.isStarting)
         .looksForKeys(in: draft.prompt, keys)
         .background {

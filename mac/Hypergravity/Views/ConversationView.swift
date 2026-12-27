@@ -608,6 +608,14 @@ struct ConversationView: View {
             .environment(\.mcpAppHost, appHost)
             .environment(\.putBackStep) { [socket] id in Task { await socket.putBack(id) } }
             .environment(\.openAskedSession) { id in openFork(id, nil) }
+            .background {
+                if !isBlank, !items.isEmpty || socket.firstWords != nil {
+                    HoleBehind(
+                        begins: socket.firstWords != nil,
+                        isRead: now.approval != nil || now.question != nil || HoleBehind.isRead(items, said: socket.saidFirst)
+                    )
+                }
+            }
             .onChange(of: items.count, initial: true) { _, count in earlier.changed(count: count, isAtEnd: end.isAtEnd) }
             .onChange(of: socket.messages.count) { old, new in
                 if Self.shouldJumpToEndOnMessagesChange(
@@ -1505,6 +1513,7 @@ private struct BlankSession: View {
         ViewThatFits(in: .vertical) {
             VStack(spacing: 14) {
                 BlackHoleView(state: .idle, size: 230, framing: .open, touch: .turnAndRipple, hasSky: true)
+                    .leavesFromHere()
                 words
                 points.padding(.top, 10)
             }

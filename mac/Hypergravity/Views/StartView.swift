@@ -57,6 +57,9 @@ struct StartView: View {
                 .accessibilityHidden(window.isStarting)
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: grown)
+            .background {
+                if let said { HoleBehind(leaves: true, isRead: HoleBehind.coversMuch(said.message)) }
+            }
             // Where it stands in the conversation too, so only the box moves.
             .background(alignment: .top) {
                 if let said {
@@ -372,6 +375,7 @@ private struct StartHole: View {
     var body: some View {
         BlackHoleView(state: .opening, size: size, framing: .open, touch: .turnAndRipple, hasSky: true)
             .accessibilityHidden(true)
+            .leavesFromHere()
             .scaleEffect(opened || isStill ? 1 : 0.86)
             .onAppear {
                 guard !isStill else { return }
