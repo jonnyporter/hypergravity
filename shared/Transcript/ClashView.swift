@@ -198,88 +198,37 @@ private struct ClashBlock: View {
     let signWidth: CGFloat
     let minWidth: CGFloat
 
-    @ScaledMetric(relativeTo: .footnote) private var natural: CGFloat = 13 * 1.3
-
     var body: some View {
-        let added = HG.addedBack
-        HStack(alignment: .top, spacing: 0) {
-            column(numbers).frame(width: numberWidth, alignment: .trailing)
-            column(signs).frame(width: signWidth)
-            column(code).padding(.trailing, 20)
-        }
-        .frame(minWidth: minWidth, alignment: .leading)
-        .frame(height: pitch * CGFloat(lines.count), alignment: .top)
-        .background(alignment: .topLeading) {
-            Canvas { context, size in
-                for (row, line) in lines.enumerated() where line.kind == .added {
-                    // Half a point of overlap, so no hairline shows between two rows.
-                    let rect = CGRect(x: 0, y: CGFloat(row) * pitch, width: size.width, height: pitch + 0.5)
-                    context.fill(Path(rect), with: .color(added))
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(lines.indices, id: \.self) { index in
+                DiffRow(line: lines[index], code: code(lines[index], at: index), pitch: pitch,
+                        numberWidth: numberWidth, signWidth: signWidth, minWidth: minWidth)
             }
         }
     }
 
-    private func column(_ text: AttributedString) -> some View {
-        Text(text)
-            .font(TypeStyle.monoSmall.font)
-            .lineSpacing(max(0, pitch - natural))
-            .multilineTextAlignment(.leading)
-            .fixedSize()
-            .textSelection(.enabled)
-            .padding(.top, max(0, pitch - natural) / 2)
-    }
-
-    private func join(_ part: (DiffLine) -> (String, Color)) -> AttributedString {
-        var result = AttributedString()
-        for (index, line) in lines.enumerated() {
-            let (string, color) = part(line)
-            var piece = AttributedString((string.isEmpty ? " " : string) + (index + 1 < lines.count ? "\n" : ""))
-            piece.foregroundColor = color
-            result += piece
-        }
-        return result
-    }
-
-    private var numbers: AttributedString {
-        let quiet = HG.dim, onColor = HG.muted
-        return join { line in
-            (line.number.map(String.init) ?? "", line.kind == .added ? onColor : quiet)
-        }
-    }
-
-    private var signs: AttributedString {
-        let added = HG.added
-        return join { line in
-            (line.kind == .added ? "+" : "", added)
-        }
-    }
-
-    private var code: AttributedString {
+    private func code(_ line: DiffLine, at index: Int) -> AttributedString {
         let ink = HG.ink, muted = HG.muted
         var result = AttributedString()
-        for (index, line) in lines.enumerated() {
-            let color = line.kind == .added ? ink : muted
-            let range = index < marks.count ? marks[index] : nil
-            if let range, !range.isEmpty {
-                let parts: [(Substring, Color, Color?)] = [
-                    (line.text[..<range.lowerBound], color, nil),
-                    (line.text[range], ink, mark),
-                    (line.text[range.upperBound...], color, nil),
-                ]
-                for (part, foreground, background) in parts where !part.isEmpty {
-                    var piece = AttributedString(String(part).replacingOccurrences(of: "\t", with: "    "))
-                    piece.foregroundColor = foreground
-                    if let background { piece.backgroundColor = background }
-                    result += piece
-                }
-            } else {
-                let text = line.text.replacingOccurrences(of: "\t", with: "    ")
-                var piece = AttributedString(text.isEmpty ? " " : text)
-                piece.foregroundColor = color
+        let color = line.kind == .added ? ink : muted
+        let range = index < marks.count ? marks[index] : nil
+        if let range, !range.isEmpty {
+            let parts: [(Substring, Color, Color?)] = [
+                (line.text[..<range.lowerBound], color, nil),
+                (line.text[range], ink, mark),
+                (line.text[range.upperBound...], color, nil),
+            ]
+            for (part, foreground, background) in parts where !part.isEmpty {
+                var piece = AttributedString(String(part).replacingOccurrences(of: "\t", with: "    "))
+                piece.foregroundColor = foreground
+                if let background { piece.backgroundColor = background }
                 result += piece
             }
-            if index + 1 < lines.count { result += AttributedString("\n") }
+        } else {
+            let text = line.text.replacingOccurrences(of: "\t", with: "    ")
+            var piece = AttributedString(text.isEmpty ? " " : text)
+            piece.foregroundColor = color
+            result += piece
         }
         return result
     }

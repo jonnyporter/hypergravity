@@ -23,6 +23,36 @@ import XCTest
         func setCheckRounds(_ rounds: Int, project path: String) async throws {}
     }
 
+    func testChangedRowsGrowWithTheirText() throws {
+        for width in [CGFloat(340), 680] {
+            for size in [DynamicTypeSize.small, .large, .accessibility2] {
+                let rows: [DiffLine?] = [
+                    .init(id: 0, kind: .removed, text: "old", number: 1),
+                    .init(id: 1, kind: .added, text: String(repeating: "変更 👩🏽‍🔧 café ", count: 38), number: 1),
+                    .init(id: 2, kind: .context, text: "}", number: 2)
+                ]
+                func render(_ lines: [DiffLine?]) throws -> NSBitmapImageRep {
+                    let block = DiffBlock(lines: lines, pitch: 21, numberWidth: 44, signWidth: 22, minWidth: width)
+                        .frame(width: width).background(HG.code).dynamicTypeSize(size)
+                    return NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: block).cgImage))
+                }
+                let image = try render(rows)
+                let parts = try rows.map { try render([$0]) }
+                XCTAssertGreaterThan(parts[1].pixelsHigh, 63)
+                XCTAssertEqual(image.pixelsHigh, parts.map(\.pixelsHigh).reduce(0, +), accuracy: 3)
+                var y = 0
+                for part in parts {
+                    for offset in stride(from: 3, to: part.pixelsHigh - 3, by: 5) {
+                        XCTAssertEqual(image.colorAt(x: 2, y: y + offset), part.colorAt(x: 2, y: offset))
+                    }
+                    y += part.pixelsHigh
+                }
+                XCTAssertNotEqual(parts[0].colorAt(x: 2, y: 5), parts[1].colorAt(x: 2, y: 5))
+                XCTAssertNotEqual(parts[1].colorAt(x: 2, y: 5), parts[2].colorAt(x: 2, y: 5))
+            }
+        }
+    }
+
     func testPairingModules() throws {
         let rows = try XCTUnwrap(QRCode("https://example.invalid/demo")).modules
         XCTAssertGreaterThanOrEqual(rows.count, 21)
