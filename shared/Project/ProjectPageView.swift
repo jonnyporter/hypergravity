@@ -201,10 +201,6 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
 
             if !isFirstScan {
                 mainAction(picture)
-                if picture.hasGit {
-                    projectSections()
-                        .padding(.horizontal, Sized.side)
-                }
             }
 
             if showsGraph {
@@ -230,8 +226,6 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
                     .padding(.top, 28)
             }
 
-            projectExtras()
-
             if picture.hasGit {
                 checksSection(picture)
                     .padding(.horizontal, Sized.side)
@@ -243,6 +237,13 @@ struct ProjectPageView<Sections: View, Extras: View>: View {
                     .padding(.horizontal, Sized.side)
                     .padding(.top, 28)
             }
+
+            if !isFirstScan && picture.hasGit {
+                projectSections()
+                    .padding(.horizontal, Sized.side)
+            }
+
+            projectExtras()
 
             if showsPreferences {
                 preferencesSection(picture, showsLandingPreference: showsLandingPreference)

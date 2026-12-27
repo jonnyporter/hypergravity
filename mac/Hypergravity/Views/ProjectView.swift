@@ -40,15 +40,6 @@ struct ProjectView: View {
                     .padding(.top, 16)
             }
             if let work {
-                if let client = app.client {
-                    MultiRepoProjectReposSection(
-                        model: MultiRepoProjectReposModel(path: path, client: client),
-                        isReadOnly: notice != nil,
-                        onSaved: { Task { await work.refresh(includeCheckpoints: true) } }
-                    )
-                    .id("\(path)#\(app.connectionGeneration)")
-                }
-
                 projectBody(work: work, extras: extras, notice: notice)
             } else if notice == nil {
                 waitingForHelper
@@ -154,6 +145,14 @@ struct ProjectView: View {
             } projectExtras: {
                 if work.capabilities.projects, !work.isFolderMissing, let extras, extras.hasVisibleContent {
                     ProjectExtrasView(extras: extras, isReadOnly: notice != nil, openPage: openPage)
+                }
+                if let client = app.client {
+                    MultiRepoProjectReposSection(
+                        model: MultiRepoProjectReposModel(path: path, client: client),
+                        isReadOnly: notice != nil,
+                        onSaved: { Task { await work.refresh(includeCheckpoints: true) } }
+                    )
+                    .id("\(path)#\(app.connectionGeneration)")
                 }
             }
             .id(ObjectIdentifier(work))
