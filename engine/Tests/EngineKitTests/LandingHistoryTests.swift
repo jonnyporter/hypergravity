@@ -181,3 +181,44 @@ extension LandingHistoryTests {
         #expect(detail.lost.items.flatMap { $0.lines.items.map(\.words) } == ["cache.clear(contents)"])
     }
 }
+
+extension LandingHistoryTests {
+    @Test("A fast-forward keeps the revert on main when both sides removed the same line")
+    func parallelRemoval() async throws {
+        let talk = try Talk("""
+        copy first
+        (cd ../first; print 'cache.clear(contents)' >> numbers.txt; commit Mine)
+        git merge -q --no-ff --no-edit first
+        copy second
+        git revert -m 1 --no-edit HEAD
+        (cd ../second; sed -i '' '$d' numbers.txt; print second > other; commit Other; git merge -q --no-edit main)
+        git merge -q --ff-only second
+        """)
+        let start = try talk.run("git rev-list --max-parents=0 HEAD")
+        let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("first"))", "target": "main", "from": start]).ok
+        #expect(detail.lost.items.flatMap { $0.lines.items.map(\.words) } == ["cache.clear(contents)"])
+    }
+}
+
+extension LandingHistoryTests {
+    @Test("Keeping main's text under the copy's new name still drops the copy's line")
+    func keptNameOnly() async throws {
+        let talk = try Talk("""
+        for i in {1..40}; do print "original line $i"; done > old; commit Base
+        copy first
+        (cd ../first; git mv old new
+         awk 'NR==4{print "kept edit"} NR==18{print "another omission"} NR==22{print "# total missing result"} NR!=6' new > tmp
+         mv tmp new; commit Mine)
+        sed -i '' '22,23c\\
+        page = cache(contents)
+        25a\\
+        return result(value, limit)
+        ' old; commit Other
+        git merge --no-ff --no-commit first || true
+        git show HEAD:old | awk 'NR==4{print "kept edit"} NR!=6' > new; commit Merge
+        """)
+        let start = try talk.run("git rev-parse first^")
+        let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("first"))", "target": "main", "from": start]).ok
+        #expect(detail.lost.items.flatMap { $0.lines.items.map(\.words) }.contains("# total missing result"))
+    }
+}

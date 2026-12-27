@@ -402,3 +402,24 @@ async def test_unmarked_clash_waits_for_a_decision(tmp_path: Path, other: str) -
     assert git(repo, "status", "--porcelain") == ""
     if other == "rename":
         assert git(repo, "ls-tree", "--name-only", "HEAD", "mine", "theirs") == "mine"
+
+
+async def test_directory_choice_alongside_marks(tmp_path: Path) -> None:
+    from hypergravity_server import git_merge
+
+    repo = make_repo(tmp_path / "repo")
+    (repo / "lib").mkdir()
+    git(repo, "mv", "a.txt", "lib/a.txt")
+    git(repo, "commit", "-qm", "Move a")
+    git(repo, "branch", "copy")
+    git(repo, "mv", "lib/a.txt", "a.txt")
+    (repo / "shared").write_text("theirs")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Move back")
+    git(repo, "switch", "copy")
+    git(repo, "mv", "b.txt", "lib/b.txt")
+    (repo / "shared").write_text("mine")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Move b")
+    choices = await git_merge.begin_merge(str(repo), "main")
+    assert {item.path for item in choices} == {"shared", "lib/b.txt", "b.txt"}
