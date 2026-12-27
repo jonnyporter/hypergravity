@@ -67,6 +67,11 @@ class WorkEvents:
         self._cursor = self._floor = self._end = 0
         self._dirty = False
         self.listeners = 0
+        self._closing = False
+
+    def close(self) -> None:
+        self._closing = True
+        self._changed.set()
 
     def listening(self) -> bool:
         return self.listeners > 0
@@ -139,7 +144,7 @@ class WorkEvents:
                     and (not query.kind or query.kind == row["kind"])
                 ]
                 left = deadline - time.monotonic()
-                if missed or events or left <= 0:
+                if missed or events or left <= 0 or self._closing:
                     return {"cursor": self._cursor, "missed": missed, "events": events}
                 since = self._cursor
                 try:

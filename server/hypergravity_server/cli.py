@@ -320,7 +320,14 @@ def _serve(
         mac_app_secret=_app_secret(args.app_owned), update_committed=committed,
     )
     app.state.started_by = STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL
-    server = uvicorn.Server(
+
+    class HelperServer(uvicorn.Server):
+        async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+            # Uvicorn waits for outstanding requests before it runs the lifespan cleanup.
+            app.state.work.feed.close()
+            await super().shutdown(sockets)
+
+    server = HelperServer(
         uvicorn.Config(
             app,
             host="127.0.0.1",
