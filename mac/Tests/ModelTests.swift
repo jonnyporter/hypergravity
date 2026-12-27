@@ -775,13 +775,21 @@ final class ModelTests: XCTestCase {
     }
 
     func testTheWidthIsShared() {
+        for width: CGFloat in [780, 1000, 1039, 1040, 1440] {
+            let open = WindowSpace(width: width, showsSidebar: true, hasSide: true, wanted: 5000)
+            let closed = WindowSpace(width: width, showsSidebar: true, hasSide: false, wanted: 5000)
+            XCTAssertFalse(open.sideCovers)
+            XCTAssertEqual(width - open.sidebar - open.side, 420)
+            XCTAssertEqual(open.sidebar, width < 1040 ? 0 : closed.sidebar)
+            XCTAssertGreaterThan(closed.sidebar, 0)
+        }
         let small = WindowSpace(width: 720, showsSidebar: true, hasSide: true, wanted: 420)
         XCTAssertTrue(small.sideCovers)
         XCTAssertEqual(small.side, 460)
         let large = WindowSpace(width: 1400, showsSidebar: true, hasSide: true, wanted: 420)
         XCTAssertFalse(large.sideCovers)
         XCTAssertEqual(large.side, 420)
-        XCTAssertEqual(WindowSpace(width: 1400, showsSidebar: true, hasSide: true, wanted: 5000).side, 700)
+        XCTAssertEqual(WindowSpace(width: 1400, showsSidebar: true, hasSide: true, wanted: 5000).side, 680)
         XCTAssertEqual(WindowSpace(width: 1400, showsSidebar: true, hasSide: true, wanted: 10).side, 360)
         XCTAssertEqual(WindowSpace(width: 1000, showsSidebar: true, hasSide: false, wanted: 420).side, 0)
     }

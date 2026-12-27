@@ -1038,7 +1038,7 @@ struct MessageTarget: Equatable, Sendable {
 struct WindowSpace: Equatable {
     /// Wide enough for a title and its time where the window has the room.
     static func sidebar(in width: CGFloat) -> CGFloat { min(max((width * 0.245).rounded(), 260), 300) }
-    static let smallestMiddle: CGFloat = 400
+    static let smallestMiddle: CGFloat = 420
     static let smallestSide: CGFloat = 360
 
     let sidebar: CGFloat
@@ -1050,7 +1050,10 @@ struct WindowSpace: Equatable {
 
     /// - Parameter wanted: the panel's width as it was dragged.
     init(width: CGFloat, showsSidebar: Bool, hasSide: Bool, wanted: CGFloat) {
-        sidebar = showsSidebar ? Self.sidebar(in: width) : 0
+        let list = showsSidebar ? Self.sidebar(in: width) : 0
+        let pair = Self.smallestMiddle + Self.smallestSide
+        // Leave the saved list preference alone so closing the panel restores it.
+        sidebar = hasSide && width >= pair && width < list + pair ? 0 : list
         let rest = width - sidebar
         guard hasSide else {
             side = 0
