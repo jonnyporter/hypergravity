@@ -53839,6 +53839,17 @@
           }
         }
       }
+    },
+    "Review.noRounds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

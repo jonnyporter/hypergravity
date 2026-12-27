@@ -37,7 +37,7 @@ enum CheckRoundsOptions {
     }
 
     static func label(_ value: Int) -> String {
-        CountWords.number(value)
+        value == 0 ? Copy.Review.noRounds : CountWords.number(value)
     }
 }
 

@@ -3099,6 +3099,7 @@ enum Copy {
         static var noAgent: String { tr("Review.noAgent", "No agent ready on this Mac to review these changes.") }
         // words: draft
         static var rounds: String { tr("Review.rounds", "Automatic fix rounds") }
+        static var noRounds: String { tr("Review.noRounds", "Off") } // words: draft
         // words: draft
         static var roundsNote: String { tr("Review.roundsNote", "Sends failed checks back to the agent up to this many times.") }
         // words: draft
