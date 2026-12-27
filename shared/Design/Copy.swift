@@ -8021,6 +8021,8 @@ extension Copy {
         // words: draft
         static var buildingPlan: String { tr("Night.buildingPlan", "Building tonight’s plan") }
         // words: draft
+        static var canRun: String { tr("Night.canRun", "The night can run.") }
+        // words: draft
         static var planHeading: String { tr("Night.planHeading", "Plan before starting") }
         // words: draft
         static var notTouchedNote: String { tr("Night.notTouchedNote", "Won’t merge into main, push, comment on PRs, or touch .env or non-Git folders.") }

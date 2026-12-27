@@ -615,6 +615,7 @@ def test_combined_reasons_and_default_wiring(
     assert status.disk_free_gb == 10.0
     assert status.summary == "10.0 GB free disk space (minimum 5.0 GB), plugged in, cool, idle 10 min"
 
+
     # Voice checks on drafted lines.
     for text in (
         combined.summary,
@@ -632,3 +633,7 @@ def test_combined_reasons_and_default_wiring(
         assert "--" not in text
         assert "!" not in text
         assert "'" not in text
+
+
+def test_idle_time_says_no_seconds() -> None:
+    assert words.night_idle_label(3169) == words.night_idle_label(3120)

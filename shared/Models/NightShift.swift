@@ -1337,6 +1337,9 @@ struct NightQueueState: Equatable, Sendable {
     let isPrimaryEnabled: Bool
     let statusLine: String
     let powerLine: String?
+    /// Whether the night can run, or the one thing that is missing. The numbers stay behind it.
+    let verdict: String?
+    let cannotRun: Bool
     let notTouchedLine: String
     let topProblem: String?
     let homeUnreadLine: String?
@@ -1535,6 +1538,8 @@ struct NightQueueState: Equatable, Sendable {
             isPrimaryEnabled: isPrimaryEnabled,
             statusLine: statusLine,
             powerLine: nonEmptyTrimmed(overview.power?.summary),
+            verdict: overview.power.map { $0.canStart ? Copy.Night.canRun : ($0.reason ?? $0.summary) },
+            cannotRun: overview.power?.canStart == false,
             notTouchedLine: Copy.Night.notTouchedNote,
             topProblem: topProblem,
             homeUnreadLine: homeUnread,

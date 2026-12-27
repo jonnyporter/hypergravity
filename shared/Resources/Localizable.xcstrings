@@ -29209,6 +29209,17 @@
         }
       }
     },
+    "Night.canRun": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The night can run."
+          }
+        }
+      }
+    },
     "Night.buildingPlan": {
       "extractionState": "manual",
       "localizations": {

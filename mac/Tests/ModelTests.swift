@@ -1829,6 +1829,12 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(mainWindow.messageTarget?.messageID, "m-7")
     }
 
+    func testPullRequestsStandOnlyWhereThereIsAHost() {
+        XCTAssertFalse(ProjectMergePolicy.showsRequests(host: ProjectHost(), count: 0))
+        XCTAssertFalse(ProjectMergePolicy.showsRequests(host: nil, count: 0))
+        XCTAssertTrue(ProjectMergePolicy.showsRequests(host: ProjectHost(kind: .github), count: 0))
+    }
+
     func testProjectMergePolicyGuardsAndFormatting() {
         XCTAssertNil(ProjectMergePolicy.mergeButtonTitle(eligibleCount: 0, branch: "main", hasQueue: true))
         XCTAssertNil(ProjectMergePolicy.mergeButtonTitle(eligibleCount: 3, branch: "main", hasQueue: false))

@@ -3,6 +3,19 @@ import Testing
 @testable import Shared
 
 struct NightShiftDecodingTests {
+
+    @Test func theNightSaysWhetherItCanRunOrWhatIsMissing() {
+        func state(_ power: NightPowerStatus) -> NightQueueState {
+            NightQueueState.make(overview: NightOverviewResponse(power: power), hasLoaded: true)
+        }
+        let ready = state(NightPowerStatus(canStart: true, powerSource: .ac, onBattery: false, keepAwakeAllowed: true))
+        #expect(ready.verdict == Copy.Night.canRun)
+        #expect(!ready.cannotRun)
+        let unplugged = state(NightPowerStatus(canStart: false, reason: "Mac unplugged.", powerSource: .battery, onBattery: true, keepAwakeAllowed: false))
+        #expect(unplugged.verdict == "Mac unplugged.")
+        #expect(unplugged.cannotRun)
+    }
+
     @Test func correctionOfferKeepsTheHelperDestinationAndSources() throws {
         let data = Data(#"""
         {"id":"offer","source":"correction","target_file":"CLAUDE.md","target":"claude_md",

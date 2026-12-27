@@ -2460,7 +2460,7 @@ NIGHT_POWER_LABELS: dict[str, Part] = {
 # words: draft
 NIGHT_THERMAL_LABELS: dict[str, Part] = {
     "nominal": _i.Word("NIGHT_THERMAL_LABELS", "cool"),
-    "fair": _i.Word("NIGHT_THERMAL_LABELS.2", "fair"),
+    "fair": _i.Word("NIGHT_THERMAL_LABELS.2", "slightly warm"),
     "serious": _i.Word("NIGHT_THERMAL_LABELS.3", "warm"),
     "critical": _i.Word("NIGHT_THERMAL_LABELS.4", "too warm"),
     "unknown": _i.Word("NIGHT_THERMAL_LABELS.5", "heat unknown"),
@@ -2554,7 +2554,7 @@ def night_battery_label(percent: int | None) -> Part:
 
 # words: draft
 def night_idle_label(seconds: float) -> Part:
-    return _i.t("night_idle_label", "idle {span}", span=span(seconds))
+    return _i.t("night_idle_label", "idle {span}", span=span(seconds // 60 * 60 if seconds >= 60 else seconds))
 
 
 # words: draft

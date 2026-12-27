@@ -282,7 +282,7 @@
   "NIGHT_TASK_NOT_FOUND": "Night task not found.",
   "NIGHT_THERMAL_CRITICAL": "Mac too warm, waiting to cool down.",
   "NIGHT_THERMAL_LABELS": "cool",
-  "NIGHT_THERMAL_LABELS.2": "fair",
+  "NIGHT_THERMAL_LABELS.2": "slightly warm",
   "NIGHT_THERMAL_LABELS.3": "warm",
   "NIGHT_THERMAL_LABELS.4": "too warm",
   "NIGHT_THERMAL_LABELS.5": "heat unknown",

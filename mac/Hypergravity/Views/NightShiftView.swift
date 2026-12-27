@@ -65,6 +65,7 @@ struct NightShiftView: View {
     @State private var settings = NightSettings()
     @State private var editing = false
     @State private var expanded = false
+    @State private var showsPower = false
     @State private var issues: [ProjectIssue] = []
     @State private var issuePath: String?
 
@@ -81,8 +82,14 @@ struct NightShiftView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 Text(now.statusLine).type(.macBar)
-                if let power = now.powerLine { Text(power).type(.macNote) }
-                if let reason = problem ?? now.topProblem ?? app.night?.power?.reason {
+                if let verdict = now.verdict {
+                    Text(verdict).type(.macNote).foregroundStyle(now.cannotRun ? HG.bad : HG.muted)
+                    if let power = now.powerLine {
+                        Button(showsPower ? Copy.Multi.hideDetails : Copy.Multi.showDetails) { showsPower.toggle() }
+                        if showsPower { Text(power).type(.macNote).foregroundStyle(HG.muted) }
+                    }
+                }
+                if let reason = problem ?? now.topProblem {
                     Text(reason).foregroundStyle(HG.bad)
                     Button(Copy.Night.tryAgain) { run {} }
                 }

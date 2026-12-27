@@ -52,6 +52,11 @@ enum ProjectMergePolicy {
         }
     }
 
+    /// A project without a remote has no pull requests, and that is no error.
+    static func showsRequests(host: ProjectHost?, count: Int) -> Bool {
+        host?.kind != nil || count > 0
+    }
+
     static func mergeButtonTitle(
         eligibleCount: Int,
         branch: String,
@@ -755,17 +760,13 @@ struct ProjectMergeView: View {
                 }
                 if !readyOutside.isEmpty {
                     readyOutsideSection(readyOutside, items: mergeQueue.items)
-                } else if mergeQueue.items.isEmpty && mergeQueue.eligible.isEmpty {
-                    Text(Copy.MergeQueue.everythingIn(branch))
-                        .type(.macRow)
-                        .foregroundStyle(HG.muted)
                 }
             }
             let trashPieces = landedTrashPieces(snapshot)
             if !trashPieces.isEmpty {
                 autoTrashSection(trashPieces, trashMap: snapshot.pieceAutoTrashAt)
             }
-            if model.capabilities.requests {
+            if model.capabilities.requests && ProjectMergePolicy.showsRequests(host: snapshot.host, count: model.requests.count) {
                 requestsSection(snapshot.host)
             }
             if model.capabilities.issues {
