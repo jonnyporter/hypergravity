@@ -156,7 +156,7 @@ struct RequestScreenContent: View {
                 note: Copy.PullRequest.noDetails
             )
             if let url = WorkSteps.safeHTTPSURL(fallbackRequest?.url) {
-                Button(Copy.PullRequest.openOn(hostName)) { openURL(url) }
+                Button(Copy.PullRequest.openOn(hostName), .outside) { openURL(url) }
                     .plainButton(HG.accentText, isStrong: true)
                     .padding(.horizontal, Sized.side)
             }
@@ -172,7 +172,7 @@ struct RequestScreenContent: View {
                 Button(Copy.Files.tryAgain) { Task { await pr.load() } }
                     .mainButton(isFilled: false, size: .small)
                 if let url = WorkSteps.safeHTTPSURL(fallbackRequest?.url) {
-                    Button(Copy.PullRequest.openOn(hostName)) { openURL(url) }
+                    Button(Copy.PullRequest.openOn(hostName), .outside) { openURL(url) }
                         .plainButton(HG.accentText, isStrong: true)
                 }
             }
@@ -442,7 +442,7 @@ struct RequestScreenContent: View {
                     }
                 }
                 if let url = detail.request?.safeURL ?? WorkSteps.safeHTTPSURL(fallbackRequest?.url) {
-                    Button(Copy.PullRequest.openOn(hostName)) { openURL(url) }
+                    Button(Copy.PullRequest.openOn(hostName), .outside) { openURL(url) }
                         .plainButton(HG.accentText, isStrong: true)
                 }
             }

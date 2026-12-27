@@ -256,18 +256,10 @@ struct ImportScreen: View {
                 }
 
                 if !page.searchText.isEmpty {
-                    Button {
+                    IconButton(.close, Copy.Rules.clearSearch, size: Sized.iconSmall) {
                         searchTextBinding.wrappedValue = ""
                         searchHasFocus = false
-                    } label: {
-                        CrossMark()
-                            .stroke(HG.muted, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                            .frame(width: 11, height: 11)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.row)
-                    .accessibilityLabel(Copy.Rules.clearSearch)
                 }
             }
             Rule()

@@ -64,7 +64,7 @@ struct RuleDetailView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         return layout {
-            IconButton(.back, Copy.Rules.back, color: HG.ink, action: onBack).atEdge(.leading)
+            RulesBack(action: onBack)
             if let title = title {
                 Text(title)
                     .type(.bar)

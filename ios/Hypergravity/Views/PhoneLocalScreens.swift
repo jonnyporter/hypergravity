@@ -562,8 +562,12 @@ private struct PhoneLocalChatScreen: View {
                     }
                 }
             if message.role == .assistant, message.id == lastAnswerID, let sessionID {
-                ReadAloudControl(target: .answer(sessionID: sessionID)) { readAloud(message.content, sessionID) }
-                    .disabled(voice.isBusy)
+                HStack(spacing: 0) {
+                    CopyButton(label: Copy.Screen.labelCopyAnswer) { UIPasteboard.general.string = message.content }
+                    ReadAloudControl(target: .answer(sessionID: sessionID)) { readAloud(message.content, sessionID) }
+                        .disabled(voice.isBusy)
+                }
+                .atEdge(.leading)
             }
         }
     }

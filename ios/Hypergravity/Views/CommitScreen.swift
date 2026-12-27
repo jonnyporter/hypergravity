@@ -543,7 +543,7 @@ struct RestoreSheet: View {
         switch work.phase {
         case let .ready(restore) where !restore.files.isEmpty:
             Button(Copy.Sure.review) { change { await work.goBack() } }.buttonStyle(.pill())
-        case .done: Button(Copy.Screen.labelUndo) { change { await work.undo() } }.buttonStyle(.pill(.outlined))
+        case .done: Button(Copy.Screen.labelUndo, .undo) { change { await work.undo() } }.buttonStyle(.pill(.outlined))
         // Otherwise the way back would be gone with this sheet.
         case .failed(.undoing, _): Button(Copy.Screen.labelTryAgain) { change { await work.undo() } }.buttonStyle(.pill(.outlined))
         default: EmptyView()

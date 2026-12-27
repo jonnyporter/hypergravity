@@ -305,25 +305,3 @@ private struct TreeLine: View {
         .accessibilityValue(row.file.isFolder ? (isOpen ? Copy.Files.isOpen : Copy.Files.isClosed) : "")
     }
 }
-
-/// A page with lines: leads to the files.
-struct FilesSign: View {
-    var body: some View {
-        Path { path in
-            path.move(to: CGPoint(x: 9, y: 0))
-            path.addLine(to: CGPoint(x: 0, y: 0))
-            path.addLine(to: CGPoint(x: 0, y: 17))
-            path.addLine(to: CGPoint(x: 14, y: 17))
-            path.addLine(to: CGPoint(x: 14, y: 5))
-            path.addLine(to: CGPoint(x: 9, y: 0))
-            path.addLine(to: CGPoint(x: 9, y: 5))
-            path.addLine(to: CGPoint(x: 14, y: 5))
-            path.move(to: CGPoint(x: 3.5, y: 9))
-            path.addLine(to: CGPoint(x: 10.5, y: 9))
-            path.move(to: CGPoint(x: 3.5, y: 12.5))
-            path.addLine(to: CGPoint(x: 8.5, y: 12.5))
-        }
-        .stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
-        .frame(width: 14, height: 17)
-    }
-}

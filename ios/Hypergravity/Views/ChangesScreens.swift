@@ -84,7 +84,7 @@ struct ChangesScreen: View {
         VStack(spacing: 0) {
             ScreenHead(title: chat.session.title, isQuiet: true) {
                 if !showsMultiRepo, showsFindButton {
-                    Button(isFinding ? Copy.Changes.closeFind : Copy.Changes.find) {
+                    IconButton(isFinding ? .close : .search, isFinding ? Copy.Changes.closeFind : Copy.Changes.find) {
                         isFinding.toggle()
                         if isFinding {
                             findFocused = true
@@ -93,8 +93,7 @@ struct ChangesScreen: View {
                             findFocused = false
                         }
                     }
-                    .buttonStyle(.quiet(isFinding ? HG.accentText : HG.muted, .label, alignment: .trailing))
-                    .fixedSize()
+                    .atEdge(.trailing)
                 }
             }
             .frame(maxWidth: fit.pageWidth)
@@ -317,14 +316,14 @@ struct ChangesScreen: View {
                     .foregroundStyle(HG.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Flow(spacing: 14, lineSpacing: 4) {
-                    Button(Copy.Changes.undoPart) {
+                    Button(Copy.Changes.undoPart, .undo) {
                         Task { await chat.restoreRemovedComment() }
                     }
                     .plainButton(HG.accentText, isStrong: true)
                     .disabled(!chat.isInReach || chat.isRestoringComment)
-                    Button(Copy.Changes.dismiss) { chat.dismissRemovedComment() }
-                        .plainButton()
+                    IconButton(.close, Copy.Changes.dismiss, size: Sized.iconSmall) { chat.dismissRemovedComment() }
                         .disabled(chat.isRestoringComment)
+                        .atEdge(.trailing, of: Sized.iconSmall)
                 }
                 .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
             }
@@ -349,12 +348,11 @@ struct ChangesScreen: View {
             .focused($findFocused)
             .accessibilityLabel(Copy.Changes.find)
             if !findQuery.isEmpty {
-                Button(Copy.Review.clear) {
+                IconButton(.close, Copy.Review.clear, size: Sized.iconSmall) {
                     findQuery = ""
                     findFocused = true
                 }
-                .buttonStyle(.quiet(HG.muted, .label))
-                .fixedSize()
+                .atEdge(.trailing, of: Sized.iconSmall)
             }
         }
         .padding(.horizontal, 14)
@@ -442,7 +440,7 @@ struct ChangesScreen: View {
                         .foregroundStyle(HG.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Button(Copy.Review.stop) {
+                Button(Copy.Review.stop, .stop) {
                     Task { await chat.cancelReview() }
                 }
                 .plainButton(HG.bad)
@@ -1382,7 +1380,7 @@ private struct TakeBackPartSheet: View {
         case let .done(undoRef):
             VStack(spacing: 12) {
                 if let undoRef, !undoRef.isEmpty {
-                    Button(Copy.Changes.undoPart) { undo(undoRef) }
+                    Button(Copy.Changes.undoPart, .undo) { undo(undoRef) }
                         .buttonStyle(.pill(.outlined))
                         .disabled(!chat.isInReach)
                 }

@@ -46,10 +46,7 @@ struct AskedSection: View {
                 Button { isOpen.toggle() } label: {
                     HStack(spacing: 6) {
                         line
-                        Image(systemName: isOpen ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(HG.dim)
-                            .accessibilityHidden(true)
+                        Chevron(direction: isOpen ? .up : .down, width: 7, lineWidth: 1.5).foregroundStyle(HG.dim)
                     }
                     .frame(minHeight: Sized.factHeight)
                     .contentShape(Rectangle().inset(by: Sized.factReach))
@@ -60,7 +57,7 @@ struct AskedSection: View {
                 line.frame(minHeight: Sized.factHeight)
             }
             if shown.isRunning {
-                Button(Copy.Review.stop, action: onStop).plainButton(HG.muted)
+                Button(Copy.Review.stop, .stop, action: onStop).plainButton(HG.muted)
             } else if shown.canCheck {
                 Button(shown.checkTitle, action: onCheck).plainButton(HG.ink)
             }

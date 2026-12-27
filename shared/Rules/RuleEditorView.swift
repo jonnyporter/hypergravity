@@ -96,7 +96,7 @@ struct RuleEditorView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            IconButton(.back, Copy.Rules.back, color: HG.ink, action: onBack).atEdge(.leading)
+            RulesBack(action: onBack)
             Text(model.isEditing ? Copy.Rules.editRule : Copy.Rules.newRule)
                 .type(.bar)
                 .foregroundStyle(HG.ink)

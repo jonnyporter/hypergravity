@@ -158,29 +158,12 @@ struct NoticeLine: View {
                     .foregroundStyle(isProblem ? HG.bad : HG.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
-                Button(action: onClose) {
-                    CrossMark()
-                        .stroke(HG.muted, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                        .frame(width: 11, height: 11)
-                        .frame(width: 44, height: 32, alignment: .trailing)
-                        .contentShape(Rectangle().inset(by: -6))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Copy.Screen.labelDismiss)
+                IconButton(.close, Copy.Screen.labelDismiss, size: Sized.iconSmall, action: onClose)
+                    .padding(.vertical, -6)
+                    .atEdge(.trailing, of: Sized.iconSmall)
             }
             .accessibilityElement(children: .contain)
         }
-    }
-}
-
-struct CrossMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: rect.origin)
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        return path
     }
 }
 
@@ -721,7 +704,7 @@ private struct BusyHome: View {
                 .foregroundStyle(HG.ink)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(appState.listUndo.isUndoing ? Copy.List.undoing : Copy.List.undo) {
+            Button(appState.listUndo.isUndoing ? Copy.List.undoing : Copy.List.undo, .undo) {
                 let sessionID = entry.sessionID
                 Task {
                     await appState.undoLastListAction()
@@ -732,15 +715,7 @@ private struct BusyHome: View {
             .keyboardShortcut("z", modifiers: .command)
             .disabled(appState.listUndo.isUndoing)
             .fixedSize()
-            Button { appState.dismissListUndo() } label: {
-                CrossMark()
-                    .stroke(HG.muted, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                    .frame(width: 11, height: 11)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.row)
-            .accessibilityLabel(Copy.Screen.labelDismiss)
+            IconButton(.close, Copy.Screen.labelDismiss, size: Sized.iconSmall) { appState.dismissListUndo() }
         }
         .padding(.leading, 16)
         .padding(.trailing, 4)
@@ -1738,9 +1713,8 @@ private struct SessionRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     ProblemText(problem)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(Copy.Screen.labelDismiss) { onProblem(nil) }
-                        .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
-                        .fixedSize()
+                    IconButton(.close, Copy.Screen.labelDismiss, size: Sized.iconSmall) { onProblem(nil) }
+                        .atEdge(.trailing, of: Sized.iconSmall)
                 }
                 .padding(.leading, Self.indent)
                 .padding(.bottom, 12)
@@ -1953,13 +1927,11 @@ private struct SessionRow: View {
                     guard canSend, guardState.allows(.answer, for: answerKey, at: .now) else { return }
                     sendAnswer(customAnswer, questionID: questionID)
                 }
-            Button(busyLabel == Copy.List.sending ? Copy.List.sending : Copy.List.sendAnswer) {
+            RoundButton(.send, busyLabel == Copy.List.sending ? Copy.List.sending : Copy.List.sendAnswer, size: Sized.roundSmall, isFilled: false) {
                 guard canSend, guardState.allows(.answer, for: answerKey, at: .now) else { return }
                 sendAnswer(customAnswer, questionID: questionID)
             }
-            .mainButton(isFilled: false, size: .small)
             .disabled(!canSend)
-            .fixedSize()
         }
     }
 
@@ -2005,7 +1977,7 @@ private struct SessionRow: View {
     }
 
     private func stopButton(isBusy: Bool) -> some View {
-        Button(busyLabel == Copy.List.stopping ? Copy.List.stopping : Copy.Row.stop) {
+        Button(busyLabel == Copy.List.stopping ? Copy.List.stopping : Copy.Row.stop, .stop) {
             runStop()
         }
         .buttonStyle(.quiet(HG.bad, .small, alignment: .leading))
@@ -2708,10 +2680,10 @@ private struct EmptyHome: View {
                         .foregroundStyle(HG.bad)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(Copy.Agents.dismiss) {
+                    IconButton(.close, Copy.Agents.dismiss, size: Sized.iconSmall) {
                         work?.dismissProblem(for: model.id)
                     }
-                    .plainButton(HG.muted)
+                    .atEdge(.trailing, of: Sized.iconSmall)
                 }
                 .padding(.leading, typeSize.isAccessibilitySize ? 0 : 32)
                 .padding(.bottom, 10)
@@ -2770,7 +2742,7 @@ private struct EmptyHome: View {
         }
         ForEach(offers, id: \.self) { offer in
             let title = ModelRowWords.offerTitle(offer)
-            Button(title) { runModelOffer(offer) }
+            Button(title, ModelRowWords.offerIcon(offer)) { runModelOffer(offer) }
                 .plainButton(HG.accentText)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())

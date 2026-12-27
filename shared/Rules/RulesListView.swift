@@ -66,7 +66,7 @@ struct RulesListView: View {
         return layout {
             HStack(spacing: 10) {
                 if let onBack {
-                    IconButton(.back, Copy.Rules.back, color: HG.ink, action: onBack).atEdge(.leading)
+                    RulesBack(action: onBack)
                 }
                 Text(Copy.Rules.title)
                     #if os(iOS)
@@ -485,4 +485,18 @@ struct RulesListView: View {
         return AnyView(primaryButton(view, fillsWidth: true, height: 52))
     }
     #endif
+}
+
+/// Back from a page of rules: at the edge of the text on the Mac, on the phone where every screen has its arrow.
+struct RulesBack: View {
+    let action: () -> Void
+
+    var body: some View {
+        let arrow = IconButton(.back, Copy.Rules.back, color: HG.ink, action: action)
+        #if os(macOS)
+        arrow.atEdge(.leading)
+        #else
+        arrow
+        #endif
+    }
 }

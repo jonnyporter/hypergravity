@@ -43,13 +43,7 @@ struct BackButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Chevron(direction: .back, width: 8, lineWidth: 1.8)
-                .foregroundStyle(HG.ink)
-                .frame(width: 44, height: 44)
-        }
-        .buttonStyle(.row)
-        .accessibilityLabel(Copy.Screen.labelBack)
+        IconButton(.back, Copy.Screen.labelBack, color: HG.ink, action: action)
     }
 }
 

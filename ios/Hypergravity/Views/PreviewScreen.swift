@@ -111,7 +111,7 @@ struct PreviewScreen: View {
                         Button(Copy.Preview.consoleTitle + " (\(model.console.count))") { showsErrors = true }
                             .foregroundStyle(HG.bad).frame(minHeight: 44)
                     }
-                    Button(Copy.Preview.reload) { model.reload() }
+                    IconButton(.refresh, Copy.Preview.reload) { model.reload() }
                     Menu(model.size.label) {
                         ForEach([PreviewSize.fit, .phone, .desktop]) { size in
                             Button(size.label) { model.size = size }
@@ -124,9 +124,10 @@ struct PreviewScreen: View {
                         }
                     }
                     .accessibilityLabel(Copy.Preview.zoom)
-                    Button(Copy.Preview.find) { model.find() }
-                    Button(Copy.Preview.point) { model.isPointing.toggle() }
+                    IconButton(.search, Copy.Preview.find) { model.find() }
+                    Button(Copy.Preview.point, .point) { model.isPointing.toggle() }
                         .foregroundStyle(model.isPointing ? HG.accentText : HG.muted)
+                        .icons(model.isPointing ? HG.accentText : HG.muted)
                         .accessibilityAddTraits(model.isPointing ? .isSelected : [])
                 }
                 .type(.label)
@@ -169,9 +170,10 @@ struct PreviewScreen: View {
                 .disabled(model.booting)
         }
         if let udid = model.udid {
-            Button(Copy.Preview.point) { model.isPointing.toggle() }
+            Button(Copy.Preview.point, .point) { model.isPointing.toggle() }
                 .type(.label)
                 .foregroundStyle(model.isPointing ? HG.accentText : HG.muted)
+                .icons(model.isPointing ? HG.accentText : HG.muted)
                 .frame(minHeight: 44)
                 .accessibilityAddTraits(model.isPointing ? .isSelected : [])
             GeometryReader { space in

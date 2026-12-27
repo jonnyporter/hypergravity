@@ -110,15 +110,7 @@ struct SessionSearchScreen: View {
                 }
 
             if !query.isEmpty {
-                Button { query = "" } label: {
-                    CrossMark()
-                        .stroke(HG.muted, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                        .frame(width: 11, height: 11)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.row)
-                .accessibilityLabel(Copy.Screen.labelClearSearch) // words: draft
+                IconButton(.close, Copy.Screen.labelClearSearch, size: Sized.iconSmall) { query = "" } // words: draft
             }
 
             if search.showsSearching {

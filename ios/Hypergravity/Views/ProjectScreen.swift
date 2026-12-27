@@ -61,13 +61,12 @@ private struct ProjectScreenBody: View {
         VStack(spacing: 0) {
             ProjectBar(title: work.picture?.name ?? PathWords.name(path), path: path) {
                 if work.capabilities.projects, !work.isFolderMissing, offlineIssue == nil {
-                    Button(Copy.Project.newSession) {
+                    IconButton(.new, Copy.Project.newSession, color: HG.ink) {
                         let draft = NewSessionDraft(mode: appState.startMode)
                         draft.folder = work.picture?.path ?? path
                         navigator.open(.newSession(draft))
                     }
-                    .buttonStyle(.quiet(HG.muted, .label, alignment: .trailing))
-                    .fixedSize()
+                    .atEdge(.trailing)
                 }
             }
             if actionsSpace.state.showsTabBar {

@@ -560,7 +560,7 @@ struct ComposerBar: View {
                 Text(hint).type(.body).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.up.left").font(.footnote)
+                IconView(.intoField, size: Sized.iconSmall)
             }
             .foregroundStyle(HG.muted)
             .frame(minHeight: 36)

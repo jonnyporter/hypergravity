@@ -333,7 +333,7 @@ struct ModelPageScreen: View {
         if !offers.isEmpty {
             HStack(spacing: 18) {
                 ForEach(offers, id: \.self) { offer in
-                    Button(ModelRowWords.offerTitle(offer, helperBytes: helper.sizeBytes)) {
+                    Button(ModelRowWords.offerTitle(offer, helperBytes: helper.sizeBytes), ModelRowWords.offerIcon(offer)) {
                         run(offer)
                     }
                     .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
@@ -587,12 +587,10 @@ struct GetModelScreen: View {
             .accessibilityLabel(Copy.Models.searchHubLabel)
 
             if !query.isEmpty {
-                Button(Copy.Models.clear) {
+                IconButton(.close, Copy.Models.clear, size: Sized.iconSmall) {
                     work?.search("")
                     searchFocused = true
                 }
-                .buttonStyle(.quiet(HG.muted, .label))
-                .fixedSize()
             }
         }
         .padding(.leading, 14)
@@ -894,7 +892,7 @@ private struct PhoneOfferDetailsView: View {
             }
 
             if let url = details.pageURL {
-                Button(Copy.Models.showOnHuggingFace) { onOpenPage(url) }
+                Button(Copy.Models.showOnHuggingFace, .outside) { onOpenPage(url) }
                     .buttonStyle(.quiet(HG.accentText, .label, alignment: .leading))
                     .fixedSize()
             }

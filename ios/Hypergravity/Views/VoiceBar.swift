@@ -50,7 +50,7 @@ struct VoiceStatusStrip: View {
                         .lineLimit(2).truncationMode(.head)
                 }
             } else if VoiceComposerPolicy.canUndoCleanup(receipt: voice.state.lastCleanup, currentDraft: draft) {
-                Button(Copy.Speaking.undoCleanup) {
+                Button(Copy.Speaking.undoCleanup, .undo) {
                     _ = voice.undoCleanup(currentDraft: draft) { draft = $0 }
                 }.buttonStyle(.quiet(HG.muted, .label))
             }
@@ -140,9 +140,9 @@ struct VoiceMicControls: View {
                     .disabled(mode == .recordAudio && !acceptsAudio)
                 }
             } label: {
-                Group {
-                    Chevron(direction: .down, width: 7, lineWidth: 1.5).foregroundStyle(HG.muted)
-                }.frame(minWidth: 44, minHeight: 44)
+                Chevron(direction: .down, width: 7, lineWidth: 1.5).foregroundStyle(HG.muted)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .disabled(voice.isBusy || down)
             .accessibilityLabel(Copy.Speaking.micMode)
@@ -169,15 +169,22 @@ struct VoiceMicControls: View {
 
 struct ReadAloudControl: View {
     let target: SpeechPlayback.Target
-    var title = Copy.Speaking.readAloud
+    /// What it reads, where that is not what stands above it.
+    var title: String?
     let action: () -> Void
     private var playback: SpeechPlayback { .shared }
 
     var body: some View {
         let active = playback.isReading(target)
-        Button(active ? Copy.Speaking.stopReading : title, action: action)
-            .buttonStyle(.quiet(active ? HG.accentText : HG.muted, .label, alignment: .leading))
-            .accessibilityHint(title == Copy.Speaking.readSummary ? Copy.Speaking.readSummaryHint : Copy.Speaking.readAloudHint)
-            .onDisappear { if playback.isReading(target) { playback.stop() } }
+        Group {
+            if let title {
+                Button(action: action) { IconLabel(icon: .speak, title: active ? Copy.Speaking.stopReading : title, size: Sized.iconSmall) }
+                    .buttonStyle(.quiet(active ? HG.accentText : HG.muted, .label, alignment: .leading))
+            } else {
+                IconButton(.speak, active ? Copy.Speaking.stopReading : Copy.Speaking.readAloud, isActive: active, action: action)
+            }
+        }
+        .accessibilityHint(title == nil ? Copy.Speaking.readAloudHint : Copy.Speaking.readSummaryHint)
+        .onDisappear { if playback.isReading(target) { playback.stop() } }
     }
 }
