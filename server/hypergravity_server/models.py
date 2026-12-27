@@ -266,7 +266,9 @@ class ToolCallItem(BaseModel):
 class Asked(BaseModel):
     """What a button asked the agent for. Its message is a long one that nobody has typed."""
 
-    do: Literal["fix_checks", "fix_clash", "go_on", "hand_over"]
+    do: Literal["fix_checks", "fix_clash", "go_on", "hand_over", "help"]
+    # Only for `help`: the name of the agent that asks this one. See `agents/helping.py`.
+    by: str | None = None
     # Only for `fix_clash`: the branch that changed the same lines.
     branch: str | None = None
     # Only for automatic check fix rounds.
@@ -280,6 +282,8 @@ class Asked(BaseModel):
     def _dump(self, handler: Any, info: Any) -> dict[str, Any]:
         # Omit unset round fields so older clients and payloads stay unchanged.
         out: dict[str, Any] = handler(self)
+        if self.by is None:
+            out.pop("by", None)
         if self.round is None:
             out.pop("round", None)
         if self.of_rounds is None:
@@ -832,6 +836,8 @@ class SessionSummary(BaseModel):
     move: SessionMove | None = None
     # `workspace_path` was made for this work and belongs to no project. See `OwnFolders`.
     without_project: bool = False
+    # The session whose agent asked for this one's help. It works in the same folder. See `agents/helping.py`.
+    helper_of: str | None = None
 
     @model_serializer(mode="wrap")
     def _dump(self, handler: Any, info: Any) -> dict[str, Any]:
@@ -841,6 +847,8 @@ class SessionSummary(BaseModel):
             out.pop("move", None)
         if not self.without_project:
             out.pop("without_project", None)
+        if self.helper_of is None:
+            out.pop("helper_of", None)
         return out
 
     @property

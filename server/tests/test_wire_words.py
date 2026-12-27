@@ -124,7 +124,7 @@ def words() -> dict[str, tuple[set[str], set[str]]]:
     pairs["Landing"] = ({s.value for s in models.WorkLanding.Step}, enum("Work", "Step"))
     asked = (MODELS / "Asked.swift").read_text()
     pairs["Asked"] = (set(get_args(models.Asked.model_fields["do"].annotation)),
-                      set(re.findall(r'(?:case |static let handOver = )"(\w+)"', asked)))
+                      set(re.findall(r'(?:case |static let (?:handOver|help) = )"(\w+)"', asked)))
     tree = ast.parse((ROOT / "server/hypergravity_server/work.py").read_text())
     actions, reasons = set(), set(work._ORDER)
     for node in ast.walk(tree):

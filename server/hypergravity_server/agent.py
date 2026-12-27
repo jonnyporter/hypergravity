@@ -34,6 +34,7 @@ from . import i18n
 from . import words as app_words
 from .docs.extract import with_ocr_status
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
+from .agents.helping import Helping
 from .agents.process import AgentProblem
 from .agents.run import run_agent, told_imported
 from .agents.turn import (
@@ -1280,6 +1281,7 @@ class AgentRunner:
         self.outcomes = Outcomes(db)
         self.own_folders = OwnFolders(db)
         self.given = Given(db)
+        self.helping = Helping(self)
         # Optional provider for user-configured guard thresholds (defaults until l5-1 is connected).
         self.guard_settings_provider: Callable[[], Any] | None = None
 
@@ -2321,6 +2323,7 @@ class AgentRunner:
             )
         if self.asked is not None:
             await self.asked.stop(session_id)
+        await self.helping.stop_for(session_id)
         if held:
             await self._keep_held(session_id)
             await self._say_queued(session_id, held)
@@ -2354,6 +2357,7 @@ class AgentRunner:
         self.nets.forget(session_id)
 
     async def shutdown(self) -> None:
+        await self.helping.close()
         session_ids = set(self._runtimes.keys()) | set(self._load_tasks.keys())
         for session_id in list(session_ids):
             await self.stop(session_id, outcome="interrupted")

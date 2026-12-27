@@ -1344,6 +1344,9 @@ private struct Conversation: View {
                 .environment(\.inlineImageLoader, WorkspaceImages.loader(PhoneFiles.of(chat.client).service, sessionID: chat.session.id))
                 .environment(\.mcpAppHost, appHost)
                 .environment(\.putBackStep) { [socket = chat.socket] id in Task { await socket.putBack(id) } }
+                .environment(\.openAskedSession) { [navigator, appState, tipJar] id in
+                    navigator.openSession(id: id, in: appState, tipJar: tipJar)
+                }
                 .scrollDismissesKeyboard(.interactively)
                 .pullForNews { await chat.socket.refreshNow() }
                 .overlay(alignment: .bottomTrailing) {

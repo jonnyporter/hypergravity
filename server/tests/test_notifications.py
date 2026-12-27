@@ -1143,6 +1143,41 @@ async def test_concurrent_on_work_keeps_newer_coalesced_event(
             await work.close()
 
 
+async def test_an_agent_that_helps_another_one_only_rings_when_it_asks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with FakePushServer(apns_configured=True) as fake:
+        monkeypatch.setenv("HYPERGRAVITY_PUSH_URL", fake.url)
+        monkeypatch.setattr(notif_module, "COALESCE_SECONDS", 0.02)
+        cfg, db, agent, work, devices, notif, phone_priv, dev_id = _make_harness(tmp_path, fake.url)
+        await db.init()
+        await notif.start()
+        try:
+            await notif.register(dev_id, PushRegistrationRequest(apns_token=APNS_TOKEN, level="also_ready"))
+            rung = []
+            for helper_of in (None, "asker"):
+                session = await db.create_session(
+                    title="Tests", workspace_path=str(tmp_path), model_id="m", helper_of=helper_of
+                )
+                await work.created(session)
+                await db.begin_run(session.id, "2026-12-27T10:00:00Z")
+                await db.end_run(session.id, "completed")
+                session = await db.get_session(session.id) or session
+                work.is_news(session.id)
+                ended = work.work_for(session)
+                assert ended.event_id is not None and ended.state == "ready"
+                await notif.on_work(session, ended)
+                await asyncio.sleep(0.15)
+                rung.append(len(fake.requests))
+            assert rung == [1, 1]
+
+            await notif.on_work(session, ended.model_copy(update={"state": "needs_you", "why": "question"}))
+            await _until(lambda: len(fake.requests) == 2)
+        finally:
+            await notif.close()
+            await work.close()
+
+
 async def test_live_active_resets_and_partial_registration_preserves_fields(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
