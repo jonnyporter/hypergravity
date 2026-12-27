@@ -2198,6 +2198,8 @@ struct MacSentence {
 /// Shown until the first status response lands so returning users never see the empty-Mac setup.
 private struct LoadingHome: View {
     let isCovered: Bool
+    @EnvironmentObject private var navigator: Navigator
+    @State private var offersConnection = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -2218,6 +2220,16 @@ private struct LoadingHome: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityHidden(isCovered)
+        .safeAreaInset(edge: .bottom) {
+            if offersConnection && !isCovered {
+                Button(Copy.Screen.labelConnection) { navigator.open(.connection) }
+                    .buttonStyle(.quiet()).frame(minHeight: 44)
+            }
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { offersConnection = true }
+        }
     }
 }
 
@@ -2908,6 +2920,10 @@ private struct EmptyHome: View {
             SectionLabel(Copy.FirstStart.whereHeading)
                 .padding(.bottom, 8)
 
+            if !isLoadingFolders && folders.isEmpty {
+                Text(Copy.FirstStart.noRecentFolders).type(.small).foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
+            }
             if isLoadingFolders && folders.isEmpty {
                 HStack(spacing: 12) {
                     StatusMark(kind: .working, size: 14)

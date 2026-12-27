@@ -2712,6 +2712,8 @@ enum Copy {
     // MARK: - First start
 
     enum FirstStart {
+        static var noRecentFolders: String { tr("FirstStart.noRecentFolders", "No recent folders found. Choose one or ask without a project.") } // words: draft
+        static var loadingWork: String { tr("FirstStart.loadingWork", "Looking for agents and models on this Mac.") } // words: draft
         // words: draft
         /// Where: StartView and HomeScreen section 1 heading. Longest: 30.
         static var whoHeading: String { tr("FirstStart.whoHeading", "Agent") }

@@ -1,6 +1,28 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "FirstStart.noRecentFolders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recent folders found. Choose one or ask without a project."
+          }
+        }
+      }
+    },
+    "FirstStart.loadingWork": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looking for agents and models on this Mac."
+          }
+        }
+      }
+    },
     "Screen.widgetHold": {
       "extractionState": "manual",
       "localizations": {

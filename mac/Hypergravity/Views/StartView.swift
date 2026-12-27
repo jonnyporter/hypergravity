@@ -45,6 +45,7 @@ struct StartView: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, 24)
             } else if layout == .loading {
+                Text(Copy.FirstStart.loadingWork).type(.macRow).foregroundStyle(HG.muted)
                 GeometryReader { proxy in
                     let size = min(420, max(160, min(proxy.size.height, proxy.size.width)))
                     QuietHole(size: size * 0.6)
@@ -500,6 +501,10 @@ struct StartView: View {
                 .frame(minHeight: 42)
                 .overlay(alignment: .top) { Rule() }
             }
+            if !app.isLookingForFolders && folders.isEmpty {
+                Text(Copy.FirstStart.noRecentFolders).type(.macNote).foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
+            }
             ForEach(folders) { entry in
                 MacChoiceRow(
                     title: entry.name,
@@ -509,12 +514,18 @@ struct StartView: View {
                     window.new.folder = entry.path
                 }
             }
+            MacChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
+                         isOn: selectedFolder == ConversationDisplay.questionFolder) {
+                window.new.folder = ConversationDisplay.questionFolder
+                window.new.ownCopy = false
+                window.new.mode = .ask
+            }
             MacChoiceRow(
                 title: Copy.FirstStart.chooseFolder,
                 note: PermissionHint.macFolders.text,
                 isOn: false
             ) {
-                FolderPanel.choose(from: selectedFolder) { chosen in
+                FolderPanel.choose(from: selectedFolder == ConversationDisplay.questionFolder ? nil : selectedFolder) { chosen in
                     window.new.folder = chosen
                 }
             }

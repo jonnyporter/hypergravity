@@ -238,6 +238,11 @@ struct FirstStartTests {
             Issue.record("expected normal offer row")
             return
         }
+        let wrongSize = try Made.offer("org/large", name: "Large", [
+            "variant": "large", "fit": "yes",
+            "variants": [["repo": "org/large", "variant": "large", "fit": "no", "size_bytes": 10000]]
+        ])
+        #expect(SuggestedModelRow.make(offers: [wrongSize, fitting]) == SuggestedModelRow.make(offers: [fitting]))
         #expect(name == "Qwen3.5 9B")
         #expect(subtitle == "Free model on this Mac, 6.0 GB, about 2 to 10 min")
         #expect(estimate.sizeText == "6.0 GB")

@@ -263,7 +263,9 @@ enum SuggestedModelRow: Equatable, Sendable {
         error: Error? = nil,
         device: AgentInfo.Device = .this
     ) -> SuggestedModelRow {
-        if let first = offers.first(where: { $0.fit != .no }) {
+        if let first = offers.first(where: {
+            $0.fit != .no && GetModelRow.defaultVariant(for: $0).fit != .no
+        }) {
             let estimate = DownloadEstimate(offer: first)
             let roomLine = first.roomLine?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let roomLine, !roomLine.isEmpty {
