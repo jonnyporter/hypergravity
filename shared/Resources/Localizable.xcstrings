@@ -33117,7 +33117,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device forgets your Mac and its pairing keys. Sessions on your Mac won’t be deleted."
+            "value": "This iPhone forgets the pairing keys and clears drafts and waiting messages for this Mac. Sessions on the Mac stay in place."
           }
         }
       },
@@ -51985,7 +51985,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This replaces the current pairing and clears message drafts on this iPhone."
+            "value": "This replaces the pairing and clears drafts and waiting messages for the previous pairing on this iPhone."
           }
         }
       }

@@ -157,6 +157,20 @@ final class Outbox {
         return replace(row, with: new)
     }
 
+    /// A new pairing must never resume deliveries from the previous one.
+    func forget(serverID: String?) {
+        guard let serverID else { return }
+        if unreadable { load() }
+        let remaining = messages.filter { $0.address.serverID != serverID }
+        guard remaining.count != messages.count else { return }
+        editing.formIntersection(remaining.map(\.id))
+        if !save(remaining) {
+            // A delivery check may already be in flight.
+            messages = remaining
+            if remaining.isEmpty { try? FileManager.default.removeItem(at: folder.appendingPathComponent("outbox")) }
+        }
+    }
+
     func connected(_ client: APIClient?) {
         if unreadable { load() }
         guard let client, messages.contains(where: \.automatic) else { return }

@@ -62,7 +62,9 @@ final class SessionSocket: ObservableObject {
             lastError = Copy.Screen.extrasOnline
             return false
         }
+        let generation = MessageDrafts.shared.generation
         guard let serverID = await apiClient.currentConfig().serverID, !serverID.isEmpty,
+              generation == MessageDrafts.shared.generation,
               let target = delivery ?? (hasHistory ? nil : DeliveryAddress(serverID: serverID, stamp: "")),
               target.serverID == serverID else {
             lastError = Copy.Screen.outboxUpdate

@@ -147,6 +147,34 @@ struct OutboxTests {
         #expect(Outbox(folder: folder).messages.isEmpty)
     }
 
+    @Test func unpairingStopsDeliveryEvenAfterRestart() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let box = Outbox(folder: folder)
+        let drafts = MessageDrafts(folder: folder.appendingPathComponent("drafts"))
+        #expect(box.enqueue("first", in: "s", title: "Work", address: address, lastID: nil))
+        await box.deliver(on: address.serverID) { _, request in
+            if request.content == nil {
+                drafts.erase()
+                box.forget(serverID: address.serverID)
+                return .init(state: .ready)
+            }
+            Issue.record("Delivered after unpairing")
+            return .init(state: .busy)
+        }
+        await drafts.finish()
+        #expect(Outbox(folder: folder).messages.isEmpty)
+    }
+
+    @Test func forgettingOnlyAffectsThePreviousPairing() {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let box = Outbox(folder: folder)
+        let other = DeliveryAddress(serverID: "other", stamp: "elsewhere")
+        #expect(box.enqueue("first", in: "s", title: "Work", address: address, lastID: nil))
+        #expect(box.enqueue("second", in: "s", title: "Work", address: other, lastID: nil))
+        box.forget(serverID: address.serverID)
+        #expect(Outbox(folder: folder).messages.map(\.text) == ["second"])
+    }
+
     @Test func diskFailureNeverClaimsToHaveSavedTheDraft() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         try Data().write(to: folder)

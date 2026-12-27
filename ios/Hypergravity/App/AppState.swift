@@ -800,6 +800,7 @@ final class AppState: ObservableObject {
         observeModelsWork(work)
         if let previous = self.connectionConfig, previous.serverID != updated.serverID || previous.token != updated.token {
             MessageDrafts.shared.erase()
+            Outbox.shared.forget(serverID: previous.serverID)
         }
         self.connectionConfig = updated
         self.macBefore = nil
@@ -915,6 +916,7 @@ final class AppState: ObservableObject {
 
     private func disconnectAndUnpair() {
         MessageDrafts.shared.erase()
+        Outbox.shared.forget(serverID: connectionConfig?.serverID)
         pairingGeneration += 1
         refreshTask?.cancel()
         refreshTask = nil
