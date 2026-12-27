@@ -2202,6 +2202,8 @@ def create_app(
                 keeper=request.app.state.work,
                 ignore_space=ignore_space,
             )
+            if not changes["is_git_repo"]:
+                return await change_ranges.ranges(session, keeper, database, "session", ignore_space, fallback=changes)
             return await attach_doc_diffs(
                 session,
                 changes,

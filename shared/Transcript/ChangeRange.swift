@@ -13,14 +13,14 @@ struct ChangeRanges: Decodable, Sendable {
     let commits: [Choice]
 
     var choices: [Choice] {
-        [("turn", Copy.Changes.thisTurn), ("pending", Copy.Project.uncommitted),
+        [("session", Copy.Summary.thisSession), ("turn", Copy.Changes.thisTurn), ("pending", Copy.Project.uncommitted),
          ("main", Copy.Changes.againstMain)].compactMap { id, title in
             ranges[id].map { Choice(id: id, title: title, count: $0) }
         } + commits
     }
 
     func selection(_ saved: String) -> String {
-        choices.contains { $0.id == saved } ? saved : "pending"
+        choices.contains { $0.id == saved } ? saved : (ranges["session"] == nil ? "pending" : "session")
     }
 }
 

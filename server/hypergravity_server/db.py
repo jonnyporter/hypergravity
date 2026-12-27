@@ -3191,11 +3191,12 @@ class Database:
                         return text
         return ""
 
-    async def latest_turn(self, session_id: str) -> str:
+    async def turn_id(self, session_id: str, *, first: bool = False) -> str:
+        order = "ASC" if first else "DESC"
         async with self._connect() as conn:
             await self._configure_conn(conn)
             async with conn.execute(
-                "SELECT id FROM messages WHERE session_id = ? AND role = 'user' ORDER BY seq DESC LIMIT 1",
+                f"SELECT id FROM messages WHERE session_id = ? AND role = 'user' ORDER BY seq {order} LIMIT 1",
                 (session_id,),
             ) as cur:
                 row = await cur.fetchone()

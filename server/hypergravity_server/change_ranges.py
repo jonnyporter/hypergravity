@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
-from . import git_run, words
+from . import git_run, git_work, words
 from .files.hiding import looks_secret
 from .models import SessionSummary
 from .tools import MAX_SUBPROCESS_COLLECT_BYTES, _run_bounded_subprocess, truncate_output
@@ -71,7 +71,7 @@ async def patches(folder: Folder, args: list[str], env: dict[str, str] | None, p
     return result
 
 
-async def compare(folder: Folder, scope: str, turn: str, space: bool, count: bool) -> list[dict[str, Any]] | None:
+async def compare(folder: Folder, scope: str, turn: str, space: bool, count: bool, store: Path | None = None) -> list[dict[str, Any]] | None:
     flags = ["--no-color", "--full-index", "--relative", "--no-ext-diff", "--no-textconv", "--no-renames"]
     if space:
         flags.append("-w")
@@ -87,7 +87,9 @@ async def compare(folder: Folder, scope: str, turn: str, space: bool, count: boo
             # Include untracked files, even ones present in the checkpoint. Leave the real index alone.
             env = {"GIT_INDEX_FILE": str(Path(scratch) / "index"), "GIT_CONFIG_COUNT": "1",
                    "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/dev/null"}
-            await _git_bytes(folder.path, ["read-tree", "HEAD"], env=env)
+            if store:
+                env.update(GIT_DIR=str(store), GIT_WORK_TREE=folder.path)
+            await _git_bytes(folder.path, ["read-tree", base if store else "HEAD"], env=env)
             await _git_bytes(folder.path, ["add", "--intent-to-add", "--", "."], env=env)
             args = ["diff", base, *flags]
         else:
@@ -96,6 +98,11 @@ async def compare(folder: Folder, scope: str, turn: str, space: bool, count: boo
         parts = raw.decode("utf-8", "replace").split("\0")
         entries = [(status, name) for status, name in zip(parts[::2], parts[1::2], strict=False)
                    if name and not looks_secret(name)]
+        if scope == "turn":
+            added = [name for status, name in entries if status == "A"]
+            if added:
+                omitted = await git_work._not_ours_to_remove(folder.path, base, added)
+                entries = [(status, name) for status, name in entries if name not in omitted]
         found = {} if count else await patches(folder, args, env, [name for _, name in entries])
         files = []
         for status, name in entries:
@@ -108,20 +115,38 @@ async def compare(folder: Folder, scope: str, turn: str, space: bool, count: boo
         return files
 
 
-async def ranges(session: SessionSummary, keeper: WorkKeeper, db: Database, scope: str, space: bool = False) -> dict[str, Any]:
+async def ranges(session: SessionSummary, keeper: WorkKeeper, db: Database, scope: str, space: bool = False,
+                 *, fallback: dict[str, Any] | None = None) -> dict[str, Any]:
     record = keeper.record_of(session.id)
     folders = [Folder(session.workspace_path, "", (record and record.target) or "main")]
     if record and len(record.repos) >= 2:
         folders = [Folder(r.folder, "" if r.rel_path == "." else r.rel_path + "/", r.target or "main")
                    for r in record.repos if r.folder and not r.read_only and r.kind != "plain"]
-    turn = f"refs/hypergravity/{session.id}/{await db.latest_turn(session.id)}"
+    turn = f"refs/hypergravity/{session.id}/{await db.turn_id(session.id)}"
+    if fallback is not None and not (git_work._store_of(session.workspace_path) / "HEAD").is_file():
+        return fallback
     scrub = await keeper.requests._project_scrubber(session.id, session.copy_of, *(f.path for f in folders))
     if not scrub:
         raise HTTPException(409, words.COULD_NOT_LOOK)
     options, files, groups = [], [], []
     counts: dict[str, int] = {}
+    plain = False
     try:
         for folder in folders:
+            if len(folders) == 1 and scope in ("turn", "list", "session"):
+                store = git_work._store_of(folder.path)
+                if (store / "HEAD").is_file() and not await git_run.ask(folder.path, "rev-parse", "--git-dir"):
+                    plain = True
+                    first = f"refs/hypergravity/{session.id}/{await db.turn_id(session.id, first=True)}"
+                    with git_run.with_store(store, Path(folder.path)):
+                        for name, ref in (("session", first), ("turn", turn)):
+                            if scope not in ("list", name):
+                                continue
+                            diff = await compare(folder, "turn", ref, space, scope == "list", store)
+                            if diff is not None:
+                                counts[name] = len(diff)
+                                files.extend(diff)
+                    continue
             if not await git_run.ask(folder.path, "rev-parse", "--verify", "HEAD"):
                 continue
             if scope == "list":
@@ -153,6 +178,13 @@ async def ranges(session: SessionSummary, keeper: WorkKeeper, db: Database, scop
         raise HTTPException(409, words.COULD_NOT_LOOK) from exc
     if scope == "list":
         return {"ranges": counts, "commits": options}
+    if plain and scope in counts:
+        for file in files:
+            file["diff"] = keeper._scrub_text(session.id, scrub(file["diff"]))
+            file["content_hash"] = None
+        return {"scope": scope, "is_git_repo": False, "files": files, "comments": []}
+    if fallback is not None:
+        return fallback
     if not groups:
         raise HTTPException(409, words.NOT_OFFERED)
     comments = [item.model_dump() for item in await db.list_line_comments(session.id, pending_only=True)]

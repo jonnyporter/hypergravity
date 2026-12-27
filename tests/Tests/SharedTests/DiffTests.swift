@@ -3,6 +3,13 @@ import Testing
 @testable import Shared
 
 struct DiffTests {
+    @Test func plainFolderOffersSessionAndTurnWithoutBranches() {
+        let list = ChangeRanges(ranges: ["session": 2, "turn": 0], commits: [])
+        #expect(list.choices.map(\.id) == ["session", "turn"])
+        #expect(list.selection("pending") == "session")
+        #expect(list.selection("turn") == "turn")
+    }
+
     @Test func comparisonFallsBackWhenTheCommitIsGone() {
         let list = ChangeRanges(ranges: ["pending": 2, "main": 4],
                                 commits: [.init(id: "app/abc", title: "A change", count: 1)])

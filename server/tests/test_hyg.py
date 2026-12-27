@@ -1777,3 +1777,25 @@ def test_review_large_paste_before_sending(monkeypatch):
     assert result.startswith("~~~Paste-") and ".txt\none\nchanged\n~~~End-" in result
     assert _review_paste("one", Screen()) == "one"
     assert not _review_paste("cancel", Screen())
+
+
+def test_plain_folder_shows_the_change_it_announces(home: Home) -> None:
+    folder = home.root / "plain-changes"
+    folder.mkdir()
+    (folder / "already").write_text("here")
+    (folder / ".gitignore").write_text("local.bin\n")
+    (folder / "local.bin").write_text("left out")
+    (folder / ".env").write_text("API_KEY=never-show-this-secret")
+    made = home.hyg(folder, "--mode", "auto", "[write fresh.txt]")
+    assert made.returncode == 0, made.stderr
+    for flags in [(), ("--turn",)]:
+        change = home.hyg(folder, "diff", *flags)
+        assert change.returncode == 0 and "fresh.txt" in change.stdout, change.stderr
+        assert "already" not in change.stdout and "never-show" not in change.stdout
+    (folder / ".gitignore").unlink()
+    assert "local.bin" not in home.hyg(folder, "diff", "--names").stdout
+    assert home.hyg(folder, "go", "hello").returncode == 0
+    assert "fresh.txt" in home.hyg(folder, "diff", "--names").stdout
+    latest = home.hyg(folder, "diff", "--turn")
+    assert latest.returncode == 0 and "fresh.txt" not in latest.stdout
+    assert not (folder / ".git").exists()
