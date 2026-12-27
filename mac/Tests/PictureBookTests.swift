@@ -264,6 +264,9 @@ import XCTest
             }
         }
         XCTAssertFalse(starts.contains(x) && starts.contains(x + Int(Sized.side)), "Double margin in \(page)")
+        if page == "snippets" {
+            XCTAssertTrue(hasInk((x + 85)..<(x + 205), 76..<115), "Snippet title has no visible ink")
+        }
         guard ["answer", "changes", "models", "checks"].contains(page) else { return }
         for y in [25..<75, 88..<min(460, image.pixelsHigh)] {
             XCTAssertTrue(hasInk(x..<(x + 10), y), "Extra inset in \(page) at \(y)")

@@ -129,9 +129,10 @@ struct ComposerReferences: View {
                     }
                 }
                 .frame(maxHeight: min(CGFloat(rows.count) * 52, 190))
-                .padding(.horizontal)
+                .pageMargins()
             }
         }
+        .foregroundStyle(HG.ink)
         .confirmationDialog(Copy.Screen.removeSnippet, isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), titleVisibility: .visible, presenting: removing) { item in

@@ -1519,6 +1519,8 @@ struct PlanGroupSection: View {
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
+                    // The native menu label follows the system appearance on this dark card.
+                    .environment(\.colorScheme, .dark)
                     .foregroundStyle(HG.accentText)
                     .type(.macNote)
                 }
