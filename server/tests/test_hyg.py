@@ -1810,3 +1810,18 @@ def test_plain_folder_shows_the_change_it_announces(home: Home) -> None:
     latest = home.hyg(folder, "diff", "--turn")
     assert latest.returncode == 0 and "fresh.txt" not in latest.stdout
     assert not (folder / ".git").exists()
+
+
+def test_file_paste_preserves_indentation_and_final_spaces(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server.hyg.__main__ import _one_message, _review_paste
+
+    middle = "x\n" * 201
+    source = io.StringIO(middle)
+    monkeypatch.setattr(sys, "stdin", source)
+    monkeypatch.setattr(select, "select", lambda *_: ([source] if source.tell() < len(middle) else [], [], []))
+    replies = iter(["    start", "end  ", "e", "2", "    replacement", "f"])
+    monkeypatch.setattr("builtins.input", lambda _: next(replies))
+    draft = _one_message()
+    assert draft == "    start\n" + middle + "end  "
+    file = _review_paste(draft, Screen())
+    assert "\n    start\n    replacement\n" in file and "end  \n~~~End-" in file

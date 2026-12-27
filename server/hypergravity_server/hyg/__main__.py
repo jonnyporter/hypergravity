@@ -614,7 +614,7 @@ def _one_message() -> str:
             lines[-1] = lines[-1][:-1]
             lines.append(input("  "))
         else:
-            return "\n".join(lines).strip()
+            return "\n".join(lines)
 
 
 def _review_paste(text: str, screen: Screen) -> str:
@@ -694,8 +694,7 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         try:
             words = _one_message()
             pasted = words.count("\n") >= 200 or len(words.encode()) > 20 * 1024
-            if pasted:
-                words = _review_paste(words, screen)
+            words = _review_paste(words, screen) if pasted else words.strip()
         except EOFError:
             screen.say("")
             return c.DONE
