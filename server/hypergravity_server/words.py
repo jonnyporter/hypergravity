@@ -4751,6 +4751,181 @@ def cloned_folders(names: list[str]) -> str:
     return _i.t("copy.cloned", "Copied {folders}.", folders=", ".join(names))  # words: draft
 
 
+# Request review page.
+PAGE_NO_CHANGES: Sentence = _i.Word("page.no_changes", "No changes in this session yet.")  # words: draft
+
+
+def page_words() -> dict[str, str]:
+    """Localized UI strings embedded in the self-contained pull request page."""
+    return {
+        "added_count": _i.t("page.added_count", "{n} added", n="{n}"),  # words: draft
+        "after": _i.t("page.after", "After"),  # words: draft
+        "all_read": _i.t("page.all_read", "All {total} read", total="{total}"),  # words: draft
+        "answer_done": _i.t("page.answer_done", "Done"),  # words: draft
+        "answer_missing": _i.t("page.answer_missing", "Missing"),  # words: draft
+        "answer_partly": _i.t("page.answer_partly", "Partly"),  # words: draft
+        "answer_unsure": _i.t("page.answer_unsure", "Unsure"),  # words: draft
+        "asked": _i.t("page.asked", "What was asked for"),  # words: draft
+        "attention_asked": _i.t("page.attention_asked", "{answer}, “{quote}”", answer="{answer}", quote="{quote}"),  # words: draft
+        "attention_check": _i.t("page.attention_check", "{name} failed", name="{name}"),  # words: draft
+        "attention_check_other": _i.t("page.attention_check_other", "{name}, {state}", name="{name}", state="{state}"),  # words: draft
+        "attention_risk": _i.t("page.attention_risk", "Risk in {file}, line {line}", file="{file}", line="{line}"),  # words: draft
+        "attention_test": _i.t("page.attention_test", "{kind}, {name} in {file}", kind="{kind}", name="{name}", file="{file}"),  # words: draft
+        "back": _i.t("page.back", "Back"),  # words: draft
+        "before": _i.t("page.before", "Before"),  # words: draft
+        "branch_into": _i.t("page.branch_into", "{branch} into {into}", branch="{branch}", into="{into}"),  # words: draft
+        "called_by": _i.t("page.called_by", "Called by"),  # words: draft
+        "check_blocked": _i.t("page.check_blocked", "Needs you"),  # words: draft
+        "check_failed": _i.t("page.check_failed", "Failed"),  # words: draft
+        "check_fallback": _i.t("page.check_fallback", "Check"),  # words: draft
+        "check_old": _i.t("page.check_old", "Outdated"),  # words: draft
+        "check_passed": _i.t("page.check_passed", "Passed"),  # words: draft
+        "check_stopped": _i.t("page.check_stopped", "Stopped"),  # words: draft
+        "checks_all_passed_one": _i.t("page.checks_all_passed_one", "1 check passed"),  # words: draft
+        "checks_all_passed_other": _i.t("page.checks_all_passed_other", "All {n} checks passed", n="{n}"),  # words: draft
+        "checks_attention": _i.t("page.checks_attention", "{count} of {total} checks need attention", count="{count}", total="{total}"),  # words: draft
+        "checks_failed": _i.t("page.checks_failed", "{failed} of {total} checks failed", failed="{failed}", total="{total}"),  # words: draft
+        "checks_heading": _i.t("page.checks_heading", "Checks"),  # words: draft
+        "clear_search": _i.t("page.clear_search", "Clear"),  # words: draft
+        "collapse_all": _i.t("page.collapse_all", "Collapse all"),  # words: draft
+        "collapse_file": _i.t("page.collapse_file", "Collapse file"),  # words: draft
+        "compare_slider": _i.t("page.compare_slider", "Compare before and after for {title}", title="{title}"),  # words: draft
+        "compare_value": _i.t("page.compare_value", "{pct}% before", pct="{pct}"),  # words: draft
+        "expand_all": _i.t("page.expand_all", "Expand all"),  # words: draft
+        "expand_file": _i.t("page.expand_file", "Expand file"),  # words: draft
+        "failed_count": _i.t("page.failed_count", "{n} failed", n="{n}"),  # words: draft
+        "file_in_folder": _i.t("page.file_in_folder", "{file} in {folder}", file="{file}", folder="{folder}"),  # words: draft
+        "file_one": _i.t("page.file_one", "{n} file", n="{n}"),  # words: draft
+        "file_other": _i.t("page.file_other", "{n} files", n="{n}"),  # words: draft
+        "files_heading": _i.t("page.files_heading", "Changed files"),  # words: draft
+        "folded_default": _i.t("page.folded_default", "Folded"),  # words: draft
+        "folded_limit": _i.t("page.folded_limit", "over the 20,000-line limit"),  # words: draft
+        "folded_limit_one": _i.t("page.folded_limit_one", "1 file folded over the 20,000-line limit."),  # words: draft
+        "folded_limit_other": _i.t("page.folded_limit_other", "{n} files folded over the 20,000-line limit.", n="{n}"),  # words: draft
+        "folded_not_text": _i.t("page.folded_not_text", "not text"),  # words: draft
+        "folded_reason": _i.t("page.folded_reason", "Folded, {reason}", reason="{reason}"),  # words: draft
+        "folded_secret": _i.t("page.folded_secret", "kept on your Mac"),  # words: draft
+        "folder_one": _i.t("page.folder_one", "{n} folder", n="{n}"),  # words: draft
+        "folder_other": _i.t("page.folder_other", "{n} folders", n="{n}"),  # words: draft
+        "footer_keys": _i.t("page.footer_keys", "Press slash to search, arrow keys during walk, Escape to leave walk"),  # words: draft
+        "hidden_one": _i.t("page.hidden_one", "1 file hidden"),  # words: draft
+        "hidden_other": _i.t("page.hidden_other", "{n} files hidden", n="{n}"),  # words: draft
+        "hunk_line": _i.t("page.hunk_line", "Line {n}", n="{n}"),  # words: draft
+        "hunk_line_heading": _i.t("page.hunk_line_heading", "Line {n}, {heading}", n="{n}", heading="{heading}"),  # words: draft
+        "image_failed": _i.t("page.image_failed", "Image couldn’t be loaded."),  # words: draft
+        "in_this_change": _i.t("page.in_this_change", "In these changes"),  # words: draft
+        "kind_added": _i.t("page.kind_added", "Added"),  # words: draft
+        "kind_changed": _i.t("page.kind_changed", "Changed"),  # words: draft
+        "kind_removed": _i.t("page.kind_removed", "Removed"),  # words: draft
+        "kind_renamed": _i.t("page.kind_renamed", "Renamed"),  # words: draft
+        "leave_walk": _i.t("page.leave_walk", "Leave walk"),  # words: draft
+        "line_one": _i.t("page.line_one", "{n} line", n="{n}"),  # words: draft
+        "line_other": _i.t("page.line_other", "{n} lines", n="{n}"),  # words: draft
+        "line_ref": _i.t("page.line_ref", "{file}, line {line}", file="{file}", line="{line}"),  # words: draft
+        "lines_ref": _i.t("page.lines_ref", "{file}, lines {first} to {last}", file="{file}", first="{first}", last="{last}"),  # words: draft
+        "looks_heading": _i.t("page.looks_heading", "Before and after"),  # words: draft
+        "map_heading": _i.t("page.map_heading", "Change map"),  # words: draft
+        "map_summary": _i.t("page.map_summary", "{files} in {folders}, {added}, {removed}", files="{files}", folders="{folders}", added="{added}", removed="{removed}"),  # words: draft
+        "mark_read": _i.t("page.mark_read", "Mark read"),  # words: draft
+        "mark_unread": _i.t("page.mark_unread", "Mark unread"),  # words: draft
+        "marked_read": _i.t("page.marked_read", "Read"),  # words: draft
+        "match_one": _i.t("page.match_one", "1 match"),  # words: draft
+        "match_other": _i.t("page.match_other", "{n} matches", n="{n}"),  # words: draft
+        "min_sec_short": _i.t("page.min_sec_short", "{m} min {s} s", m="{m}", s="{s}"),  # words: draft
+        "min_short": _i.t("page.min_short", "{m} min", m="{m}"),  # words: draft
+        "min_word_one": _i.t("page.min_word_one", "1 minute"),  # words: draft
+        "min_word_other": _i.t("page.min_word_other", "{m} minutes", m="{m}"),  # words: draft
+        "needs_attention": _i.t("page.needs_attention", "Needs attention"),  # words: draft
+        "next": _i.t("page.next", "Next"),  # words: draft
+        "no_callers": _i.t("page.no_callers", "No callers listed."),  # words: draft
+        "no_data": _i.t("page.no_data", "No pull request data found."),  # words: draft
+        "no_line_changes": _i.t("page.no_line_changes", "No line changes in this file."),  # words: draft
+        "note_bug": _i.t("page.note_bug", "Bug"),  # words: draft
+        "note_gap": _i.t("page.note_gap", "Gap"),  # words: draft
+        "note_idea": _i.t("page.note_idea", "Idea"),  # words: draft
+        "note_note": _i.t("page.note_note", "Note"),  # words: draft
+        "note_question": _i.t("page.note_question", "Question"),  # words: draft
+        "note_risk": _i.t("page.note_risk", "Risk"),  # words: draft
+        "note_test": _i.t("page.note_test", "Test"),  # words: draft
+        "only_matters": _i.t("page.only_matters", "Only what matters"),  # words: draft
+        "open_in_file": _i.t("page.open_in_file", "Open in file"),  # words: draft
+        "outside_change": _i.t("page.outside_change", "Outside these changes"),  # words: draft
+        "passed_count": _i.t("page.passed_count", "{n} passed", n="{n}"),  # words: draft
+        "pull_request_host": _i.t("page.pull_request_host", "Pull request {n} on {host}", n="{n}", host="{host}"),  # words: draft
+        "pull_request_num": _i.t("page.pull_request_num", "Pull request {n}", n="{n}"),  # words: draft
+        "read_progress": _i.t("page.read_progress", "{done} of {total} read", done="{done}", total="{total}"),  # words: draft
+        "read_progress_left": _i.t("page.read_progress_left", "{done} of {total} read, {left} left", done="{done}", total="{total}", left="{left}"),  # words: draft
+        "removed_count": _i.t("page.removed_count", "{n} removed", n="{n}"),  # words: draft
+        "renamed_from": _i.t("page.renamed_from", "Renamed from {path}", path="{path}"),  # words: draft
+        "reset_read": _i.t("page.reset_read", "Reset read"),  # words: draft
+        "resume_walk": _i.t("page.resume_walk", "Resume walk"),  # words: draft
+        "root_folder": _i.t("page.root_folder", "Top level"),  # words: draft
+        "search_empty": _i.t("page.search_empty", "No files match “{query}”.", query="{query}"),  # words: draft
+        "search_label": _i.t("page.search_label", "Find file or word"),  # words: draft
+        "search_matches_one": _i.t("page.search_matches_one", "1 matching file"),  # words: draft
+        "search_matches_other": _i.t("page.search_matches_other", "{n} matching files", n="{n}"),  # words: draft
+        "search_placeholder": _i.t("page.search_placeholder", "Find file or word"),  # words: draft
+        "sec_short": _i.t("page.sec_short", "{s} s", s="{s}"),  # words: draft
+        "sec_word_one": _i.t("page.sec_word_one", "1 second"),  # words: draft
+        "sec_word_other": _i.t("page.sec_word_other", "{s} seconds", s="{s}"),  # words: draft
+        "share_of_changes": _i.t("page.share_of_changes", "{pct}% of changes", pct="{pct}"),  # words: draft
+        "show_more_files_one": _i.t("page.show_more_files_one", "Show 1 more file"),  # words: draft
+        "show_more_files_other": _i.t("page.show_more_files_other", "Show {n} more files", n="{n}"),  # words: draft
+        "show_unchanged_one": _i.t("page.show_unchanged_one", "Show 1 unchanged line"),  # words: draft
+        "show_unchanged_other": _i.t("page.show_unchanged_other", "Show {n} unchanged lines", n="{n}"),  # words: draft
+        "showing_hidden_file": _i.t("page.showing_hidden_file", "Cleared filter to show {file}", file="{file}"),  # words: draft
+        "skip_to_changes": _i.t("page.skip_to_changes", "Skip to changes"),  # words: draft
+        "skipped_count": _i.t("page.skipped_count", "{n} skipped", n="{n}"),  # words: draft
+        "split": _i.t("page.split", "Split"),  # words: draft
+        "sr_added": _i.t("page.sr_added", "Added"),  # words: draft
+        "sr_removed": _i.t("page.sr_removed", "Removed"),  # words: draft
+        "start_walk": _i.t("page.start_walk", "Walk through"),  # words: draft
+        "state_closed": _i.t("page.state_closed", "Closed"),  # words: draft
+        "state_merged": _i.t("page.state_merged", "Merged"),  # words: draft
+        "state_open": _i.t("page.state_open", "Open"),  # words: draft
+        "step_of": _i.t("page.step_of", "Step {n} of {total}", n="{n}", total="{total}"),  # words: draft
+        "test_removed": _i.t("page.test_removed", "Test removed"),  # words: draft
+        "test_skipped": _i.t("page.test_skipped", "Test skipped"),  # words: draft
+        "test_weaker": _i.t("page.test_weaker", "Test weakened"),  # words: draft
+        "took_min_one": _i.t("page.took_min_one", "took 1 minute"),  # words: draft
+        "took_min_other": _i.t("page.took_min_other", "took {m} minutes", m="{m}"),  # words: draft
+        "took_min_sec": _i.t("page.took_min_sec", "took {m} and {s}", m="{m}", s="{s}"),  # words: draft
+        "took_sec_one": _i.t("page.took_sec_one", "took 1 second"),  # words: draft
+        "took_sec_other": _i.t("page.took_sec_other", "took {s} seconds", s="{s}"),  # words: draft
+        "touch_address": _i.t("page.touch_address", "Network"),  # words: draft
+        "touch_agent": _i.t("page.touch_agent", "Agent"),  # words: draft
+        "touch_auth": _i.t("page.touch_auth", "Sign-in"),  # words: draft
+        "touch_build": _i.t("page.touch_build", "Build"),  # words: draft
+        "touch_command": _i.t("page.touch_command", "Command"),  # words: draft
+        "touch_database": _i.t("page.touch_database", "Database"),  # words: draft
+        "touch_deleted": _i.t("page.touch_deleted", "Deleted"),  # words: draft
+        "touch_function": _i.t("page.touch_function", "Function"),  # words: draft
+        "touch_interface": _i.t("page.touch_interface", "Interface"),  # words: draft
+        "touch_key": _i.t("page.touch_key", "Keys"),  # words: draft
+        "touch_money": _i.t("page.touch_money", "Payment"),  # words: draft
+        "touch_package": _i.t("page.touch_package", "Packages"),  # words: draft
+        "touch_route": _i.t("page.touch_route", "Route"),  # words: draft
+        "touch_setting": _i.t("page.touch_setting", "Setting"),  # words: draft
+        "touch_table": _i.t("page.touch_table", "Table"),  # words: draft
+        "touches_heading": _i.t("page.touches_heading", "What else uses this"),  # words: draft
+        "untitled": _i.t("page.untitled", "Untitled pull request"),  # words: draft
+        "view_list": _i.t("page.view_list", "List"),  # words: draft
+        "view_map": _i.t("page.view_map", "Map"),  # words: draft
+        "walk_first_heading": _i.t("page.walk_first_heading", "Where to start"),  # words: draft
+        "walk_first_note": _i.t("page.walk_first_note", "Lines {first} to {last} in {file}, flagged for {reason}.", first="{first}", last="{last}", file="{file}", reason="{reason}"),  # words: draft
+        "walk_first_note_single": _i.t("page.walk_first_note_single", "Line {first} in {file}, flagged for {reason}.", first="{first}", file="{file}", reason="{reason}"),  # words: draft
+        "walk_heading": _i.t("page.walk_heading", "Walk through"),  # words: draft
+        "walk_keys_hint": _i.t("page.walk_keys_hint", "Left and right arrows step through"),  # words: draft
+        "walk_missing_lines": _i.t("page.walk_missing_lines", "Referenced lines aren’t in these changes."),  # words: draft
+        "what_code": _i.t("page.what_code", "Code"),  # words: draft
+        "what_docs": _i.t("page.what_docs", "Docs"),  # words: draft
+        "what_made": _i.t("page.what_made", "Generated"),  # words: draft
+        "what_picture": _i.t("page.what_picture", "Image"),  # words: draft
+        "what_settings": _i.t("page.what_settings", "Settings"),  # words: draft
+        "what_test": _i.t("page.what_test", "Test"),  # words: draft
+    }
+
+
 __getattr__ = _i.constants(globals())
 
 SNIPPET_REFUSED = _i.Word("snippet.refused", "Use a new name and plain text without secrets or commands.")  # words: draft

@@ -32,7 +32,7 @@ final class Desk: NSObject {
     }
 
     enum Kind: Hashable {
-        case main, session(String), file(FileKey), welcome, pair, settings, about
+        case main, session(String), file(FileKey), page(String), welcome, pair, settings, about
     }
 
     init(app: AppModel) {
@@ -114,6 +114,17 @@ final class Desk: NSObject {
         open(Shown(kind: .file(key), window: window, model: nil))
     }
 
+    /// All changes of a session as one page, in a window beside the conversation.
+    func openPage(_ id: String, title: String) {
+        if let shown = find(.page(id)) { return front(shown) }
+        guard let client = app.client else { return }
+        let window = makeWindow(
+            RequestPageWindow(sessionID: id, title: title, client: client), title: title,
+            size: NSSize(width: 1180, height: 820), least: NSSize(width: 480, height: 400), saved: nil
+        )
+        open(Shown(kind: .page(id), window: window, model: nil))
+    }
+
     func startNew(folder: String? = nil) { openMain().startNew(folder: folder) }
 
     func showMac() { openMain().showMac() }
@@ -180,7 +191,7 @@ final class Desk: NSObject {
             switch shown.kind {
             case .main: shown.window.title = Copy.Screen.labelHypergravity
             case .session(let id): shown.window.title = app.session(id)?.title ?? Copy.Screen.labelSession
-            case .file: break
+            case .file, .page: break
             case .welcome: shown.window.title = Copy.Screen.labelWelcome
             case .pair: shown.window.title = Copy.Screen.labelPairAPhone
             case .settings: shown.window.title = Copy.Screen.labelSettings

@@ -297,6 +297,12 @@ struct PullRequestPanelView: View {
                 .foregroundStyle(HG.dim)
                 .lineLimit(1)
                 .truncationMode(.middle)
+            Button(Copy.PullRequest.openPage, .changes) {
+                Desk.shared.openPage(sessionID, title: request.title.isEmpty ? Copy.PullRequest.tab(request.number) : request.title)
+            }
+            .buttonStyle(.macPill(isFilled: false))
+            .padding(.vertical, 6)
+            .disabled(!isConnected)
             Button(Copy.Screen.labelReload, .refresh) { Task { await prWork.load() } }
                 .buttonStyle(.macQuiet(HG.accentText))
                 .disabled(!isConnected || prWork.isSending)

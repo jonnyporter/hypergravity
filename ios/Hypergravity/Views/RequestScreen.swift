@@ -41,6 +41,7 @@ struct RequestScreenContent: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showsResolved = false
+    @State private var showsPage = false
 
     init(
         chat: ChatModel,
@@ -128,6 +129,14 @@ struct RequestScreenContent: View {
         }
         .pullForNews { await pr.load() }
         .task { await pr.load() }
+        .fullScreenCover(isPresented: $showsPage) {
+            RequestPageScreen(sessionID: chat.session.id, title: pageTitle, client: chat.client)
+        }
+    }
+
+    private var pageTitle: String {
+        let title = pr.detail?.displayRequest?.title ?? ""
+        return title.isEmpty ? chat.session.title : title
     }
 
     private func beginConfirm(_ kind: PullRequestAction) {
@@ -196,6 +205,11 @@ struct RequestScreenContent: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             WorkHead(title: heading, note: summaryParts.joined(separator: ", "))
+
+            Button(Copy.PullRequest.openPage, .changes) { showsPage = true }
+                .mainButton(isFilled: false, size: .small)
+                .padding(.horizontal, Sized.side)
+                .padding(.top, 12)
 
             if failedCount > 0 || unresolvedCount > 0 {
                 VStack(alignment: .leading, spacing: 4) {

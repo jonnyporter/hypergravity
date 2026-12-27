@@ -229,6 +229,7 @@ _ROUTES = {
     f"POST {_SESSION}/undo-delete": 404,
     f"GET {_SESSION}/file": 422,
     f"GET {_SESSION}/changes": 404,
+    f"GET {_SESSION}/page": 404,
     f"GET {_SESSION}/dictionary": 404,
     f"GET {_SESSION}/git": 404,
     f"POST {_SESSION}/git/commit": 404,

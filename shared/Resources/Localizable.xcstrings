@@ -55492,6 +55492,17 @@
           }
         }
       }
+    },
+    "PullRequest.openPage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Walk through"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
