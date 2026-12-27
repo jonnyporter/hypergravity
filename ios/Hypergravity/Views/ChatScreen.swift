@@ -1582,7 +1582,8 @@ private struct Conversation: View {
                 pictureCount: queued.imageDataURLs.count,
                 attachments: queued.attachments,
                 audio: queued.audioClips,
-                place: index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
+                place: queued.paused ? Copy.Screen.labelPausedMessage
+                    : index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
                 isBusy: chat.socket.cancellingSteerIDs.contains(queued.id),
                 canChange: queued.canChange && queued.mode == .queue,
                 onChange: { original, content in

@@ -875,6 +875,8 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let content: String
     var canChange = false
+    /// A Stop came before it was sent. Only a person sends it now.
+    var paused = false
     let mode: SteerMode
     var imageDataURLs: [String]
     var audioClips: [AudioClip] = []
@@ -889,6 +891,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         case content
         case worker
         case canChange = "can_change"
+        case paused
         case mode
         case imageDataURLs = "image_data_urls"
         case audioClips = "audio_clips"
@@ -919,6 +922,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         worker = c.kindly(.worker)
         canChange = try c.decodeIfPresent(Bool.self, forKey: .canChange) ?? false
         let rawMode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "queue"
+        paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
         mode = SteerMode(rawValue: rawMode) ?? .queue
         imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []
         audioClips = c.kindly(all: .audioClips)

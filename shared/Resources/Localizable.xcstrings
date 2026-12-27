@@ -55393,6 +55393,28 @@
           }
         }
       }
+    },
+    "PullRequest.watchStopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped. The last tries changed nothing."
+          }
+        }
+      }
+    },
+    "Screen.labelPausedMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused, not sent"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

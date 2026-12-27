@@ -199,7 +199,7 @@ def register_glance_routes(app: FastAPI, require_auth: Guard) -> None:
                 return _ok({"state": "gone"})
             if state.work.move_lock_reason(session_id):
                 return _ok({"state": "changed"})
-            if (agent.is_running(session_id) or agent._rt(session_id).stopping_run_id or agent.get_queued_steers(session_id)
+            if (agent.is_running(session_id) or agent._rt(session_id).stopping_run_id or any(not s.paused for s in agent.get_queued_steers(session_id))
                     or session.has_pending_approval or session.has_pending_question or state.work.live(session_id).pending_send):
                 return _ok({"state": "busy"})
             content = body.content

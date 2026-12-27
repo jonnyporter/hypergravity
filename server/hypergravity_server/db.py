@@ -141,6 +141,13 @@ CREATE TABLE IF NOT EXISTS message_edits (
 );
 CREATE INDEX IF NOT EXISTS idx_message_edits ON message_edits(message);
 
+-- Messages that a Stop left unsent. A recording is kept in memory only.
+CREATE TABLE IF NOT EXISTS held_messages (
+    session_id TEXT PRIMARY KEY,
+    messages TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS line_comments (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
@@ -2923,6 +2930,28 @@ class Database:
             return comment
 
         return await self._run_write(_op)
+
+    async def save_held(self, session_id: str, messages: list[dict[str, Any]]) -> None:
+        async def _op() -> None:
+            async with self._connect() as conn:
+                await self._configure_conn(conn)
+                if messages:
+                    await conn.execute(
+                        "INSERT OR REPLACE INTO held_messages (session_id, messages) VALUES (?, ?)",
+                        (session_id, json.dumps(messages)),
+                    )
+                else:
+                    await conn.execute("DELETE FROM held_messages WHERE session_id = ?", (session_id,))
+                await conn.commit()
+
+        await self._run_write(_op)
+
+    async def all_held(self) -> dict[str, list[dict[str, Any]]]:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT session_id, messages FROM held_messages") as cur:
+                rows = await cur.fetchall()
+        return {str(row[0]): json.loads(row[1]) for row in rows}
 
     async def list_line_comments(
         self, session_id: str, *, pending_only: bool = True

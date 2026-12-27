@@ -211,6 +211,11 @@ class Follower:
                 self._message(event["message"])
             case "steer_queued":
                 item = event["steer"]
+                if item.get("paused"):
+                    self._note(i18n.t("hyg.follow.paused", "Paused, not sent: {value1}", value1=one_line(item["content"])))  # words: draft
+                    if item["id"] == self._waiting_for:
+                        return False
+                    return None
                 if item["id"] == self._waiting_for or (self._own_words and item["content"] == self._own_words):
                     if reason := (item.get("worker") or {}).get("blocked"):
                         self._note(self._screen.bad(one_line(reason)))

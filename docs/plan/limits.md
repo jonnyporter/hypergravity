@@ -115,7 +115,14 @@ No limit on steps. These apply to models on this Mac. Agents with their own loop
 - **Silence** is no error. Commands have no time limit unless the model sets one. A process that died or a broken connection ends at once with its reason.
 - **Emptied files** never stop the work. The step says so; the text from before is copied to `kept_before/<session>` beside the database, also where no snapshot holds the file. Keys and passwords are never copied, so emptying a large key file is refused as a single step (not in Bypass). External agents that write without asking are covered by the snapshot only.
 - **Disk:** work ends only under `min_free_disk_gb`. What one run uses does not matter.
-- A stop keeps the messages that wait in line.
+- A Stop keeps the messages that wait in line. They stay in the conversation, paused, in their order, with their pictures and attachments. Each is sent, changed or removed by hand; nothing is sent by itself, and the next new message goes first. They survive a restart of the helper, recordings only as long as it runs.
+
+## Trying again: as long as it helps
+
+No fixed number of rounds. Failed checks, a watched pull request and a clashing merge go back to the agent for as long as each try comes closer or something is new. After two tries in a row without a change the work stops and everything stays as it is.
+
+- **Watched pull request:** new words from a person, another failing check or fewer of them always count. The same words again, also from a bot after a push, are no news. When it has stopped, the request page says so and `Continue` goes on.
+- **Clash in a merge:** fewer clashing places, or others because the target moved on, go on. When it stops, the merge queue names the files that are left.
 
 ## Trying again: as long as it helps
 

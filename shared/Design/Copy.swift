@@ -10567,6 +10567,8 @@ extension Copy {
         static var labelNewSession: String { tr("Screen.labelNewSession", "New session") }
         static var labelNewSessionInAChosenFolder: String { tr("Screen.labelNewSessionInAChosenFolder", "New session in a chosen folder") }
         static var labelNewSessionInFolder: String { tr("Screen.labelNewSessionInFolder", "New session in folder…") }
+        // words: draft
+        static var labelPausedMessage: String { tr("Screen.labelPausedMessage", "Paused, not sent") }
         static var labelNextInQueue: String { tr("Screen.labelNextInQueue", "Next in queue") }
         static var labelNextSession: String { tr("Screen.labelNextSession", "Next session") }
         static var labelNextSessionInList: String { tr("Screen.labelNextSessionInList", "Next session in list") }

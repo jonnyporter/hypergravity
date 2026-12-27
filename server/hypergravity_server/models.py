@@ -216,6 +216,8 @@ class TurnWorker(WorkerChoice):
 class QueuedSteer(BaseModel):
     worker: TurnWorker | None = None
     can_change: bool = True
+    # A Stop came before it was sent. It waits until a person sends it, and is never sent by itself.
+    paused: bool = False
     id: str
     content: str
     mode: SteerMode = "queue"

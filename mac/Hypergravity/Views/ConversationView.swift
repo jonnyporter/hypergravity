@@ -579,7 +579,8 @@ struct ConversationView: View {
                             pictureCount: steer.imageDataURLs.count,
                             attachments: steer.attachments,
                             audio: steer.audioClips,
-                            place: index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
+                            place: steer.paused ? Copy.Screen.labelPausedMessage
+                                : index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
                             isBusy: socket.cancellingSteerIDs.contains(steer.id),
                             canChange: steer.canChange && steer.mode == .queue,
                             onChange: { original, content in

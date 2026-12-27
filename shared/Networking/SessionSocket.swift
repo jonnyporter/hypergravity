@@ -2063,7 +2063,7 @@ final class SessionSocket: ObservableObject {
                 let hadQuestions = !pendingQuestions.isEmpty
                 pendingApprovals.removeAll()
                 pendingQuestions.removeAll()
-                queuedSteers.removeAll()
+                queuedSteers.removeAll { !$0.paused }
                 cancellingSteerIDs.removeAll()
                 approvalMessageIDs.removeAll()
                 questionMessageIDs.removeAll()

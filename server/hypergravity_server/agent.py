@@ -13,6 +13,7 @@ import math
 import os
 import re
 import secrets
+import sqlite3
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
@@ -1103,6 +1104,9 @@ class _SessionRuntime:
     own_temp: dict[str, tuple[int, int]] = field(default_factory=dict)
     worker: TurnWorker | None = None
     # A change of agent starts a new run. Later messages keep their place behind it.
+    # What a Stop left unsent, in the order it was written, with its recordings.
+    held: list[QueuedSteer] = field(default_factory=list)
+    held_audio: dict[str, list[AudioPayload]] = field(default_factory=dict)
     following: list[QueuedSteer] = field(default_factory=list)
     following_audio: dict[str, AudioPayload] = field(default_factory=dict)
 
@@ -1627,7 +1631,42 @@ class AgentRunner:
     async def reconcile_startup(self) -> tuple[int, int]:
         """Mark stale approvals, questions and runs from prior crashed processes as over."""
         await self.db.close_open_runs()
+        for session_id, messages in (await self.db.all_held()).items():
+            held = [QueuedSteer.model_validate(message) for message in messages]
+            self._rt(session_id).held = [s for s in held if s.content.strip() or s.image_data_urls or s.attachments]
         return await self.db.cancel_all_pending()
+
+    def _hold(self, rt: _SessionRuntime) -> list[str]:
+        """Sets aside what has not been sent. Call with the lock held."""
+        waiting = [*rt.steer_queue, *rt.following]
+        for steer in waiting:
+            steer.pins = list(rt.steer_pins.get(steer.id, steer.pins))
+            steer.paused, steer.mode = True, "queue"
+            recorded = rt.pending_steer_audio.get(steer.id) or (
+                [rt.following_audio[steer.id]] if steer.id in rt.following_audio else []
+            )
+            if recorded:
+                rt.held_audio[steer.id] = list(recorded)
+        rt.held.extend(waiting)
+        rt.steer_queue.clear()
+        rt.steer_pins.clear()
+        rt.take_following()
+        return [steer.id for steer in waiting]
+
+    async def _keep_held(self, session_id: str) -> None:
+        """So that a restart of the helper does not lose them."""
+        messages = [s.model_dump(exclude={"audio_clips"}) for s in self._rt(session_id).held]
+        try:
+            await self.db.save_held(session_id, messages)
+        except sqlite3.IntegrityError:
+            pass  # The session is gone.
+        except Exception as exc:
+            logger.warning("Could not keep the paused messages: %s", type(exc).__name__)
+
+    async def _say_queued(self, session_id: str, ids: list[str]) -> None:
+        for steer in self.get_queued_steers(session_id):
+            if steer.id in ids:
+                await self.broadcaster.broadcast(session_id, {"type": "steer_queued", "steer": steer.model_dump()})
 
     def _move_lock_reason(self, session_id: str) -> str | None:
         if self.keeper is None:
@@ -1763,7 +1802,7 @@ class AgentRunner:
                 "pins": self._scrub_session_pins(session_id, rt.steer_pins.get(item.id, item.pins)),
                 "attachments": self._scrub_session_attachments(session_id, item.attachments),
             })
-            for item in (*rt.steer_queue, *rt.following)
+            for item in (*rt.steer_queue, *rt.following, *rt.held)
         ]
 
     def _has_queued_steers(self, session_id: str) -> bool:
@@ -2180,9 +2219,7 @@ class AgentRunner:
             rt.stopping_run_id = target_run_id or "__stopping__"
             rt.pending_interrupt = False
 
-            cancelled_steers = [*rt.steer_queue, *rt.take_following()]
-            rt.steer_queue.clear()
-            rt.steer_pins.clear()
+            held = self._hold(rt)
             self._clear_run_audio(session_id, steers=True)
 
             fut_app_ids = self.approvals.cancel_for_session(session_id)
@@ -2240,11 +2277,9 @@ class AgentRunner:
             )
         if self.asked is not None:
             await self.asked.stop(session_id)
-        for steer in cancelled_steers:
-            await self.broadcaster.broadcast(
-                session_id,
-                {"type": "steer_cancelled", "steer_id": steer.id},
-            )
+        if held:
+            await self._keep_held(session_id)
+            await self._say_queued(session_id, held)
 
         # Before a new message can come in, which is refused until the lines below.
         last_run = await self._end_run(session_id, outcome, run_id=target_run_id)
@@ -3275,6 +3310,8 @@ class AgentRunner:
             if values is None or self.nets.out_of(session_id, values.out_of(content)) != content:
                 return False
 
+        if any(item.id == steer_id for item in rt.held):
+            return await self._change_held(session_id, rt, steer_id, original, content)
         async with rt.lock:
             if self._move_lock_reason(session_id) is not None or rt.stopping_run_id is not None:
                 return False
@@ -3304,6 +3341,55 @@ class AgentRunner:
             await self._finish_interrupt(session_id, *cancelled)
         return True
 
+    async def _change_held(
+        self, session_id: str, rt: _SessionRuntime, steer_id: str, original: str, content: str | None
+    ) -> bool:
+        """New words for a paused message, or, without them, a person sends it."""
+        cancelled: tuple[list[str], list[str], list[str]] | None = None
+        async with rt.lock:
+            item = next((s for s in rt.held if s.id == steer_id), None)
+            if item is None or item.content != original or rt.stopping_run_id is not None:
+                return False
+            if self._move_lock_reason(session_id) is not None:
+                return False
+            if content is not None:
+                item.content = content
+            else:
+                rt.held.remove(item)
+                item.paused = False
+                recorded = rt.held_audio.pop(item.id, [])
+                idle = rt.active_run_id is None
+                if idle or item.worker or rt.worker or rt.following:
+                    rt.following.insert(0, item)
+                    if recorded:
+                        rt.following_audio[item.id] = recorded[0]
+                else:
+                    rt.steer_queue.append(item)
+                    if item.pins:
+                        rt.steer_pins[item.id] = list(item.pins)
+                    if recorded:
+                        rt.pending_steer_audio[item.id] = recorded
+                if not idle:
+                    item.mode = "interrupt"
+                    cancelled = self._interrupt_step(session_id, rt)
+        if content is None and cancelled is None:
+            try:
+                await self._start_following(session_id)
+            finally:
+                async with rt.lock:
+                    if item in rt.following and rt.active_run_id is None:
+                        # It could not be sent. It waits here again.
+                        if item.id in rt.following_audio:
+                            rt.held_audio[item.id] = [rt.following_audio.pop(item.id)]
+                        rt.following.remove(item)
+                        item.paused, item.mode = True, "queue"
+                        rt.held.insert(0, item)
+        await self._keep_held(session_id)
+        await self._say_queued(session_id, [steer_id])
+        if cancelled:
+            await self._finish_interrupt(session_id, *cancelled)
+        return True
+
     async def cancel_steer(self, session_id: str, steer_id: str) -> bool:
         rt = self._rt(session_id)
         removed = False
@@ -3311,6 +3397,10 @@ class AgentRunner:
         async with rt.lock:
             if self._move_lock_reason(session_id) is not None:
                 return False
+            if paused := next((s for s in rt.held if s.id == steer_id), None):
+                rt.held.remove(paused)
+                rt.held_audio.pop(steer_id, None)
+                removed = True
             for idx, item in enumerate((*rt.steer_queue, *rt.following)):
                 if item.id == steer_id:
                     if idx < len(rt.steer_queue):
@@ -3324,6 +3414,7 @@ class AgentRunner:
                     removed = True
                     break
         if removed:
+            await self._keep_held(session_id)
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "steer_cancelled", "steer_id": steer_id},
