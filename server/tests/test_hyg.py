@@ -1855,3 +1855,28 @@ async def test_quiet_steps_persist_and_keep_failures(tmp_path, monkeypatch):
         assert bool(notes) == (setting == "off")
         follower._step(tool | {"id": "2", "status": "error", "output": "3 failed, 2 passed"})
         assert "3 failed" in notes[-1]
+
+
+def test_empty_folder_title_and_quiet(home: Home) -> None:
+    folder = home.folder("no-project")
+    first = home.hyg(folder, "ask", "--no-project", "explain this")
+    assert first.returncode == 0, first.stderr
+    original = home.last()
+    other = home.hyg(folder, "ask", "--no-project", "one more")
+    assert other.returncode == 0, other.stderr
+    second = home.last()
+    left, right = Path(original["workspace_path"]), Path(second["workspace_path"])
+    assert left != right and left != folder and right != folder
+    assert left.parent == right.parent == home.root / "Questions"
+    assert not list(left.iterdir()) and not list(right.iterdir())
+    changed = home.hyg(left, "go", "Now plan a garden")
+    assert changed.returncode == 0, changed.stderr
+    named = home.hyg(left, "retitle")
+    assert named.returncode == 0, named.stderr
+    assert "garden" in home.api("GET", f"/api/sessions/{original['id']}")["session"]["title"]
+    assert home.hyg(folder, "quiet", "on").returncode == 0
+    try:
+        assert (home.root / "hyg-quiet").is_file()
+    finally:
+        assert home.hyg(folder, "quiet", "off").returncode == 0
+    assert not (home.root / "hyg-quiet").exists()

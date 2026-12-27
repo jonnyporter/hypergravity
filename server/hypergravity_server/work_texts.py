@@ -323,7 +323,7 @@ class WorkTexts:
                 return parsed
         return self._draft_from_git(session.id, kind, style, ctx)
 
-    async def side(self, session: SessionSummary, question: str, runner: Any) -> str:
+    async def side(self, session: SessionSummary, question: str, runner: Any, *, retitle: bool = False) -> str:
         """A separate, tool-free answer. Never enqueue a turn or reuse a provider conversation."""
         from .agents.remote_api import resolve_endpoint, side_answer
 
@@ -360,6 +360,16 @@ class WorkTexts:
             answer = await side_answer(endpoint, temporary, system, prompt)
         else:
             answer = await self._draft_agent(temporary, f"{system}\n\n{prompt}", same_agent=True)
+        if retitle and (not answer or prompt[:48] in answer or title_for(answer) == session.title):
+            # A model can echo its input or be unavailable. Never use the request as a title.
+            answer = None
+            for role in ({"user", "steer"}, {"assistant"}):
+                latest = next((m for m in reversed(history)
+                               if m.role in role and not m.asked and m.content.strip()), None)
+                if latest:
+                    candidate = title_for(self._scrub(session.id, latest.content))
+                    if candidate and candidate != session.title:
+                        return candidate
         if not answer:
             raise GitProblem("No answer yet. Check that this session’s model is available.")  # words: draft
         return self._scrub(session.id, answer)

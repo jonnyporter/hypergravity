@@ -633,3 +633,16 @@ async def test_side_includes_focus_and_steering(tmp_path: Path) -> None:
     session = session.model_copy(update={"current_focus": "Paris"})
     await writer.side(session, "Where and when?", None)
     assert "Only Monday" in str(lm.prompts) and "Paris" in str(lm.prompts)
+
+
+async def test_retitle_without_loaded_model_scrubs_recent_text(tmp_path: Path) -> None:
+    secret = "private_value_from_local_file"
+    (tmp_path / ".env").write_text(f"APP_TOKEN={secret}\n")
+    db = Database(tmp_path / "title.db")
+    await db.init()
+    session = await db.create_session(title="Test", workspace_path=str(tmp_path), agent_id="local", model_id="default")
+    await db.add_message(ChatMessage(id="recent", session_id=session.id, role="user",
+                                     content=f"Plan the harvest {secret}", created_at=session.created_at))
+    writer = WorkTexts(db, _FakeLM([], "Unused"), None, Nets())
+    title = await writer.side(session, "Title", None, retitle=True)
+    assert "harvest" in title and secret not in title

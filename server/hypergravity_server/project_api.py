@@ -113,7 +113,7 @@ def register_project_routes(app: FastAPI, require_auth: Callable[..., Any]) -> N
         if body.retitle:
             question = ("Suggest one short title for what this conversation became, prioritizing recent decisions "
                         "and results. Use the language of the messages. Return only the title on one line.")
-        answer = await _ask(writer.side(session, question, state.agent))
+        answer = await _ask(writer.side(session, question, state.agent, retitle=body.retitle))
         if body.retitle:
             answer = title_for(answer.strip(' "#*\n'))
             if not answer:
