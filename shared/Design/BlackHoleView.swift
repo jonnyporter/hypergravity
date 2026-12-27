@@ -404,6 +404,14 @@ struct BlackHoleView: View {
     // Offscreen hosts never become visible. Render the same resting frame in the test bundle.
     static var bookPicture: ((Shader, CGFloat) -> Image)?
     static var bookLibrary: ShaderLibrary?
+
+    /// The same opening frame for tests with only the runtime Metal compiler.
+    static func openingFrame(size: CGFloat) -> [SIMD4<Float>] {
+        var frame = BlackHoleDynamics().still(state: .opening, kelvin: HG.holeKelvin, orbit: .zero, framing: .open)
+        frame.effects.w = Float(BlackHoleFraming.open.fadeStart(1))
+        let layers = BlackHoleQuality(size: size, isHot: false).layers
+        return [frame.camera, frame.plasma, frame.effects, SIMD4(Float(layers), 1, 0, 1)]
+    }
     #endif
 
     var body: some View {

@@ -49,6 +49,15 @@ final class HelperSupervisor {
     }
     /// How often a helper went away that was not asked to. What it did then was cut off.
     private(set) var losses = 0
+    enum Step { case settings, checking, launching, waiting }
+    private(set) var step: Step = .settings
+
+    #if HG_TESTING
+    func showForTesting(_ state: State, step: Step) {
+        self.state = state
+        self.step = step
+    }
+    #endif
 
     var ownedPID: pid_t? { running?.owner == .app ? own?.pid : nil }
 
@@ -120,6 +129,7 @@ final class HelperSupervisor {
         var crashes = 0
 
         while !Task.isCancelled, !isStopping {
+            step = .settings
             let settings: SavedSettings?
             do {
                 settings = try SavedSettings.read(from: files.settings)
@@ -128,6 +138,7 @@ final class HelperSupervisor {
                 return
             }
 
+            step = .checking
             if let found = await findRunning(settings) {
                 guard !Task.isCancelled else { return }
                 state = .running(found)
@@ -146,6 +157,7 @@ final class HelperSupervisor {
             }
             guard !Task.isCancelled, !isStopping else { return }
 
+            step = .launching
             let helper: any RunningHelper
             let startedDuringTrial = trial
             do {
@@ -160,6 +172,7 @@ final class HelperSupervisor {
                 return
             }
             own = helper
+            step = .waiting
             if startedDuringTrial && !trial {
                 do { try helper.commitUpdate() }
                 catch { await helper.stop() }

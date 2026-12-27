@@ -205,7 +205,10 @@ struct Sidebar: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(list.rows) { row in
                 if row.startsGroup {
-                    Rule().padding(.horizontal, 20).frame(height: row.id == list.rows.first?.id ? 22 : 40)
+                    MacLabel(" ").hidden()
+                        .overlay { Rule().padding(.horizontal, 20) }
+                        .padding(.top, row.id == list.rows.first?.id ? 4 : 18)
+                        .padding(.bottom, 4)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: row.title).type(.macRow).foregroundStyle(HG.ink)

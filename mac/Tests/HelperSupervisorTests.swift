@@ -32,6 +32,25 @@ final class HelperSupervisorTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: values).write(to: files.settings)
     }
 
+    func testOpeningLineTracksTheHelperAndTheFirstList() {
+        let supervisor = make()
+        let app = AppModel(supervisor: supervisor)
+        for (step, expected) in [(HelperSupervisor.Step.settings, OpeningStep.settings),
+                                 (.checking, .checking), (.launching, .launching), (.waiting, .waiting)] {
+            supervisor.showForTesting(.starting, step: step)
+            XCTAssertEqual(OpeningStep.current(app), expected)
+        }
+        supervisor.showForTesting(.running(.init(port: 9100, serverID: "mine", version: "1", owner: .app)), step: .waiting)
+        XCTAssertEqual(OpeningStep.current(app), .work)
+        app.take([], PendingWork())
+        XCTAssertEqual(OpeningStep.current(app), .models)
+        for step in OpeningStep.allCases where step != .retrying {
+            XCTAssertNotEqual(step.text(slow: false), step.text(slow: true))
+        }
+        supervisor.showForTesting(.failed("missing"), step: .launching)
+        XCTAssertNotNil(HelperNotice(supervisor.state))
+    }
+
     private func make() -> HelperSupervisor {
         HelperSupervisor(files: files, launcher: launcher, probe: ports, timing: quick)
     }

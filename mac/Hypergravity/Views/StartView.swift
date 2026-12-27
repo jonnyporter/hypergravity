@@ -20,7 +20,7 @@ struct StartView: View {
         let selectedDownload = window.selectedDownload(in: app)
         let worker = window.new.worker ?? app.suggestedWorker
         let waiting = app.firstStartLayout == .loading
-        let layout = waiting && (app.launchList != nil || app.hasSessions) ? FirstStartState.Layout.returning : app.firstStartLayout
+        let layout = waiting && app.returning ? FirstStartState.Layout.returning : app.firstStartLayout
         let notice = HelperNotice(app.supervisor.state)
         let canSend = window.canSendFromStart(app: app)
 
@@ -28,7 +28,7 @@ struct StartView: View {
             TopBar(hasRule: false) {
                 Spacer()
                 if waiting, layout == .returning, notice == nil {
-                    Text(Copy.Terminal.connecting).type(.macNote).foregroundStyle(HG.muted)
+                    OpeningLine(step: .current(app))
                 }
             }
             if let source = window.preparedSource {
@@ -43,8 +43,8 @@ struct StartView: View {
             }
             if let notice {
                 GeometryReader { proxy in
-                    let size = min(620, max(160, min(proxy.size.height, proxy.size.width)))
-                    QuietHole(size: size * 0.6)
+                    let size = min(280, max(96, min(proxy.size.height, proxy.size.width)))
+                    OpeningHole(size: size)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 NoticeView(notice: notice)
@@ -52,11 +52,12 @@ struct StartView: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, 24)
             } else if layout == .loading {
-                Text(Copy.FirstStart.loadingWork).type(.macRow).foregroundStyle(HG.muted)
                 GeometryReader { proxy in
-                    let size = min(420, max(160, min(proxy.size.height, proxy.size.width)))
-                    QuietHole(size: size * 0.6)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    VStack(spacing: 8) {
+                        OpeningHole(size: max(96, min(280, proxy.size.height - 100, proxy.size.width)))
+                        OpeningLine(step: .current(app))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
                 ScrollView {
@@ -68,8 +69,8 @@ struct StartView: View {
                             whoSection(worker: worker)
                             whereSection(selectedFolder: selectedFolder)
                         }
-                        if let selectedFolder, selectedFolder != ConversationDisplay.questionFolder, !starters.isEmpty {
-                            startersSection
+                        if waiting || (selectedFolder != nil && selectedFolder != ConversationDisplay.questionFolder && !starters.isEmpty) {
+                            startersSection.disabled(waiting)
                         }
                         if importEntry.showsLink {
                             importLinkSection
@@ -179,7 +180,9 @@ struct StartView: View {
     @ViewBuilder
     private func hole(for layout: FirstStartState.Layout) -> some View {
         let size: CGFloat = layout == .fullSetup ? 54 : 280
-        if app.isConnected || app.status != nil {
+        if layout == .returning && app.firstStartLayout == .loading {
+            OpeningHole(size: size)
+        } else if app.isConnected || app.status != nil {
             BlackHoleView(state: .opening, size: size, framing: .open, touch: .turnAndRipple)
         } else {
             QuietHole(size: size * 0.6)

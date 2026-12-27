@@ -50,12 +50,14 @@ final class Desk: NSObject {
 
     /// The main window, made when it is not there. A session of its own stays where it is.
     @discardableResult
-    func openMain() -> WindowModel {
+    func openMain(showing id: String? = nil) -> WindowModel {
         if let shown = find(.main), let model = shown.model {
+            if let id { model.show(id) }
             front(shown)
             return model
         }
         let model = WindowModel()
+        if let id { model.show(id) }
         let window = makeWindow(
             MainWindow(window: model), title: Copy.Screen.labelHypergravity,
             size: NSSize(width: 1180, height: 760), least: NSSize(width: 720, height: 480), saved: Copy.Screen.labelMain
@@ -69,7 +71,7 @@ final class Desk: NSObject {
         if let shown = find(.session(id)) {
             front(shown)
         } else {
-            openMain().show(id)
+            openMain(showing: id)
         }
     }
 

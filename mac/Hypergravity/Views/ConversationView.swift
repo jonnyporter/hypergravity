@@ -594,7 +594,17 @@ struct ConversationView: View {
                 }
             }
             .overlay {
-                if isBlank { BlankSession(session: session) } else if items.isEmpty, !socket.hasHistory { OpeningSession() }
+                if isBlank { BlankSession(session: session) } else if items.isEmpty, !socket.hasHistory {
+                    if let error = socket.connectionError {
+                        VStack(spacing: 12) {
+                            Text(error.localizedDescription).type(.macBody).foregroundStyle(HG.muted)
+                            Button(Copy.Screen.labelTryAgain) { socket.reconnectNow() }
+                                .buttonStyle(.macQuiet(HG.accentText))
+                        }.padding(24)
+                    } else {
+                        OpeningSession(step: socket.connectionState.isConnected ? .history : .connecting)
+                    }
+                }
             }
         }
     }
@@ -688,7 +698,7 @@ struct ConversationView: View {
     private var isBlank: Bool {
         guard socket.messages.isEmpty, socket.queuedSteers.isEmpty, socket.forks?.isEmpty != false,
               socket.waiting.isEmpty, !isWorking else { return false }
-        return socket.hasHistory || session.messageCount == 0
+        return socket.hasHistory
     }
 
     private func inSight(_ id: String) -> Binding<Bool> {
@@ -1459,20 +1469,14 @@ private struct BlankSession: View {
 
 /// While an existing session is read. A quick one shows nothing, so that nothing flashes.
 struct OpeningSession: View {
-    @State private var isSlow = false
+    var step: OpeningStep = .history
 
     var body: some View {
-        VStack(spacing: 14) {
-            OrbitRing(size: 34, dotSize: 9, lineWidth: 1.5)
-            Text(Copy.Screen.labelOpeningSession).type(.macBody).foregroundStyle(HG.muted)
+        VStack(spacing: 8) {
+            OpeningHole(size: 148)
+            OpeningLine(step: step)
         }
-        .opacity(isSlow ? 1 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
-        .task {
-            try? await Task.sleep(for: .milliseconds(200))
-            isSlow = true
-        }
     }
 }
 

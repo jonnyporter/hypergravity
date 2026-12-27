@@ -2773,6 +2773,24 @@ enum Copy {
 
     // MARK: - First start
 
+    enum Opening {
+        static var settings: String { tr("Opening.settings", "Reading settings") } // words: draft
+        static var waitSettings: String { tr("Opening.waitSettings", "Waiting for the settings file") } // words: draft
+        static var checking: String { tr("Opening.checking", "Checking for a running helper") } // words: draft
+        static var waitCheck: String { tr("Opening.waitCheck", "Waiting for the helper to answer") } // words: draft
+        static var launching: String { tr("Opening.launching", "Starting the helper") } // words: draft
+        static var waitLaunch: String { tr("Opening.waitLaunch", "Waiting for macOS to start the helper") } // words: draft
+        static var waiting: String { tr("Opening.waiting", "Connecting to the helper") } // words: draft
+        static var waitHelper: String { tr("Opening.waitHelper", "Waiting for the helper to finish starting") } // words: draft
+        static var retrying: String { tr("Opening.retrying", "The helper stopped. Trying again.") } // words: draft
+        static var work: String { tr("Opening.work", "Reading work") } // words: draft
+        static var waitWork: String { tr("Opening.waitWork", "Waiting for the helper to send your work") } // words: draft
+        static var waitModels: String { tr("Opening.waitModels", "Waiting for agents and models on this Mac") } // words: draft
+        static var waitSession: String { tr("Opening.waitSession", "Waiting for the session to connect") } // words: draft
+        static var history: String { tr("Opening.history", "Reading the conversation") } // words: draft
+        static var waitHistory: String { tr("Opening.waitHistory", "Waiting for the conversation history") } // words: draft
+    }
+
     enum FirstStart {
         static var noRecentFolders: String { tr("FirstStart.noRecentFolders", "No recent folders found. Choose one or ask without a project.") } // words: draft
         static var loadingWork: String { tr("FirstStart.loadingWork", "Looking for agents and models on this Mac.") } // words: draft

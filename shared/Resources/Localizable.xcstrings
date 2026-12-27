@@ -188,6 +188,171 @@
         }
       }
     },
+    "Opening.settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading settings"
+          }
+        }
+      }
+    },
+    "Opening.waitSettings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the settings file"
+          }
+        }
+      }
+    },
+    "Opening.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking for a running helper"
+          }
+        }
+      }
+    },
+    "Opening.waitCheck": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the helper to answer"
+          }
+        }
+      }
+    },
+    "Opening.launching": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting the helper"
+          }
+        }
+      }
+    },
+    "Opening.waitLaunch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for macOS to start the helper"
+          }
+        }
+      }
+    },
+    "Opening.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting to the helper"
+          }
+        }
+      }
+    },
+    "Opening.waitHelper": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the helper to finish starting"
+          }
+        }
+      }
+    },
+    "Opening.retrying": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The helper stopped. Trying again."
+          }
+        }
+      }
+    },
+    "Opening.work": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading work"
+          }
+        }
+      }
+    },
+    "Opening.waitWork": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the helper to send your work"
+          }
+        }
+      }
+    },
+    "Opening.waitModels": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for agents and models on this Mac"
+          }
+        }
+      }
+    },
+    "Opening.waitSession": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the session to connect"
+          }
+        }
+      }
+    },
+    "Opening.history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading the conversation"
+          }
+        }
+      }
+    },
+    "Opening.waitHistory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the conversation history"
+          }
+        }
+      }
+    },
     "FirstStart.loadingWork": {
       "extractionState": "manual",
       "localizations": {

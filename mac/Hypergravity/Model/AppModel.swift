@@ -407,12 +407,21 @@ final class AppModel {
 
     private let launchStore = LaunchListStore()
     private(set) var launchList: LaunchList?
+    private(set) var returning = false
+
+    #if HG_TESTING
+    func showLaunchListForTesting(_ list: LaunchList) {
+        launchList = list
+        returning = true
+    }
+    #endif
 
     func start() {
         guard loop == nil else { return }
         supervisor.onChange = { [weak self] in self?.refresh() }
         if supervisor.running == nil { supervisor.start() }
         launchList = launchStore.read(serverID: supervisor.readSettings()?.serverID)
+        returning = launchList != nil
         activityTask = Task { [weak self] in
             while !Task.isCancelled, let delay = await self?.readActivity() {
                 try? await Task.sleep(for: delay)
@@ -544,6 +553,7 @@ final class AppModel {
         guard let settings = supervisor.readSettings() else { return }
         if let launchList, launchList.serverID != running.serverID {
             self.launchList = nil
+            returning = false
             launchStore.clear()
         }
         let config = settings.connection(port: running.port)
