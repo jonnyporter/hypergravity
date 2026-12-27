@@ -19,7 +19,9 @@ CURRENT = {"X-Hypergravity-Sure": "1"}
 
 
 def session(client: TestClient, folder: Path) -> str:
-    return "/api/sessions/" + client.post("/api/sessions", json={"workspace_path": str(folder)}).json()["id"]
+    result = client.post("/api/sessions", json={"workspace_path": str(folder)})
+    assert result.is_success, result.text
+    return "/api/sessions/" + result.json()["id"]
 
 
 def see(client: TestClient, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -269,7 +271,9 @@ def test_push_and_request_show_only_selected_repositories(client: TestClient, tm
     choices = []
     for name in ["plums", "apples", "pears"]:
         repo = make_repo(root / name)
-        git(repo, "remote", "add", "origin", str(tmp_path / (name + "-store")))
+        remote = str(tmp_path / (name + "-store"))
+        git(repo, "clone", "--bare", ".", remote)
+        git(repo, "remote", "add", "origin", remote)
         choices.append({"rel_path": name, "target": "main"})
     project = client.patch("/api/project", params={"path": str(root)}, json={"repos": choices})
     ids = {r["rel_path"]: r["id"] for r in project.json()["repos"]}
