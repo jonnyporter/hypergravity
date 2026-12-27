@@ -100,3 +100,19 @@ async def test_hyg_new(tmp_path: Path, yes: bool) -> None:
             with pytest.raises(NotConfirmed):
                 await command(desk)
             assert operations == ["preview"]
+
+
+def test_short_name_with_suffix_and_existing_folder(tmp_path: Path) -> None:
+    expected = clone.plan("sam/calendar", str(tmp_path))
+    assert clone.plan("sam/calendar.git", str(tmp_path)) == expected
+    Path(expected.path).mkdir()
+    with pytest.raises(HTTPException) as error:
+        clone.plan("sam/calendar.git", str(tmp_path))
+    assert error.value.status_code == 409
+
+
+@pytest.mark.parametrize("address", ["https://example.org:99999/my/project", "ssh://git@example.org:0/team/project"])
+def test_bad_port_is_refused_at_preview(tmp_path: Path, address: str) -> None:
+    with pytest.raises(HTTPException) as error:
+        clone.plan(address, str(tmp_path))
+    assert error.value.status_code == 400

@@ -33,10 +33,12 @@ class ClonePlan(BaseModel):
 def plan(address: str, parent: str) -> ClonePlan:
     address = address.strip()
     if re.fullmatch(r"[\w.-]+/[\w.-]+", address):
-        address = f"https://github.com/{address}.git"
+        address = f"https://github.com/{address.removesuffix('.git')}.git"
     ssh = re.fullmatch(r"git@([\w.-]+):([\w./-]+)", address)
     try:
         url = urlsplit("ssh://git@" + ssh[1] + "/" + ssh[2] if ssh else address)
+        if url.port == 0:
+            raise ValueError
         folder = Path(parent).expanduser().resolve(strict=True)
     except (ValueError, RuntimeError, OSError) as exc:
         raise HTTPException(400, words.CLONE_ADDRESS) from exc
