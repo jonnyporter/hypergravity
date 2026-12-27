@@ -503,7 +503,7 @@ struct ModelPageButtons: Equatable, Sendable {
                 main: Choice(
                     title: Copy.Models.unload,
                     offer: .unload(modelID: model.id),
-                    isFilled: true
+                    isFilled: false
                 ),
                 secondary: nil,
                 showsTrash: showsTrash
@@ -1755,9 +1755,7 @@ struct ModelListRow: View {
             .accessibilityLabel(Copy.Phrase.modelAction("\(title)", "\(model.displayName)"))
         #else
         return Button(title, ModelRowWords.offerIcon(offer)) { onOffer(offer) }
-            .plainButton(HG.accentText)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .buttonStyle(.quiet(HG.accentText, .small, alignment: .trailing))
             .disabled(disabledOffers.contains(offer))
             .fixedSize()
             .accessibilityLabel(Copy.Phrase.modelAction("\(title)", "\(model.displayName)"))

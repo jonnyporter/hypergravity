@@ -287,9 +287,6 @@ struct MacScreen: View {
                 ComputersSection(onSelectPlace: openPlace)
                     .padding(.horizontal, Space.side)
                     .padding(.top, 26)
-                ThisDeviceSection()
-                    .padding(.horizontal, Space.side)
-                    .padding(.top, 26)
                 MorningLink(active: watchesLive, unreadOnly: false)
                     .id(appState.pairingGeneration)
                     .padding(.horizontal, Space.side)
@@ -306,7 +303,13 @@ struct MacScreen: View {
                         .padding(.horizontal, Space.side)
                         .padding(.top, 26)
                 }
-                toolsSection
+                VStack(spacing: 0) {
+                    ThisDeviceSection()
+                    toolsSection
+                    Rule()
+                }
+                .padding(.horizontal, Space.side)
+                .padding(.top, 34)
                 if PlacesScreenState.showsGuestLinksSection(links: appState.guestLinks, support: appState.guestsSupport) {
                     GuestLinksSection()
                         .padding(.horizontal, Space.side)
@@ -473,11 +476,8 @@ struct MacScreen: View {
                 )
             }
             .buttonStyle(.row)
-            .overlay(alignment: .bottom) { Rule() }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .padding(.horizontal, Space.side)
-            .padding(.top, 20)
         }
     }
 
@@ -635,26 +635,25 @@ struct MacScreen: View {
 
     @ViewBuilder
     private func addableRow(_ agent: AgentInfo) -> some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
-        layout {
-            Button { openAgent(agent) } label: {
-                Text(agent.displayName)
-                    .type(.rowStrong)
-                    .foregroundStyle(HG.ink)
-                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.row)
+        Group {
             if agent.kind == .builtin, agent.install != nil, let client = appState.apiClient {
-                AgentProgramButton(agent: agent, client: client, isFilled: false) {
+                AgentProgramButton(agent: agent, client: client, openRow: { openAgent(agent) }) {
                     await appState.lookForAgents(again: true)
                     agentsChangeGeneration &+= 1
                 }
-                .fixedSize(horizontal: false, vertical: true)
             } else {
-                Chevron().foregroundStyle(HG.dim)
+                Button { openAgent(agent) } label: {
+                    HStack(spacing: 12) {
+                        Text(agent.displayName)
+                            .type(.rowStrong)
+                            .foregroundStyle(HG.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Chevron().foregroundStyle(HG.dim)
+                    }
+                    .frame(minHeight: 54)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.row)
             }
         }
         .overlay(alignment: .top) { Rule() }
@@ -847,6 +846,7 @@ struct MacScreen: View {
             if let share {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 18) { legends(share) }
+                    HStack(spacing: 10) { legends(share) }
                     VStack(alignment: .leading, spacing: 6) { legends(share) }
                 }
                 .padding(.horizontal, Space.side)
@@ -1025,9 +1025,9 @@ struct MacScreen: View {
 
     @ViewBuilder
     private func legends(_ share: MemoryShare) -> some View {
-        legend(HG.accent, Copy.Screen.labelModel, share.modelText)
-        legend(HG.dim, Copy.Screen.labelApps, MemoryWords.gigabytes(share.apps))
-        legend(HG.rule, Copy.Screen.labelFree, MemoryWords.gigabytes(share.free))
+        legend(HG.accent, Copy.Screen.labelModel, share.isModelKnown ? MemoryWords.short(share.model) : "?")
+        legend(HG.dim, Copy.Screen.labelApps, MemoryWords.short(share.apps))
+        legend(HG.rule, Copy.Screen.labelFree, MemoryWords.short(share.free))
     }
 
     private func legend(_ color: Color, _ title: String, _ value: String) -> some View {

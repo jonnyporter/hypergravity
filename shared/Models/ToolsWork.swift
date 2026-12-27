@@ -755,9 +755,9 @@ struct ToolsSnapshot: Codable, Equatable, Sendable {
 
     var summaryLine: String {
         let webPart = web.enabled ? Copy.Screen.labelWebOn : Copy.Screen.labelWebOff // words: draft
-        let serverPart = trPlural("CountWords.server", servers.count, "{1} server", "{1} servers", CountWords.number(servers.count)) // words: draft
-        let skillPart = trPlural("CountWords.skill", skills.count, "{1} skill", "{1} skills", CountWords.number(skills.count)) // words: draft
-        return "\(webPart), \(serverPart), \(skillPart)"
+        let serverPart = servers.isEmpty ? nil : trPlural("CountWords.server", servers.count, "{1} server", "{1} servers", CountWords.number(servers.count)) // words: draft
+        let skillPart = skills.isEmpty ? nil : trPlural("CountWords.skill", skills.count, "{1} skill", "{1} skills", CountWords.number(skills.count)) // words: draft
+        return [webPart, serverPart, skillPart].compactMap { $0 }.joined(separator: ", ")
     }
 }
 

@@ -15,10 +15,7 @@ struct ComputersSection: View {
 
     private var orderedPlaces: [PlaceInfo] {
         // This page is about the Mac it is paired with; only the others stand here.
-        PlacesScreenState.orderedPlaces(
-            appState.places.filter { $0.id != PlaceInfo.localID },
-            localModelName: appState.loadedModelDisplayName
-        )
+        PlacesScreenState.remotePlaces(from: appState.places)
     }
 
     private var picker: PlacePickerModel {
@@ -157,7 +154,7 @@ struct ComputersSection: View {
     }
 }
 
-/// Calling device rights read exclusively from `GET /api/devices/me`.
+/// The row that says what this device may do, read exclusively from `GET /api/devices/me`.
 struct ThisDeviceSection: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -168,9 +165,6 @@ struct ThisDeviceSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionLabel(Copy.Places.thisDeviceHeading)
-                .padding(.bottom, 8)
-
             if let identity = appState.deviceIdentity {
                 rightsRow(identity: identity)
                 if let problem = appState.deviceIdentityProblem {
@@ -181,25 +175,19 @@ struct ThisDeviceSection: View {
                         }
                         .buttonStyle(.quiet(HG.accentText, .label, alignment: .leading))
                     }
-                    .padding(.top, 10)
+                    .padding(.bottom, 10)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(identity.rights.note)
+                if PlacesScreenState.showsOlderHelperNote(
+                    placesSupport: appState.placesSupport,
+                    guestsSupport: appState.guestsSupport,
+                    deviceIdentityUnsupported: appState.deviceIdentityUnsupported
+                ) {
+                    Text(Copy.Places.olderHelper)
                         .type(.label)
                         .foregroundStyle(HG.dim)
                         .fixedSize(horizontal: false, vertical: true)
-                    if PlacesScreenState.showsOlderHelperNote(
-                        placesSupport: appState.placesSupport,
-                        guestsSupport: appState.guestsSupport,
-                        deviceIdentityUnsupported: appState.deviceIdentityUnsupported
-                    ) {
-                        Text(Copy.Places.olderHelper)
-                            .type(.label)
-                            .foregroundStyle(HG.dim)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                        .padding(.bottom, 10)
                 }
-                .padding(.top, 10)
             } else if appState.isLoadingDeviceIdentity {
                 HStack(spacing: 12) {
                     StatusMark(kind: .working, size: 14)
@@ -209,7 +197,6 @@ struct ThisDeviceSection: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                 .overlay(alignment: .top) { Rule() }
-                .overlay(alignment: .bottom) { Rule() }
             } else if let problem = appState.deviceIdentityProblem {
                 VStack(alignment: .leading, spacing: 4) {
                     ProblemText(problem)
@@ -221,41 +208,32 @@ struct ThisDeviceSection: View {
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .top) { Rule() }
-                .overlay(alignment: .bottom) { Rule() }
             } else {
-                deviceHeader(rightsLabel: DeviceRights.unknown.label, routeLabel: nil)
+                deviceHeader(rightsLabel: DeviceRights.unknown.label, notes: [])
                     .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                     .overlay(alignment: .top) { Rule() }
-                    .overlay(alignment: .bottom) { Rule() }
             }
         }
     }
 
     private func rightsRow(identity: DeviceIdentity) -> some View {
-        deviceHeader(rightsLabel: identity.rights.label, routeLabel: identity.routeLabel)
+        deviceHeader(rightsLabel: identity.rights.label, notes: [identity.rights.note, identity.routeLabel ?? ""])
             .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
             .overlay(alignment: .top) { Rule() }
-            .overlay(alignment: .bottom) { Rule() }
             .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder
-    private func deviceHeader(rightsLabel: String, routeLabel: String?) -> some View {
-        if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(deviceName).type(.rowStrong).foregroundStyle(HG.ink)
+    private func deviceHeader(rightsLabel: String, notes: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if typeSize.isAccessibilitySize {
+                Text(deviceName).type(.row).foregroundStyle(HG.ink)
                 Text(rightsLabel).type(.label).foregroundStyle(HG.muted)
-                if let routeLabel, !routeLabel.isEmpty {
-                    Text(routeLabel).type(.label).foregroundStyle(HG.dim)
-                }
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 2) {
+            } else {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(deviceName)
-                        .type(.rowStrong)
+                        .type(.row)
                         .foregroundStyle(HG.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(rightsLabel)
@@ -263,11 +241,12 @@ struct ThisDeviceSection: View {
                         .foregroundStyle(HG.muted)
                         .fixedSize()
                 }
-                if let routeLabel, !routeLabel.isEmpty {
-                    Text(routeLabel)
-                        .type(.label)
-                        .foregroundStyle(HG.dim)
-                }
+            }
+            ForEach(notes.filter { !$0.isEmpty }, id: \.self) { note in
+                Text(note)
+                    .type(.label)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

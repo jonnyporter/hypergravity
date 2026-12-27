@@ -144,6 +144,11 @@ struct MemoryShareTests {
         #expect(!share.spoken.contains("0 GB of"))
     }
 
+    @Test func memoryNumbersKeepTheirWidth() {
+        #expect([0, 0.04, 7.84, 9.94, 9.96, 11.2, 128].map(MemoryWords.short) == ["0 GB", "0 GB", "7.8 GB", "9.9 GB", "10 GB", "11 GB", "128 GB"])
+        #expect(MemoryWords.gigabytes(11.2) == "11.2 GB")
+    }
+
     @Test func aModelOnTheDiskIsLoadedAndSaysWhereItIs() throws {
         let measured = try status(#","model_memory_gb":19,"model_moved_out_gb":17"#)
         let share = try #require(MemoryShare(status: measured, models: [model(gigabytes: 16)]))

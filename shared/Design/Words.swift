@@ -9,7 +9,15 @@ enum MemoryWords {
         return value.formatted(.number.precision(.fractionLength(value < 99.95 ? 0...1 : 0...0)).locale(AppLanguage.locale))
     }
 
-    static func gigabytes(_ gigabytes: Double) -> String { tr("MemoryWords.gigabytes", "{1} GB", "\(number(gigabytes))") }
+    static func gigabytes(_ gigabytes: Double) -> String { unit(number(gigabytes)) }
+
+    /// Never wider than "7.8", so that a row of them keeps its place while the numbers change.
+    static func short(_ gigabytes: Double) -> String {
+        let value = max(0, gigabytes)
+        return unit(value.formatted(.number.precision(.fractionLength(0...(value < 9.95 ? 1 : 0))).locale(AppLanguage.locale)))
+    }
+
+    private static func unit(_ number: String) -> String { tr("MemoryWords.gigabytes", "{1} GB", number) }
 
     /// What the ring can't show: that the model is loaded and yet mostly on the disk, or that
     /// the whole Mac is short of memory.

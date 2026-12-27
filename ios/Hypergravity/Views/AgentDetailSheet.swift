@@ -41,13 +41,6 @@ struct AgentDetailSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
 
-            if agent.canCheckUpdate == true, let client = appState.apiClient {
-                AgentProgramButton(agent: agent, client: client, updating: true) {
-                    await appState.lookForAgents(again: true)
-                    onAgentChanged()
-                }
-                .id(agent.version)
-            }
             if agent.state == .checking && agent.signIn == nil {
                 HStack(spacing: 12) {
                     StatusMark(kind: .working, size: 14)
@@ -102,6 +95,13 @@ struct AgentDetailSheet: View {
                     }
                 }
                 .padding(.top, 18)
+            }
+            if agent.canCheckUpdate == true, let client = appState.apiClient {
+                AgentProgramButton(agent: agent, client: client, updating: true) {
+                    await appState.lookForAgents(again: true)
+                    onAgentChanged()
+                }
+                .id(agent.version)
             }
 
             if !agent.usage.isEmpty {
