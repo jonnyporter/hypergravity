@@ -26,7 +26,8 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 export HYPERGRAVITY_PYTHON="${HYPERGRAVITY_PYTHON:-${PY:-$PWD/server/.venv/bin/python}}"
 test -x "$HYPERGRAVITY_PYTHON"
 test "$before/server" -ef "$PWD/server"
-cp tests/Before/Before.swift "$before/tests/Phone/Tests/PhoneTests/"
+source="$before/tests/Phone/Tests/PhoneTests/Before.swift"
+cmp -s tests/Before/Before.swift "$source" || cp tests/Before/Before.swift "$source"
 home=$(mktemp -d "${TMPDIR:-/tmp}/before.XXXXXX")
 trap 'rm -rf "$home"' EXIT
 export CFFIXED_USER_HOME="$home"

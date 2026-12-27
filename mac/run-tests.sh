@@ -5,9 +5,11 @@
 cd "$(dirname "$0")/.." || exit 1
 made="${TMPDIR:-/tmp}/hypergravity-mac-tests"
 group=
+journeys=
 cases=(mac/Tests)
 if [[ ${1:-} == --journeys ]]; then
   shift
+  journeys=yes
   if [[ ${1:-} == --engine ]]; then
     export HYPERGRAVITY_ENGINE="$2"
     shift 2
@@ -36,6 +38,24 @@ vt="${HYPERGRAVITY_VENDOR:-$PWD/vendor}/ghostty-vt.xcframework/macos-arm64_x86_6
 flags=()
 if [[ -f "$vt/libghostty-vt.a" ]]; then
   flags=(-I "$vt/Headers" -L "$vt" -lghostty-vt)
+fi
+run_group() {
+  "$HYPERGRAVITY_PYTHON" tests/Journeys/group.py "$made/HypergravityTests.xctest" "$group" > "$made/run.txt" 2>&1
+  code=$?
+  grep -E "error:|skipped|crashed|Fatal|^Journeys " "$made/run.txt" | head -60
+  exit $code
+}
+
+if [[ -n "$journeys" ]]; then
+  flags+=(-D HG_JOURNEYS)
+  if [[ -n "$group" ]]; then
+    compiler=$(xcrun --sdk macosx swiftc --version) || exit 1
+    stamp=$("$HYPERGRAVITY_PYTHON" tests/Journeys/group.py --inputs "$compiler" "$developer" "$vt" "${sources[@]}") || exit 1
+    if [[ -x "$bundle/MacOS/HypergravityTests" && -f "$bundle/Info.plist" && -f "$made/inputs" && $(<"$made/inputs") == "$stamp" ]]; then
+      run_group
+    fi
+  fi
+  rm -f "$made/inputs"
 fi
 for module in UpdateKit UpdateDelivery; do
   if [[ ! -f "$made/$module.o" || -n $(find "updater/Sources/$module" -name '*.swift' -newer "$made/$module.o" -print -quit) ||
@@ -89,10 +109,8 @@ fi
 # One list with commas: of several -XCTest only the last would count.
 only=(); if (($#)); then names="$(printf "HypergravityTests.%s," "$@")"; only=(-XCTest "${names%,}"); fi
 if [[ -n "$group" ]]; then
-  "$HYPERGRAVITY_PYTHON" tests/Journeys/group.py "$made/HypergravityTests.xctest" "$group" > "$made/run.txt" 2>&1
-  code=$?
-  grep -E "error:|skipped|crashed|Fatal|^Journeys " "$made/run.txt" | head -60
-  exit $code
+  printf '%s\n' "$stamp" > "$made/inputs"
+  run_group
 fi
 xcrun xctest "${only[@]}" "$made/HypergravityTests.xctest" > "$made/run.txt" 2>&1; code=$?
 grep -E "error:|skipped|crashed|Fatal" "$made/run.txt" | sed "s#$PWD/##" | sort -u | head -60

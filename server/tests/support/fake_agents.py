@@ -553,6 +553,9 @@ def codex() -> None:
         line.tell("item/reasoning/summaryTextDelta", threadId=thread, itemId="r1", delta=told("says", "Let me see."))
         # Another thread, of a helper. Nothing of it belongs in the conversation.
         line.tell("item/agentMessage/delta", threadId="other", itemId="x", delta="NOT MINE")
+        if word == "two repositories":
+            for name in ("api", "web"):
+                Path(name, FILE).write_text(name + "\n")
         if word == "quote example" and "Use single quotes in tests." in Path("AGENTS.md").read_text():
             word = "print('example')"
         edit = HERE / "next-edit"

@@ -755,7 +755,7 @@ final class AppModel {
             groupCache.changed(from: sessions, to: shown)
             sessions = shown
         }
-        #if !HG_TESTING
+        #if !HG_JOURNEYS
         syncPreviewStores()
         #endif
         keepPlaces(shown)

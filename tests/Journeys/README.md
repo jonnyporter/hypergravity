@@ -10,7 +10,7 @@ to the built Git engine. Run from the repository root on a Mac with Xcode.
 Short runs 1 to 4 and 6 beside RealHelperTests. Full discovers all numbered
 journeys and includes the previous phone sources from git revision 9cccfa71.
 For that direction alone run tests/Before/run.sh. Keep the revision available.
-Each group runs up to three processes together with separate temporary homes.
+Each group runs up to four processes together with separate temporary homes.
 The first builds of both Swift test bundles take longer.
 See journey/run.txt under TMPDIR for the XCTest output.
 
@@ -29,3 +29,14 @@ sandbox-exec, build a private test engine and explicitly select the sample check
 This runs the single fixed command in check.py through the engine and uses
 the private engine store for the check lock. It does not test the production command sandbox.
 Use a normal engine and leave HG_SAMPLE_CHECK unset to test that path.
+
+For the full group on a builder that cannot discover listeners, also set
+HG_SAMPLE_PREVIEW=1. The helper then serves one fixed page on loopback and
+reports just that server as running. The preview proxy and phone channel are
+unchanged. With that option unset the test starts a separate HTTP server
+and the engine must find its port.
+
+The model, hosting and disk tests launch the helper through fixture.py.
+The host CLI checks commits pushed to a temporary bare repository.
+The disk test raises ENOSPC at the first database write of a run.
+The scale test seeds 200 sessions in 40 folders before pairing five clients.

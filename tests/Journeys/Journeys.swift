@@ -58,6 +58,13 @@ final class Journeys: XCTestCase {
         if name.contains("test21") { helper["SHELL"] = "/bin/sh" }
         let startup = helper
         var launch = ["-m", "hypergravity_server.cli"]
+        let cases = ["test17": "model", "test19": "host", "test24": "disk", "test25": "many"]
+        if let entry = cases.first(where: { name.contains($0.key) }) {
+            launch = [root.appending(path: "tests/Journeys/fixture.py").path, entry.value]
+        }
+        if name.contains("test15"), env["HG_SAMPLE_PREVIEW"] == "1" {
+            launch = [root.appending(path: "tests/Journeys/web.py").path]
+        }
         if name.contains("test04"), env["HG_SAMPLE_CHECK"] == "1" {
             launch = [root.appending(path: "tests/Journeys/check.py").path]
         }
@@ -67,7 +74,8 @@ final class Journeys: XCTestCase {
         previous = SurePrompt.presenter
         SurePrompt.presenter = { [weak self] prompt in
             await prompt.load()
-            guard prompt.ready else { throw CancellationError() }
+            if prompt.finished { return nil }
+            guard prompt.ready else { throw Failure(prompt.error ?? "No confirmation preview") }
             self?.confirmations += 1
             return prompt.facts
         }
@@ -169,15 +177,20 @@ final class Journeys: XCTestCase {
 
     @discardableResult
     func agree(_ id: String, _ state: Work.State, _ why: String, count: Int = 1) async throws -> Work {
-        try await until("\(state) \(why) on both lists") {
+        let start = ContinuousClock.now
+        var listed: [SessionSummary] = []
+        try await until("\(state) \(why) on Mac, phone and hyg") {
             mac.refresh()
             await phone.refreshSessions()
-            return [mac.sessions, phone.sessions].allSatisfy { list in
-                guard let work = list.first(where: { $0.id == id })?.work else { return false }
-                return work.state == state && work.why == why
-            }
+            guard let local = mac.sessions.first(where: { $0.id == id })?.work,
+                  let remote = phone.sessions.first(where: { $0.id == id })?.work,
+                  local.state == state, local.why == why, remote.state == state, remote.why == why,
+                  local.line == remote.line, local.next == remote.next, local.asks == remote.asks else { return false }
+            listed = try await rows()
+            guard let command = listed.first(where: { $0.id == id })?.work else { return false }
+            return command.state == state && command.why == why && command.line == local.line &&
+                command.next == local.next && command.asks == local.asks
         }
-        let listed = try await rows()
         let expected = try XCTUnwrap(listed.first { $0.id == id }?.work)
         XCTAssertEqual(expected.state, state)
         XCTAssertEqual(expected.why, why)
@@ -191,11 +204,12 @@ final class Journeys: XCTestCase {
             XCTAssertEqual(work.next, expected.next)
             XCTAssertEqual(work.asks, expected.asks)
         }
+        if count >= 200 { print("\(id.prefix(6)) \(why) \(start.duration(to: .now))") }
         return expected
     }
 
     func answer(_ word: String, _ conversation: Conversation, _ chat: ChatModel) async throws {
-        try await until("answer on both screens") {
+        try await until("answer to \(word) on both screens") {
             [conversation.socket, chat.socket].allSatisfy { socket in
                 socket.messages.contains { $0.content == "Done with \(word)." }
             }
