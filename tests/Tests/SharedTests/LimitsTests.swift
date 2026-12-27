@@ -500,7 +500,12 @@ struct LimitsTests {
         ])
         let limitRow = try #require(WorkRow(limitWithClean, now: .init(run: Made.ending())))
         #expect(limitRow.filled?.action == .switch)
-        #expect(limitRow.also.compactMap(\.action) == [.wait, .cleanSwitch])
+        // The one that is offered is not the only one. Beginning afresh stands in the same list as all the others.
+        #expect(limitRow.also.map(\.id) == ["others", "wait"])
+        var chosen = limitWithClean
+        chosen.next = Work.Step(.goOn, "Continue")
+        let chosenRow = try #require(WorkRow(chosen, now: .init(run: Made.ending())))
+        #expect(!chosenRow.also.contains(.others))
     }
 
     @Test func hookAnswersWithoutAnOpenChatPinTheReviewedFile() async throws {
@@ -1132,43 +1137,6 @@ struct LimitsTests {
         decided.entries[0].copyRemoved = true
         #expect(RaceViewState.removableLoser(in: decided) == nil)
 
-        #expect(RaceViewState.startValidationError(isGitRepo: true, isSupported: false, prompt: "Fix", firstAgentID: "codex", secondAgentID: "claude") == Copy.Workers.racesUnavailable)
-        #expect(RaceViewState.startValidationError(isGitRepo: false, isSupported: true, prompt: "Fix", firstAgentID: "codex", secondAgentID: "claude") == Copy.Workers.raceNeedsGit)
-        #expect(RaceViewState.startValidationError(isGitRepo: true, isSupported: true, prompt: "Fix", firstAgentID: "codex", secondAgentID: "codex") == Copy.Workers.raceNeedTwoAgents)
-        #expect(RaceViewState.startValidationError(isGitRepo: true, isSupported: true, prompt: "   ", firstAgentID: "codex", secondAgentID: "claude") == Copy.Workers.racePromptRequired)
-        #expect(RaceViewState.startValidationError(isGitRepo: true, isSupported: true, prompt: "Fix", firstAgentID: "codex", secondAgentID: "claude") == nil)
-        #expect(RaceViewState.startValidationError(
-            isGitRepo: true,
-            isSupported: true,
-            prompt: "Fix",
-            firstAgentID: "claude",
-            secondAgentID: "codex",
-            availableAgentIDs: ["codex", "antigravity"]
-        ) == Copy.Workers.raceNeedTwoAgents)
-        #expect(RaceViewState.startValidationError(
-            isGitRepo: true,
-            isSupported: true,
-            prompt: "Fix",
-            firstAgentID: "codex",
-            secondAgentID: "antigravity",
-            availableAgentIDs: ["codex", "antigravity"]
-        ) == nil)
-        let reseeded = RaceViewState.reconciledSelection(
-            first: "claude",
-            second: "codex",
-            defaultAgentID: "claude",
-            availableIDs: ["codex", "antigravity"]
-        )
-        #expect(reseeded.first == "codex")
-        #expect(reseeded.second == "antigravity")
-        let keptValid = RaceViewState.reconciledSelection(
-            first: "antigravity",
-            second: "codex",
-            defaultAgentID: "claude",
-            availableIDs: ["codex", "antigravity"]
-        )
-        #expect(keptValid.first == "antigravity")
-        #expect(keptValid.second == "codex")
         let displayAgents = [AgentInfo(id: "codex", name: "Codex")]
         #expect(RaceViewState.displayName(for: Worker.local, in: displayAgents, device: .phone) == "Your Mac")
         #expect(RaceViewState.displayName(for: Worker.local, in: displayAgents, device: .mac) == "This Mac")

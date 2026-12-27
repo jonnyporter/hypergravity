@@ -433,6 +433,7 @@ class WorkKeeper:
                 else []
             ),
             helpers=self._helpers(session) if record is not None and record.limit is not None else [],
+            has_other_agent=record is not None and record.limit is not None and record.limit.agent != session.agent_id,
         )  # fmt: skip
         multi = record and len(record.repos) >= 2
         latest = self.multi.latest.get(session.id) if multi else None

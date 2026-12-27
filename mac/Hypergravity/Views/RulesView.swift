@@ -43,7 +43,7 @@ struct RulesView: View {
                         }.buttonStyle(.macQuiet())
                     }
                 }
-                RuleEditorView(model: editor, onBack: back, onSaved: saved)
+                RuleEditorView(model: editor, onBack: back, onSaved: saved, workers: app.chooserSource)
                     .id(ObjectIdentifier(editor))
                     .disabled(editor.projectPath.isEmpty)
             } else if let detail {
@@ -56,7 +56,7 @@ struct RulesView: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(value, forType: .string)
                     },
-                    onDeleted: back
+                    onDeleted: back, workers: app.chooserSource
                 ).id(ObjectIdentifier(detail))
             } else {
                 if window.rulesTab == .night {

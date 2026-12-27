@@ -796,17 +796,23 @@ struct CreateRaceRequest: Encodable, Equatable, Sendable {
     let prompt: String
     let agents: [AgentChoice]
     let agentMode: AgentMode
+    /// The same for all of them. Whoever does not have it takes the nearest.
+    let reasoningEffort: ReasoningEffort?
 
     enum CodingKeys: String, CodingKey {
         case project, prompt, agents
         case agentMode = "agent_mode"
+        case reasoningEffort = "reasoning_effort"
     }
 
-    init(project: String, prompt: String, agents: [AgentChoice], agentMode: AgentMode = .agent) {
+    init(
+        project: String, prompt: String, agents: [AgentChoice], agentMode: AgentMode = .agent, reasoningEffort: ReasoningEffort? = nil
+    ) {
         self.project = project
         self.prompt = prompt
         self.agents = agents
         self.agentMode = agentMode
+        self.reasoningEffort = reasoningEffort
     }
 }
 
@@ -1005,6 +1011,12 @@ struct GroupSummary: Codable, Equatable, Identifiable, Sendable {
             case sessionID = "session_id"
             case agentID = "agent_id"
             case modelID = "model_id"
+        }
+
+        /// Who does this part.
+        var worker: Worker {
+            get { Worker(agentID: agentID, modelID: modelID) }
+            set { (agentID, modelID) = (newValue.agentID, newValue.modelID) }
         }
 
         init(

@@ -4,55 +4,6 @@ import SwiftUI
 
 // MARK: - Signs
 
-struct SearchSign: Shape {
-    func path(in rect: CGRect) -> Path {
-        let side = min(rect.width, rect.height)
-        let lens = side * 0.72
-        var path = Path(ellipseIn: CGRect(x: rect.minX, y: rect.minY, width: lens, height: lens))
-        let edge = lens / 2 + lens / 2 * 0.707
-        path.move(to: CGPoint(x: rect.minX + edge, y: rect.minY + edge))
-        path.addLine(to: CGPoint(x: rect.minX + side, y: rect.minY + side))
-        return path
-    }
-}
-
-/// This one is chosen.
-struct CheckSign: View {
-    var width: CGFloat = 11
-    var lineWidth: CGFloat = 1.7
-
-    var body: some View {
-        Path { path in
-            path.move(to: CGPoint(x: 0, y: width * 0.4))
-            path.addLine(to: CGPoint(x: width * 0.36, y: width * 0.74))
-            path.addLine(to: CGPoint(x: width, y: 0))
-        }
-        .stroke(HG.accentText, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
-        .frame(width: width, height: width * 0.74)
-        .accessibilityHidden(true)
-    }
-}
-
-/// Used a short while ago.
-struct RecentSign: View {
-    let size: CGFloat
-    let lineWidth: CGFloat
-
-    var body: some View {
-        ZStack {
-            Circle().strokeBorder(HG.muted, lineWidth: lineWidth * 0.8)
-            Path { path in
-                path.move(to: CGPoint(x: size / 2, y: size * 0.26))
-                path.addLine(to: CGPoint(x: size / 2, y: size * 0.54))
-                path.addLine(to: CGPoint(x: size * 0.68, y: size * 0.62))
-            }
-            .stroke(HG.muted, style: StrokeStyle(lineWidth: lineWidth * 0.8, lineCap: .round, lineJoin: .round))
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-}
-
 /// What is left of a plan, drawn as the ring that also stands around the black hole.
 struct LeftRing: View {
     let left: WhatIsLeft?
@@ -224,6 +175,8 @@ struct ListArea<Content: View>: View {
     }
 
     private static var fade: CGFloat { 36 }
+    /// The room above the first line and below the last one. When only that is hidden, nothing is.
+    private static var air: CGFloat { 10 }
 
     var body: some View {
         GeometryReader { outer in
@@ -235,7 +188,7 @@ struct ListArea<Content: View>: View {
                                 let frame = inner.frame(in: .named("list"))
                                 Color.clear.preference(
                                     key: HiddenKey.self,
-                                    value: [frame.minY < -1, frame.maxY > outer.size.height + 1]
+                                    value: [frame.minY < -Self.air, frame.maxY > outer.size.height + Self.air]
                                 )
                             }
                         }

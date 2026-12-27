@@ -2276,6 +2276,7 @@ private struct EmptyHome: View {
 
     @State private var hasChosenMode = false
     @State private var showsReach = false
+    @State private var showsWho = false
     @State private var isStarting = false
     @State private var problem: String?
     @FocusState private var isTyping: Bool
@@ -2336,7 +2337,8 @@ private struct EmptyHome: View {
             sandbox: draft.sandbox,
             effort: draft.effort,
             contextLength: draft.context,
-            approvesAll: draft.approvesEverything
+            approvesAll: draft.approvesEverything,
+            isFast: draft.isFast
         )
     }
 
@@ -2369,17 +2371,22 @@ private struct EmptyHome: View {
         return activeReadyWorker != nil && appState.isConnected
     }
 
-    private var whoButtonTitle: String {
+    private var whoWords: ChosenWords {
         if let queued = queuedStart, queued.shouldKeepWatchingModels {
-            return queued.modelName
+            return ChosenWords(model: queued.modelName)
         }
         if let dl = selectedDownload {
-            return dl.displayName
+            return ChosenWords(model: dl.displayName)
         }
         if let worker = activeReadyWorker {
-            return worker.shortName(models: localRows, agents: appState.agents)
+            return ChosenWords(
+                model: worker.modelName(models: localRows, agents: appState.agents),
+                levels: worker.levels(models: localRows, agents: appState.agents, localEfforts: appState.modelEfforts),
+                effort: draft.effort,
+                isFast: draft.isFast && worker.fastPrice(agents: appState.agents) != nil
+            )
         }
-        return Copy.FirstStart.noAgent
+        return ChosenWords(model: Copy.FirstStart.noAgent)
     }
 
     private var whoAccessibilityValue: String {
@@ -2500,6 +2507,21 @@ private struct EmptyHome: View {
             picked = []
             addingTask?.cancel()
             addingTask = Task { await addPictures(items) }
+        }
+        .sheet(isPresented: $showsWho) {
+            ChooserSheet(
+                appState: appState, worker: selectedWorkerForDisarm,
+                // The first start takes what fits, nobody is asked to try more.
+                rules: ModelChoices.Rules(takesDownloads: true, takesTooLarge: !appState.sessions.isEmpty),
+                effort: $draft.effort, context: $draft.context, isFast: $draft.isFast,
+                onShowModels: { navigator.open(.mac) }
+            ) { worker in
+                if worker.isLocal, worker.modelID.hasPrefix("download:") {
+                    selectDownload(id: String(worker.modelID.dropFirst("download:".count)))
+                } else {
+                    selectWorker(worker)
+                }
+            }
         }
         .sheet(isPresented: $showsReach) {
             EmptyReachSheet(
@@ -3137,15 +3159,9 @@ private struct EmptyHome: View {
     private var whoButton: some View {
         Button {
             isTyping = false
-            if selectedDownloadID == nil {
-                draft.worker = activeReadyWorker
-            }
-            navigator.open(.modelForNew(draft))
+            showsWho = true
         } label: {
-            HStack(spacing: 6) {
-                Text(whoButtonTitle).lineLimit(1)
-                Chevron(direction: .down, width: 7, lineWidth: 1.5)
-            }
+            ChosenLabel(words: whoWords)
         }
         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
         .accessibilityLabel(Copy.Phrase.workerName("\(Copy.Box.worker)", "\(whoAccessibilityValue)"))
@@ -3351,6 +3367,7 @@ private struct EmptyHome: View {
                     ownCopy: snapshot.ownCopy,
                     repositories: snapshot.repositories,
                     reasoningEffort: snapshot.effort,
+                    isFast: snapshot.isFast,
                     agentMode: snapshot.mode,
                     sandboxPolicy: snapshot.sandbox,
                     contextLength: snapshot.contextLength,

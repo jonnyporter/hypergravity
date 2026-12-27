@@ -394,7 +394,6 @@ struct RouteScreen: View {
                 draft.folder = folder
                 navigator.back()
             }
-        case let .modelForNew(draft): ModelForNewScreen(draft: draft)
         case let .approval(sessionID, approval): HomeApprovalScreen(sessionID: sessionID, approval: approval)
         case let .approvalByID(sessionID, asksID, requiresFaceID):
             HomeApprovalScreen(sessionID: sessionID, asksID: asksID, requiresFaceID: requiresFaceID)
@@ -419,8 +418,6 @@ struct RouteScreen: View {
         case let .chatEnv(chat, only): EnvScreen(chat: chat, only: only)
         case let .chatPreview(chat): PreviewScreen(chat: chat)
         case let .chatWork(chat, place): WorkScreen(chat: chat, place: place)
-        case let .chatModels(chat): ChatModelsScreen(chat: chat)
-        case let .chatLoading(chat): ChatLoadingScreen(chat: chat)
         case let .chatCommit(chat, forRequest): CommitScreen(chat: chat, isForRequest: forRequest)
         case let .chatRestore(chat): RestoreScreen(chat: chat)
         case let .chatFolder(chat):

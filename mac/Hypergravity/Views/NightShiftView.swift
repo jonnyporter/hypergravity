@@ -46,7 +46,7 @@ extension WindowModel {
         Task {
             defer { queuingNight = false }
             do {
-                _ = try await client.addNightTask(.init(project: folder, prompt: task))
+                _ = try await client.addNightTask(.init(project: folder, prompt: task, worker: session?.worker ?? new.worker))
                 if let conversation {
                     if conversation.draft == text { conversation.draft = "" }
                 } else if new.text == text { new.text = "" }

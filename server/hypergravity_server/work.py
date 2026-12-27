@@ -521,6 +521,8 @@ class Now:
     others: list[ClashWith] = field(default_factory=list)
     # Who could take over when a limit is used up: id, name, part that is left.
     helpers: list[tuple[str, str, float | None]] = field(default_factory=list)
+    # Somebody has chosen another agent since the limit was used up. That one can go on right away.
+    has_other_agent: bool = False
     # Optional per-repository runtime state keyed by `RepoRecord.id` for multi-repo sessions.
     repo_now: dict[str, RepoNow] = field(default_factory=dict)
     # Optional summary of the session's `multi_landings` row for multi-repo sessions.
@@ -1156,6 +1158,9 @@ def _clash_with_main(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
 
 def _limit(limit: Limit, now: Now, facts: dict[str, Any]) -> Work:
     state = WorkLimit(agent=limit.agent, name=limit.name, until=limit.until)
+    if now.has_other_agent:
+        line = words.limit_used_up(limit.name)
+        return Work(state="needs_you", why="limit", line=line, next=_go_on_step(), limit=state, **facts)
     if (until := moment(limit.until)) and until <= datetime.now().astimezone():
         line = words.limit_is_over(limit.name)
         return Work(state="needs_you", why="limit", line=line, next=_go_on_step(), limit=state, **facts)

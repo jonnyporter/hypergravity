@@ -186,9 +186,11 @@ struct AgentAdditiveDecodingTests {
         #expect(account.label == nil)
         #expect(account.displayName == "Claude Code")
 
-        let picker = WorkerPickerModel(agents: [dirty], query: "secret")
-        #expect(picker.isEmpty)
-        #expect(WorkerPickerModel(agents: [dirty], query: "abc").isEmpty)
+        // A search that finds it by its address finds nothing that was taken out.
+        let all = ModelChoices(.init(agents: [dirty]), chosen: [])
+        #expect(all.search("example.com").map(\.row.name) == ["Dirty"])
+        #expect(all.search("secret").isEmpty)
+        #expect(all.search("abc").isEmpty)
     }
 
     @Test func problemUsesDisplayNameForLabeledAccounts() {
@@ -203,180 +205,6 @@ struct AgentAdditiveDecodingTests {
         #expect(account(.problem).problem == "Claude Code, Work isn’t responding.")
         #expect(account(.problem, detail: "Needs login.").problem == "Needs login.")
         #expect(account(.ready).problem == nil)
-    }
-}
-
-struct WorkerPickerModelTests {
-    private let localModels = [
-        ModelInfo(id: "mlx/qwen3-14b", displayName: "Qwen3 14B", architecture: "qwen3", paramsLabel: "14B", quantFormat: "MLX"),
-        ModelInfo(id: "gguf/gemma-9b", displayName: "Gemma 9B", architecture: "gemma2", paramsLabel: "9B", quantFormat: "GGUF"),
-    ]
-
-    private func sampleAgents() -> [AgentInfo] {
-        [
-            AgentInfo(id: "claude", name: "Claude Code", models: [.init(id: "opus", name: "Opus")]),
-            AgentInfo(id: "codex", name: "Codex", models: [.init(id: "gpt-5", name: "GPT-5")]),
-            AgentInfo(id: "antigravity", name: "Antigravity", models: [.init(id: "fast", name: "Fast")]),
-            AgentInfo(id: "opencode", name: "OpenCode", models: [.init(id: "default", name: "Its default")], kind: .builtin),
-            AgentInfo(id: "claude:work", name: "Claude Code", models: [.init(id: "sonnet", name: "Sonnet")], kind: .account, parentID: "claude", label: "Work"),
-            AgentInfo(
-                id: "api:openrouter",
-                name: "OpenRouter",
-                models: [.init(id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4", efforts: [])],
-                kind: .api,
-                endpointProtocol: .openai,
-                baseURL: "https://openrouter.ai/api/v1",
-                hasKey: true
-            ),
-        ]
-    }
-
-    @Test func layoutAndSearchFollowChoiceThresholds() {
-        let all = sampleAgents()
-
-        let empty = WorkerPickerModel(agents: [])
-        #expect(empty.totalCount == 1)
-        #expect(empty.layout == .segments)
-        #expect(empty.usesSegments)
-        #expect(!empty.showsSearch)
-        #expect(empty.segmentIDs == ["local"])
-
-        let fourTotal = WorkerPickerModel(agents: Array(all.prefix(3)))
-        #expect(fourTotal.totalCount == 4)
-        #expect(fourTotal.layout == .segments)
-        #expect(!fourTotal.showsSearch)
-        #expect(fourTotal.segmentIDs == ["local", "claude", "codex", "antigravity"])
-
-        let fiveTotal = WorkerPickerModel(agents: Array(all.prefix(4)))
-        #expect(fiveTotal.totalCount == 5)
-        #expect(fiveTotal.layout == .groupedList)
-        #expect(!fiveTotal.usesSegments)
-        #expect(!fiveTotal.showsSearch)
-
-        let sixTotal = WorkerPickerModel(agents: Array(all.prefix(5)))
-        #expect(sixTotal.totalCount == 6)
-        #expect(sixTotal.layout == .groupedList)
-        #expect(!sixTotal.showsSearch)
-
-        let sevenTotal = WorkerPickerModel(agents: all)
-        #expect(sevenTotal.totalCount == 7)
-        #expect(sevenTotal.layout == .groupedList)
-        #expect(sevenTotal.showsSearch)
-    }
-
-    @Test func groupsOrderAndOmitEmptySections() {
-        let all = sampleAgents()
-        let macPicker = WorkerPickerModel(agents: all, models: localModels, device: .mac)
-        #expect(macPicker.groups.map(\.kind) == [.local, .agents, .endpoints])
-        #expect(macPicker.groups.map(\.title) == ["Models on this Mac", "Agents", "Custom endpoints"])
-        #expect(macPicker.groups[0].entries == [.local(models: localModels)])
-        #expect(macPicker.groups[1].entries.map(\.id) == ["claude", "codex", "antigravity", "opencode", "claude:work"])
-        #expect(macPicker.groups[2].entries.map(\.id) == ["api:openrouter"])
-
-        let phonePicker = WorkerPickerModel(agents: Array(all.prefix(5)), models: localModels, device: .phone)
-        #expect(phonePicker.groups.map(\.kind) == [.local, .agents])
-        #expect(phonePicker.groups.map(\.title) == ["Models on your Mac", "Agents"])
-    }
-
-    @Test func searchMatchesAgentsAccountsEndpointsHostsProtocolsAndModels() {
-        var picker = WorkerPickerModel(agents: sampleAgents(), models: localModels, device: .mac)
-
-        picker.query = "   "
-        #expect(picker.groups.count == 3)
-        #expect(picker.visibleEntries.count == 7)
-
-        picker.query = "work"
-        #expect(picker.visibleEntries.map(\.id) == ["claude:work"])
-        #expect(picker.groups.map(\.kind) == [.agents])
-
-        picker.query = "openrouter.ai"
-        #expect(picker.visibleEntries.map(\.id) == ["api:openrouter"])
-        #expect(picker.groups.map(\.kind) == [.endpoints])
-
-        picker.query = "openai"
-        #expect(picker.visibleEntries.map(\.id) == ["api:openrouter"])
-
-        picker.query = "opus"
-        #expect(picker.visibleEntries.map(\.id) == ["claude"])
-        if case let .agent(_, matched)? = picker.visibleEntries.first {
-            #expect(matched.map(\.id) == ["opus"])
-        } else {
-            Issue.record("expected matching agent entry for opus")
-        }
-
-        picker.query = "qwen3"
-        #expect(picker.groups.map(\.kind) == [.local])
-        if case let .local(matched)? = picker.visibleEntries.first {
-            #expect(matched.map(\.id) == ["mlx/qwen3-14b"])
-        } else {
-            Issue.record("expected matching local entry for qwen3")
-        }
-
-        picker.query = "your mac"
-        #expect(picker.groups.map(\.kind) == [.local])
-
-        picker.query = "no-such-agent-xyz"
-        #expect(picker.isEmpty)
-        #expect(picker.groups.isEmpty)
-        #expect(picker.layout == .groupedList)
-        #expect(picker.showsSearch)
-    }
-
-    @Test func handlesTwoHundredChoicesAndSelectionLockWhileWorking() {
-        var agents: [AgentInfo] = []
-        for index in 0..<199 {
-            let kind: AgentInfo.Kind
-            switch index % 4 {
-            case 0: kind = .builtin
-            case 1: kind = .account
-            case 2: kind = .acp
-            default: kind = .api
-            }
-            agents.append(
-                AgentInfo(
-                    id: "\(kind.rawValue):\(index)",
-                    name: "Worker \(index)",
-                    models: [.init(id: "model-\(index)", name: "Model \(index)", efforts: [])],
-                    kind: kind,
-                    label: kind == .account ? "Team \(index)" : nil,
-                    endpointProtocol: kind == .api ? .anthropic : nil,
-                    baseURL: kind == .api ? "https://endpoint-\(index).example.com/v1" : nil,
-                    hasKey: kind == .api
-                )
-            )
-        }
-
-        let picker = WorkerPickerModel(agents: agents, models: localModels, device: .mac)
-        #expect(picker.totalCount == 200)
-        #expect(picker.layout == .groupedList)
-        #expect(picker.showsSearch)
-        #expect(picker.visibleEntries.count == 200)
-        #expect(picker.groups[0].entries.count == 1)
-        #expect(picker.groups[1].entries.count == 150)
-        #expect(picker.groups[2].entries.count == 49)
-
-        let filtered = WorkerPickerModel(agents: agents, models: localModels, device: .mac, query: "model-195")
-        #expect(filtered.visibleEntries.map(\.id) == ["api:195"])
-        #expect(filtered.groups.map(\.kind) == [.endpoints])
-
-        let current = Worker(agentID: "account:1", modelID: "model-1")
-        #expect(picker.canSelect(entryID: "account:1", currentWorker: current, isWorking: true))
-        #expect(!picker.canSelect(entryID: "api:195", currentWorker: current, isWorking: true))
-        #expect(!picker.canSelect(entryID: "account:1", currentWorker: nil, isWorking: true))
-        #expect(picker.canSelect(entryID: "account:1", currentWorker: nil, isWorking: false))
-        #expect(picker.canSelect(entryID: "api:195", currentWorker: current, isWorking: false))
-
-        #expect(WorkerPickerModel(agents: agents, models: localModels, device: .mac, query: "v1").isEmpty)
-        #expect(WorkerPickerModel(agents: agents, models: localModels, device: .mac, query: "https").isEmpty)
-
-        let versionedClaude = AgentInfo(id: "claude", name: "Claude Code", version: "2.1.352")
-        let versionSearch = WorkerPickerModel(agents: [versionedClaude], models: localModels, device: .mac, query: "3")
-        #expect(versionSearch.groups.map(\.kind) == [.local])
-        if case let .local(matched)? = versionSearch.visibleEntries.first {
-            #expect(matched.map(\.id) == ["mlx/qwen3-14b"])
-        } else {
-            Issue.record("expected only qwen3 to match query 3")
-        }
     }
 }
 
@@ -782,94 +610,6 @@ struct PhoneAgentsPresentationTests {
         #expect(Copy.Agents.footerNote(for: api) == Copy.Agents.endpointKeyNote)
     }
 
-    @Test func pickerSelectionAndRowSummariesHandleRemovedAgentsAndEndpoints() {
-        let localModel = ModelInfo(id: "mlx/qwen3-14b", displayName: "Qwen3 14B")
-        let claude = AgentInfo(
-            id: "claude",
-            name: "Claude Code",
-            state: .ready,
-            models: [.init(id: "opus", name: "Opus"), .init(id: "sonnet", name: "Sonnet")],
-            plan: "Max"
-        )
-        let codex = AgentInfo(id: "codex", name: "Codex", state: .signedOut, detail: "Codex isn’t signed in on your Mac.")
-        let endpointReady = AgentInfo(
-            id: "api:openrouter",
-            name: "OpenRouter",
-            state: .ready,
-            models: [.init(id: "a", name: "Model A"), .init(id: "b", name: "Model B")],
-            kind: .api,
-            endpointProtocol: .openai,
-            baseURL: "https://openrouter.ai/api/v1",
-            hasKey: true
-        )
-        let endpointNoKey = AgentInfo(
-            id: "api:proxy",
-            name: "Proxy",
-            state: .problem,
-            kind: .api,
-            endpointProtocol: .anthropic,
-            baseURL: "https://proxy.example.com/v1",
-            hasKey: false
-        )
-        let endpointPending = AgentInfo(
-            id: "api:pending",
-            name: "Pending",
-            state: .problem,
-            detail: "Not ready yet.",
-            kind: .api,
-            endpointProtocol: .openai,
-            baseURL: "https://pending.example.com/v1",
-            hasKey: true
-        )
-
-        #expect(Copy.Agents.resolvedSelection(requested: "claude:removed", currentWorker: Worker(agentID: "claude", modelID: "opus"), agents: [claude]) == "claude")
-        #expect(Copy.Agents.resolvedSelection(requested: "claude:removed", currentWorker: Worker(agentID: "codex:removed", modelID: "default"), agents: [claude]) == Worker.local)
-        #expect(Copy.Agents.resolvedSelection(requested: Worker.local, currentWorker: Worker(agentID: "claude", modelID: "opus"), agents: [claude]) == Worker.local)
-
-        let localEntry = WorkerPickerModel.Entry.local(models: [localModel])
-        #expect(Copy.Agents.pickerRowNote(for: localEntry, isSearching: false) == nil)
-        #expect(Copy.Agents.pickerRowNote(for: localEntry, isSearching: true) == "Qwen3 14B")
-        #expect(Copy.Agents.pickerRowTrailing(for: localEntry) == nil)
-
-        let claudeEntry = WorkerPickerModel.Entry.agent(claude, matchedModels: [.init(id: "opus", name: "Opus")])
-        #expect(Copy.Agents.pickerRowNote(for: claudeEntry, isSearching: false) == "Ready, Max")
-        #expect(Copy.Agents.pickerRowNote(for: claudeEntry, isSearching: true) == "Opus")
-        #expect(Copy.Agents.pickerRowTrailing(for: claudeEntry) == nil)
-
-        let codexEntry = WorkerPickerModel.Entry.agent(codex, matchedModels: [])
-        #expect(Copy.Agents.pickerRowNote(for: codexEntry, isSearching: false) == "Codex isn’t signed in on your Mac.")
-        #expect(Copy.Agents.pickerRowTrailing(for: codexEntry) == "Not signed in")
-
-        let readyAPI = WorkerPickerModel.Entry.agent(endpointReady, matchedModels: [.init(id: "a", name: "Model A")])
-        #expect(Copy.Agents.pickerRowNote(for: readyAPI, isSearching: false) == "OpenAI, openrouter.ai")
-        #expect(Copy.Agents.pickerRowNote(for: readyAPI, isSearching: true) == "OpenAI, openrouter.ai, Model A")
-        #expect(Copy.Agents.pickerRowTrailing(for: readyAPI) == "Custom, key saved")
-
-        let noKeyAPI = WorkerPickerModel.Entry.agent(endpointNoKey, matchedModels: [])
-        #expect(Copy.Agents.pickerRowNote(for: noKeyAPI, isSearching: false) == "Anthropic, proxy.example.com. No API key is saved for this endpoint.")
-        #expect(Copy.Agents.pickerRowTrailing(for: noKeyAPI) == "Custom, key missing")
-
-        let pendingAPI = WorkerPickerModel.Entry.agent(endpointPending, matchedModels: [])
-        #expect(Copy.Agents.pickerRowNote(for: pendingAPI, isSearching: false) == "OpenAI, pending.example.com. Not ready yet.")
-        #expect(Copy.Agents.pickerRowTrailing(for: pendingAPI) == "Custom, key saved")
-    }
-
-    @Test func filledSetupAndFlatModelListStaySafeDuringSearch() {
-        let ready = AgentInfo(id: "claude", name: "Claude Code", state: .ready)
-        let codexA = AgentInfo(id: "codex:a", name: "Codex", state: .signedOut, signInOn: ["mac", "phone"], kind: .account, parentID: "codex", label: "A")
-        let codexB = AgentInfo(id: "codex:b", name: "Codex", state: .signedOut, signInOn: ["mac", "phone"], kind: .account, parentID: "codex", label: "B")
-        let missing = AgentInfo(id: "grok", name: "Grok Build", state: .missing)
-
-        #expect(Copy.Agents.showsFilledSetup(in: [ready, codexA], for: codexA, on: .phone))
-        #expect(!Copy.Agents.showsFilledSetup(in: [codexA, codexB], for: codexA, on: .phone))
-        #expect(!Copy.Agents.showsFilledSetup(in: [codexA, codexB], for: codexB, on: .phone))
-        #expect(!Copy.Agents.showsFilledSetup(in: [codexA, missing], for: codexA, on: .phone))
-
-        #expect(!Copy.Agents.usesFlatModelList(isFiltered: false, matchedCount: 1, totalCount: 5))
-        #expect(!Copy.Agents.usesFlatModelList(isFiltered: true, matchedCount: 5, totalCount: 5))
-        #expect(Copy.Agents.usesFlatModelList(isFiltered: true, matchedCount: 2, totalCount: 5))
-    }
-
     @Test func legacyAgentWithoutNewFieldsRendersSafely() throws {
         let legacy = try JSONDecoder().decode(
             AgentInfo.self,
@@ -1193,7 +933,7 @@ struct ExternalMCPAndRouteGuardTests {
     }
 }
 
-struct AgentRowSummaryAndPickerNavigationTests {
+struct AgentRowSummaryTests {
     @Test func rowSummaryFormatsAccountsEndpointsAndOutOfDateNotes() {
         let work = AgentInfo(
             id: "claude:work",
@@ -1259,38 +999,6 @@ struct AgentRowSummaryAndPickerNavigationTests {
         let oldCommandSummary = AgentRowSummary(oldWithCommand)
         #expect(!oldCommandSummary.showsUpdateCopy)
         #expect(oldCommandSummary.outOfDateNote == nil)
-    }
-
-    @Test func pickerNavigationHandlesEscapeArrowsEnterAndWorkingLock() {
-        #expect(PickerNavigation.escapeAction(hasQuery: true, isDrilledIn: false) == .clearSearch)
-        #expect(PickerNavigation.escapeAction(hasQuery: true, isDrilledIn: true) == .clearSearch)
-        #expect(PickerNavigation.escapeAction(hasQuery: false, isDrilledIn: true) == .back)
-        #expect(PickerNavigation.escapeAction(hasQuery: false, isDrilledIn: false) == .close)
-
-        let entries: [WorkerPickerModel.Entry] = [
-            .local(models: []),
-            .agent(AgentInfo(id: "claude", name: "Claude Code"), matchedModels: []),
-            .agent(AgentInfo(id: "codex", name: "Codex"), matchedModels: []),
-        ]
-
-        #expect(PickerNavigation.initialHighlight(current: "codex", workerAgentID: "claude", in: entries) == "codex")
-        #expect(PickerNavigation.initialHighlight(current: "gone", workerAgentID: "claude", in: entries) == "claude")
-        #expect(PickerNavigation.initialHighlight(current: "gone", workerAgentID: "other", in: entries) == "local")
-        #expect(PickerNavigation.initialHighlight(current: nil, workerAgentID: "other", in: [entries[2]]) == "codex")
-        #expect(PickerNavigation.initialHighlight(current: "codex", workerAgentID: "claude", in: []) == nil)
-
-        #expect(PickerNavigation.moveHighlight(current: nil, in: [], offset: 1) == nil)
-        #expect(PickerNavigation.moveHighlight(current: nil, in: entries, offset: 1) == "local")
-        #expect(PickerNavigation.moveHighlight(current: nil, in: entries, offset: -1) == "codex")
-        #expect(PickerNavigation.moveHighlight(current: "local", in: entries, offset: -1) == "local")
-        #expect(PickerNavigation.moveHighlight(current: "local", in: entries, offset: 1) == "claude")
-        #expect(PickerNavigation.moveHighlight(current: "codex", in: entries, offset: 1) == "codex")
-
-        let current = Worker(agentID: "claude", modelID: "default")
-        #expect(PickerNavigation.enterAction(entries: entries, highlightedID: "codex", currentWorker: current, isWorking: true) == nil)
-        #expect(PickerNavigation.enterAction(entries: entries, highlightedID: "claude", currentWorker: current, isWorking: true)?.id == "claude")
-        #expect(PickerNavigation.enterAction(entries: entries, highlightedID: "codex", currentWorker: current, isWorking: false)?.id == "codex")
-        #expect(PickerNavigation.enterAction(entries: [], highlightedID: nil, currentWorker: current, isWorking: false) == nil)
     }
 }
 

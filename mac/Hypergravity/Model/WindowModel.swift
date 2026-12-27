@@ -290,6 +290,8 @@ final class WindowModel {
     var isFullScreen = false
     /// Raised to put the cursor into the message box.
     private(set) var focusRequest = 0
+    /// Opens the list of all who could work, at the button of the message box.
+    private(set) var whoRequest = 0
     @ObservationIgnored private weak var watchedModelsWork: ModelsWork?
 
     /// A window for one session has no list.
@@ -487,6 +489,7 @@ final class WindowModel {
     }
 
     func focus() { focusRequest += 1 }
+    func askWho() { whoRequest += 1 }
 
     func toggle(_ side: Side) {
         if self.side == side, openApproval == nil {

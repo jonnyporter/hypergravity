@@ -423,6 +423,17 @@ struct RuleWho: Codable, Equatable, Hashable, Sendable {
         effort = c.kindly(.effort)
     }
 
+    var worker: Worker {
+        get { Worker(agentID: agent.isEmpty ? Worker.local : agent, modelID: model.isEmpty ? Worker.anyModel : model) }
+        set { (agent, model) = (newValue.agentID, newValue.modelID) }
+    }
+
+    /// Without one the helper takes the usual level.
+    var level: ReasoningEffort {
+        get { effort.map(ReasoningEffort.init(rawValue:)) ?? .medium }
+        set { effort = newValue.rawValue }
+    }
+
     var isExternalAgent: Bool {
         let trimmed = agent.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return !trimmed.isEmpty && trimmed != Worker.local

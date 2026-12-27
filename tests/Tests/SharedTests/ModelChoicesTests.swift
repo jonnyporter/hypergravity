@@ -457,6 +457,41 @@ struct ModelChoicesTests {
         #expect(found("uller") == ["Müller 7B"])
     }
 
+    @Test func aSearchFindsAccountsAndAddressesOfOnesOwn() {
+        let work = AgentInfo(
+            id: "claude:work", name: "Claude Code", version: "2.1.352", models: [.init(id: "sonnet", name: "Sonnet")], kind: .account,
+            parentID: "claude", label: "Work"
+        )
+        let all = choices(.init(agents: [claude, work, endpoint], models: [local("mlx/qwen3-14b", "Qwen3 14B")]))
+        func found(_ query: String) -> [String] { all.search(query).map(\.row.name) }
+        #expect(found("work") == ["Claude Code, Work"])
+        #expect(found("router.example") == ["Router"])
+        #expect(found("openai") == ["Router"])
+        #expect(found("this mac") == ["This Mac"])
+        #expect(found("   ").isEmpty)
+        // What everybody has, and what nobody sees, finds nothing.
+        #expect(found("https").isEmpty)
+        #expect(found("v1").isEmpty)
+        #expect(found("352").isEmpty)
+    }
+
+    @Test func twoHundredAgentsKeepTheirOrderAndTheirRules() {
+        let agents = (0..<199).map { index in
+            AgentInfo(
+                id: "acp:\(index)", name: "Helper \(index)",
+                models: (0..<10).map { .init(id: "m\(index)-size\($0)", name: "Model \(index) Size \($0)") }, kind: .acp
+            )
+        }
+        let current = Worker(agentID: "acp:7", modelID: "m7-size3")
+        let all = choices(.init(agents: agents, models: [local("qwen", "Qwen3 14B")]), [current])
+        #expect(all.rows.count == 200)
+        #expect(all.search("helper 195").map(\.row.name) == ["Helper 195"])
+        #expect(all.search("size 9").count == 199)
+        let working = choices(.init(agents: agents), [current], .init(isWorking: true))
+        #expect(working.page(.agent("acp:7")).choices.allSatisfy { $0.canTake })
+        #expect(!working.page(.agent("acp:195")).choices.contains { $0.canTake })
+    }
+
     // MARK: Keys
 
     private func opened(_ known: ModelChoices.Known, _ chosen: [Worker] = [], _ rules: ModelChoices.Rules = .init()) -> (ModelChooserState, ModelChoices) {

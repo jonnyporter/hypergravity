@@ -120,6 +120,7 @@ struct ComposerBar: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var picksPictures = false
+    @State private var showsWho = false
     /// Looks for keys in the message that is being written.
     @State private var keys = KeyWatch()
     @State private var picked: [PhotosPickerItem] = []
@@ -190,6 +191,9 @@ struct ComposerBar: View {
                     switch choice {
                     case let .step(step): navigator.take(step, in: chat)
                     case .look: look()
+                    case .others:
+                        isTyping.wrappedValue = false
+                        showsWho = true
                     }
                 }
                 .padding(.bottom, 10)
@@ -289,6 +293,17 @@ struct ComposerBar: View {
                     await appState.refreshTerminalSupport(sessionID: chat.session.id)
                 }
             }
+        }
+        .sheet(isPresented: $showsWho) {
+            ChooserSheet(
+                appState: appState, worker: chat.session.worker,
+                rules: ModelChoices.Rules(isWorking: chat.isWorking, takesTooLarge: true),
+                effort: Binding(get: { chat.session.reasoningEffort }, set: { chat.choose(SessionChanges(effort: $0)) }),
+                context: Binding(get: { chat.session.contextLength }, set: { chat.choose(SessionChanges(context: $0)) }),
+                isFast: Binding(get: { chat.session.fast }, set: { chat.choose(SessionChanges(fast: $0)) }),
+                onShowModels: { navigator.open(.mac) },
+                onCleanHandOver: appState.workers == nil ? nil : { worker in Task { await chat.cleanHandOver(to: worker) } }
+            ) { chat.choose(SessionChanges(worker: $0)) }
         }
         .sheet(item: $pendingTrustAction, onDismiss: { trustActionProblem = nil }) { action in
             ActionTrustSheet(
@@ -663,12 +678,14 @@ struct ComposerBar: View {
         let worker = chat.session.worker
         return Button {
             isTyping.wrappedValue = false
-            navigator.open(.chatModels(chat))
+            showsWho = true
         } label: {
-            HStack(spacing: 6) {
-                Text(worker.shortName(models: appState.models, agents: appState.agents)).lineLimit(1).truncationMode(.middle)
-                Chevron(direction: .down, width: 7, lineWidth: 1.5)
-            }
+            ChosenLabel(words: ChosenWords(
+                model: worker.modelName(models: appState.localModels, agents: appState.agents),
+                levels: worker.levels(models: appState.localModels, agents: appState.agents, localEfforts: appState.modelEfforts),
+                effort: chat.session.reasoningEffort,
+                isFast: chat.session.fast && worker.fastPrice(agents: appState.agents) != nil
+            ))
         }
         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
         .accessibilityLabel(Copy.Phrase.workerName("\(Copy.Box.worker)", "\(appState.name(worker))"))
@@ -732,7 +749,7 @@ struct ComposerBar: View {
             isTyping.wrappedValue = false
             switch command {
             case .side: chat.sideQuestion = SideQuestion.command(typed)
-            case .model: navigator.open(.chatModels(chat))
+            case .model: showsWho = true
             case .diff: navigator.open(.chatChanges(chat))
             case .read: chat.readLastAnswer()
             case .stop: chat.stop()

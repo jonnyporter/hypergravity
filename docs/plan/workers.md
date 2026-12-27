@@ -10,7 +10,7 @@ What a person can do afterward that they cannot do today: pick OpenCode, Kiro, C
 
 ## 2. What one sees
 
-No new place is added to the first screen. Agents appear in three existing surfaces: a compact **Agents** section in **This Mac** (`MacView` / `MacScreen`), the full management page in **Settings, Agents** (`SettingsPage.agents` on Mac, read-only `AgentDetailSheet` on iPhone), and the existing session picker (`WorkerChoice` / `WorkerPicker`). Sub-agents appear inline inside `ConversationView` / `ChatScreen` under the step that started them.
+No new place is added to the first screen. Agents appear in three existing surfaces: a compact **Agents** section in **This Mac** (`MacView` / `MacScreen`), the full management page in **Settings, Agents** (`SettingsPage.agents` on Mac, read-only `AgentDetailSheet` on iPhone), and the chooser (`ModelChooser` on the Mac, `ModelChooserSheet` on the iPhone, one list of choices behind both). Sub-agents appear inline inside `ConversationView` / `ChatScreen` under the step that started them.
 
 ### Mac (window 1,100 pt wide)
 
@@ -47,7 +47,7 @@ Left sidebar (260 pt) and right main column (840 pt, content centered at `maxWid
 +-----------------------+--------------------------------------------------------------+
 ```
 
-**Settings, Agents** (`SettingsView`, `AgentsPage`, 780 x 560 pt) stacks four rule-separated sections: **Installed agents** (each row with `AgentSetup`, account list, and update command when out of date), **Custom ACP agents** (**Add ACP agent**), **Custom endpoints** (**Add endpoint**, Keychain-backed key field, model list), and **External agents** (toggle and copyable `hyg mcp` setup). In the picker (`WorkerChoice`, width 400 pt), four or fewer total choices keep `SegmentRow`; five or more switch to a grouped scrollable list (**This Mac**, **Agents**, **Custom endpoints**) with a search field above six entries.
+**Settings, Agents** (`SettingsView`, `AgentsPage`, 780 x 560 pt) stacks four rule-separated sections: **Installed agents** (each row with `AgentSetup`, account list, and update command when out of date), **Custom ACP agents** (**Add ACP agent**), **Custom endpoints** (**Add endpoint**, Keychain-backed key field, model list), and **External agents** (toggle and copyable `hyg mcp` setup). Who does the work is chosen elsewhere, see **The chooser**.
 
 ### iPhone (393 pt wide)
 
@@ -83,6 +83,17 @@ Inside `MacScreen`, below `ModelList`, scrolling vertically within `Space.side` 
 ```
 
 Sub-agent steps inside a conversation render folded beneath their parent tool row with thin vertical rule indentation (`2 other agents, 7 steps` expands to each agent’s title, status mark, and ordered tool calls).
+
+### The chooser
+
+One place for every choice of an agent or a model: message boxes, comparisons, parts of a plan, rules, the menu bar. Everything in it stands on one level.
+
+- **Who** (left on the Mac, a row on top on the iPhone): Recent, every agent that can work with a ring for what is left of its plan, This Mac with a ring for memory, then those that need something first, with the one word that helps.
+- **Which model** (the list): the chosen one is in view when it opens. Older versions stand behind one line. Models of this Mac say how they stand in memory and how large they are.
+- **How hard it thinks, Fast, how much it keeps in mind** (at the bottom): only what the chosen model has.
+- **Search** goes through all of them at once. Arrow keys, Return, Tab and Escape do the rest on the Mac.
+
+A click chooses and the chooser stays, so that the level can follow. Decisions are in `ModelChoices` and `ModelChooserState` (`shared/Design/ModelChoices.swift`), tested in `ModelChoicesTests` and `ChooserFieldTests`. `ChooserButton` and `ChooserField` put it into a form, `ChooserSource` is what a screen has to hand over.
 
 ### Parts, top to bottom
 

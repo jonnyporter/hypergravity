@@ -174,12 +174,29 @@ struct MenuBarPanel: View {
                     Button(app.modelServer == .closed ? Copy.Screen.labelStartLmStudio : Copy.Screen.labelGetLmStudio) { Task { await app.startLMStudio() } }
                         .buttonStyle(.macQuiet(HG.accentText, .macRow))
                 default:
-                    Button(app.loadedModel == nil ? Copy.Screen.labelChooseModel : Copy.Screen.labelChangeModel) { Desk.shared.showMac() }
-                        .buttonStyle(.macQuiet(HG.accentText, .macRow))
+                    ChooserButton(
+                        source: modelSource, chosen: app.loadedModel.map { [Worker(modelID: $0.id)] } ?? [],
+                        rules: ModelChoices.Rules(takesAgents: false)
+                    ) { picked in
+                        if let worker = picked.first { Task { await app.load(picked: worker) } }
+                    } label: {
+                        Text(app.loadedModel == nil ? Copy.Screen.labelChooseModel : Copy.Screen.labelChangeModel)
+                    }
+                    .buttonStyle(.macQuiet(HG.accentText, .macRow))
+                    .disabled(app.loading != nil)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// The page of the Mac has all the rest, such as models to download.
+    private var modelSource: ChooserSource {
+        var source = app.chooserSource
+        source.desk.extras = { _ in
+            [ChooserDesk.Extra(title: Copy.Screen.labelModelsAndMemory) { Desk.shared.showMac() }]
+        }
+        return source
     }
 
     private var phone: some View {

@@ -10,6 +10,8 @@ struct RuleDetailView: View {
     var onCopy: ((String) -> Void)?
     var onRequireFreshAuth: (() async -> Bool)?
     var onDeleted: () -> Void
+    /// Who could do it, for their names.
+    var workers = ChooserSource()
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var expandedRunIDs: Set<String> = []
@@ -537,8 +539,11 @@ struct RuleDetailView: View {
     }
 
     private func whoSummary(_ who: RuleWho) -> String {
-        let agent = who.agent == "local" ? Copy.Rules.agentOnYourMac : who.agent
-        return who.model == "default" || who.model.isEmpty ? agent : "\(agent), \(who.model)"
+        let worker = who.worker, known = workers.known
+        let name = worker.isLocal && worker.modelID == Worker.anyModel
+            ? Copy.Rules.agentOnYourMac : worker.name(models: known.models, agents: known.agents)
+        let levels = worker.levels(models: known.models, agents: known.agents, localEfforts: workers.localEfforts)
+        return [name, EffortLine(levels: levels, effort: who.level).short].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func mayDoSummary(_ mayDo: RuleMayDo) -> String {

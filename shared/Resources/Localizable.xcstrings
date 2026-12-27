@@ -18934,7 +18934,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Describe the task for both agents"
+            "value": "What should all of them do?"
           }
         }
       }
@@ -18945,7 +18945,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose 2 ready agents to compare."
+            "value": "Choose 2 or 3 models to compare."
           }
         }
       }
@@ -54991,6 +54991,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "On"
+          }
+        }
+      }
+    },
+    "Chooser.allOfThem": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All of them"
+          }
+        }
+      }
+    },
+    "Chooser.anyModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Picked when it runs"
+          }
+        }
+      }
+    },
+    "Chooser.someoneElse": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose another"
+          }
+        }
+      }
+    },
+    "Workers.raceWho": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Who does it, 2 or 3"
           }
         }
       }

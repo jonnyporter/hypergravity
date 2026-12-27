@@ -23,14 +23,14 @@ struct WorkerChoice: View {
             worker, models: app.models, agents: app.agents, localEfforts: app.modelEfforts,
             effort: $effort, length: $context, isFast: $isFast, isWorking: isWorking
         )
-        ChoiceButton(choice: .worker, title: "", words: words(dials), label: Copy.Box.worker, isBare: true) { close in
-            ModelChooser(
-                ModelChoices(
-                    app.chooserKnown, chosen: worker.map { [$0] } ?? [],
-                    rules: ModelChoices.Rules(isWorking: isWorking, takesDownloads: takesDownloads)
-                ),
-                dials: dials, desk: desk(close), look: .popover, onTake: onChoose
-            ) {
+        ChoiceButton(
+            choice: .worker, title: "", words: words(dials), label: Copy.Box.worker, isBare: true, request: window.whoRequest
+        ) { close in
+            let choices = ModelChoices(
+                app.chooserKnown, chosen: worker.map { [$0] } ?? [],
+                rules: ModelChoices.Rules(isWorking: isWorking, takesDownloads: takesDownloads)
+            )
+            ModelChooser(choices, dials: dials, desk: desk(choices, close), onTake: onChoose) {
                 close()
                 // Whoever is done here goes on to write.
                 window.focus()
@@ -49,11 +49,11 @@ struct WorkerChoice: View {
         )
     }
 
-    private func desk(_ close: @escaping () -> Void) -> ChooserDesk {
+    private func desk(_ choices: ModelChoices, _ close: @escaping () -> Void) -> ChooserDesk {
         var desk = app.chooserDesk
         desk.extras = { who in
             var extras: [ChooserDesk.Extra] = []
-            if app.workersSupported, let onCleanHandOver, let target = cleanTarget(who) {
+            if app.workersSupported, let onCleanHandOver, let target = choices.heir(who) {
                 extras.append(ChooserDesk.Extra(title: Copy.Workers.cleanHandOver, isAble: !isWorking) {
                     close()
                     onCleanHandOver(target)
@@ -68,7 +68,7 @@ struct WorkerChoice: View {
             return extras
         }
         if app.workersSupported, isGitRepo, let onStartRace {
-            desk.below = ChooserDesk.Extra(title: Copy.Workers.startRace, isAble: !isWorking) {
+            desk.below = ChooserDesk.Extra(title: Copy.Workers.startRace, icon: .race, isAble: !isWorking) {
                 close()
                 onStartRace()
             }
@@ -76,17 +76,6 @@ struct WorkerChoice: View {
         return desk
     }
 
-    /// Who starts afresh with a summary: the one that is chosen, or the one that would be taken from this list.
-    private func cleanTarget(_ who: ModelChoices.Who) -> Worker? {
-        guard let worker else { return nil }
-        if ModelChoices.Who(worker) == who { return worker }
-        switch who {
-        case .recent: return nil
-        case let .agent(id): return app.agents.first { $0.id == id && $0.state == .ready }?.worker
-        case .thisMac:
-            return (app.models.first(where: \.loaded) ?? app.models.first(where: \.fitsInMemory)).map { Worker(modelID: $0.id) }
-        }
-    }
 }
 
 extension AppModel {
@@ -97,6 +86,23 @@ extension AppModel {
             recent: sessions.sorted { $0.updatedAt > $1.updatedAt }.map(\.worker),
             hints: workersSupported ? workers?.hints ?? [:] : [:], noModels: noModelsLine
         )
+    }
+
+    var chooserSource: ChooserSource {
+        ChooserSource(
+            known: chooserKnown, localEfforts: modelEfforts, desk: chooserDesk,
+            watch: { [weak self] in await self?.watchAgents() }
+        )
+    }
+
+    /// Loads the model somebody has picked, wherever that was.
+    func load(picked worker: Worker) async {
+        guard worker.isLocal, worker.modelID != loadedModel?.id else { return }
+        if modelsWork == nil {
+            await load(worker.modelID, contextLength: 0)
+        } else {
+            await performModelOffer(.load(modelID: worker.modelID, contextLength: 0))
+        }
     }
 
     var chooserDesk: ChooserDesk {

@@ -613,7 +613,7 @@ import Testing
 
 #if os(macOS)
 /// Tests the macOS mono field in a hidden window: committing before sibling buttons read `context`,
-/// cancelling when clicking ignored siblings such as `WorkerList`, and handling Return, Escape,
+/// cancelling when clicking ignored siblings such as a list of models, and handling Return, Escape,
 /// Tab, and window resign.
 @MainActor @Suite(.serialized) struct ContextChooserFieldTests {
     @MainActor @Observable fileprivate final class HostState {
@@ -729,7 +729,7 @@ import Testing
         let field = try await page.type("300K")
         #expect(page.state.context == 131_072)
 
-        // Clicking an ignored sibling (such as WorkerList) cancels instead of committing stale text.
+        // Clicking an ignored sibling (such as a list of models) cancels instead of committing stale text.
         let ignored = NSPoint(x: 100, y: 480)
         #expect(page.state.area.contains(windowPoint: ignored, in: page.window))
         field.handleWindowMouseDown(at: ignored, in: page.window)

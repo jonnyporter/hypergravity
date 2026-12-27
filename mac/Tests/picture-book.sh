@@ -20,8 +20,9 @@ fi
 if [[ ${1:-} == --chooser ]]; then
     export HG_CHOOSER_PICTURES="$PWD/../pictures/chooser"
     mkdir -p "$HG_CHOOSER_PICTURES"
-    bash mac/run-tests.sh PictureBookTests/testChooser
-    HG_BOOK_VARIANT=large xcrun xctest -XCTest HypergravityTests.PictureBookTests/testChooser \
+    bash mac/run-tests.sh PictureBookTests/testChooser PictureBookTests/testChooserForms
+    HG_BOOK_VARIANT=large xcrun xctest \
+        -XCTest HypergravityTests.PictureBookTests/testChooser,HypergravityTests.PictureBookTests/testChooserForms \
         "${TMPDIR:?}/hypergravity-mac-tests/HypergravityTests.xctest"
     test -s "$HG_CHOOSER_PICTURES/codex-mac.png"
     exit 0

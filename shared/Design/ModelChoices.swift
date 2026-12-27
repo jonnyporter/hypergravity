@@ -317,6 +317,8 @@ struct ModelChoices: Equatable, Sendable {
         var takesDownloads = false
         /// Somebody is asked first, so that a model can be tried that does not fit.
         var takesTooLarge = false
+        /// A model on this Mac can be left open, for work that begins some other day.
+        var takesAnyModel = false
         /// How many can be chosen at once, where several do the same work.
         var most = 1
 
@@ -409,6 +411,21 @@ struct ModelChoices: Equatable, Sendable {
         }
     }
 
+    /// One that is chosen, as a line in a form says it.
+    struct Picked: Identifiable, Equatable, Sendable {
+        let worker: Worker
+        /// Who it is, with the ring.
+        let row: Row
+        /// The model, or the agent where nobody named one.
+        let name: String
+        /// Whose model it is, unless the name says so already.
+        var owner: String?
+
+        var id: Worker { worker }
+
+        var spoken: String { [name, owner, row.left?.spoken].compactMap { $0 }.joined(separator: ", ") }
+    }
+
     /// What a search found of one agent.
     struct Found: Identifiable, Equatable, Sendable {
         let row: Row
@@ -465,7 +482,8 @@ struct ModelChoices: Equatable, Sendable {
             if row.need == nil { able.append(row) } else { others.append(row) }
         }
 
-        if recentWorkers(known, rules: rules).count >= fewestRecent {
+        // Among the models of one Mac the last ones stand on top anyway.
+        if rules.takesAgents, recentWorkers(known, rules: rules).count >= fewestRecent {
             able.append(Row(who: .recent, name: Copy.Chooser.recent))
         }
         // What is chosen has its place on the left before anybody has told who else there is, and also when it is gone.
@@ -510,6 +528,59 @@ struct ModelChoices: Equatable, Sendable {
     func hindrance(_ who: Who) -> String? {
         guard who != .recent, let current = chosen.first, !rules.takesSeveral else { return nil }
         return rules.isWorking && who != Who(current) ? Copy.Screen.labelYouCanSwitchAgentsAfterThisWork : nil
+    }
+
+    /// What the level is set for.
+    var chosenName: String {
+        guard chosen.count < 2 else { return Copy.Chooser.allOfThem }
+        return chosen.first.map { $0.modelName(models: known.models, agents: known.agents) } ?? ""
+    }
+
+    /// The levels to choose from. With several side by side those that every one of them has.
+    func levels(_ localEfforts: [String: [ReasoningEffort]]) -> [ReasoningEffort] {
+        let all = chosen.map { $0.levels(models: known.models, agents: known.agents, localEfforts: localEfforts) }
+        return all.first.map { first in first.filter { level in all.allSatisfy { $0.contains(level) } } } ?? []
+    }
+
+    var picked: [Picked] {
+        chosen.map { worker in
+            let who = Who(worker)
+            let row = row(who) ?? Row(who: who, name: AgentInfo.name(of: worker.agentID, in: known.agents))
+            let name = worker.modelName(models: known.models, agents: known.agents)
+            let isNamed = worker.isLocal ? worker.modelID != Worker.anyModel : name != row.name
+            return Picked(worker: worker, row: row, name: name, owner: isNamed ? row.name : nil)
+        }
+    }
+
+    /// What is chosen after somebody has taken one: that one, or where several work side by side the same ones with it, or
+    /// without it if it was one of them.
+    func taking(_ worker: Worker) -> [Worker] {
+        guard rules.takesSeveral else { return [worker] }
+        let rest = chosen.filter { !$0.isSame(as: worker, agents: known.agents) }
+        guard rest.count == chosen.count else { return rest }
+        return rest.count < rules.most ? rest + [worker] : rest
+    }
+
+    /// Who could go on from this list with a summary, instead of the whole conversation. Nobody hands over to themselves, and
+    /// the helper refuses an address of one's own and an agent whose limit is used up.
+    func heir(_ who: Who) -> Worker? {
+        guard let current = chosen.first, Who(current) != who else { return nil }
+        switch who {
+        case .recent: return nil
+        case let .agent(id):
+            guard let agent = known.agents.first(where: { $0.id == id }), agent.state == .ready, agent.kind != .api else { return nil }
+            return row(who)?.left?.share == 0 ? nil : agent.worker
+        case .thisMac:
+            return (known.models.first(where: \.loaded) ?? known.models.first(where: \.isLoadedOrFits)).map { Worker(modelID: $0.id) }
+        }
+    }
+
+    /// How many models there are, of everybody.
+    var count: Int {
+        rows.filter { $0.who != .recent && $0.need == nil }.map { row in
+            let page = page(row.who)
+            return page.choices.count + page.folded.count
+        }.reduce(0, +)
     }
 
     func page(_ who: Who) -> Page {
@@ -603,7 +674,14 @@ struct ModelChoices: Equatable, Sendable {
         page.foldTitle = rest.allSatisfy { $0.state == .tooLarge || !$0.fitsInMemory }
             ? Copy.Chooser.tooLarge(rest.count) : Copy.Chooser.notUsable(rest.count)
         page.unfoldIfAlone()
-        if models.isEmpty { page.empty = known.noModels }
+        if rules.takesAnyModel {
+            let any = Worker(modelID: Worker.anyModel)
+            page.choices.insert(Choice(
+                worker: any, name: Copy.Models.defaultTag, note: Copy.Chooser.anyModel, isChosen: chosen.contains { $0.isLocal && $0.modelID == any.modelID }
+            ), at: 0)
+        } else if models.isEmpty {
+            page.empty = known.noModels
+        }
         // The place where a chosen model waits for its download can be gone from the list for a moment.
         if let lost = chosen.first(where: { Who($0) == who }), !models.isEmpty,
            !(page.choices + page.folded).contains(where: \.isChosen), !lost.modelID.isEmpty {
@@ -685,7 +763,7 @@ struct ModelChoices: Equatable, Sendable {
 
     private func found(_ words: [[Character]], _ isIn: (SearchedName, [Character]) -> Bool) -> [Found] {
         rows.filter { $0.who != .recent }.compactMap { row in
-            let agent = SearchedName(row.name)
+            let agent = SearchedName(fields(of: row))
             let left = words.filter { !isIn(agent, $0) }
             if row.need != nil { return left.isEmpty ? Found(row: row, choices: []) : nil }
             let page = page(row.who)
@@ -695,6 +773,14 @@ struct ModelChoices: Equatable, Sendable {
             }
             return choices.isEmpty ? nil : Found(row: row, choices: choices)
         }
+    }
+
+    /// An address of one's own is also found by where it leads.
+    private func fields(of row: Row) -> String {
+        guard case let .agent(id) = row.who, let agent = known.agents.first(where: { $0.id == id }), agent.kind == .api else {
+            return row.name
+        }
+        return [row.name, agent.baseURLHost, agent.endpointProtocol?.displayName].compactMap { $0 }.joined(separator: " ")
     }
 
     private func fields(of choice: Choice, in who: Who) -> String {
@@ -725,9 +811,14 @@ private struct SearchedName {
                 return last.isNumber != character.isNumber || (last.isLowercase && character.isUppercase)
             } ?? true
             if isStart { starts.insert(letters.count) }
-            letters += String(character)
-                .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            letters += Self.plain(character)
         }
+    }
+
+    /// Without its accent, and small. Nearly all names have only plain letters, which need no asking.
+    private static func plain(_ character: Character) -> String {
+        if character.isASCII { return character.lowercased() }
+        return String(character).folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 
     func hasWord(startingWith word: [Character]) -> Bool { starts.contains { isAt($0, word) } }
@@ -836,6 +927,12 @@ struct ModelChooserState: Equatable, Sendable {
     }
 
     // MARK: What happens
+
+    static func opened(_ choices: ModelChoices) -> ModelChooserState {
+        var state = ModelChooserState()
+        state.open(choices)
+        return state
+    }
 
     /// The chosen one is what somebody sees first, also when it is an older version.
     mutating func open(_ choices: ModelChoices) {

@@ -29,6 +29,8 @@ final class AppState: ObservableObject {
     @Published private(set) var agents: [AgentInfo] = []
     /// True when `/api/agents` returned 404 on an older helper.
     @Published private(set) var agentsUnsupported = false
+    /// What is left of the plans, for whoever chooses an agent. `nil` until somebody asked, and with an older helper.
+    @Published private(set) var workers: WorkersResponse?
     /// Cached computers from `GET /api/places` (read-only on iPhone and kept while offline).
     @Published private(set) var places: [PlaceInfo] = []
     @Published private(set) var placesSupport: PlacesFeatureSupport = .unknown
@@ -555,6 +557,19 @@ final class AppState: ObservableObject {
         agents.first { $0.id == id }
     }
 
+    /// Asks what is left of the plans. What was known stays when the Mac gives no answer.
+    func refreshWorkers() async {
+        guard let client = apiClient else { return }
+        let expectedGeneration = pairingGeneration
+        guard let found = try? await client.fetchWorkers(days: 7),
+              pairingGeneration == expectedGeneration, apiClient === client else { return }
+        take(workers: found)
+    }
+
+    func take(workers found: WorkersResponse) {
+        if workers != found { workers = found }
+    }
+
     /// Asks until the Mac has looked at all of them, which takes a few seconds the first time.
     func lookForAgents(again: Bool = false) async {
         guard let client = apiClient else { return }
@@ -897,6 +912,7 @@ final class AppState: ObservableObject {
         self.agents = []
         self.agentsGeneration &+= 1
         self.agentsUnsupported = false
+        self.workers = nil
         self.places = []
         self.placesGeneration &+= 1
         self.placesSupport = .unknown
@@ -1052,6 +1068,7 @@ final class AppState: ObservableObject {
         agents = []
         agentsGeneration &+= 1
         agentsUnsupported = false
+        workers = nil
         places = []
         placesGeneration &+= 1
         placesSupport = .unknown
@@ -2649,6 +2666,7 @@ final class AppState: ObservableObject {
         ownCopy: Bool = false,
         repositories: SessionRepositories = .init(),
         reasoningEffort: ReasoningEffort,
+        isFast: Bool = false,
         agentMode: AgentMode = .agent,
         sandboxPolicy: SandboxPolicy = .workspace,
         contextLength: Int = 0,
@@ -2671,7 +2689,9 @@ final class AppState: ObservableObject {
             autoApprove: autoApprove,
             repos: repositories.ids(in: workspacePath),
             placeID: worker.isOnThisMac ? nil : worker.placeID,
-            firstWords: firstWords
+            firstWords: firstWords,
+            // Not every model has it, and it costs more.
+            fast: isFast && worker.fastPrice(agents: agents) != nil
         )
         let created = try await client.createSession(req, bypassDefault: startMode == .bypass ? bypassDefault : nil)
         guard pairingGeneration == expectedGeneration, apiClient === client else {

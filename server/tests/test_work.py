@@ -163,6 +163,8 @@ CASES: list[tuple[str, SessionSummary, WorkRecord | None, Now, tuple[str, str, s
      ("needs_you", "limit", words.limit_used_up("Codex"), "retry", [])),
     ("limit is over", session("error"), record(limit=Limit(agent="codex", name="Codex", until=(NOW - timedelta(hours=1)).isoformat())), OTHERS,
      ("needs_you", "limit", words.limit_is_over("Codex"), "go_on", [])),
+    ("limit, and another agent was chosen", session("error"), record(limit=LIMIT), Now(helpers=OTHERS.helpers, has_other_agent=True),
+     ("needs_you", "limit", words.limit_used_up("Claude Code"), "go_on", [])),
     ("waits for the limit", session("error"), record(limit=LIMIT.model_copy(update={"goes_on": True})), OTHERS,
      ("working", "waiting", words.goes_on_at(AT), "stop", [])),
     ("lines were lost", session(), record(facts=facts("lost", missing=12, open_files=0)), Now(),

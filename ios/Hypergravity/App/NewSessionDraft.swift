@@ -39,7 +39,12 @@ final class NewSessionDraft: ObservableObject, Hashable {
     lazy var voice = VoiceControlsModel()
     @Published var mode: AgentMode
     /// `nil` follows whatever is ready.
-    @Published var worker: Worker?
+    @Published var worker: Worker? {
+        // Another one starts at the usual speed, since the faster one costs more.
+        didSet { if worker != oldValue { isFast = false } }
+    }
+    /// The faster service of the plan, which not every model has.
+    @Published var isFast = false
     @Published var ownCopy = false
     @Published var repositories = SessionRepositories()
     @Published var sandbox: SandboxPolicy = .workspace

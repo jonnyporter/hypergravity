@@ -1167,8 +1167,6 @@ struct PlacesPhoneStateTests {
         #expect(!PlacesScreenState.showsShareAction(guestsSupport: .unsupported, rights: .all))
         #expect(!PlacesScreenState.showsMoveAction(placesSupport: .unsupported, places: [studio], rights: .all))
         #expect(!PlacesScreenState.showsMoveAction(placesSupport: .supported, places: [], rights: .all))
-        #expect(!WorkerPlaceSelection.shouldShowPlaces(support: .unsupported, places: [studio]))
-        #expect(!WorkerPlaceSelection.shouldShowPlaces(support: .supported, places: fallbackOnly))
         #expect(GuestSuggestionState.pending(from: [suggestion], support: .unsupported).isEmpty)
         #expect(!GuestSuggestionState.canAccept(suggestion, rights: .all, isWritableHere: true, support: .unsupported))
         #expect(!GuestSuggestionState.canDismiss(suggestion, rights: .all, support: .unsupported))
@@ -1246,20 +1244,6 @@ struct PlacesPhoneStateTests {
         #expect(PlacesScreenState.matchesSessionPlace(currentPlaceID: nil, requestedPlaceID: PlaceInfo.localID))
         #expect(!PlacesScreenState.matchesSessionPlace(currentPlaceID: nil, requestedPlaceID: "studio"))
         #expect(!PlacesScreenState.matchesSessionPlace(currentPlaceID: "studio", requestedPlaceID: "build-box"))
-
-        #expect(WorkerPlaceSelection.shouldShowPlaces(support: .supported, places: ordered))
-        #expect(WorkerPlaceSelection.resolvedSelectedPlaceID(requested: nil, worker: Worker(modelID: "q"), places: ordered) == PlaceInfo.localID)
-        #expect(WorkerPlaceSelection.resolvedSelectedPlaceID(requested: nil, worker: Worker(agentID: "codex", modelID: "default", placeID: "studio"), places: ordered) == "studio")
-        #expect(WorkerPlaceSelection.resolvedSelectedPlaceID(requested: "build-box", worker: nil, places: ordered) == "build-box")
-        #expect(WorkerPlaceSelection.canPickPlace(studio, currentWorker: nil, isWorking: false))
-        #expect(!WorkerPlaceSelection.canPickPlace(buildBox, currentWorker: nil, isWorking: false))
-        #expect(!WorkerPlaceSelection.canPickPlace(studio, currentWorker: Worker(modelID: "q"), isWorking: true))
-        #expect(WorkerPlaceSelection.canPickPlace(studio, currentWorker: Worker(agentID: "codex", modelID: "default", placeID: "studio"), isWorking: true))
-
-        let remoteModelWorker = WorkerPlaceSelection.remoteModelWorker(model: studio.models[0], on: studio)
-        #expect(remoteModelWorker == Worker(agentID: Worker.local, modelID: "qwen-32b", placeID: "studio"))
-        let remoteAgentWorker = WorkerPlaceSelection.remoteAgentWorker(agent: studio.agents[0], modelID: "default", on: studio)
-        #expect(remoteAgentWorker == Worker(agentID: "codex", modelID: "default", placeID: "studio"))
     }
 
     @Test func detectsOverflowingSuggestionsAndSeparatesMoveBannerStates() {
@@ -1305,21 +1289,7 @@ struct PlacesPhoneStateTests {
         #expect(!idleBanner.showsFork)
     }
 
-    @Test func gatesWorkerPickerPlaceSwitchRemoteRunsAndMoveHelpers() {
-        let localIdle = Worker(modelID: "q")
-        #expect(WorkerPlaceSelection.canPickPlace(studio, currentWorker: localIdle, isWorking: false, allowsPlaceSwitch: true))
-        #expect(!WorkerPlaceSelection.canPickPlace(studio, currentWorker: localIdle, isWorking: false, allowsPlaceSwitch: false))
-
-        let codexRemote = Worker(agentID: "codex", modelID: "default", placeID: "studio")
-        let claude = AgentInfo(id: "claude", name: "Claude", state: .ready)
-        #expect(!WorkerPlaceSelection.canPickRemoteModel(on: studio, currentWorker: codexRemote, isWorking: true))
-        #expect(!WorkerPlaceSelection.canPickRemoteAgent(claude, on: studio, currentWorker: codexRemote, isWorking: true))
-        #expect(WorkerPlaceSelection.canPickRemoteAgent(studio.agents[0], on: studio, currentWorker: codexRemote, isWorking: true))
-
-        let localRemote = Worker(agentID: Worker.local, modelID: "qwen-32b", placeID: "studio")
-        #expect(WorkerPlaceSelection.canPickRemoteModel(on: studio, currentWorker: localRemote, isWorking: true))
-        #expect(!WorkerPlaceSelection.canPickRemoteAgent(studio.agents[0], on: studio, currentWorker: localRemote, isWorking: true))
-
+    @Test func aSessionStaysWhereItRunsAndMovesOnlyWhereItCan() {
         let localSummary = SessionSummary(
             id: "s-local",
             title: "Local",

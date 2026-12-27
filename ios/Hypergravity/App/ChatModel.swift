@@ -65,9 +65,6 @@ final class ChatModel: ObservableObject, Hashable {
     @Published private(set) var removedComment: LineComment?
     @Published private(set) var isRestoringComment = false
     @Published private(set) var isStep3Unsupported = false
-    /// A model that was asked for here and is not in memory yet.
-    @Published private(set) var wantedModel: (id: String, context: Int)?
-    @Published private(set) var loadProblem: String?
     /// Set to put the cursor into the message field.
     @Published var wantsTyping = false
     /// The approval whose box in the conversation is in sight, all of it.
@@ -257,13 +254,7 @@ final class ChatModel: ObservableObject, Hashable {
         socket.onReviewUpdated = { [weak self] review in
             self?.applyReview(review)
         }
-        socket.onModelLoaded = { [weak self] id in self?.modelLoaded(id) }
-        socket.onModelLoadFailed = { [weak self] id in
-            guard let self, wantedModel?.id == id else { return }
-            wantedModel = nil
-            loadProblem = socket.lastError ?? Copy.Screen.labelModelFailedToLoad
-            socket.lastError = nil
-        }
+        socket.onModelLoaded = { [weak self] _ in self?.modelLoaded() }
         socket.onDownloadUpdated = { [weak self] download in
             self?.appState.take(download)
         }
@@ -374,7 +365,7 @@ final class ChatModel: ObservableObject, Hashable {
         )
         if socket.agentState == .loadingModel {
             let progress = ModelLoad.real(socket.modelLoadProgress?.progress)
-            words = Copy.Screen.labelLoading("\(appState.displayName(for: wantedModel?.id ?? session.modelID))")
+            words = Copy.Screen.labelLoading("\(appState.displayName(for: session.modelID))")
                 + (progress.map { ", \(Int($0 * 100))%" } ?? "")
         }
         return RunState(
@@ -1171,6 +1162,9 @@ final class ChatModel: ObservableObject, Hashable {
 
     func choose(_ change: SessionChanges) { save(change) }
 
+    /// The one that is chosen goes on with a summary instead of the whole conversation.
+    func cleanHandOver(to worker: Worker) async { await steps.run(.cleanSwitch, work: work, agent: worker.agentID) }
+
     @discardableResult
     private func save(_ change: SessionChanges) -> Task<Bool, Never> {
         let id = pending.add(change)
@@ -1199,24 +1193,9 @@ final class ChatModel: ObservableObject, Hashable {
         return save
     }
 
-    /// The session keeps its old model until the new one is in memory.
-    func loadModel(id: String, context: Int) {
-        wantedModel = (id, context)
-        loadProblem = nil
-        Task { await socket.requestModelLoad(modelID: id, contextLength: context) }
-    }
-
-    func forgetLoadProblem() { loadProblem = nil }
-
-    private func modelLoaded(_ id: String) {
+    private func modelLoaded() {
         appState.noteExternalModelLoad()
-        Task {
-            if let wanted = wantedModel, wanted.id == id {
-                await update(SessionChanges(context: wanted.context, worker: Worker(modelID: wanted.id)))
-                wantedModel = nil
-            }
-            await appState.refreshModelsAndStatus()
-        }
+        Task { await appState.refreshModelsAndStatus() }
     }
 
     // MARK: - After a turn
