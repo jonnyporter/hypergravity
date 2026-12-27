@@ -39,7 +39,6 @@ from pydantic import BaseModel, ValidationError
 
 from . import __version__, branch_store, branches, disk_space, update_activity, words
 from . import i18n
-from .actions_api import register_actions_routes
 from .agent import (
     MAX_WS_FRAME_BYTES,
     AgentRunner,
@@ -51,11 +50,9 @@ from .agent import (
 )
 from .agents import LOCAL_AGENT
 from .agents.leftovers import remove_leftovers
-from .agents_api import register_agent_routes
 from .before import Before, RoomBefore
 from .callers import Callers
 from .clients import is_this_mac
-from .computer.api import register_computer_routes
 from .computer.computer import Computer
 from .config import (
     DEFAULT_WORKSPACE,
@@ -73,7 +70,6 @@ from .config import (
 )
 from .db import Database, utc_now
 from .devices import Devices
-from .docs.api import register_docs_routes
 from .docs.tools import attach_doc_diffs
 from .door import Door
 from .engine import Engine
@@ -85,11 +81,7 @@ from .files.finding import Finder
 from .files.keys import Keys
 from .files.losses import Losses
 from .files.pages import Files
-from .first_start import register_first_start_routes
-from .git_api import register_git_routes
 from .glance import WidgetScrubber
-from .glance_api import register_glance_routes
-from .imports.api import register_import_routes
 from .imports.store import ImportStore
 from .guests import Guests, register_guest_routes
 from .git_work import (
@@ -102,10 +94,8 @@ from .git_work import (
     why_keep_copy,
 )
 from .lmstudio import LMStudioClient
-from .localmodels.routes import register_model_routes
 from .localmodels.service import models_for
 from .local_api import register_local_routes, register_overview_routes, require_this_mac
-from .keys_api import register_keys_routes
 from .model_memory import ModelMemory
 from .models import (
     WorkerChoice,
@@ -130,12 +120,10 @@ from .night_power import PowerProbe
 from .night_runner import NightRunner
 from .night_store import NightStore
 from .pairing import identity, new_pairing_code, pairing_places
-from .phone_import import register_phone_import_routes
 from .preview import proof as preview_proof
 from .preview.api import register_preview_routes
 from .preview.browser_tools import browser_commands
 from .preview.simulators import SimulatorConflictError, SimulatorInputError, SimulatorService
-from .places.api import register_places_routes
 from .places.move import MoveManager
 from .places.registry import PlaceRegistry
 from .places.tunnels import TunnelManager
@@ -161,7 +149,6 @@ from .rules_runner import RulesRunner
 from .rules_store import RulesStore
 from .rules_triggers import RulesTriggers
 from .search import SearchIndex, register_search_routes
-from .speaking_api import register_speaking_routes
 from .sure.api import Confirm, register_sure_routes
 from .terminal import TerminalManager
 from .terminal_api import TerminalSocketHub, register_terminal_routes
@@ -176,8 +163,6 @@ from .tools_store import ToolsStore
 from .work_api import register_work_routes
 from .host_api import register_host_routes
 from .host_keys import keys as host_keys
-from .project_api import register_project_routes
-from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
 from . import change_ranges, doctor, git_multi, git_run, git_work, storage, work_multi_api
 from .work import RepoRecord
@@ -593,6 +578,22 @@ def _build_quick_paths(default_workspace: str) -> list[dict[str, str]]:
 
 def _no_folder(path: Path, typed: str) -> str:
     return f"Not a folder: {typed}." if path.exists() else f"Folder doesn’t exist: {typed}."
+
+
+class WaitForRoutes:
+    def __init__(self, app: ASGIApp, ready: Callable[[], asyncio.Task[None]]) -> None:
+        self.app = app
+        self.ready = ready
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            task = self.ready()
+            early = scope.get("method") == "GET" and scope["path"] in {
+                "/health", "/api/sessions", "/api/projects", "/api/pending",
+            }
+            if not early or task.done():
+                await asyncio.shield(task)
+        await self.app(scope, receive, send)
 
 
 class ReaderLanguage:
@@ -1069,6 +1070,7 @@ def create_app(
     mac_app_secret: str | None = None,
     update_committed: threading.Event | None = None,
     simulators: SimulatorService | None = None,
+    warm_routes: bool = False,
 ) -> FastAPI:
     """The helper. What serves it over HTTP must listen on 127.0.0.1 alone. Phones come in through
     `network` and the relay, and only over their own channel (door.py). `callers` sends away
@@ -1415,6 +1417,8 @@ def create_app(
         try:
             yield
         finally:
+            if warming:
+                await asyncio.gather(warming, return_exceptions=True)
             logging.getLogger(__package__).removeHandler(diagnostics)
             sampling.cancel()
             await asyncio.gather(sampling, return_exceptions=True)
@@ -1565,41 +1569,84 @@ def create_app(
     all_guards = [Depends(require_auth), allow("all")]
     mac_guards = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
 
+    def more_routes(app: FastAPI) -> None:
+        from .actions_api import register_actions_routes
+        from .agents_api import register_agent_routes
+        from .computer.api import register_computer_routes
+        from .docs.api import register_docs_routes
+        from .first_start import register_first_start_routes
+        from .git_api import register_git_routes
+        from .glance_api import register_glance_routes
+        from .imports.api import register_import_routes
+        from .keys_api import register_keys_routes
+        from .localmodels.routes import register_model_routes
+        from .phone_import import register_phone_import_routes
+        from .places.api import register_places_routes
+        from .project_api import register_project_routes
+        from .speaking_api import register_speaking_routes
+        from .workers_api import register_worker_routes
+
+        register_actions_routes(app, require_auth)
+        register_agent_routes(app, require_auth, require_this_mac)
+        register_computer_routes(app, require_auth)
+        register_docs_routes(app, require_auth)
+        register_first_start_routes(app, require_auth)
+        register_git_routes(app, require_auth)
+        register_glance_routes(app, require_auth)
+        register_model_routes(app, require_auth, require_this_mac)
+        register_keys_routes(app, require_auth, require_this_mac)
+        register_phone_import_routes(app, require_auth)
+        register_places_routes(app, require_auth, require_this_mac, socket_is_allowed)
+        register_speaking_routes(app, require_auth)
+        register_worker_routes(app, require_auth, require_this_mac)
+        register_project_routes(app, require_auth)
+        register_import_routes(
+            app,
+            require_auth,
+            require_this_mac,
+            default_model_of=default_model_of,
+            as_it_is_now=_as_it_is_now,
+        )
+
+    async def prepare_routes() -> None:
+        # Build privately. Only the event loop publishes the verified table.
+        def build() -> FastAPI:
+            extra = FastAPI(openapi_url=None)
+            extra.state = app.state
+            more_routes(extra)
+            verify_route_scopes(extra)
+            return extra
+
+        extra = await asyncio.to_thread(build)
+        app.router.routes = [*extra.routes, *app.routes]
+
+    warming: asyncio.Task[None] | None = None
+
+    def warm() -> asyncio.Task[None]:
+        nonlocal warming
+        if warming is None:
+            warming = asyncio.create_task(prepare_routes())
+        return warming
+
+    if warm_routes:
+        app.add_middleware(WaitForRoutes, ready=warm)
+    else:
+        more_routes(app)
+
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
-    register_computer_routes(app, require_auth)
     register_search_routes(app, require_auth)
     register_sure_routes(app, require_auth)
-    register_speaking_routes(app, require_auth)
-    register_phone_import_routes(app, require_auth)
-    register_git_routes(app, require_auth)
-    register_agent_routes(app, require_auth, require_this_mac)
-    register_worker_routes(app, require_auth, require_this_mac)
     register_work_routes(app, require_auth)
     work_multi_api.register_multi_routes(app, require_auth)
-    register_project_routes(app, require_auth)
     close_host_sign_ins = register_host_routes(app, require_auth)
     register_preview_routes(app, require_auth, require_this_mac, socket_is_allowed)
     register_file_routes(app, require_auth, socket_is_allowed)
-    register_docs_routes(app, require_auth)
-    register_model_routes(app, require_auth, require_this_mac)
     register_tools_routes(app, require_auth, require_this_mac)
-    register_keys_routes(app, require_auth, require_this_mac)
-    register_first_start_routes(app, require_auth)
-    register_glance_routes(app, require_auth)
     register_night_routes(app, require_auth, require_this_mac)
     register_rules_routes(app, require_auth, require_this_mac)
-    register_import_routes(
-        app,
-        require_auth,
-        require_this_mac,
-        default_model_of=default_model_of,
-        as_it_is_now=_as_it_is_now,
-    )
-    register_places_routes(app, require_auth, require_this_mac, socket_is_allowed)
     register_terminal_routes(app, require_auth)
     register_guest_routes(app, require_auth)
-    register_actions_routes(app, require_auth)
 
     @app.get("/health", dependencies=[allow("public")])
     async def health(request: Request) -> dict[str, str]:
