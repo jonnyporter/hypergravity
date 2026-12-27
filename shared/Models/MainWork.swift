@@ -15,6 +15,7 @@ final class MainWork: ObservableObject {
     @Published private(set) var piece: WorkPiece?
     @Published private(set) var problem: String?
     @Published private(set) var isUndoing = false
+    var files: FilesCalls { FilesCalls(client) }
     private let client: APIClient
 
     @Published private(set) var incoming: Incoming?

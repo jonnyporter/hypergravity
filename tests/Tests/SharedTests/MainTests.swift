@@ -3,6 +3,17 @@ import Testing
 @testable import Shared
 
 struct MainTests {
+    @Test func onlyCompleteLineGroupsCanBeRestored() {
+        var group = WorkPiece.Lost(path: "f", lines: ["b"], line: 2)
+        #expect(group.proposedFile("a\nc\n") == "a\nb\nc\n")
+        #expect(group.proposedFile("a\nb\nc\n") == nil)
+        group.isBack = true
+        #expect(group.proposedFile("a\nc\n") == nil)
+        #expect(group.proposedFile("a\nb\nc\n") == "a\nc\n")
+        group.more = 1
+        #expect(group.proposedFile("a\nb\nc\n") == nil)
+    }
+
     private func marks(_ words: MainWords) -> [Work.Landing.Step: StatusMark.Kind?] {
         Dictionary(uniqueKeysWithValues: words.steps.map { ($0.step, $0.mark) })
     }

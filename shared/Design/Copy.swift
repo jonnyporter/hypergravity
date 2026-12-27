@@ -476,6 +476,13 @@ enum Copy {
     /// In all of these `branch` is the real name of the branch the work belongs into, usually
     /// "main". Such a name can be long, so the lengths do not count it.
     enum Main {
+        static var returnLines: String { tr("Main.returnLines", "Put back") } // words: draft
+        static var omitLines: String { tr("Main.omitLines", "Leave out") } // words: draft
+        static var omittedHere: String { tr("Main.omittedHere", "Left out on this device") } // words: draft
+        static var reviewOmission: String { tr("Main.reviewOmission", "Remember this choice on this device. The file stays as it is.") } // words: draft
+        static var reviewReturn: String { tr("Main.reviewReturn", "Review the proposed file change. Saving edits the working file without committing.") } // words: draft
+        static var reviewUnavailable: String { tr("Main.reviewUnavailable", "Couldn’t safely place these lines. Check the branch and file, or ask the agent.") } // words: draft
+        static var savedLines: String { tr("Main.savedLines", "Saved in the working file") } // words: draft
         /// Where: the name of the page, on the iPhone at its top, on the Mac as a tab.
         static func name(_ branch: String) -> String { branch }
 
