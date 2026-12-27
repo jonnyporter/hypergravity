@@ -372,7 +372,10 @@ class Story:
                 new[unit] = (
                     *(line for line in theirs if line not in base or line in mine), *(line for line in mine if line not in base)
                 )  # fmt: skip
-            elif choice == "both" and theirs and mine and {theirs.mode, mine.mode} == {_TEXT} if unit[0] == "file" else False:
+            elif (
+                choice == "both" and unit[0] == "file" and theirs and mine
+                and theirs.mode == mine.mode == _TEXT and b"\0" not in theirs.data and b"\0" not in mine.data
+            ):
                 new[unit] = File(_TEXT, theirs.data.rstrip(b"\n") + b"\n" + mine.data)
             elif choice != "mine":
                 new[unit] = theirs
@@ -1021,3 +1024,12 @@ async def test_repaired_mode_is_no_longer_left_out(tmp_path: Path) -> None:
         await story.is_now(files, "changed", "a person changes permissions")
     assert not story.problems
     assert not piece.left_out
+
+
+def test_both_keeps_a_binary_file_whole(tmp_path: Path) -> None:
+    story = Story(tmp_path, 3, None, Counter())
+    unit = ("file", "icon")
+    story.main = {unit: File(_TEXT, b"qabcdefghijq\0")}
+    piece = Piece(tmp_path, {}, {unit: File(_TEXT, b"other\n")}, "", "")
+    # Appending text would destroy the binary even though its mark survives.
+    assert story.joined(piece, lambda: "both") == (story.main, set())
