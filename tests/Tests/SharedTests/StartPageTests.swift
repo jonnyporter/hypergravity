@@ -107,13 +107,6 @@ import Testing
         #expect(StartPage.folder([new, phone]) == "/Users/sam/Shop")
     }
 
-    @Test func theLastProjectsAreOneClickAway() {
-        let folders = ["/a", "/b", "/c", "/d", "/e"]
-        #expect(StartPage.others(than: "/b", in: folders) == ["/a", "/c", "/d", WithoutProject.folder])
-        #expect(StartPage.others(than: WithoutProject.folder, in: folders) == ["/a", "/b", "/c"])
-        #expect(StartPage.others(than: ConversationDisplay.questionFolder, in: []).isEmpty)
-    }
-
     // MARK: - What
 
     @Test func withoutAProjectThereIsSomethingForEverybody() {
@@ -142,13 +135,23 @@ import Testing
         let elsewhere = try session("else", in: "/Users/sam/Shop", begun: "2026-12-04T10:00:00Z", work: work("needs_you", "question", "Which one?", order: 0))
         let points = StartPage.points(in: folder, starters: starters, sessions: [ready, busy, elsewhere, failed])
         try #require(points.map(\.id) == ["open", "uncommitted"])
-        #expect(points[0].does == .open("failed") && points[0].label.contains(failed.title) && points[0].note == "pytest failed")
+        #expect(points[0].does == .open("failed") && points[0].label == failed.title && points[0].note == "pytest failed")
         #expect(points[1].does == .write("Review my 3 uncommitted changes") && points[1].note == nil)
         #expect(StartPage.points(in: folder, starters: starters, sessions: [busy, elsewhere]).map(\.id) == ["uncommitted"])
         // Put away is put away.
         let away = try session("away", in: folder, begun: "2026-12-05T10:00:00Z", work: work("needs_you", "failed", "Failed", order: 0),
                                ["archived_at": "2026-12-06T10:00:00Z"])
         #expect(StartPage.points(in: folder, starters: [], sessions: [away]).isEmpty)
+    }
+
+    @Test func onlyAFewStandUnderOneHeading() throws {
+        func point(_ id: String) -> StartPage.Point { StartPage.Point(id: id, label: id, does: .write(id)) }
+        // What goes on already comes alone. Ideas would only stand in its way.
+        let going = try #require(StartPage.Offer(["open", "uncommitted", "checks", "overview"].map(point)))
+        #expect(going.points.map(\.id) == ["open", "uncommitted"] && going.title == Copy.StartPage.goingOn)
+        let ideas = try #require(StartPage.Offer(["checks", "overview", "tests", "web_colors"].map(point)))
+        #expect(ideas.points.map(\.id) == ["checks", "overview", "tests"] && ideas.title == Copy.StartPage.ideas)
+        #expect(StartPage.Offer([]) == nil)
     }
 
     @Test func anEmptyFolderOffersWhatAnybodyCanMake() {

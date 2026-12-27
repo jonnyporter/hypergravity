@@ -165,70 +165,67 @@ static inline float2 bending(float b) {
     );
 }
 
-/// Stars in one grid of cells around the sky. Each is a point, so it stays as round on the
-/// display as it would be without the hole, and only its place and its brightness change.
-static inline float3 starsAt(float3 sky, float3 outward, float3 around, float2 foot, float cells, float width) {
+/// Stars in one grid of cells around the sky. Each is a tiny disk, so where the bent light magnifies the sky it is drawn out
+/// into an arc, and as bright as before in every part of it.
+///
+///  - point: how much sky a point on the display covers where nothing is bent
+///  - share: so many of the cells have a star
+static inline float3 starsAt(
+    float3 sky, float3 outward, float3 around, float2 foot, float cells, float width, float point, float share
+) {
     float3 size = abs(sky);
     int axis = size.x > size.y ? (size.x > size.z ? 0 : 2) : (size.y > size.z ? 1 : 2);
     float side = sky[axis] > 0.0 ? 1.0 : -1.0;
     float2 face = (axis == 0 ? sky.yz : axis == 1 ? sky.xz : sky.xy) / size[axis] * cells;
     float2 cell = floor(face);
     float4 h = hash3(int3(int2(cell), axis * 2 + (side > 0.0 ? 1 : 0) + int(cells) * 16));
-    if (h.w > 0.5) { return float3(0.0); }
+    if (h.w > share) { return float3(0.0); }
     float2 at = (cell + 0.2 + 0.6 * h.xy) / cells;
     float3 star = normalize(axis == 0 ? float3(side, at) : axis == 1 ? float3(at.x, side, at.y) : float3(at, side));
     float3 away = star - sky;
-    float2 pixels = float2(dot(away, outward), dot(away, around)) / (foot * width);
-    float apart = dot(pixels, pixels);
+    // Many faint ones for each bright one, and a bright one is larger.
+    float brightness = 0.05 + 0.95 * pow(h.w / share, 9.0);
+    float own = (0.010 + 0.022 * sqrt(brightness)) / cells;
+    float2 wide = foot * foot * (width * width) + own * own;
+    float2 off = float2(dot(away, outward), dot(away, around));
+    float apart = dot(off * off, 1.0 / wide);
     if (apart > 9.0) { return float3(0.0); }
-    // Many faint ones for each bright one.
-    float brightness = 0.05 + 0.95 * pow(2.0 * h.w, 9.0);
-    return glowing(3400.0 + 9000.0 * h.z * h.z) * (brightness * exp(-apart));
+    float peak = min((own * own + point * point) / sqrt(wide.x * wide.y), 3.0);
+    return glowing(3400.0 + 9000.0 * h.z * h.z) * (brightness * peak * exp(-apart));
 }
 
-// MARK: Stars on their way in
+// MARK: Stars that were caught
 
-/// How fast something falls that began far away: `kFall / sqrt(r)` a second. So the way in from a
-/// distance takes a time that is known, and the other way round.
-constant float kFall = 1.6;
-static inline float timeFrom(float r) { return r * sqrt(r) / (1.5 * kFall); }
-static inline float distanceAt(float time) { return pow(1.5 * kFall * time, 2.0 / 3.0); }
-/// It goes round by this much of what it falls, the way the gas turns: a spiral of one steepness.
-constant float kWhirl = 1.1;
-
-/// One swarm of stars that the hole draws in. Each keeps its own time of arrival and its own
-/// spiral, and those two are the cells, so a pixel has to look at one star only.
+/// The light of the stars that go round the hole, see `HoleSwarm`: each is one line of light or a few, seen through a point of
+/// a certain size. The picture is divided into tiles, and each names the pieces that can be seen in it.
 ///
-///  - drift:  the time, in seconds. It starts again after `rings * every`
-///  - every:  so many seconds lie between two rings of cells, and `spokes` cells in each ring
-///  - point:  the size of a point on the display
-///  - share:  so many of the cells have a star
-static inline float3 drawnIn(
-    float2 p, float r, float drift, float point, float share, float every, int rings, int spokes, float size
-) {
-    float spiral = (atan2(p.y, p.x) - kWhirl * log(r)) / (2.0 * M_PI_F) * float(spokes);
-    float2 cell = floor(float2((timeFrom(r) + drift) / every, spiral));
-    int ring = int(cell.x) % rings, spoke = int(cell.y) % spokes;
-    float4 h = hash3(int3(ring, spoke < 0 ? spoke + spokes : spoke, 7919 + spokes));
-    if (h.w > share) { return float3(0.0); }
-    float left = (cell.x + 0.22 + 0.56 * h.x) * every - drift;
-    if (left < 0.4) { return float3(0.0); }
-    float far = distanceAt(left);
-    float angle = (cell.y + 0.2 + 0.6 * h.y) / float(spokes) * 2.0 * M_PI_F + kWhirl * log(far);
-    float2 outward = float2(cos(angle), sin(angle));
-    float2 ahead = (float2(-outward.y, outward.x) * kWhirl - outward) / sqrt(1.0 + kWhirl * kWhirl);
-    // Its last moment is drawn, too. The hole pulls at the near side more than at the far one, so
-    // it gets longer on its way.
-    float trail = kFall / sqrt(far) * (0.16 + 9.0 / (far * far));
-    float2 away = p - far * outward;
-    float along = clamp(dot(away, ahead), -trail, 0.0);
-    float2 aside = (away - along * ahead) / (point * size);
-    float apart = dot(aside, aside);
-    if (apart > 9.0) { return float3(0.0); }
-    // Many faint ones for each bright one.
-    float brightness = 0.07 + 0.93 * pow(h.w / share, 7.0);
-    float3 light = glowing(mix(3200.0, 3600.0 + 8400.0 * h.z * h.z, smoothstep(4.0, 11.0, far)));
-    return light * (brightness * (1.0 + along / trail * 0.8) * exp(-apart));
+///  - p:       the place in r_s, before the roll of the camera
+///  - at:      the same place, 0...1 of the picture
+///  - through: how much light the disk lets through here
+static inline float3 threads(float2 p, float2 at, float through, device const void *swarm) {
+    const int columns = 32, rows = 20, places = 40;
+    int2 tile = clamp(int2(at * float2(columns, rows)), int2(0), int2(columns - 1, rows - 1));
+    device const uchar *named = static_cast<device const uchar *>(swarm) + (tile.y * columns + tile.x) * places;
+    device const packed_float4 *pieces = reinterpret_cast<device const packed_float4 *>(
+        static_cast<device const uchar *>(swarm) + columns * rows * places
+    );
+    float3 light = float3(0.0);
+    for (int i = 0; i < places && named[i] > 0; ++i) {
+        int first = 3 * (named[i] - 1);
+        float4 ends = pieces[first], own = pieces[first + 1], place = pieces[first + 2];
+        float2 along = ends.zw - ends.xy, away = p - ends.xy;
+        float length = max(metal::length(along), 1e-4);
+        along /= length;
+        float side = dot(away, float2(-along.y, along.x)) / place.z, ahead = dot(away, along) / place.z, whole = length / place.z;
+        float room = 3.0 * max(place.w / place.z, 1.0), middle = ahead - 0.5 * whole;
+        if (abs(side) > 3.0 || abs(middle) > 0.5 * whole + room) { continue; }
+        // A star is an ellipse. Of a thread, two pieces that touch give one line without a joint.
+        float part = place.w > 0.0 ? exp(-middle * middle * (place.z * place.z) / (place.w * place.w))
+            : 0.5 * (tanh(1.2 * clamp(whole - ahead, -5.0, 5.0)) + tanh(1.2 * clamp(ahead, -5.0, 5.0)));
+        float on = saturate(ahead / whole), covered = mix(place.x, place.y, on);
+        light += glowing(mix(own.z, own.w, on)) * (mix(own.x, own.y, on) * part * exp(-side * side) * mix(1.0, through, covered));
+    }
+    return light;
 }
 
 // MARK: The small body
@@ -337,7 +334,6 @@ static inline void meetBody(
     }
 }
 
-} // namespace hg
 
 // MARK: - Black hole
 
@@ -352,9 +348,11 @@ static inline void meetBody(
 ///             body's way stays lit (radians), pixels per point
 ///  - body, orbit, colour: the small body, see `meetBody`
 ///  - table:   the turbulence, made once by `DiskGas`
-[[ stitchable ]] half4 hypergravityBlackHole(
+///  - sky:     how many times as wide and as high as the hole the picture is, how far the sky has turned (radians), and how
+///             many of its stars there are. All zero for a hole that ends with its own square
+///  - swarm:   the stars that go round it, see `threads`
+static inline half4 holeAt(
     float2 position,
-    half4 currentColor,
     float4 bounds,
     float4 camera,
     float4 plasma,
@@ -364,19 +362,24 @@ static inline void meetBody(
     float4 orbit,
     float4 colour,
     device const void *table,
-    int tableSize
+    float4 sky,
+    device const void *swarm
 ) {
-    using namespace hg;
-
-    float2 size = max(bounds.zw, float2(1.0));
+    bool isWide = sky.x > 0.0;
+    float2 whole = max(bounds.zw, float2(1.0));
+    float2 size = isWide ? whole / sky.xy : whole;
     float halfMin = 0.5 * min(size.x, size.y);
-    float2 centered = position - bounds.xy - 0.5 * size;
+    float2 centered = position - bounds.xy - 0.5 * whole;
     bool isRound = effects.w > 1.0;
+    // The sky gets lost towards the outside, so it ends nowhere. Below the hole that is sooner, because words stand there.
+    float2 out = centered / (0.5 * whole);
+    float open = isWide ? 1.0 - smoothstep(0.30, 1.0, length(float2(out.x, out.y * (out.y > 0.0 ? 1.4 : 1.0)))) : 0.0;
+    if (isWide && open <= 0.0) { return half4(0.0h); }
 
     // Free standing, it dissolves toward the edge of the view, so there is never a rectangle.
     float2 edge = abs(centered) / (0.5 * size);
     float rim = isRound ? length(edge) : pow(pow(edge.x, 2.2) + pow(edge.y, 2.2), 1.0 / 2.2);
-    if (rim >= (isRound ? 1.0 + 1.5 / halfMin : 1.0)) { return half4(0.0h); }
+    if (!isWide && rim >= (isRound ? 1.0 + 1.5 / halfMin : 1.0)) { return half4(0.0h); }
 
     float fade = isRound ? 1.0 : 1.0 - smoothstep(effects.w, quality.y, rim);
 
@@ -401,6 +404,7 @@ static inline void meetBody(
         }
     }
 
+    float2 flat = p;
     float sr = sin(camera.z), cr = cos(camera.z);
     p = float2(cr * p.x + sr * p.y, -sr * p.x + cr * p.y);
 
@@ -438,7 +442,9 @@ static inline void meetBody(
     float3 light = float3(0.0), ember = float3(0.0);
     float through = 1.0, hidden = 0.0;
 
-    for (int image = 0; image < 3; ++image) {
+    // Nothing of the disk is left out there, and no light that passes so far away comes near it.
+    int images = fade > 0.0 && b < 11.5 ? 3 : 0;
+    for (int image = 0; image < images; ++image) {
         float to = first + float(image) * M_PI_F;
         for (int i = 0; hasBody && i < 3; ++i) {
             if (found[i].angle >= to) { continue; }
@@ -540,51 +546,54 @@ static inline void meetBody(
 
     // Glare: bright light spreads a little in every eye and every lens. The disk is taken as a
     // flat ellipse and the light bent around the hole as a round one.
-    if (effects.x > 0.0) {
-        float flat = max(abs(se), 0.05) * 6.0;
+    if (effects.x > 0.0 && fade > 0.0) {
+        float low = max(abs(se), 0.05) * 6.0;
         float over = max(abs(p.x) - 6.0, 0.0);
-        float up = max(abs(p.y) - flat * sqrt(max(1.0 - p.x * p.x / 36.0, 0.0)), 0.0);
+        float up = max(abs(p.y) - low * sqrt(max(1.0 - p.x * p.x / 36.0, 0.0)), 0.0);
         float around = max(reach - 4.4, 0.0);
         float2 away = float2(over * over + up * up, around * around);
         float2 wide = 1.0 / (1.0 + 0.55 * away), tight = 1.0 / (1.0 + 6.0 * away);
         float veil = dot(wide * wide, float2(0.12, 0.22)) + 0.5 * dot(tight * tight, float2(1.0));
         // The gas that comes toward the person is the brighter side.
         float side = 1.0 - 0.62 * ce * p.x / sqrt(p.x * p.x + 9.0);
-        float open = mix(0.03, 0.30 + 0.70 * smoothstep(2.6, 5.5, reach), outside);
-        light += glowing(plasma.y * (0.30 + 0.25 * side)) * (effects.x * veil * side * open * (1.0 - hidden));
+        float clear = mix(0.03, 0.30 + 0.70 * smoothstep(2.6, 5.5, reach), outside);
+        light += glowing(plasma.y * (0.30 + 0.25 * side)) * (effects.x * veil * side * clear * (1.0 - hidden));
     }
 
-    light *= plasma.z;
+    light *= plasma.z * fade * fade;
+    // Where the disk has faded out it covers nothing either.
+    float clear = isWide ? mix(1.0, through, fade) : through;
+    float shown = isWide ? open : fade * fade;
 
     // The sky, looked up where the ray really goes.
-    if (effects.z > 0.0 && b > 3.6 && through > 0.02) {
+    if (effects.z > 0.0 && b > 3.6 && clear > 0.02) {
         float2 bent = bending(b);
-        float out = M_PI_F + bent.x - asin(min(b / kCameraDistance, 1.0));
-        float sa = sin(camera.y), ca = cos(camera.y), so = sin(out), co = cos(out);
+        float past = M_PI_F + bent.x - asin(min(b / kCameraDistance, 1.0));
+        // The hole floats along before the stars, so the whole sky turns behind it.
+        float sa = sin(camera.y + sky.z), ca = cos(camera.y + sky.z), so = sin(past), co = cos(past);
         float3 toCamera = float3(ce * sa, se, ce * ca);
         float3 right = float3(ca, 0.0, -sa);
         float3 aside = right * way.x + cross(toCamera, right) * way.y;
-        float3 sky = toCamera * co + aside * so;
+        float3 there = toCamera * co + aside * so;
         float3 outward = aside * co - toCamera * so;
         float3 along = cross(toCamera, aside);
         float2 foot = pixel * float2(
-            abs(bent.y - 1.0 / sqrt(kCameraDistance * kCameraDistance - b * b)), abs(so) / b
+            abs(bent.y - 1.0 / sqrt(max(kCameraDistance * kCameraDistance - b * b, 1.0))), abs(so) / b
         );
-        // Bending gathers light: an image that is squeezed less than the sky around it is brighter.
-        float gathered = min(pixel * pixel / (kCameraDistance * kCameraDistance * foot.x * foot.y + 1e-9), 3.0);
-        float width = max(0.8, 0.42 * quality.w);
-        float3 stars = starsAt(sky, outward, along, foot, 11.0, width)
-            + 0.45 * starsAt(sky, outward, along, foot, 23.0, width);
-        light += stars * (effects.z * gathered * through * smoothstep(3.6, 5.0, b));
+        float width = max(0.8, 0.42 * quality.w), point = pixel * width / kCameraDistance;
+        float share = isWide ? sky.w : 0.5;
+        float3 stars = starsAt(there, outward, along, foot, 11.0, width, point, share)
+            + 0.45 * starsAt(there, outward, along, foot, 23.0, width, point, share);
+        light += stars * (effects.z * clear * smoothstep(3.6, 5.0, b) * shown);
     }
+    if (isWide) { light += threads(flat, 0.5 + 0.5 * out, through, swarm) * shown; }
 
     // Film: a little of each colour reaches its neighbours, so bright gas turns pale and not
     // yellow. Then the shoulder, which keeps threads apart that are many times brighter than
     // white, and the encoding for the display.
-    light *= fade * fade;
     light = mix(light, float3(dot(light, float3(0.35, 0.45, 0.20))), 0.07) + ember;
-    float3 shown = light * (1.0 + light / 25.0) / (light + 0.62);
-    float3 color = pow(saturate(shown), float3(1.0 / 2.2));
+    float3 film = light * (1.0 + light / 25.0) / (light + 0.62);
+    float3 color = pow(saturate(film), float3(1.0 / 2.2));
 
     float alpha = max(max(color.r, max(color.g, color.b)), max(1.0 - outside, hidden));
     color = max(color + dither(position * quality.w) * saturate(60.0 * alpha) * max(outside, hidden), float3(0.0));
@@ -592,29 +601,42 @@ static inline void meetBody(
     return half4(half3(color), half(alpha));
 }
 
-// MARK: - The sky around it
+} // namespace hg
 
-/// Stars that a free standing hole slowly draws in, over a wider part of the page than the hole
-/// itself. They get lost towards the outside, so it ends nowhere. Everything between them is clear,
-/// and costs next to nothing.
-///
-///  - sky: half the width and half the height in r_s, the time in seconds, how bright they are
-///  - view: the roll of the camera, the size of a point in r_s, and how many of the stars there are
-[[ stitchable ]] half4 hypergravityHoleSky(float2 position, half4 currentColor, float4 bounds, float4 sky, float3 view) {
-    using namespace hg;
+[[ stitchable ]] half4 hypergravityBlackHole(
+    float2 position,
+    half4 currentColor,
+    float4 bounds,
+    float4 camera,
+    float4 plasma,
+    float4 effects,
+    float4 quality,
+    float4 body,
+    float4 orbit,
+    float4 colour,
+    device const void *table,
+    int tableSize
+) {
+    return hg::holeAt(position, bounds, camera, plasma, effects, quality, body, orbit, colour, table, float4(0.0), table);
+}
 
-    float2 at = (position - bounds.xy) / max(bounds.zw, float2(1.0)) * 2.0 - 1.0;
-    float rim = length(at);
-    if (rim >= 1.0) { return half4(0.0h); }
-    float2 p = float2(at.x, -at.y) * sky.xy;
-    float r = length(p);
-    if (r < 3.0) { return half4(0.0h); }
-    float sr = sin(view.x), cr = cos(view.x);
-    p = float2(cr * p.x + sr * p.y, -sr * p.x + cr * p.y);
-
-    float3 light = drawnIn(p, r, sky.z, view.y, view.z, 6.0, 64, 11, 1.0)
-        + 0.5 * drawnIn(p, r, sky.z, view.y, view.z, 3.0, 128, 23, 0.72);
-    light *= sky.w * smoothstep(3.0, 5.4, r) * (1.0 - smoothstep(0.30, 1.0, rim));
-    float3 color = pow(saturate(light / (light + 0.62)), float3(1.0 / 2.2));
-    return half4(half3(color), half(max(color.r, max(color.g, color.b))));
+/// The same hole in a wider part of the sky, which it bends, and with the stars that it has caught.
+[[ stitchable ]] half4 hypergravityHoleInSky(
+    float2 position,
+    half4 currentColor,
+    float4 bounds,
+    float4 camera,
+    float4 plasma,
+    float4 effects,
+    float4 quality,
+    float4 body,
+    float4 orbit,
+    float4 colour,
+    float4 sky,
+    device const void *table,
+    int tableSize,
+    device const void *swarm,
+    int swarmSize
+) {
+    return hg::holeAt(position, bounds, camera, plasma, effects, quality, body, orbit, colour, table, sky, swarm);
 }

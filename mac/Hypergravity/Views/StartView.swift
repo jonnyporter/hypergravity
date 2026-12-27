@@ -270,8 +270,8 @@ struct StartView: View {
         let points = StartPage.points(in: folder, starters: starters, sessions: app.sessions)
         let words = PastedDraft(window.new.text).prompt
         if !points.isEmpty { StartPoints(points: points, text: words, begin: begin) }
-        // The box names the folder too, and other folders behind it.
-        others(folder: folder).modifier(StepsBack(isBack: !StartPage.mayFill(words, with: points)))
+        // Other folders are behind the name of this one in the box.
+        if importEntry.showsLink { importLink.modifier(StepsBack(isBack: !StartPage.mayFill(words, with: points))) }
     }
 
     private func begin(_ point: StartPage.Point) {
@@ -290,46 +290,37 @@ struct StartView: View {
         }
     }
 
-    /// The other last projects, and what has been said elsewhere.
-    @ViewBuilder
-    private func others(folder: String) -> some View {
-        let others = StartPage.others(than: folder, in: app.folders)
-        if !others.isEmpty || importEntry.showsLink {
-            Flow(spacing: 18, lineSpacing: 2) {
-                ForEach(others, id: \.self) { path in
-                    let name = WithoutProject.covers(path) ? Copy.Screen.labelNoFolder : PathWords.name(path)
-                    Button { window.work(in: path) } label: {
-                        Text(verbatim: name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
-                    }
-                    .buttonStyle(.macQuiet(HG.dim, .macRow, height: 30))
-                    .help(WithoutProject.covers(path) ? WithoutProject.note(on: app.status) : PathWords.short(path))
-                    .accessibilityLabel(Copy.StartPage.work(in: name))
-                }
-                if importEntry.showsLink {
-                    Button { window.openImports() } label: {
-                        Text([Copy.MovingIn.importLink, importEntry.countText].compactMap { $0 }.joined(separator: " "))
-                    }
-                    .buttonStyle(.macQuiet(HG.dim, .macRow, height: 30))
-                }
-            }
-            .padding(.horizontal, 16)
+    /// What has been said elsewhere.
+    private var importLink: some View {
+        Button { window.openImports() } label: {
+            Text([Copy.MovingIn.importLink, importEntry.countText].compactMap { $0 }.joined(separator: " "))
         }
+        .buttonStyle(.macQuiet(HG.dim, .macRow, height: 30))
+        .padding(.horizontal, 16)
     }
 }
 
-/// What could be begun with. A click fills the box and starts nothing, and they step back once somebody writes.
+/// What could be begun with, a few rows under a heading that says what they are. A click fills the box and starts nothing, and they step back once somebody writes.
 struct StartPoints: View {
     let points: [StartPage.Point]
     let text: String
     let begin: (StartPage.Point) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(points) { point in
-                StartRow(point: point) { begin(point) }
+        if let offer = StartPage.Offer(points) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(offer.title)
+                    .type(.macNote)
+                    .foregroundStyle(HG.dim)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 4)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(offer.points) { point in
+                    StartRow(point: point) { begin(point) }
+                }
             }
+            .modifier(StepsBack(isBack: !StartPage.mayFill(text, with: points)))
         }
-        .modifier(StepsBack(isBack: !StartPage.mayFill(text, with: points)))
     }
 }
 

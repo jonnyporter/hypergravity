@@ -88,12 +88,6 @@ enum StartPage {
         return newest.copyOf ?? newest.workspacePath
     }
 
-    /// The last projects, one click away, and always a way out of the one that is chosen.
-    static func others(than folder: String, in folders: [String], most: Int = 3) -> [String] {
-        let rest = folders.filter { $0 != folder && !WithoutProject.covers($0) }.prefix(most)
-        return Array(rest) + (WithoutProject.covers(folder) ? [] : [WithoutProject.folder])
-    }
-
     // MARK: - What
 
     /// Something to begin with. It fills the box, and nothing starts by itself.
@@ -112,6 +106,9 @@ enum StartPage {
         /// Where something stands already, and why it is worth a look.
         var note: String?
         let does: Does
+
+        /// Somebody has begun it already.
+        var goesOn: Bool { ["open", "uncommitted"].contains(id) }
 
         /// The sign in front of it.
         var icon: Icon {
@@ -133,10 +130,24 @@ enum StartPage {
         }
     }
 
+    /// What a page shows of them, under one heading: what goes on already, otherwise a few ideas. Never so many that
+    /// somebody has to search, and never without saying what they are.
+    struct Offer: Equatable, Sendable {
+        let title: String
+        let points: [Point]
+
+        init?(_ points: [Point]) {
+            let open = points.filter(\.goesOn)
+            title = open.isEmpty ? Copy.StartPage.ideas : Copy.StartPage.goingOn
+            self.points = Array(open.isEmpty ? points.prefix(3) : open.prefix(2))
+            if self.points.isEmpty { return nil }
+        }
+    }
+
     static func points(in folder: String, starters: [FolderStarter], sessions: [SessionSummary]) -> [Point] {
         guard !WithoutProject.covers(folder) else { return forEverybody }
         let open = waiting(in: folder, sessions).map {
-            Point(id: "open", label: Copy.StartPage.goBack(to: $0.title), note: $0.work?.line.withoutMarks, does: .open($0.id))
+            Point(id: "open", label: $0.title, note: $0.work?.line.withoutMarks, does: .open($0.id))
         }
         return [open].compactMap { $0 } + starters.map { Point(id: $0.id, label: $0.label, does: .write($0.prompt)) }
     }

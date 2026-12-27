@@ -14,8 +14,6 @@ struct AttachButton: View {
     var opens: () -> Void = {}
     let fail: (String) -> Void
 
-    /// It stands in the middle of the first line of the words beside it, and its touch area reaches out of that.
-    @ScaledMetric(relativeTo: .body) private var line: CGFloat = 22
     @State private var picksPhotos = false
     @State private var usesCamera = false
     @State private var picksFiles = false
@@ -32,8 +30,8 @@ struct AttachButton: View {
             if documents != nil { choice(Copy.Given.files, .folder) { picksFiles = true } }
         }
         .disabled(isAddingPictures)
-        .padding(.vertical, (line - 44) / 2)
-        .padding(.trailing, -11)
+        // It begins the row below the text, far from the button that sends.
+        .padding(.leading, -11)
         .photosPicker(isPresented: $picksPhotos, selection: $picked,
                       maxSelectionCount: max(1, ChatModel.mostPictures - pictures.count), matching: .images)
         .onChange(of: picked) { _, items in

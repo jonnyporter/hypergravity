@@ -11921,8 +11921,10 @@ extension Copy {
         /// Where: below the box, when a message was sent before anybody could work. Longest: 56.
         static var startsWithAnybody: String { tr("StartPage.startsWithAnybody", "Starting when a plan or a model is ready") }  // words: draft
 
-        /// Where: starting points of a project. The title of a session that waits there. Longest: 60.
-        static func goBack(to title: String) -> String { tr("StartPage.goBack", "Continue with “{1}”", title) }  // words: draft
+        /// Where: above one or two rows over the message box: a session that waits, or changes without a commit. Longest: 40.
+        static var goingOn: String { tr("StartPage.goingOn", "Pick up where you left off") }  // words: draft
+        /// Where: the same place when nothing goes on there yet, above up to three ideas. Longest: 40.
+        static var ideas: String { tr("StartPage.ideas", "Ideas to start with") }  // words: draft
         /// Where: starting points without a project, and what they write into the box. Some texts end where the person goes on.
         static var document: String { tr("StartPage.document", "Write a document") }  // words: draft
         static var documentText: String { tr("StartPage.documentText", "Write a document about") + " " }  // words: draft
