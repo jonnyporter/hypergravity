@@ -105,6 +105,17 @@ ADAPTERS: dict[str, AdapterSpec] = {
         update_command="npm update -g @github/copilot",
         account_env="xdg",
     ),
+    "fx": AdapterSpec(
+        id="fx",
+        name="fx",
+        program="fx",
+        driver_kind="acp",
+        acp_args=("acp",),
+        oldest=(0, 0, 13),
+        install_page="https://fx.sh",
+        sign_in=("login",),
+        update_command="fx upgrade",
+    ),
     "grok": AdapterSpec(
         id="grok",
         name="Grok Build",

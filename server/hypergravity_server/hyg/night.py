@@ -36,6 +36,7 @@ _AGENT_LABELS = {
     "codex": "Codex",
     "antigravity": "Antigravity",
     "opencode": "OpenCode",
+    "fx": "fx",
     "kiro": "Kiro",
     "copilot": "Copilot",
     "grok": "Grok Build",

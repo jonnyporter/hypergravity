@@ -818,6 +818,7 @@ class AgentCatalog:
         )
         acp = AcpAgent(
             [program, *acp_args], name, words.sign_in_first(name), env, turn, ref, efforts_of,
+            supervised=spec is not None and spec.id == "fx",
             apps=(current.info.parent_id or id) == "antigravity",
         )
         if (current.info.parent_id or id) == "antigravity":

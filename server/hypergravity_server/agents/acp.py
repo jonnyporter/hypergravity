@@ -105,8 +105,9 @@ class AcpAgent:
         turn: AgentTurn,
         ref: str | None,
         efforts_of: Callable[[str], list[str] | None] | None = None,
-        *, apps: bool = False,
+        *, apps: bool = False, supervised: bool = False,
     ) -> None:
+        self._supervised = supervised
         self._argv = argv
         self._name = name
         self._sign_in = sign_in
@@ -226,6 +227,14 @@ class AcpAgent:
 
     async def _settle_mode(self, session: SessionSummary) -> None:
         await self._turn._runner._wait_pending_taint(session.id)
+        if self._supervised:
+            # fx Auto delegates to its own reviewer. Only our rules may answer.
+            if "ask" not in self._modes:
+                raise AgentProblem("fx cannot ask before commands and edits.")  # words: draft
+            if self._set.get("mode") != "ask":
+                await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": "ask"})
+                self._set["mode"] = "ask"
+            return
         mode = self._mode(session)
         if mode in self._modes and self._set.get("mode") != mode:
             await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": mode})
@@ -264,6 +273,12 @@ class AcpAgent:
                 self._session_id = str(opened["sessionId"])
             modes = (opened or {}).get("modes") or {}
             self._modes = {str(m.get("id")) for m in modes.get("availableModes") or []}
+            if self._supervised and modes.get("currentModeId") == "ask" and "ask" in self._modes:
+                # Even the reported default needs a write to take effect in fx.
+                await self._ask("session/set_config_option", {
+                    "sessionId": self._session_id, "configId": "mode", "value": "ask",
+                })
+                self._set["mode"] = "ask"
             raw_options = (opened or {}).get("configOptions")
             self._has_options = isinstance(raw_options, list)
             self._options = options_map(raw_options) if self._has_options else {}

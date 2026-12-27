@@ -50,6 +50,7 @@ AGENTS = {
     "antigravity": "antigravity",
     "agy": "antigravity",
     "opencode": "opencode",
+    "fx": "fx",
     "kiro": "kiro",
     "copilot": "copilot",
     "grok": "grok",
@@ -1958,7 +1959,7 @@ async def agents(desk: Desk) -> int:
 _MAX_SIGN_IN_CHOICES = 8
 _REJECTED_422 = "Hypergravity returned error 422."
 _LEGACY_AGENTS = frozenset({"claude", "codex", "antigravity"})
-_NEWER_AGENTS = frozenset({"opencode", "kiro", "copilot", "grok"})
+_NEWER_AGENTS = frozenset({"opencode", "kiro", "copilot", "grok", "fx"})
 
 
 async def _sign_in_choices(desk: Desk) -> str:

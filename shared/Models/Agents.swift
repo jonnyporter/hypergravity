@@ -435,6 +435,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         case "codex": return "Codex"
         case "antigravity": return Copy.Screen.labelAntigravity
         case "opencode": return "OpenCode"
+        case "fx": return "fx"
         case "kiro": return Copy.Screen.labelKiro
         case "copilot": return Copy.Screen.labelGithubCopilot
         case "grok": return Copy.Screen.labelGrokBuild
