@@ -940,7 +940,34 @@ def acp_agent(expected_args: tuple[str, ...]) -> None:
 
 
 note(started=sys.argv[1:], env_items=dict(os.environ))
-if NAME in _ACP_ARGS:
+if NAME in ("pi", "muse") and sys.argv[1:] == ["--version"]:
+    print("1.4.0")
+elif NAME == "pi":
+    assert sys.argv[1:] == ["--mode", "rpc", "--no-session", "--no-approve", "--no-extensions", "--no-tools"]
+    request = json.loads(sys.stdin.readline())
+    assert request["type"] == "prompt" and "hello" in request["message"]
+    out(dict(type="response", command="prompt", id=request["id"], success=True))
+    out(dict(type="message_end", message=dict(role="assistant", content=[dict(type="text", text="Fruit")])))
+    out(dict(type="agent_end", messages=[], willRetry=False))
+elif NAME == "muse":
+    assert sys.argv[1:] == ["serve", "--disable-shell", "--disable-write", "--no-session-log"]
+    assert "META_API_KEY" not in os.environ
+    for method in ("initialize", "session/start", "turn/start"):
+        request = json.loads(sys.stdin.readline())
+        assert request["method"] == method
+        params = request["params"]
+        if method == "initialize":
+            result = {"schema": {"version": 1}, "grantedCapabilities": []}
+        elif method == "session/start":
+            assert params["permissionProfile"] == ":ask-me" and params["approvalMode"] == "promptUnmatched"
+            result = {"session": {"sessionId": params["sessionId"]}}
+        else:
+            assert "hello" in params["displayText"]
+            result = {"turnId": "one"}
+        out(dict(jsonrpc="2.0", id=request["id"], result=result))
+    out(dict(jsonrpc="2.0", method="item/completed", params={"item": {"kind": "agentMessage", "text": "Fruit"}}))
+    out(dict(jsonrpc="2.0", method="turn/completed", params={"turnId": "one", "terminal": "completed"}))
+elif NAME in _ACP_ARGS:
     acp_agent(_ACP_ARGS[NAME])
 else:
     {"claude": claude, "codex": codex, "agy": agy, "open": browser}[NAME]()

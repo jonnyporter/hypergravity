@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-DriverKind = Literal["claude", "codex", "acp"]
+DriverKind = Literal["claude", "codex", "acp", "pi", "muse"]
 AccountEnvKind = Literal["claude", "codex", "xdg"]
 Version = tuple[int, ...]
 
@@ -104,6 +104,14 @@ ADAPTERS: dict[str, AdapterSpec] = {
         sign_in=("login",),
         update_command="npm update -g @github/copilot",
         account_env="xdg",
+    ),
+    "pi": AdapterSpec(
+        id="pi", name="Pi", program="pi", driver_kind="pi", oldest=(0, 84, 3),
+        install_page="https://pi.dev", update_command="pi update",
+    ),
+    "muse": AdapterSpec(
+        id="muse", name="Muse Code", program="muse", driver_kind="muse",
+        install_page="https://dev.meta.ai/docs/muse-code", sign_in=("login",),
     ),
     "fx": AdapterSpec(
         id="fx",

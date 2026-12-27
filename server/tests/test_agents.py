@@ -263,6 +263,14 @@ async def test_agent_only_skips_questions_for_project_reads(desk: Desk, command:
     assert desk.notes("answer")[-1] == {"decision": "decline" if asks else "accept"}
 
 
+@pytest.mark.parametrize("agent", ["pi", "muse"])
+async def test_text_agent_keeps_its_limits_in_auto(desk: Desk, agent: str) -> None:
+    put_stand_in(desk.notes_file.parent / agent)
+    session = await desk.session(agent, agent_mode="auto")
+    assert await desk.says(session, "hello") == "completed"
+    assert [m.content for m in await desk.messages(session) if m.role == "assistant"] == ["Fruit"]
+
+
 async def test_antigravity_works_in_its_own_auto(desk: Desk) -> None:
     session = await desk.session("antigravity", agent_mode="auto")
     assert await desk.says(session, "again") == "completed"

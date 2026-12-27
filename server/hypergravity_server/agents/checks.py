@@ -314,6 +314,14 @@ async def check(
                     raise AgentProblem(words.does_not_start(info.name, _reason(problem or said)))
                 if spec is not None and _is_older(info, _OLDEST[spec_id]):
                     _too_old(info, place)
+                elif spec and spec.driver_kind in ("pi", "muse"):
+                    info.state = "ready"
+                    _always_a_model(info)
+                    info.notes.append(
+                        "Pi answers text only. Tools and extensions are off. Sign in with /login in pi."  # words: draft
+                        if spec.id == "pi" else
+                        "Muse Code answers text without shell commands or edits. Sign in with muse login."  # words: draft
+                    )
                 elif kind == "acp" or acp_args is not None:
                     await _check_acp(
                         info,

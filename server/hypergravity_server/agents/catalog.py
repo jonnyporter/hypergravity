@@ -811,6 +811,10 @@ class AgentCatalog:
             return ClaudeCode(program, env, turn, ref, note, efforts_of, note_limit=note_limit)
         if spec is not None and spec.driver_kind == "codex":
             return Codex(program, env, turn, ref, note, efforts_of, note_limit=note_limit)
+        if spec and spec.driver_kind in ("pi", "muse"):
+            from .native import Native
+
+            return Native(program, env, turn, muse=spec.id == "muse")
         acp_args = (
             current.acp_args
             if current.acp_args is not None
