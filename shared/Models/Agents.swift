@@ -368,6 +368,17 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     }
 
     /// Why it cannot be chosen, or `nil` if it can.
+    var setupProblem: String? {
+        if state == .signedOut, detail?.isEmpty != false, case let .copy(command) = help() {
+            return Copy.PullRequest.notSignedIn(host: displayName, command: command)
+        }
+        return problem
+    }
+
+    var needsSetupHeading: Bool {
+        signIn != nil || setupProblem?.localizedCaseInsensitiveContains(name) != true
+    }
+
     var problem: String? {
         switch state {
         case .ready: return nil

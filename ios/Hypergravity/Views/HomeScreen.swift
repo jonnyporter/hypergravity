@@ -2291,6 +2291,11 @@ private struct EmptyHome: View {
 
     private var work: ModelsWork? { appState.modelsWork }
 
+    private var firstAction: FirstStartState.Primary {
+        .choose(agents: appState.agents, hasWorker: activeReadyWorker != nil || selectedDownload != nil,
+                hasFolder: draft.folder != nil)
+    }
+
     private var localRows: [ModelInfo] {
         work?.rows ?? appState.models
     }
@@ -2600,13 +2605,11 @@ private struct EmptyHome: View {
                 ChoiceMark(isOn: false)
                     .padding(.top, 2)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(agent.name)
-                        .type(.row)
-                        .foregroundStyle(HG.ink)
+                    if agent.needsSetupHeading { Text(agent.name).type(.row).foregroundStyle(HG.ink) }
                     AgentSetup(
                         agent: agent,
                         client: appState.apiClient,
-                        isFilled: false,
+                        isFilled: firstAction == .agent(agent.id),
                         signIn: { await appState.signIn(to: agent.id) },
                         stop: { await appState.stopSigningIn(to: agent.id) },
                         lookAgain: { await appState.lookForAgents(again: true) }
@@ -2641,6 +2644,10 @@ private struct EmptyHome: View {
             activeModelRow(model, hasRule: hasPreviousRows || !ready.isEmpty || index > 0)
         }
 
+        ForEach(localRows.filter { $0.state == .tooLarge }) { model in
+            RowText(title: model.displayName, note: Copy.Models.fitTooLarge)
+                .padding(.vertical, 8)
+        }
         if ready.isEmpty && active.isEmpty {
             suggestedModelRow(hasRule: hasPreviousRows)
         }
@@ -2885,7 +2892,7 @@ private struct EmptyHome: View {
             Button(action.title) {
                 handleOfferAction(action)
             }
-            .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
+            .buttonStyle(.pill(firstAction == .model ? .filled : .outlined, height: 44, fillsWidth: false))
             .fixedSize()
             .disabled(isDisabled)
             .accessibilityLabel(Copy.Phrase.modelAction("\(action.title)", "\(displayName)"))
@@ -2949,11 +2956,17 @@ private struct EmptyHome: View {
                 }
             }
 
-            ChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
-                      isOn: draft.folder == ConversationDisplay.questionFolder, hasRule: !folders.isEmpty) {
+            let ask = {
                 draft.folder = ConversationDisplay.questionFolder
                 draft.mode = .ask
                 draft.ownCopy = false
+            }
+            if firstAction == .folder {
+                Button(Copy.Screen.withoutProject, action: ask).mainButton(isFilled: true, size: .small)
+                Text(Copy.Screen.emptyFolder).type(.small).foregroundStyle(HG.muted)
+            } else {
+                ChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
+                          isOn: draft.folder == ConversationDisplay.questionFolder, hasRule: !folders.isEmpty) { ask() }
             }
             Button { navigator.open(.folder(draft)) } label: {
                 LinkRowLabel(
@@ -3193,7 +3206,7 @@ private struct EmptyHome: View {
         return Button(title) {
             primaryTapped(autoConfirmed: hasConfirmedAuto)
         }
-        .buttonStyle(.pill(.filled, height: 44, fillsWidth: false))
+        .buttonStyle(.pill(firstAction == .start ? .filled : .outlined, height: 44, fillsWidth: false))
         .fixedSize()
         .disabled(!canTapPrimary)
     }

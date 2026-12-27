@@ -650,6 +650,18 @@ enum PermissionHint: CaseIterable, Equatable, Hashable, Sendable {
 // MARK: - First start state rules
 
 enum FirstStartState {
+    enum Primary: Equatable {
+        case agent(String), model, folder, start
+
+        static func choose(agents: [AgentInfo], hasWorker: Bool, hasFolder: Bool) -> Self {
+            if hasWorker { return hasFolder ? .start : .folder }
+            if let agent = agents.first(where: { $0.state == .signedOut && $0.help() != nil }) {
+                return .agent(agent.id)
+            }
+            return .model
+        }
+    }
+
     enum Layout: Equatable, Sendable {
         case loading
         case fullSetup

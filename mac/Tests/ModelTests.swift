@@ -312,6 +312,41 @@ final class ModelTests: XCTestCase {
         )
     }
 
+    func testFirstAnswerRoutes() throws {
+        let codex = AgentInfo(id: "codex", name: "Codex")
+        let signedOut = AgentInfo(id: "claude", name: "Claude Code", state: .signedOut, command: "claude auth login")
+        XCTAssertFalse(signedOut.needsSetupHeading)
+        XCTAssertEqual(signedOut.setupProblem, Copy.PullRequest.notSignedIn(host: signedOut.displayName, command: "claude auth login"))
+        let large = localModel("Large", state: .tooLarge, fits: false)
+        let small = localModel("Small", state: .ready)
+        let cases: [([AgentInfo], [ModelInfo], FirstStartState.Primary)] = [
+            ([], [], .model), ([codex], [], .folder), ([signedOut], [], .agent("claude")), ([], [large], .model)
+        ]
+        for (agents, models, expected) in cases {
+            let app = try makeApp()
+            let window = WindowModel()
+            app.take([], PendingWork(), archivedCount: 0)
+            app.setOverviewForTesting(models: models, agents: agents)
+            XCTAssertEqual(app.firstStartLayout, .fullSetup)
+            func next() -> FirstStartState.Primary {
+                .choose(agents: app.agents, hasWorker: app.suggestedWorker != nil, hasFolder: window.new.folder != nil)
+            }
+            XCTAssertEqual(next(), expected)
+            if expected == .model { app.setOverviewForTesting(models: models + [small], agents: agents) }
+            if expected == .agent("claude") {
+                app.setOverviewForTesting(models: [], agents: [AgentInfo(id: "claude", name: "Claude Code")])
+            }
+            XCTAssertEqual(next(), .folder)
+            window.new.folder = ConversationDisplay.questionFolder
+            window.new.mode = .ask
+            XCTAssertEqual(next(), .start)
+            XCTAssertFalse(window.canSendFromStart(app: app))
+            window.new.text = "How do weekends affect shipping dates?"
+            XCTAssertTrue(window.canSendFromStart(app: app))
+            window.new.text = ""
+        }
+    }
+
     func testWindowModelStartEligibilityAndQueuedStartLifecycle() throws {
         let app = try makeApp()
         let window = WindowModel()

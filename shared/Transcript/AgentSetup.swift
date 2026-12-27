@@ -23,7 +23,7 @@ struct AgentSetup: View {
         let signingIn = agent.signIn
         // The code belongs to the device on which someone has asked for it.
         let isHere = signingIn?.on == AgentInfo.Device.this.rawValue
-        let words = refusal ?? agent.signInWords() ?? agent.problem ?? ""
+        let words = refusal ?? agent.signInWords() ?? agent.setupProblem ?? ""
         VStack(alignment: .leading, spacing: 12) {
             Text.marked(words, code: Sized.mono)
                 .type(Sized.text)
@@ -47,7 +47,7 @@ struct AgentSetup: View {
                 }
             } else {
                 if let client, agent.kind == .builtin, agent.state == .missing, agent.install != nil {
-                    AgentProgramButton(agent: agent, client: client, lookAgain: lookAgain)
+                    AgentProgramButton(agent: agent, client: client, isFilled: isFilled, lookAgain: lookAgain)
                 } else {
                     help(words)
                 }
@@ -145,6 +145,7 @@ struct AgentProgramButton: View {
     let agent: AgentInfo
     let client: APIClient
     var updating = false
+    var isFilled = true
     let lookAgain: () async -> Void
     @State private var busy = false
     @State private var output = ""
@@ -160,7 +161,7 @@ struct AgentProgramButton: View {
                 busy = true
                 Task { await run() }
             }
-            .mainButton(isFilled: true, size: .small)
+            .mainButton(isFilled: isFilled, size: .small)
             .disabled(busy)
             if busy { ProgressView() }
             if !output.isEmpty {
