@@ -1,0 +1,2 @@
+def admit(pass_id):
+    return bool(pass_id)

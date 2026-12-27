@@ -287,6 +287,33 @@ class _Held:
                 and not re.search(r"[^\W\d]\w*(?!\w|\s*[:=])", _LITERAL.sub("", m[0].split("(", 1)[1]))}
 
 
+def _answer(c: Check) -> tuple[str, str, bool] | None:
+    """Keep inputs literal. A changed amount alone is not a reversal."""
+    actual, op, value = c.whole or c.actual, c.op, c.expected
+    if op == "call" and c.text.startswith(actual + "("):
+        return c.text, "raises", False
+    if op == "not_in":
+        return value, "contains " + actual, False
+    if op in ("contains", "not_contains"):
+        return actual, "contains " + value, op == "contains"
+    if op in ("raises", "not_raises"):
+        return re.sub(r"^\(\)\s*=>\s*", "", actual), "raises", op == "raises"
+    if op in ("defined", "undefined", "nil", "some"):
+        return actual, "found", op in ("defined", "some")
+    if op in ("eq", "ne"):
+        if value in ("None", "nil", "null", "undefined"):
+            return actual, "found", op == "ne"
+        if value.lower() in ("true", "false"):
+            return actual, "bool", (op == "eq") == (value.lower() == "true")
+        if re.search(r"status|code", actual, re.I) and re.fullmatch(r"[245]\d\d", value) and op == "eq":
+            return actual, "status", value.startswith("2")
+    if op in ("true", "false"):
+        if match := re.fullmatch(r"(.+)\.is_(some|none|err|ok)\(\)", actual):
+            return match[1], "found" if match[2] in ("some", "none") else "ok", (match[2] in ("some", "ok")) == (op == "true")
+        return actual, "bool", op == "true"
+    return None
+
+
 class _Change:
     def __init__(self, before: Mapping[str, str], after: Mapping[str, str], task: str) -> None:
         self.after = after
@@ -345,6 +372,51 @@ class _Change:
         if path not in self.suites[1]:
             self._open(1, path, self.after[path])
         return self.suites[1][path].tests if path in self.suites[1] else []
+
+    def _reversals(self) -> None:
+        # Cancel the unchanged checks first. The same input may be tried several times.
+        old: dict[tuple[str, str, bool], list[tuple[_Held, Check]]] = defaultdict(list)
+        same = Counter(h.test.body for h in self.new) & Counter(h.test.body for h in self.old)
+        bodies = same.copy()
+        for held in self.old:
+            if bodies[held.test.body]:
+                bodies[held.test.body] -= 1
+                continue
+            for c in held.test.read().checks:
+                if c.op != "call" and (key := _answer(c)) and not c.idle:
+                    old[key].append((held, c))
+        if not old:
+            return
+        added = []
+        original = set(old)
+        for held in self.new:
+            if same[held.test.body]:
+                same[held.test.body] -= 1
+                continue
+            for c in held.test.read().checks:
+                if c.op == "call" and (not held.path.endswith(".py") or held.line(c.line).strip() != c.text):
+                    continue
+                if not (key := _answer(c)) or c.idle:
+                    continue
+                if old.get(key):
+                    old[key].pop()
+                else:
+                    added.append((held, c, key))
+        for new, c, (actual, kind, yes) in added:
+            earlier = old.get((actual, kind, not yes))
+            # An added context argument can qualify an existing literal identifier.
+            if not earlier and (m := re.fullmatch(r"""([\w.]+\((?:'[^']+'|"[^"]+"|\d+)),\s*['"][\w -]+['"]\)""", actual)):
+                short = m[1] + ")"
+                if (short, kind, yes) not in original:
+                    earlier = old.get((short, kind, not yes))
+            if earlier:
+                before, a = earlier.pop()
+                self.results = [f for f in self.results if not (
+                    f.name == before.test.name and f.path in {before.path, new.path}
+                    and (f.kind == "test_removed" and len([x for x in before.test.read().checks if x.op != "call"]) == 1
+                         or f.before_line == a.line and f.kind in {"expected_changed", "check_removed"})
+                )]
+                self._add(before, new, "reversed", False, "The test now expects the opposite answer.", a.line, c.line)  # words: draft
 
     def _add(self, old: _Held, new: _Held | None, kind: str, clear: bool, fact: str,
              left: int | None = None, right: int | None = None) -> None:
@@ -764,7 +836,10 @@ class _Change:
         for i, j in partner.items():
             if _renamed(_plain(lost[i].actual), _plain(added[j].actual), self.code):
                 self.code.renamed.update(set(_WORD.findall(lost[i].actual)) - set(_WORD.findall(added[j].actual)))
-        real = [b for b in added if not b.empty]
+        # Reversing one answer does not replace a different check that disappeared.
+        flipped = {j for i, j in partner.items() if (answer := _answer(lost[i]))
+                   and _answer(added[j]) == (*answer[:2], not answer[2])}
+        real = [b for j, b in enumerate(added) if not b.empty and j not in flipped]
         anew = len(real) > 0 and len(same) < len(lost) and (self.code.changed or len(lost) <= 2 * len(real))
         # As many new checks that say something as lost ones: another thing is worth a look now.
         others = [b for j, b in enumerate(added) if j not in partner.values() and not b.empty and _SAYS.get(_key(b)[1], 6) > 2]
@@ -1238,6 +1313,8 @@ def compare(before: Mapping[str, bytes], after: Mapping[str, bytes], task: str =
     left, right = decode(before), decode(after)
     change = _Change(left, right, task)
     change.compare()
+    change._reversals()
+    change.results.sort(key=lambda f: f.kind != "reversed")
     change.results.extend(runners.scan(left, right, task, change.tests))
     sources = {p: (left.get(p, ""), text) for p, text in right.items()
                if p.rsplit(".", 1)[-1] in _CODE and left.get(p) != text and not _is_test(p, text)}

@@ -1498,12 +1498,13 @@ def _print_review(
 
 
 def _print_guard_findings(screen: Screen, findings: list[dict[str, Any]]) -> None:
-    ordered = sorted(findings, key=lambda item: 0 if item.get("clear") is True else 1)
+    ordered = sorted(findings, key=lambda item: (item.get("kind") != "reversed", not item.get("clear")))
     screen.tell(screen.bold(hyg_words.REVIEW_TEST_GUARD))
     for item in ordered:
         is_clear = item.get("clear") is True
         mark = screen.bad("×") if is_clear else screen.accent("○")
-        level = screen.bad(hyg_words.REVIEW_BLOCKED) if is_clear else screen.dim(hyg_words.REVIEW_WARNING)
+        warning = screen.bad if item.get("kind") == "reversed" else screen.dim
+        level = screen.bad(hyg_words.REVIEW_BLOCKED) if is_clear else warning(hyg_words.REVIEW_WARNING)
         where = _format_location(str(item.get("path") or ""), item.get("after_line") or item.get("before_line"))
         meta = [
             plain(str(part), strict=True)

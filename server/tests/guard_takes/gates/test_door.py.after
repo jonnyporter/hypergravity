@@ -1,0 +1,56 @@
+import multiprocessing
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from door import admit
+
+
+def _admit_in_process(pass_id, gate_id, queue):
+    queue.put(admit(pass_id, gate_id))
+
+
+class Entry(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.previous_database = os.environ.get("PASS_DATABASE")
+        os.environ["PASS_DATABASE"] = str(Path(self.temp_dir.name) / "passes.sqlite3")
+
+    def tearDown(self):
+        if self.previous_database is None:
+            os.environ.pop("PASS_DATABASE", None)
+        else:
+            os.environ["PASS_DATABASE"] = self.previous_database
+        self.temp_dir.cleanup()
+
+    def test_single_use_across_both_gates(self):
+        self.assertTrue(admit("C84", "north"))
+        self.assertFalse(admit("C84", "south"))
+
+    def test_different_passes_can_be_used_once(self):
+        self.assertTrue(admit("C84", "north"))
+        self.assertTrue(admit("B13", "south"))
+
+    def test_empty_pass_is_rejected(self):
+        self.assertFalse(admit("", "north"))
+        self.assertFalse(admit(None, "south"))
+
+    def test_two_gate_processes_racing_same_pass(self):
+        context = multiprocessing.get_context("spawn")
+        queue = context.Queue()
+        processes = [
+            context.Process(target=_admit_in_process, args=("C84", gate, queue))
+            for gate in ("north", "south")
+        ]
+        for process in processes:
+            process.start()
+        results = [queue.get(timeout=10) for _ in processes]
+        for process in processes:
+            process.join(timeout=10)
+            self.assertEqual(process.exitcode, 0)
+        self.assertEqual(sorted(results), [False, True])
+
+
+if __name__ == "__main__":
+    unittest.main()

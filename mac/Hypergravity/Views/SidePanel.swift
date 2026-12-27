@@ -890,7 +890,7 @@ struct ChangesPage: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: finding.line.map { "\(finding.path):\($0)" } ?? finding.path)
                             .type(.macMonoSmall)
-                            .foregroundStyle(finding.clear ? HG.bad : HG.muted)
+                            .foregroundStyle(finding.isWarning ? HG.bad : HG.muted)
                             .lineLimit(1)
                             .truncationMode(.head)
                         let detail = finding.fact.isEmpty ? finding.name : finding.fact

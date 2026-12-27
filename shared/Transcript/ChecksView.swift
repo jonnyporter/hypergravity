@@ -292,7 +292,7 @@ struct ChecksView: View {
 
     private func guardFindingRow(_ finding: GuardFinding, hasRule: Bool) -> some View {
         let label = finding.clear ? Copy.Checks.guardBlockedLabel : Copy.Checks.guardWarningLabel
-        let color = finding.clear ? HG.bad : HG.muted
+        let color = finding.isWarning ? HG.bad : HG.muted
         let pathText = finding.line.map { "\(finding.path):\($0)" } ?? finding.path
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {

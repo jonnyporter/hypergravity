@@ -1099,7 +1099,7 @@ private struct OpenFile: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(finding.clear ? Copy.Checks.guardBlockedLabel : Copy.Checks.guardWarningLabel)
                         .type(Sized.note)
-                        .foregroundStyle(finding.clear ? HG.bad : HG.muted)
+                        .foregroundStyle(finding.isWarning ? HG.bad : HG.muted)
                     if !finding.fact.isEmpty {
                         Text(verbatim: finding.fact)
                             .type(Sized.note)

@@ -1,0 +1,2 @@
+def total(cents, destination):
+    return cents + 500
