@@ -92,6 +92,10 @@ class Origins:
         self._pages: OrderedDict[tuple[str, str, bytes, str], tuple[Page, list[bytes]]] = OrderedDict()
         self._commits: dict[str, Commit] = {}
 
+    def is_reading(self) -> bool:
+        with self._lock:
+            return any(reader.poll() is None for reader in self._readers.values())
+
     def close(self) -> None:
         with self._lock:
             for reader in self._readers.values():
