@@ -132,8 +132,9 @@ async def test_arrives_in_main_and_a_new_piece_begins(office: Office) -> None:
     assert work.next is not None and (work.next.do, work.next.quiet) == ("clean_up", True)
     assert work.main is not None and work.main.state == "in_main"
 
-    # The next message begins something new. Until it changes a file there is only an answer.
+    # Even a fresh look must leave the previous merge in the previous piece.
     await office.desk.says(session, "hello")
+    await office.keeper._look_now(session.id)
     work = await office.settled(session)
     assert (work.why, work.changes) == ("answered", None)
     put(Path(session.workspace_path), 3, "new work")

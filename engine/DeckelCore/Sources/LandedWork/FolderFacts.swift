@@ -206,7 +206,8 @@ extension LandedWorkService {
         var stretches: [FolderFacts.Stretch] = []
         if !isContained { stretches.append(FolderFacts.Stretch(base: fork, tip: point, isContained: false)) }
         // Most of the time a folder has nothing in the target yet, and then this does not have to be looked for.
-        let hasLanded = isInside || (range.start != nil && range.start != fork && (isContained || fork != nil))
+        // A turn starting at an already merged tip has no earlier work to count.
+        let hasLanded = (isInside && range.start != point) || (range.start != nil && range.start != fork && (isContained || fork != nil))
         let moments = hasLanded || hasTakenIn ? try await moments(of: range, git: git) : []
         if hasLanded {
             try await survey.prepare(target: target.commit, name: target.name, emptyTree: emptyTree)
