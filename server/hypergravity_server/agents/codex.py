@@ -709,7 +709,9 @@ class Codex:
                     parent_call_id=parent_call_id,
                     helper_name=helper,
                 )
-            allowed = await self._allowed(id, command=command, why=str(params.get("reason") or ""))
+            allowed = await self._allowed(
+                id, command=command, why=str(params.get("reason") or ""), folder=str(params.get("cwd") or "")
+            )
             return {"decision": "accept" if allowed else "decline"}
         if method == "item/fileChange/requestApproval":
             steps = self._files.get(id) or [id]
@@ -823,10 +825,10 @@ class Codex:
         raise RpcError(-32601, "Not supported")
 
     async def _allowed(
-        self, step: str, *, command: str | None = None, why: str = "", always_ask: bool = False
+        self, step: str, *, command: str | None = None, why: str = "", always_ask: bool = False, folder: str = ""
     ) -> bool:
         try:
-            return await self._turn.may(step, command=command, why=why, always_ask=always_ask)
+            return await self._turn.may(step, command=command, why=why, always_ask=always_ask, folder=folder)
         except asyncio.CancelledError:
             if (task := asyncio.current_task()) is not None and task.cancelling():
                 raise

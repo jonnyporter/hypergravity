@@ -529,6 +529,16 @@ def codex() -> None:
                 write_file()
             status = "completed" if allowed else "declined"
             item("completed", type="fileChange", id="f1", changes=[change], status=status)
+        if word == "leave":
+            text = told("command", "git status --short")
+            command = {"type": "commandExecution", "id": "c2", "command": text, "commandActions": []}
+            item("started", **command, status="inProgress")
+            said = line.ask(
+                "item/commandExecution/requestApproval", threadId=thread, turnId="turn-1", itemId="c2",
+                command=text, cwd=told("folder", os.getcwd()), reason="It has to leave the sandbox",
+            )  # fmt: skip
+            allowed = said["decision"] == "accept"
+            item("completed", **command, status="completed" if allowed else "declined", exitCode=0, aggregatedOutput="")
         if word == "ask":
             question = {"id": "colour", "question": "Which colour?", "options": [{"label": "Red"}]}
             line.ask(

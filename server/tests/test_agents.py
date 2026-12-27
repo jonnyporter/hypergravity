@@ -220,6 +220,33 @@ async def test_works_alone_in_auto(desk: Desk, agent: str) -> None:
     assert desk.event("approval_required") is None
 
 
+@pytest.mark.parametrize(
+    ("command", "place", "asks"),
+    [
+        ("git status --short", "", False),
+        ("npm ci", "", False),
+        ("git push", "", True),
+        ("rm -rf ../other", "", True),
+        ("curl -s https://example.com", "", True),
+        ("git status --short", "/", True),
+    ],
+)
+async def test_a_command_of_codex_leaves_its_sandbox_in_auto(desk: Desk, command: str, place: str, asks: bool) -> None:
+    said = desk.notes_file.parent
+    (said / "command").write_text(command)
+    if place:
+        (said / "folder").write_text(place)
+    session = await desk.session("codex", agent_mode="auto", sandbox_policy="workspace")
+    await desk.runner.handle_user_message(session.id, "leave")
+    if asks:
+        asked = (await desk.until(lambda: desk.event("approval_required"), "a question"))["approval"]
+        assert asked["command"] == command
+        await desk.runner.resolve_approval(asked["id"], "reject")
+    assert await desk.done(session) == "completed"
+    assert (desk.event("approval_required") is not None) is asks
+    assert desk.notes("answer")[-1] == {"decision": "decline" if asks else "accept"}
+
+
 async def test_antigravity_works_in_its_own_auto(desk: Desk) -> None:
     session = await desk.session("antigravity", agent_mode="auto")
     assert await desk.says(session, "again") == "completed"
