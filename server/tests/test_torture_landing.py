@@ -391,6 +391,22 @@ class Story:
         piece.note(piece.base)
         await git_work.commit(str(piece.folder), f"Work of {piece.folder.name}")
 
+    def directory_clashes(self, piece: Piece) -> set[str]:
+        # Git can suggest moving a new file when the other side moved the
+        # last file out of its folder. The two edits concern different units.
+        paths: set[str] = set()
+        for moved, added in ((self.main, piece.files), (piece.files, self.main)):
+            for unit, old in piece.base.items():
+                if unit[0] != "name" or old == moved[unit]:
+                    continue
+                source, target = Path(old).parent, Path(moved[unit]).parent
+                if any(source in Path(path).parents for path in shown(moved)):
+                    continue
+                for path in shown(added).keys() - shown(piece.base).keys():
+                    if source in Path(path).parents:
+                        paths.update((path, str(target / Path(path).relative_to(source))))
+        return paths
+
     async def take_main_in(self, piece: Piece) -> None:
         disputed = self.disputed(piece)
         old, mine, theirs = shown(piece.base), shown(piece.files), shown(self.main)
@@ -405,7 +421,7 @@ class Story:
                 if not is_joined(*sides, new[unit]):
                     self.wrong(f"Git joined what both have changed, and it is not both: {unit} {sides} {new[unit]}")
         except git_merge.Clash as clash:
-            if not disputed:
+            if not disputed and not (clash.files and set(clash.files) <= self.directory_clashes(piece)):
                 self.wrong(f"a clash without a reason: {clash.files}")
             await git_merge.begin_merge(str(piece.folder), "main")
             new, forgot = self.joined(piece, lambda: self.rng.choice(["both", "both", "mine", "theirs"]))
@@ -565,11 +581,17 @@ class Story:
         units = [unit for unit in after if after[unit] != before.get(unit)]
         if not units or any(self.main.get(unit) != after[unit] for unit in units):
             return
-        await do(self.repo, "revert", "--no-edit", *(["-m", "1"] if piece.is_merge else []), commit)
+        # Revert exactly the recorded units. Git would otherwise suggest moving
+        # later additions along with a directory whose sole file moved back.
+        await do(self.repo, "-c", "merge.directoryRenames=false", "revert", "--no-edit", *(["-m", "1"] if piece.is_merge else []), commit)
         await self.is_now(
             self.main | {unit: before.get(unit) for unit in units}, "taken back", f"the landing of {piece.folder.name} is reverted"
         )
         self.tally["reverted"] += 1
+        # Two copies can independently make the same change, such as chmod +x.
+        # Reverting the first takes that change away from both.
+        for other in self.landed:
+            other.may_lack |= any(unit in other.before and other.files.get(unit) == after[unit] for unit in units)
         piece.landing, piece.may_lack = None, True
 
     # What the engine says about it
@@ -922,3 +944,56 @@ async def test_ten_branches_same_three_files_arrive_while_main_moves(
         await agent.shutdown()
         await keeper.close()
         await lm.close()
+
+
+async def test_new_file_in_a_moved_directory(tmp_path: Path) -> None:
+    story = Story(tmp_path, 1, None, Counter())
+    await story.begin()
+    original = story.main
+    story.main = original | {("name", "web"): "lib/web.py"}
+    story.write(story.repo, original, story.main)
+    await do(story.repo, "add", "-A")
+    await do(story.repo, "commit", "-qm", "Move web")
+    story.tip = await do(story.repo, "rev-parse", "HEAD")
+    await story.new_piece()
+    piece = story.pieces[0]
+    piece.files = piece.base | {("name", "auth"): "lib/auth.py"}
+    story.write(piece.folder, piece.base, piece.files)
+    await git_work.commit(str(piece.folder), "Move auth")
+    await do(story.repo, "revert", "--no-edit", "HEAD")
+    story.main = original
+    story.tip = await do(story.repo, "rev-parse", "HEAD")
+    # The original name blocks the suggested move. Git reports both names
+    # in a message but leaves no unmerged entries in the index.
+    root = str(piece.folder)
+    for _ in range(2):
+        assert {file.path for file in await git_merge.begin_merge(root, "main")} == {"src/auth.py", "lib/auth.py"}
+        assert await git_merge.is_merging(root)
+    await git_merge.give_up_merge(root)
+    await story.take_main_in(piece)
+    assert not story.problems
+    assert (piece.folder / "lib/auth.py").exists() and (piece.folder / "src/web.py").exists()
+
+
+async def test_revert_keeps_later_files_and_counts_a_shared_mode(tmp_path: Path) -> None:
+    story = Story(tmp_path, 2, None, Counter())
+    await story.begin()
+    before = story.main
+    mode = ("mode", "auth")
+    after = before | {mode: _PROGRAM, ("name", "web"): "lib/web.py"}
+    story.write(story.repo, before, after)
+    await do(story.repo, "add", "-A")
+    await do(story.repo, "commit", "-qm", "Move web and make auth executable")
+    first = Piece(story.repo, before, after, story.tip, story.tip)
+    first.landing = (await do(story.repo, "rev-parse", "HEAD"), before, after)
+    second = Piece(story.repo, before, before | {mode: _PROGRAM}, story.tip, story.tip)
+    second.note(before)
+    story.landed = [first, second]
+    story.main = after | {("file", "lib/new"): File(_TEXT, b"keep")}
+    story.write(story.repo, after, story.main)
+    await do(story.repo, "add", "-A")
+    await do(story.repo, "commit", "-qm", "Add new")
+    await story.take_back()
+    assert not story.problems
+    assert (story.repo / "lib/new").read_bytes() == b"keep"
+    assert second.may_lack

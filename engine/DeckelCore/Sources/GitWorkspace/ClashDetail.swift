@@ -3,6 +3,23 @@ import DeckelModel
 import Foundation
 
 extension GitWorkspaceService {
+    /// A directory conflict may have no unmerged index entries. Git still
+    /// names the paths in its NUL-separated messages after the empty field.
+    package static func conflictPaths(_ output: Data) -> [String] {
+        let fields = output.split(separator: 0, omittingEmptySubsequences: false).dropFirst()
+        var paths = Set(fields.prefix { !$0.isEmpty }.map { String(decoding: $0, as: UTF8.self) })
+        var messages = fields.drop { !$0.isEmpty }.dropFirst()
+        while let field = messages.first, let count = Int(String(decoding: field, as: UTF8.self)),
+              count >= 0, count <= messages.count - 3 {
+            messages = messages.dropFirst()
+            if messages[messages.startIndex + count].starts(with: "CONFLICT".utf8) {
+                paths.formUnion(messages.prefix(count).map { String(decoding: $0, as: UTF8.self) })
+            }
+            messages = messages.dropFirst(count + 2)
+        }
+        return paths.sorted()
+    }
+
     /// Joins two worktrees in a scratch folder and returns the places where Git cannot decide.
     /// Unsaved and uncommitted files count, as in the conflict radar. Nothing in the repository changes.
     public func clashDetail(workspace: Workspace, conflict: ConflictItem) async -> ClashDetail? {
@@ -24,16 +41,15 @@ extension GitWorkspaceService {
             )
         }
         guard let merge = await git([
-            "-c", "merge.conflictStyle=zdiff3", "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", "--allow-unrelated-histories",
+            "-c", "merge.conflictStyle=zdiff3", "merge-tree", "--write-tree", "--name-only", "-z", "--messages", "--allow-unrelated-histories",
             firstCommit, secondCommit,
         ]), [0, 1].contains(merge.exitCode) else { return nil }
         if merge.exitCode == 0 { return ClashDetail(places: [], wholeFiles: []) }
-        let fields = merge.stdout.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
-        guard let tree = fields.first else { return nil }
+        let tree = String(decoding: merge.stdout.prefix { $0 != 0 }, as: UTF8.self)
 
         var places: [ClashDetail.Place] = []
         var wholeFiles: [String] = []
-        for path in Set(fields.dropFirst()).sorted() {
+        for path in Self.conflictPaths(merge.stdout) {
             func text(_ commit: String) async -> Data {
                 guard let result = await git(["cat-file", "blob", "\(commit):\(path)"]), result.succeeded else { return Data() }
                 return result.stdout

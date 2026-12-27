@@ -104,3 +104,4 @@ Part operations (in EngineKit, not yet in DeckelCore)
   FolderFacts.swift                 Recover the start of a landed copy for piece details from branch creation.
   FolderFacts.swift, LandedSurvey.swift  Follow recorded target merges and keep open changes out of loss counts.
   LandedPath.swift                  Follow a move from take-in only if the target had that order.
+  GitWorkspace and LandedWork       Include conflict paths from merge-tree messages for directory moves.

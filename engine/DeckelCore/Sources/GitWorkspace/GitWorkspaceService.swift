@@ -675,20 +675,7 @@ public actor GitWorkspaceService {
             return .cleanMerge
         }
         if mergeRes.exitCode == 1 {
-            // Output format for `git merge-tree --write-tree --name-only -z`:
-            // <tree-oid>\0<path1>\0<path2>\0\0<informational messages>\0
-            let rawChunks = mergeRes.stdout.split(separator: 0, omittingEmptySubsequences: false)
-            var conflictedPaths: [String] = []
-            if rawChunks.count > 1 {
-                for chunk in rawChunks.dropFirst() {
-                    if chunk.isEmpty { break } // double NUL ends path list
-                    let path = String(decoding: chunk, as: UTF8.self)
-                    if !path.isEmpty {
-                        conflictedPaths.append(path)
-                    }
-                }
-            }
-            return .conflicted(conflictedPaths)
+            return .conflicted(Self.conflictPaths(mergeRes.stdout))
         }
         return .indeterminate
     }

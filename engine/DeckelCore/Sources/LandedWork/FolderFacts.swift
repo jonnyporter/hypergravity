@@ -265,10 +265,10 @@ extension LandedWorkService {
         } else {
             let commit = hasOpenFiles ? try await git.data(["commit-tree", tree, "-p", point, "-m", "open files"]).firstLine : point
             let attempt = try await git.run([
-                "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", "--allow-unrelated-histories", target.commit.oid, commit,
+                "merge-tree", "--write-tree", "--name-only", "-z", "--messages", "--allow-unrelated-histories", target.commit.oid, commit,
             ])
             if attempt.exitCode == 0 { facts.clash = [] }
-            if attempt.exitCode == 1 { facts.clash = Set(GitReader.splitNUL(attempt.stdout).dropFirst()).filter { range.paths?.contains($0) ?? true }.sorted() }
+            if attempt.exitCode == 1 { facts.clash = GitWorkspaceService.conflictPaths(attempt.stdout).filter { range.paths?.contains($0) ?? true } }
         }
         if isMerging, !folder.unmergedPaths.isEmpty {
             facts.clash = Set(facts.clash ?? []).union(folder.unmergedPaths.filter { range.paths?.contains($0) ?? true }).sorted()

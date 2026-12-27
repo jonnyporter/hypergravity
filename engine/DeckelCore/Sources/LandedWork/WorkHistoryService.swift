@@ -1,6 +1,7 @@
 import CommandRunner
 import DeckelModel
 import Foundation
+import GitWorkspace
 
 /// Reads the commits behind a landed report. The check itself compares content and does not need them,
 /// but people know their work by its commits and by the time it was merged. It only reads.
@@ -138,11 +139,11 @@ public struct WorkHistoryService: Sendable {
             total = Self.numstat(GitReader.splitNUL(stat)[...])
         }
 
-        let attempt = try await git.run(["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", target, tip])
+        let attempt = try await git.run(["merge-tree", "--write-tree", "--name-only", "-z", "--messages", target, tip])
         let merge: BranchDetail.Merge
         switch attempt.exitCode {
         case 0: merge = .clean
-        case 1: merge = .conflict(paths: Array(GitReader.splitNUL(attempt.stdout).dropFirst()))
+        case 1: merge = .conflict(paths: GitWorkspaceService.conflictPaths(attempt.stdout))
         default: merge = .unknown
         }
         return BranchDetail(commits: commits, additions: total.added, deletions: total.removed, targetAhead: ahead, merge: merge)
