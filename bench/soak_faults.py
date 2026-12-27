@@ -112,7 +112,7 @@ def instruments(case: str) -> None:
         time.time = lambda: real() + advance
         signal.signal(signal.SIGUSR1, wake)
 
-    if case == "network":
+    if case in ("network", "receipt"):
         from hypergravity_server.delivery import Delivery
 
         status = Delivery.status
@@ -120,6 +120,10 @@ def instruments(case: str) -> None:
         async def receipt(self: Delivery, conn: Any, sid: str) -> dict[str, Any]:
             result = await status(self, conn, sid)
             if self.content and result["state"] == "sent":
+                if case == "receipt":
+                    if armed.exists():
+                        freeze()
+                    return result
                 # Give Swift time to tear down the live channel while this reply is outstanding.
                 pending = root / "receipt"
                 pending.touch()
@@ -185,15 +189,26 @@ def write(h: Home, project: Path, at: int) -> None:
         sid = h.new(project, "Receipt")["id"]
         address = h.detail(sid)["delivery"]
         body = {**address, "written_at": time.time(), "content": text, "id": str(uuid4())}
-        def deliver() -> str:
-            return h.call("POST", f"sessions/{sid}/outbox", json=body)["state"]
+
+        def deliver() -> dict[str, Any]:
+            return h.call("POST", f"sessions/{sid}/outbox", json=body)
+
         with interrupted(h, deliver, at=at):
-            print("stopped before SQL", at, (h.root / "write").read_text())
+            if h.env["SOAK_CASE"] == "write":
+                print("stopped before SQL", at, (h.root / "write").read_text())
     with h.running():
-        assert deliver() == deliver() == "sent"
-        complete(h, sid, text)
+        receipt = deliver()
+        assert receipt["state"] == "sent" and deliver() == receipt
+        saved = complete(h, sid, text)
+        assert [m["id"] for m in saved["messages"] if m["role"] == "user"] == [receipt["message_id"]]
+        work = saved["session"]["work"]
+        if work["state"] == "needs_you":
+            assert work["why"] == "failed" and work["next"]["do"] == "go_on"
+            h.call("POST", f"sessions/{sid}/do", json={"do": "go_on", "why": work["why"]})
+            saved = complete(h, sid, text)
+        assert saved["session"]["last_run"]["outcome"] == "completed"
         h.say(sid, "After restart")
-        complete(h, sid, "After restart")
+        assert complete(h, sid, "After restart")["session"]["last_run"]["outcome"] == "completed"
 
 
 def landing(h: Home, project: Path, case: str) -> None:
@@ -535,7 +550,7 @@ def drive(root: Path) -> None:
     assert entry.id == "away" and not entry.why and model.read_bytes() == data
 
 
-CASES = ("write", "before", "after", "sleep", "schedule", "drive", "rename", "move", "delete",
+CASES = ("write", "receipt", "before", "after", "sleep", "schedule", "drive", "rename", "move", "delete",
          "git", "replaced", "removed", "signed-out", "limit", "network", "disk", "upgrade")
 
 
@@ -582,7 +597,7 @@ def upgrade(h: Home, project: Path, ref: str) -> None:
 
 def exercise(h: Home, project: Path, case: str, at: int = 2) -> None:
     h.env["SOAK_CASE"] = case
-    if case == "write":
+    if case in ("write", "receipt"):
         write(h, project, at)
     elif case in ("before", "after"):
         landing(h, project, case)

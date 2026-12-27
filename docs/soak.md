@@ -20,8 +20,9 @@ Agent programs, model replies, power and idle readings are synthetic. In
 nested build sandboxes only, `SOAK_FIXED_CHECK=1` permits the fixture grep
 in place of starting another sandbox.
 
-Use `--case write --at 2` for the second SQL write or commit, or `--case before`
-and `--case after` to kill both programs around a merge. See `--help` for names.
+Use `--case write --at 2` for the second SQL write or commit. Use `--case receipt`
+to kill the helper after saving but before replying, and `--case before` or
+`--case after` to kill both programs around a merge. See `--help` for names.
 Sleep stops the processes and offsets the helper clock. Drive removal hides a
 model directory. Network interrupts a live Swift delivery before its receipt.
 The test confirms day-old drafts, reviews a pre-merge interruption and selects
@@ -64,5 +65,5 @@ grew by 0.175 per 100 turns. These runs do not establish flat memory or WAL use.
 The SQLite quota and APFS cases both recovered. At 200,052,736 bytes free
 a turn completed. A one-byte append failed with 7,233,536 still reported
 free. Both messages survived and the database passed its integrity check.
-The mirror had no release tags or ship commits. Of the four snapshots,
-only `fcc08aeb` was confirmed as the exact installed version.
+The mirror had no release tags or ship commits. The four upgrades include
+the installed helper `fcc08aeb` and the previous phone revision `9cccfa71`.
