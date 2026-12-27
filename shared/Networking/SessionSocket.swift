@@ -44,6 +44,28 @@ final class SessionSocket: ObservableObject {
     }
 
     @Published var messages: [ChatMessage] = []
+    @Published private(set) var forks: [ForkLink]?
+    private var historyClock: UInt64 = 0
+    @Published private(set) var changingHistory = false
+    private(set) var historyRevision = 0
+    private var quoteIDs: [String: String] = [:]
+
+    func quotedMessage(_ id: String) -> String { quoteIDs[id] ?? id }
+
+    func branch(_ request: BranchRequest) async -> String? {
+        guard !changingHistory, forks != nil else { return nil }
+        changingHistory = true
+        defer { changingHistory = false }
+        do {
+            let made = try await apiClient.branch(sessionID: sessionID, request: request)
+            await refreshHistoryNow()
+            return request.lastID == nil ? made.forkID : nil
+        } catch {
+            if !error.isCancellation { lastError = error.localizedDescription }
+            return nil
+        }
+    }
+
     @Published var pendingApprovals: [ApprovalRequest] = []
     /// What the agent does in other apps of the Mac, and what it was allowed.
     @Published private(set) var computer = ComputerModel()
@@ -495,13 +517,13 @@ final class SessionSocket: ObservableObject {
     func refreshHistoryNow() async {
         guard isAttached else { return }
         let generation = connectionGeneration
-        let clocks = Clocks(event: eventClock, state: stateClock, work: workClock)
+        let clocks = clocksNow
         beginHistoryFetch()
         defer { endHistoryFetch() }
 
         do {
             let detail = try await apiClient.fetchSessionDetail(id: sessionID)
-            guard !Task.isCancelled, isAttached else { return }
+            guard !Task.isCancelled, isAttached, generation == connectionGeneration else { return }
             applySessionDetail(detail, askedAt: clocks)
         } catch {
             guard !error.isCancellation, isAttached else { return }
@@ -525,7 +547,7 @@ final class SessionSocket: ObservableObject {
 
     private func loadHistory(generation: Int) async {
         guard generation == connectionGeneration, shouldStayConnected else { return }
-        let clocks = Clocks(event: eventClock, state: stateClock, work: workClock)
+        let clocks = clocksNow
         beginHistoryFetch()
         defer { endHistoryFetch() }
 
@@ -553,11 +575,20 @@ final class SessionSocket: ObservableObject {
         let event: UInt64
         let state: UInt64
         let work: UInt64
+        let count: Int
+        let history: UInt64
+    }
+
+    private var clocksNow: Clocks {
+        Clocks(event: eventClock, state: stateClock, work: workClock, count: messages.count, history: historyClock)
     }
 
     private func applySessionDetail(_ detail: SessionDetail, askedAt: Clocks) {
+        guard askedAt.history == historyClock else { return }
+        // A helper installed in the meantime may predate conversation revisions.
+        if detail.historyRevision == nil { historyRevision = 0 }
         flushPendingDeltas()
-        mergeHistoricalMessages(detail.messages)
+        guard acceptHistory(detail, previousCount: askedAt.count) else { return }
         if eventClock == askedAt.event { guestSuggestions = [] }
         for item in detail.suggestions { receiveSuggestion(item) }
         if !hasHistory { hasHistory = true }
@@ -721,8 +752,13 @@ final class SessionSocket: ObservableObject {
         if isNewRun { settle(for: .seconds(15)) }
     }
 
-    private func mergeHistoricalMessages(_ fetched: [ChatMessage]) {
-        guard !fetched.isEmpty else { return }
+    func acceptHistory(_ detail: SessionDetail, previousCount: Int) -> Bool {
+        let change = HistoryChange.decide(current: historyRevision, incoming: detail.historyRevision)
+        guard change != .stale else { return false }
+        historyRevision = detail.historyRevision ?? 0
+        if forks != detail.forks { forks = detail.forks }
+        quoteIDs = detail.quoteIDs ?? [:]
+        let fetched = detail.messages
 
         let localByID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         let fetchedIDs = Set(fetched.map(\.id))
@@ -740,7 +776,7 @@ final class SessionSocket: ObservableObject {
         }
 
         // Append (never prepend) any brand-new live messages not yet in the REST snapshot.
-        for localMsg in messages where !fetchedIDs.contains(localMsg.id) {
+        for localMsg in messages.dropFirst(change == .replace ? previousCount : 0) where !fetchedIDs.contains(localMsg.id) {
             merged.append(localMsg)
         }
 
@@ -751,6 +787,7 @@ final class SessionSocket: ObservableObject {
         } else {
             rebuildOwnershipMaps(from: messages)
         }
+        return true
     }
 
     func mergeMessage(server: ChatMessage, local: ChatMessage) -> ChatMessage {
@@ -2130,6 +2167,10 @@ final class SessionSocket: ObservableObject {
 
         case let .workUpdated(new):
             take(new)
+
+        case .conversationChanged:
+            historyClock &+= 1
+            Task { await refreshHistoryNow() }
 
         case let .guestSuggestion(item):
             receiveSuggestion(item)

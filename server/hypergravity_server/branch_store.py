@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 import uuid
 from collections.abc import Sequence
 from typing import Any
@@ -47,19 +49,24 @@ async def edits_since(db: Database, sid: str, mid: str) -> dict[str, list[tuple[
     return edits
 
 
-async def links(db: Database, sid: str) -> list[dict[str, Any]]:
+async def details(db: Database, sid: str) -> dict[str, Any]:
     async with db._connect() as conn:
+        history = await conn.execute_fetchall("SELECT history_revision, quote_ids_json FROM sessions WHERE id = ?", (sid,))
         rows = await conn.execute_fetchall(
-            """SELECT s.id, s.title, CASE WHEN parent = ? THEN anchor ELSE point END,
+            """SELECT s.id, s.title, here.id, there.id,
                       child = ?, saved
                FROM session_forks JOIN sessions s ON s.id = CASE WHEN parent = ? THEN child ELSE parent END
+               LEFT JOIN messages here ON here.session_id = ? AND here.id = CASE WHEN parent = ? THEN anchor ELSE point END
+               LEFT JOIN messages there ON there.session_id = s.id AND there.id = CASE WHEN parent = ? THEN point ELSE anchor END
                WHERE (parent = ? OR child = ?) AND s.deleted_at IS NULL ORDER BY session_forks.rowid""",
-            (sid,) * 5,
+            (sid,) * 7,
         )
-    return [
-        dict(session_id=other, title=title, message_id=mid, parent=bool(parent), saved=bool(saved))
-        for other, title, mid, parent, saved in rows
+    links = [
+        dict(session_id=other, title=title, message_id=mid, target_id=target, parent=bool(parent), saved=bool(saved))
+        for other, title, mid, target, parent, saved in rows
     ]
+    revision, ids = history[0] if history else (0, "{}")
+    return dict(forks=links, history_revision=revision, quote_ids=json.loads(ids))
 
 
 async def message_ids(db: Database, sid: str) -> list[tuple[str, str]]:
@@ -101,6 +108,22 @@ async def _copy_prefix(conn: aiosqlite.Connection, sid: str, child: str, pairs: 
     )
 
 
+async def _quotes(conn: aiosqlite.Connection, child: str, previous: str, copies: dict[str, str]) -> None:
+    # Resolve links for the screen. Leave the person's words and the model prefix byte for byte intact.
+    prior = json.loads(previous)
+    quotes = await conn.execute_fetchall(
+        "SELECT content FROM messages WHERE session_id = ? AND instr(content, '> [message ') > 0", (child,)
+    )
+    aliases = {}
+    for text, in quotes:
+        for old in re.findall(r"^> \[message ([\w-]{1,128})\]$", text, re.MULTILINE):
+            mid = prior.get(old, old)
+            if old != (new := copies.get(mid, mid)):
+                aliases[old] = new
+    if aliases:
+        await conn.execute("UPDATE sessions SET quote_ids_json = ? WHERE id = ?", (json.dumps(aliases), child))
+
+
 async def branch(
     db: Database, session: SessionSummary, messages: list[tuple[str, str]], index: int,
     *, rewind: bool, title: str, work: str,
@@ -119,7 +142,7 @@ async def branch(
                 "SELECT id, role FROM messages WHERE session_id = ? ORDER BY seq, rowid", (sid,)
             )
             row = await conn.execute_fetchall(
-                "SELECT updated_at FROM sessions WHERE id = ? AND deleted_at IS NULL", (sid,)
+                "SELECT updated_at, quote_ids_json FROM sessions WHERE id = ? AND deleted_at IS NULL", (sid,)
             )
             if current != messages or not row or row[0][0] != session.updated_at:
                 raise Changed()
@@ -161,9 +184,11 @@ async def branch(
                 )
                 await conn.execute(
                     """UPDATE sessions SET agent_refs_json = '{}', plan_steps_json = '[]', current_focus = NULL,
+                       history_revision = history_revision + 1,
                        run_outcome = NULL, run_detail = NULL, run_detail_json = NULL, run_started_at = NULL,
                        run_ended_at = NULL, updated_at = ? WHERE id = ?""", (now, sid),
                 )
+            await _quotes(conn, child, row[0][1], dict(prefix))
             await conn.execute(
                 "INSERT INTO session_forks(child, parent, anchor, point, saved) VALUES (?, ?, ?, ?, ?)",
                 (child, sid, anchor, point, rewind),

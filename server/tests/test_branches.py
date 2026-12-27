@@ -107,6 +107,25 @@ def test_rewind_requires_a_decision_and_the_tail_it_named(client: TestClient, tm
     assert history(client, path) == ["one", "two"]
 
 
+def test_copied_quotes_still_lead_to_their_answers(client: TestClient, tmp_path: Path) -> None:
+    path = session(client, tmp_path)
+    say(client, path, "opening")
+    say(client, path, "answer", "assistant")
+    text = "> [message answer]\n> answer\nWhy?"
+    say(client, path, text)
+    saved = "/api/sessions/" + rewind(client, path, text)["fork_id"]
+    original = client.get(path).json()
+    assert original["history_revision"] == 1
+    assert original["forks"][0]["target_id"] == text
+    for _ in range(2):
+        detail = client.get(saved).json()
+        first, answer, quoted = detail["messages"]
+        assert detail["quote_ids"]["answer"] == answer["id"]
+        assert quoted["content"] == text
+        result = client.post(saved + "/fork", json={"message_id": quoted["id"]})
+        saved = "/api/sessions/" + result.json()["fork_id"]
+
+
 def test_no_more_rights_and_no_new_grants(client: TestClient, tmp_path: Path) -> None:
     assert client.portal
     db = client.app.state.db

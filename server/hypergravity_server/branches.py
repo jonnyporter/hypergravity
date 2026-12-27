@@ -173,4 +173,5 @@ async def split(request: Request, sid: str, body: Point) -> dict[str, Any]:
             raise HTTPException(409, words.PARTIAL_REWIND if plan.files else words.THREAD_CHANGED) from None
         keeper.forked(child, title, fork)
         keeper.tell(sid)
+        await state.agent.broadcaster.broadcast(sid, {"type": "conversation_changed"})
     return dict(session_id=sid, fork_id=child, files=plan.files, kept=plan.kept)

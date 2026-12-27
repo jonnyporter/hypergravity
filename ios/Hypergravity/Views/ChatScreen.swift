@@ -1217,6 +1217,7 @@ private struct Conversation: View {
     let onResetCare: () -> Void
 
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var tipJar: TipJarManager
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1236,7 +1237,19 @@ private struct Conversation: View {
     }
 
     private var isEmpty: Bool {
-        chat.items.isEmpty && chat.need?.approval == nil && chat.socket.queuedSteers.isEmpty
+        chat.items.isEmpty && chat.need?.approval == nil && chat.socket.queuedSteers.isEmpty && chat.socket.forks?.isEmpty != false
+    }
+
+    private var mayBranch: Bool {
+        appState.deviceRights == .all && chat.session.isWritableHere
+    }
+
+    private func openFork(_ id: String, _ point: String?) {
+        navigator.openSession(id: id, messageID: point, in: appState, tipJar: tipJar)
+    }
+
+    private func branchMenu(_ message: ChatMessage) -> some View {
+        BranchMenu(socket: chat.socket, messageID: message.id, allowed: mayBranch, open: openFork)
     }
 
     private var appHost: MCPAppHost {
@@ -1256,6 +1269,7 @@ private struct Conversation: View {
             }
         } else {
             let items = chat.items
+            let links = ForkLinks.positions(chat.socket.forks, in: items)
             let hidden = window.hidden(of: items.count)
             let jumpKey = JumpKey(
                 messageID: chat.targetMessageID,
@@ -1269,12 +1283,14 @@ private struct Conversation: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        ForkLinks(links: links[""], open: openFork)
                         if hidden > 0 {
                             EarlierMessages(count: hidden) { showEarlier() }
                         }
                         ForEach(items.dropFirst(hidden)) { item in
                             view(for: item, lastAnswer: lastAnswer)
                                 .id(item.id)
+                            ForkLinks(links: links[item.id], open: openFork)
                         }
                         ending
                     }
@@ -1404,6 +1420,7 @@ private struct Conversation: View {
                         Button(Copy.Speaking.readAloud) { chat.readAnswer(message.content) }
                         Button(Copy.Screen.labelCopy) { UIPasteboard.general.string = message.content }
                     }
+                    branchMenu(message)
                 }
             } else if message.wasAsked?.isHandOver == true {
                 HandOverMessageRow(
@@ -1412,8 +1429,9 @@ private struct Conversation: View {
                     isLatestHandOver: message.id == HandOverTranscriptLine.latestHandOverMessageID(in: chat.socket.messages),
                     agents: appState.agents
                 )
+                .contextMenu { branchMenu(message) }
             } else {
-                QuoteLinks(text: message.content) { chat.jump(to: $0) }
+                QuoteLinks(text: message.content) { chat.jump(to: chat.socket.quotedMessage($0)) }
                 SentMessage(
                     message: message,
                     note: message.role == .steer ? Copy.Screen.labelSentWhileWorking("\(TimestampFormatter.short(message.createdAt))") : nil
@@ -1424,6 +1442,7 @@ private struct Conversation: View {
                         chat.voice.cancelAll()
                         restoring = message
                     }
+                    branchMenu(message)
                 }
             }
         case let .activity(activity):
@@ -1431,6 +1450,7 @@ private struct Conversation: View {
                 steps: activity.steps, seconds: chat.stepSeconds,
                 visibleCount: expandedActivityIDs.contains(activity.id) ? activity.steps.count : 7
             )
+            .contextMenu { ActivityBranches(socket: chat.socket, activity: activity, allowed: mayBranch, open: openFork) }
             let did = chat.socket.computer.steps(of: activity.steps.flatMap { $0.tools.map(\.id) })
             if !did.isEmpty {
                 ComputerStepsList(steps: did, arrived: chat.socket.computer.arrived) { await chat.socket.computerPicture($0) }

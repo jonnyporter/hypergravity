@@ -17290,6 +17290,50 @@
         }
       }
     },
+    "Screen.forkAfter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fork after this message"
+          }
+        }
+      }
+    },
+    "Screen.rewindBefore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go back before this message"
+          }
+        }
+      }
+    },
+    "Screen.rewindFiles": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go back with files…"
+          }
+        }
+      }
+    },
+    "Screen.messageNumber": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message {1}"
+          }
+        }
+      }
+    },
     "Screen.sideHint": {
       "extractionState": "manual",
       "localizations": {

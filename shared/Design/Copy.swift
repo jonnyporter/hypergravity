@@ -10072,6 +10072,10 @@ extension Copy {
         static var quietSteps: String { tr("Screen.quietSteps", "Quiet view") } // words: draft
         static var sideHint: String { tr("Screen.sideHint", "Uses recent messages. The answer stays out of the conversation.") } // words: draft
         static var sideQuestion: String { tr("Screen.sideQuestion", "Side question") } // words: draft
+        static var forkAfter: String { tr("Screen.forkAfter", "Fork after this message") } // words: draft
+        static var rewindBefore: String { tr("Screen.rewindBefore", "Go back before this message") } // words: draft
+        static var rewindFiles: String { tr("Screen.rewindFiles", "Go back with files…") } // words: draft
+        static func messageNumber(_ count: Int) -> String { tr("Screen.messageNumber", "Message {1}", CountWords.number(count)) } // words: draft
         static func unresolvedNotes(_ count: Int) -> String {
             trPlural("Screen.unresolvedNotes", count, "{1} unresolved comment", "{1} unresolved comments", CountWords.number(count))
         }

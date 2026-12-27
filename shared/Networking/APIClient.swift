@@ -416,6 +416,13 @@ actor APIClient {
         try await send(method: "GET", path: "/api/sessions/\(id)", timeout: 15)
     }
 
+    func branch(sessionID: String, request: BranchRequest) async throws -> BranchRequest.Result {
+        if request.lastID == nil {
+            return try await send(method: "POST", path: "/api/sessions/\(sessionID)/fork", body: request, timeout: 30)
+        }
+        return try await send(method: "POST", path: "/api/sessions/\(sessionID)/rewind", body: request, timeout: 120)
+    }
+
     func updateSession(id: String, request: UpdateSessionRequest) async throws -> SessionSummary {
         try await send(method: "PATCH", path: "/api/sessions/\(id)", body: request, timeout: 15)
     }

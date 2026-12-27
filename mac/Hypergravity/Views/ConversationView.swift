@@ -431,8 +431,27 @@ struct ConversationView: View {
         return nil
     }
 
+    private func openFork(_ id: String, _ point: String?) {
+        guard let client = app.client else { return }
+        Task {
+            do {
+                let detail = try await client.fetchSessionDetail(id: id)
+                app.cacheSession(detail.session)
+                app.refresh()
+                if window.isSingle {
+                    Desk.shared.show(id)
+                } else if window.sessionID == socket.sessionID {
+                    window.show(id, messageID: point)
+                }
+            } catch {
+                if !error.isCancellation { socket.lastError = error.localizedDescription }
+            }
+        }
+    }
+
     private func transcript(_ now: Standing) -> some View {
         let items = items
+        let links = ForkLinks.positions(socket.forks, in: items)
         let hidden = earlier.hidden(of: items.count)
         let latestHandOverID = HandOverTranscriptMeta.latestHandOverMessageID(in: socket.messages)
         let jumpKey = JumpKey(
@@ -446,6 +465,7 @@ struct ConversationView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
+                    ForkLinks(links: links[""], open: openFork)
                     if hidden > 0 {
                         EarlierMessages(count: hidden) {
                             end.keepPlace()
@@ -461,6 +481,9 @@ struct ConversationView: View {
                         }()
                         TranscriptItemView(
                             sessionID: session.id,
+                            socket: socket,
+                            writable: session.isWritableHere,
+                            openFork: openFork,
                             item: item,
                             quote: { quoting = $0 },
                             seconds: conversation.seconds,
@@ -471,6 +494,7 @@ struct ConversationView: View {
                             isLastAnswer: item.id == lastAnswerID
                         )
                         .id(item.id)
+                        ForkLinks(links: links[item.id], open: openFork)
                         if case let .activity(activity) = item {
                             let calls = activity.steps.flatMap { step in (step.tools + step.subAgents.flatMap(\.tools)).map(\.id) }
                             let done = socket.computer.steps(of: calls)
@@ -666,7 +690,7 @@ struct ConversationView: View {
 
     /// Nothing was said in it yet. Before the Mac has answered, only its count of messages tells.
     private var isBlank: Bool {
-        guard socket.messages.isEmpty, socket.queuedSteers.isEmpty, !isWorking else { return false }
+        guard socket.messages.isEmpty, socket.queuedSteers.isEmpty, socket.forks?.isEmpty != false, !isWorking else { return false }
         return socket.hasHistory || session.messageCount == 0
     }
 
@@ -1485,6 +1509,9 @@ private struct TranscriptItemView: View {
     @Environment(WindowModel.self) private var window
 
     let sessionID: String
+    let socket: SessionSocket
+    let writable: Bool
+    let openFork: (String, String?) -> Void
     let item: TranscriptItem
     let quote: (ChatMessage) -> Void
     let seconds: [String: Double]
@@ -1508,6 +1535,7 @@ private struct TranscriptItemView: View {
                     Button(Copy.Speaking.readAloud) {
                         _ = MacSpeechPlayback.shared.toggleAnswer(message.content, sessionID: sessionID)
                     }
+                    branchMenu(message)
                 }
         case let .message(message):
             if let asked = message.wasAsked, asked.isHandOver {
@@ -1518,8 +1546,9 @@ private struct TranscriptItemView: View {
                     isLatest: message.id == latestHandOverID,
                     agents: agents
                 )
+                .contextMenu { branchMenu(message) }
             } else {
-                QuoteLinks(text: message.content) { window.setTargetMessage($0) }
+                QuoteLinks(text: message.content) { window.setTargetMessage(socket.quotedMessage($0)) }
                 SentMessage(
                     message: message,
                     note: message.role == .steer ? Copy.Screen.labelSentWhileWorking2 : nil,
@@ -1528,11 +1557,17 @@ private struct TranscriptItemView: View {
                 .contextMenu {
                     Button(Copy.Screen.labelCopyMessage) { Clipboard.copy(message.content) }
                     Button(Copy.Screen.labelRestoreFilesToBeforeThis2) { window.ask = .restore(sessionID, before: message.id) }
+                    branchMenu(message)
                 }
             }
         case let .activity(activity):
             StepList(steps: activity.steps, seconds: seconds, visibleCount: visibleStepCount)
+                .contextMenu { ActivityBranches(socket: socket, activity: activity, allowed: writable, open: openFork) }
         }
+    }
+
+    private func branchMenu(_ message: ChatMessage) -> some View {
+        BranchMenu(socket: socket, messageID: message.id, allowed: writable, open: openFork)
     }
 }
 

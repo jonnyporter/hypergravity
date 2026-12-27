@@ -1846,6 +1846,9 @@ struct DeleteSessionResponse: Codable, Equatable, Sendable {
 struct SessionDetail: Codable, Equatable, Sendable {
     let session: SessionSummary
     let messages: [ChatMessage]
+    var forks: [ForkLink]?
+    var historyRevision: Int?
+    var quoteIDs: [String: String]?
     let pendingApprovals: [ApprovalRequest]
     let pendingQuestions: [UserQuestion]
     let queuedSteers: [QueuedSteer]
@@ -1866,6 +1869,9 @@ struct SessionDetail: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case session
         case messages
+        case forks
+        case historyRevision = "history_revision"
+        case quoteIDs = "quote_ids"
         case pendingApprovals = "pending_approvals"
         case pendingQuestions = "pending_questions"
         case queuedSteers = "queued_steers"
@@ -1907,6 +1913,9 @@ struct SessionDetail: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         session = try c.decode(SessionSummary.self, forKey: .session)
         messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
+        forks = try c.decodeIfPresent([ForkLink].self, forKey: .forks)
+        historyRevision = try c.decodeIfPresent(Int.self, forKey: .historyRevision)
+        quoteIDs = try c.decodeIfPresent([String: String].self, forKey: .quoteIDs)
         pendingApprovals = try c.decodeIfPresent([ApprovalRequest].self, forKey: .pendingApprovals) ?? []
         pendingQuestions = try c.decodeIfPresent([UserQuestion].self, forKey: .pendingQuestions) ?? []
         queuedSteers = try c.decodeIfPresent([QueuedSteer].self, forKey: .queuedSteers) ?? []
@@ -2599,6 +2608,7 @@ enum ServerEvent: Decodable, Sendable {
     case toolCallUpdated(messageID: String, toolCall: ToolCallItem)
     case turnCompleted(message: ChatMessage, outcome: String?)
     case workUpdated(Work)
+    case conversationChanged
     case reviewUpdated(ChangeReview)
     case guestSuggestion(GuestSuggestion)
     case checkOutput(check: String, text: String)
@@ -2736,6 +2746,8 @@ enum ServerEvent: Decodable, Sendable {
             self = .turnCompleted(message: msg, outcome: outcome)
         case "work_updated":
             self = .workUpdated(try c.decode(Work.self, forKey: .work))
+        case "conversation_changed":
+            self = .conversationChanged
         case "review_updated":
             self = .reviewUpdated(try c.decode(ChangeReview.self, forKey: .review))
         case "check_output":

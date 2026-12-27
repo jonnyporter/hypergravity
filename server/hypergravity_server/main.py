@@ -1834,6 +1834,7 @@ def create_app(
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
         session = _as_it_is_now(session, request)
+        history = await branch_store.details(database, session_id)
         messages = await database.list_messages(session_id)
         pending_approvals = await database.list_pending_approvals(session_id)
         pending_questions = await database.list_pending_questions(session_id)
@@ -1850,7 +1851,7 @@ def create_app(
             active_started_at=session.active_started_at,
         )
         suggestions = await request.app.state.guests.list_suggestions(session_id)
-        return {**detail.model_dump(), "suggestions": suggestions, "forks": await branch_store.links(database, session_id)}
+        return {**detail.model_dump(), "suggestions": suggestions, **history}
 
     @app.post("/api/sessions/{session_id}/fork", dependencies=all_guards)
     async def fork_session(session_id: str, body: branches.Point, request: Request) -> dict[str, Any]:

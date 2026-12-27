@@ -660,6 +660,8 @@ _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("agent_id", "TEXT NOT NULL DEFAULT 'local'"),
     # What each other agent calls this conversation, and the last message it knows of.
     ("agent_refs_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("history_revision", "INTEGER NOT NULL DEFAULT 0"),
+    ("quote_ids_json", "TEXT NOT NULL DEFAULT '{}'"),
     ("copy_of", "TEXT"),
     ("pinned", "INTEGER NOT NULL DEFAULT 0"),
     ("later_until", "TEXT"),
