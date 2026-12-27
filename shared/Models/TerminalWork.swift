@@ -178,7 +178,7 @@ struct TerminalCreateRequest: Encodable, Equatable, Sendable {
 }
 
 /// Scrubbed scrollback response from `GET /api/terminals/{id}/log`.
-struct TerminalLogResponse: Decodable, Equatable, Sendable {
+struct TerminalLogResponse: BinaryResponse, Equatable, Sendable {
     var dataBase64: String?
     var text: String?
     var isHistory: Bool
@@ -187,6 +187,10 @@ struct TerminalLogResponse: Decodable, Equatable, Sendable {
         case text
         case dataBase64 = "data"
         case isHistory = "is_history"
+    }
+
+    init(bytes: Data) {
+        self.init(dataBase64: bytes.base64EncodedString())
     }
 
     init(dataBase64: String? = nil, text: String? = nil, isHistory: Bool = true) {

@@ -55,6 +55,7 @@ final class Journeys: XCTestCase {
         if name.contains("test23") {
             helper["PYTHONPATH"] = try XCTUnwrap(env["HG_OLD_SERVER"])
         }
+        if name.contains("test21") { helper["SHELL"] = "/bin/sh" }
         let startup = helper
         var launch = ["-m", "hypergravity_server.cli"]
         if name.contains("test04"), env["HG_SAMPLE_CHECK"] == "1" {

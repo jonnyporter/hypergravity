@@ -1,6 +1,10 @@
 import Darwin
 import Foundation
 
+protocol BinaryResponse: Decodable {
+    init(bytes: Data)
+}
+
 enum APIError: LocalizedError, Sendable {
     case notConfigured
     case invalidURL(String)
@@ -645,6 +649,8 @@ actor APIClient {
             method, path, queryItems: queryItems, bodyData: bodyData, on: route, timeout: timeout
         )
         guard (200...299).contains(status) else { throw failure(status, data) }
+        if let binary = Response.self as? any BinaryResponse.Type,
+           let result = binary.init(bytes: data) as? Response { return result }
         do {
             return try decoder.decode(Response.self, from: data)
         } catch {
