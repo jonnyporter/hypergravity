@@ -243,8 +243,11 @@ struct FilesScreen: View {
                             else if lookup.names.isEmpty, lookup.lines.isEmpty { quiet(Copy.Files.nothing) }
                         }
                     } else {
-                        line(Copy.Env.title, Copy.Env.whatItIs) { navigator.open(.chatEnv(chat)) }
-                        Rule().padding(.horizontal, Space.side)
+                        // A conversation without a project has none.
+                        if !chat.session.withoutProject {
+                            line(Copy.Env.title, Copy.Env.whatItIs, icon: .key) { navigator.open(.chatEnv(chat)) }
+                            Rule().padding(.horizontal, Space.side)
+                        }
                         if let problem = tree.problem, UpdateNote.isOne(problem) { UpdateNote(text: problem) { Task { await tree.load() } } }
                         else if let problem = tree.problem {
                             quiet(problem)
@@ -283,11 +286,14 @@ struct FilesScreen: View {
         if besideFile != nil { navigator.replaceTop(with: route) } else { navigator.open(route) }
     }
 
-    private func line(_ title: String, _ note: String, isCode: Bool = false, action: @escaping () -> Void) -> some View {
+    private func line(_ title: String, _ note: String, icon: Icon? = nil, isCode: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title).type(isCode ? Sized.mono : .body).foregroundStyle(HG.ink).lineLimit(1)
-                if !note.isEmpty { Text(verbatim: note).type(.small).foregroundStyle(HG.muted).lineLimit(1).truncationMode(.head) }
+            HStack(spacing: 12) {
+                if let icon { IconView(icon, size: Sized.iconSmall, color: HG.dim) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: title).type(isCode ? Sized.mono : .body).foregroundStyle(HG.ink).lineLimit(1)
+                    if !note.isEmpty { Text(verbatim: note).type(.small).foregroundStyle(HG.muted).lineLimit(1).truncationMode(.head) }
+                }
             }
             .padding(.horizontal, Space.side)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
@@ -307,10 +313,11 @@ private struct TreeLine: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Chevron().rotationEffect(.degrees(isOpen ? 90 : 0)).foregroundStyle(HG.dim).opacity(row.file.isFolder ? 1 : 0).accessibilityHidden(true)
+            HStack(spacing: 12) {
+                IconView(MadeFiles.kind(of: row.file).icon, size: Sized.iconSmall, color: HG.dim)
                 Text(verbatim: row.file.name).type(.body).foregroundStyle(row.file.isIgnored && !row.file.name.hasPrefix(".env") ? HG.dim : HG.ink).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
+                if row.file.isFolder { Chevron().rotationEffect(.degrees(isOpen ? 90 : 0)).foregroundStyle(HG.dim).accessibilityHidden(true) }
             }
             .padding(.leading, Space.side + CGFloat(row.depth) * 18)
             .padding(.trailing, Space.side)

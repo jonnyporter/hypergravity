@@ -291,6 +291,7 @@ private struct FileRow: View {
                     if row.file.isFolder { Chevron(direction: isOpen ? .down : .forward, width: isOpen ? 8 : 4.5, lineWidth: 1.4).foregroundStyle(HG.dim) }
                 }
                 .frame(width: 10)
+                IconView(MadeFiles.kind(of: row.file).icon, size: Sized.iconSmall, color: HG.dim)
                 Text(verbatim: row.file.name).type(.macMono).foregroundStyle(color).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
                 if let state = row.file.state {
