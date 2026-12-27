@@ -24,7 +24,7 @@ async def test_speed_follows_the_session_only_for_a_person(
     assert found("codex", session.model_id) == "2x speed, increased usage"
     assert found("codex", "gpt-plain") is None
     starts = [p for m, p in zip(desk.notes("method"), desk.notes("params")) if m == "turn/start"]
-    assert [p.get("serviceTierForTurn") for p in starts] == ["priority" if fast else None]
+    assert [p.get("serviceTierForTurn") for p in starts] == ["priority" if fast else "default"]
     assert (await desk.runner.db.get_session(session.id)).fast == speed
     assert not (await desk.runner.db.update_session(session.id, model_id="gpt-plain")).fast
 

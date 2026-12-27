@@ -237,6 +237,8 @@ class Codex:
                 "summary": "detailed",
             }
             runner = self._turn._runner
+            # Omitting the tier inherits a saved thread choice, including on resumed threads.
+            turn_params["serviceTierForTurn"] = "default"
             if (session.fast and not runner.night_tracks(session.id)
                     and not await runner.is_rule_session(session.id)
                     and runner.agents.fast_description(session.agent_id, session.model_id)):
@@ -254,7 +256,7 @@ class Codex:
             self._turn.close_prompt()
             await asyncio.shield(self._interrupt())
             raise
-        ending.fast = "serviceTierForTurn" in turn_params
+        ending.fast = turn_params["serviceTierForTurn"] == "priority"
         await record_ending(self._turn, ending)
         return ending
 

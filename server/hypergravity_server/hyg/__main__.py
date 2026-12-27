@@ -148,6 +148,7 @@ This Mac
   hyg report           preview diagnostics, --save FILE to save after review
   hyg status           model, memory, relay, and running sessions
   hyg agents           list available agents, sign-in NAME to sign in
+                       install NAME, check NAME or update NAME
   hyg limits           used this week and reset time of every plan
   hyg mcp              connect external agents over MCP, --skill for guide
   hyg models           list models on this Mac
