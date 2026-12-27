@@ -113,17 +113,32 @@ struct FolderTests {
     @Test("Says when files or branches change, and only for the folders it was asked about")
     func watch() async throws {
         let talk = try Talk("copy work; copy other")
+        let system = SystemTells(realPath(talk.base.path))
         let paths = [talk.path(), talk.path("work"), talk.path("gone")]
         #expect(await talk.ask("watch", ["paths": paths]).ok.paths.items.map(\.words) == [talk.path(), talk.path("work")])
-        try await Task.sleep(for: .seconds(1.5))
-        let before = talk.said().count
+        var before = talk.said().count
         func news() -> Set<String> { Set(talk.said().dropFirst(before).filter { $0.event.words == "changed" }.compactMap(\.path.words)) }
+        // Only what the system tells can be passed on, and a busy one is minutes behind.
+        func told(_ files: String...) async throws {
+            guard await talk.waits(seconds: 240, until: { files.allSatisfy(system.hasTold) }) else { try Test.cancel("The system has not told of \(files) for four minutes") }
+        }
+        try talk.run("print first > first.txt")
+        try talk.run("print first > first.txt", in: "work")
+        try await told(talk.path() + "/first.txt", talk.path("work") + "/first.txt")
+        _ = await talk.waits(seconds: 20) { news() == [talk.path(), talk.path("work")] }
+        #expect(news() == [talk.path(), talk.path("work")])
+        try await Task.sleep(for: .seconds(1.5))
+        before = talk.said().count
 
         try talk.run("print x > x.txt", in: "other")
         try talk.run("print x > x.txt", in: "work")
-        #expect(await talk.waits { !news().isEmpty } && news() == [talk.path("work")])
+        try await told(talk.path("other") + "/x.txt", talk.path("work") + "/x.txt")
+        _ = await talk.waits(seconds: 20) { !news().isEmpty }
+        #expect(news() == [talk.path("work")])
         try talk.run("git commit -q --allow-empty -m 'Main moves on'")
-        #expect(await talk.waits { news() == [talk.path(), talk.path("work")] })
+        try await told(talk.path() + "/.git/refs/heads/main")
+        _ = await talk.waits(seconds: 20) { news() == [talk.path(), talk.path("work")] }
+        #expect(news() == [talk.path(), talk.path("work")])
     }
 
     @Test("Retiring the last folder watcher lets the engine close its database")
@@ -149,7 +164,7 @@ struct FolderTests {
         let before = talk.said().count
         try talk.run("git commit -q --allow-empty -m 'Main moves on'")
         _ = await talk.ask("watch", ["paths": [talk.path(), talk.path("work")]])
-        #expect(await talk.waits { talk.said().dropFirst(before).contains { $0.event.words == "changed" && $0.path.words == talk.path() } })
+        #expect(await talk.waits(seconds: 150) { talk.said().dropFirst(before).contains { $0.event.words == "changed" && $0.path.words == talk.path() } })
     }
 
     @Test("A repository with 20,000 files is read in under a second")
