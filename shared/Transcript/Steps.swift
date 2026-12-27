@@ -895,6 +895,8 @@ private struct StepTrailing: View {
 extension EnvironmentValues {
     /// Off while the Mac does not answer, so that nothing old looks as if it were happening now.
     @Entry var isMacInReach = true
+    /// Undo for a step that emptied a file. `nil` where nothing can be done about it.
+    @Entry var putBackStep: (@MainActor @Sendable (String) -> Void)? = nil
 }
 
 /// Once a second from the start on, or only once while nobody can see it.
@@ -973,6 +975,9 @@ private struct ToolDetails: View {
     let tool: ToolCallItem
     let showsTitle: Bool
 
+    @Environment(\.putBackStep) private var putBack
+    @Environment(\.isMacInReach) private var isMacInReach
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if showsTitle {
@@ -983,8 +988,16 @@ private struct ToolDetails: View {
             }
             if let raw = tool.diffPreview, !raw.isEmpty {
                 DiffView(path: tool.parsedArguments["path"] as? String ?? "Changes", diff: .cached(raw))
+                if tool.kept != nil, let output = StepWords.readableOutput(tool) {
+                    OutputBox(text: output, isRunning: false, isBad: false)
+                }
             } else if let output = StepWords.readableOutput(tool) {
                 OutputBox(text: output, isRunning: tool.status == .running, isBad: tool.status == .error && tool.name != "run_command")
+            }
+            if tool.kept != nil, let putBack {
+                Button(Copy.Screen.labelUndo) { putBack(tool.id) }
+                    .buttonStyle(.quiet(HG.ink, .small, alignment: .leading))
+                    .disabled(!isMacInReach)
             }
         }
     }

@@ -44,8 +44,8 @@ T = TypeVar("T")
 
 OWNER_KIND_NIGHT = "night"
 DEFAULT_MORNING_HOUR = 7
-MIN_MORNING_HOUR = 4
-MAX_MORNING_HOUR = 11
+MIN_MORNING_HOUR = 0
+MAX_MORNING_HOUR = 23
 DEFAULT_DISK_FLOOR_GB = NIGHT_DISK_FLOOR_GB
 MIN_DISK_FLOOR_GB = 1.0
 MAX_DISK_FLOOR_GB = 100.0
@@ -491,9 +491,9 @@ async def verify_git_project(folder: str) -> str:
 
 def _validate_morning_hour(value: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise NightValidationError("Morning hour must be an integer between 4 and 11.")
+        raise NightValidationError("Morning hour must be an integer between 0 and 23.")
     if not (MIN_MORNING_HOUR <= value <= MAX_MORNING_HOUR):
-        raise NightValidationError("Morning hour must be between 4 and 11.")
+        raise NightValidationError("Morning hour must be between 0 and 23.")
     return value
 
 

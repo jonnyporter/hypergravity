@@ -454,7 +454,7 @@ def test_night_lifecycle_events_and_no_git_probe(
             assert reordered.json()["plan_hash"] != plan_before["plan_hash"]
             assert ws.receive_json()["type"] == "night_updated"
 
-            assert client.patch("/api/night/settings", json={"morning_hour": 3}).status_code == 422
+            assert client.patch("/api/night/settings", json={"morning_hour": 24}).status_code == 422
             assert client.patch("/api/night/settings", json={"disk_floor_gb": 0.5}).status_code == 422
             assert client.patch("/api/night/settings", json={"morning_hour": True}).status_code == 422
             settings = client.patch(

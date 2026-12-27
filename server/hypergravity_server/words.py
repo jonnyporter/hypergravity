@@ -526,6 +526,18 @@ def file_now_empty(file: str, undo: bool, kept: str) -> Sentence:
     return said
 
 
+def file_put_back(file: str) -> Sentence:
+    return _i.t("file_put_back", "{name} is back as it was.", name=Path(file).name or file)  # words: draft
+
+
+def nothing_kept() -> Sentence:
+    return _i.t("nothing_kept", "The text from before is no longer kept.")  # words: draft
+
+
+def changed_since(kept: str) -> Sentence:
+    return _i.t("changed_since", "The file has changed since. The text from before is still in {kept}.", kept=kept)  # words: draft
+
+
 # Stopped because disk space fell below the guard floor or dropped too fast.
 def guard_disk_low(at: str, free_gb: float) -> Line:
     when = _i.t("guard_disk_low", " {at}", at=at) if at else ""
@@ -2660,7 +2672,7 @@ NIGHT_FIT_UNKNOWN: Part = _i.Word("NIGHT_FIT_UNKNOWN", "Fits, limit unknown")
 NIGHT_WAIT_LIMIT: Part = _i.Word("NIGHT_WAIT_LIMIT", "Waiting, near limit")
 
 # words: draft
-NIGHT_WAIT_NO_AGENT: Part = _i.Word("NIGHT_WAIT_NO_AGENT", "No agent available before morning")
+NIGHT_WAIT_NO_AGENT: Part = _i.Word("NIGHT_WAIT_NO_AGENT", "No agent available in time")
 
 
 # words: draft
@@ -2724,7 +2736,7 @@ NIGHT_NEEDS_REVIEW: Sentence = _i.Word("NIGHT_NEEDS_REVIEW", "Review this task�
 NIGHT_RESTRICTED_SANDBOX: Sentence = _i.Word("NIGHT_RESTRICTED_SANDBOX", "Night shift doesn’t allow unrestricted access.")
 
 # words: draft
-NIGHT_NO_TASKS: Sentence = _i.Word("NIGHT_NO_TASKS", "No tasks queued for tonight.")
+NIGHT_NO_TASKS: Sentence = _i.Word("NIGHT_NO_TASKS", "No tasks queued.")
 
 # words: draft
 NIGHT_ALREADY_RUNNING: Sentence = _i.Word("NIGHT_ALREADY_RUNNING", "Night shift is already running.")
@@ -2733,10 +2745,10 @@ NIGHT_ALREADY_RUNNING: Sentence = _i.Word("NIGHT_ALREADY_RUNNING", "Night shift 
 NIGHT_NO_ACTIVE_SHIFT: Sentence = _i.Word("NIGHT_NO_ACTIVE_SHIFT", "Night shift isn’t running.")
 
 # words: draft
-NIGHT_PLAN_CHANGED: Sentence = _i.Word("NIGHT_PLAN_CHANGED", "Tonight’s plan changed. Review it before starting.")
+NIGHT_PLAN_CHANGED: Sentence = _i.Word("NIGHT_PLAN_CHANGED", "The plan changed. Review it before starting.")
 
 # words: draft
-NIGHT_NO_REPORT: Sentence = _i.Word("NIGHT_NO_REPORT", "No morning report yet.")
+NIGHT_NO_REPORT: Sentence = _i.Word("NIGHT_NO_REPORT", "No report yet.")
 
 # words: draft
 NIGHT_TASK_NOT_FOUND: Sentence = _i.Word("NIGHT_TASK_NOT_FOUND", "Night task not found.")

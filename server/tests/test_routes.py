@@ -242,6 +242,7 @@ _ROUTES = {
     f"POST {_SESSION}/git/bring-back": 404,
     f"POST {_SESSION}/git/branch": 404,
     f"POST {_SESSION}/git/pull-request": 404,
+    f"POST {_SESSION}/steps/{{call_id}}/put-back": 404,
     f"GET {_SESSION}/restore": 404,
     f"POST {_SESSION}/restore": 404,
     f"POST {_SESSION}/rewind": 422,

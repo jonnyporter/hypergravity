@@ -1747,6 +1747,14 @@ final class SessionSocket: ObservableObject {
         }
     }
 
+    func putBack(_ callID: String) async {
+        do {
+            try await apiClient.putBack(sessionID: sessionID, callID: callID)
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
     func changeSteer(_ steer: QueuedSteer, original: String, content: String?) async -> Bool {
         guard !cancellingSteerIDs.contains(steer.id), queuedSteers.contains(steer) else { return false }
         cancellingSteerIDs.insert(steer.id)

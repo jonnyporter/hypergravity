@@ -179,7 +179,7 @@ struct NightShiftView: View {
 
     private var settingsForm: some View {
         VStack(alignment: .leading) {
-            Stepper(settings.morningTargetLabel, value: $settings.morningHour, in: 4...11)
+            Stepper(settings.morningTargetLabel, value: $settings.morningHour, in: NightLimits.morningHourRange)
             Stepper(Copy.Screen.labelKeepGbFree("\(settings.diskFloorGB.formatted(.number.locale(AppLanguage.locale)))"), value: $settings.diskFloorGB, in: 1...100) // words: draft
             Toggle(Copy.Screen.labelOnlyWhenIdle, isOn: $settings.onlyWhenIdle) // words: draft
             Button(Copy.Night.save) {

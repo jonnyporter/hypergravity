@@ -1146,8 +1146,8 @@ RULES_NEW_PROMPT = _i.Word("hyg.RULES_NEW_PROMPT", "Describe the rule in one sen
 RULES_NEW_CONFIRM = _i.Word("hyg.RULES_NEW_CONFIRM", "Turn on this rule?")  # words: draft
 RULES_RESUME_CONFIRM = _i.Word("hyg.RULES_RESUME_CONFIRM", "Resume all enabled rules?")  # words: draft
 RULES_LIMITS_NOTE = (  # words: draft
-    _i.Word("hyg.RULES_LIMITS_NOTE", "Works in its own copy. Asks before merging, pushing, publishing, "
-    "sending, buying, deleting, or changing rules.")
+    _i.Word("hyg.RULES_LIMITS_NOTE", "Works in its own copy. Asks before merging, publishing or deleting outside it. "
+    "After outside text, before every change.")
 )
 RULES_WEBHOOK_SECRET_ONCE = (  # words: draft
     _i.Word("hyg.RULES_WEBHOOK_SECRET_ONCE", "Web message signing secret (shown once, save it now):")
@@ -1595,7 +1595,7 @@ NIGHT_SETTINGS_USAGE = (  # words: draft
     "[--only-when-idle | --anytime].")
 )
 NIGHT_IDLE_CONFLICT = _i.Word("hyg.NIGHT_IDLE_CONFLICT", "Use either --only-when-idle or --anytime, not both.")  # words: draft
-NIGHT_MORNING_RANGE = _i.Word("hyg.NIGHT_MORNING_RANGE", "Morning hour must be between 4 and 11.")  # words: draft
+NIGHT_MORNING_RANGE = _i.Word("hyg.NIGHT_MORNING_RANGE", "Choose an hour from 0 to 23.")  # words: draft
 NIGHT_FLOOR_RANGE = _i.Word("hyg.NIGHT_FLOOR_RANGE", "Minimum free disk space must be between 1 and 100 GB.")  # words: draft
 NIGHT_REPORT_USAGE = _i.Word("hyg.NIGHT_REPORT_USAGE", "Use hyg night report [SHIFT_ID] [--seen].")  # words: draft
 NIGHT_BAD_ID = _i.Word("hyg.NIGHT_BAD_ID", "Task or shift ID isn’t valid.")  # words: draft
@@ -1633,7 +1633,7 @@ NIGHT_NO_NOT_TOUCHED = _i.Word("hyg.NIGHT_NO_NOT_TOUCHED", "Won’t touch")  # w
 
 
 def night_task_added(task_id: str, title: str) -> str:
-    return _i.t("hyg.night_task_added", "Added to tonight: {task_id}  {title}", task_id=task_id, title=title)  # words: draft
+    return _i.t("hyg.night_task_added", "Added to the queue: {task_id}  {title}", task_id=task_id, title=title)  # words: draft
 
 
 def night_task_removed(task_id: str) -> str:
@@ -1676,7 +1676,7 @@ def night_settings_line(
 ) -> str:
     parts: list[str] = []
     if morning_label:
-        parts.append(_i.t("hyg.night_settings_line", "morning target {morning_label}", morning_label=morning_label))
+        parts.append(_i.t("hyg.night_settings_line", "done by {morning_label}", morning_label=morning_label))
     if disk_floor_gb is not None:
         parts.append(_i.t("hyg.night_settings_line.2", "minimum free disk space {_floor_gigabytes} GB", _floor_gigabytes=_floor_gigabytes(disk_floor_gb)))
     if only_when_idle is not None:
@@ -1688,7 +1688,7 @@ def night_settings_line(
 
 
 def night_plan_summary(fits: int, waits: int, morning_label: str) -> str:
-    return _i.t("hyg.night_plan_summary", "{fits} can run, {waits} waiting, morning target {morning_label}", fits=_i.number(fits, ","), waits=_i.number(waits, ","), morning_label=morning_label)  # words: draft
+    return _i.t("hyg.night_plan_summary", "{fits} can run, {waits} waiting, done by {morning_label}", fits=_i.number(fits, ","), waits=_i.number(waits, ","), morning_label=morning_label)  # words: draft
 
 
 def night_will_not_touch(items: list[str]) -> str:

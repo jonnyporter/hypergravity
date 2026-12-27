@@ -606,6 +606,7 @@ struct ConversationView: View {
             .keeps(end)
             .environment(\.inlineImageLoader, app.files.map { WorkspaceImages.loader($0.service, sessionID: session.id) })
             .environment(\.mcpAppHost, appHost)
+            .environment(\.putBackStep) { [socket] id in Task { await socket.putBack(id) } }
             .onChange(of: items.count, initial: true) { _, count in earlier.changed(count: count, isAtEnd: end.isAtEnd) }
             .onChange(of: socket.messages.count) { old, new in
                 if Self.shouldJumpToEndOnMessagesChange(

@@ -2297,6 +2297,8 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
     var questionID: String?
     var parentCallID: String?
     var helperName: String?
+    /// The text a file had before this step emptied it is kept, and can be put back.
+    var kept: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -2311,6 +2313,7 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
         case questionID = "question_id"
         case parentCallID = "parent_call_id"
         case helperName = "helper_name"
+        case kept
     }
 
     init(
@@ -2354,6 +2357,7 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
         parentCallID = (rawParent?.isEmpty == false) ? rawParent : nil
         let rawHelper = (c.kindly(.helperName) as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)
         helperName = (rawHelper?.isEmpty == false) ? rawHelper : nil
+        kept = c.kindly(.kept)
     }
 
     var parsedArguments: [String: Any] {

@@ -1380,6 +1380,7 @@ private struct Conversation: View {
                 .keeps(end)
                 .environment(\.inlineImageLoader, WorkspaceImages.loader(PhoneFiles.of(chat.client).service, sessionID: chat.session.id))
                 .environment(\.mcpAppHost, appHost)
+                .environment(\.putBackStep) { [socket = chat.socket] id in Task { await socket.putBack(id) } }
                 .scrollDismissesKeyboard(.interactively)
                 .pullForNews { await chat.socket.refreshNow() }
                 .overlay(alignment: .bottomTrailing) {

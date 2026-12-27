@@ -368,7 +368,7 @@ struct NightShiftLogicTests {
         #expect(!unsupported.canStart)
         #expect(!unsupported.isPrimaryEnabled)
 
-        var badSettings = NightSettings(morningHour: 3, diskFloorGB: 0.5)
+        var badSettings = NightSettings(morningHour: 24, diskFloorGB: 0.5)
         #expect(badSettings.validationErrors() == [.morningHour, .diskFloorGB])
         badSettings = NightSettings(morningHour: 7, diskFloorGB: 5.0)
         #expect(badSettings.isValid)
@@ -464,6 +464,12 @@ struct NightShiftLogicTests {
             #expect(!text.localizedCaseInsensitiveContains("please"))
             #expect(!text.localizedCaseInsensitiveContains("successfully"))
         }
+    }
+
+    @Test func anyHourCanEndTheWorkAndTheWordsFollowIt() {
+        #expect(NightSettings(morningHour: 18, diskFloorGB: 5).isValid)
+        #expect(Copy.Night.tonightSummary(tasks: 2, target: "7:00 AM", hour: 7) == "Tonight, 2 tasks queued, morning target 7:00 AM")
+        #expect(Copy.Night.tonightSummary(tasks: 2, target: "6:00 PM", hour: 18) == "2 tasks queued, done by 6:00 PM")
     }
 }
 
@@ -747,4 +753,5 @@ private func makeNightClient(port: Int, handler: @escaping NightStubURLProtocol.
         urlSessionConfiguration: config
     )
     return (client, log)
+
 }

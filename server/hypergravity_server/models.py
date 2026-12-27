@@ -257,6 +257,10 @@ class ToolCallItem(BaseModel):
     question_id: str | None = None
     parent_call_id: str | None = None
     helper_name: str | None = None
+    # A file this step emptied, whose text from before is kept and can be put back.
+    kept: str | None = None
+    kept_path: str | None = None
+    kept_after: str | None = None
 
 
 class Asked(BaseModel):

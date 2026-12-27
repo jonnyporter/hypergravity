@@ -18,8 +18,8 @@ from .models import AgentMode
 from .pacing import Pacer, Piece
 
 DEFAULT_MORNING_HOUR = 7
-MIN_MORNING_HOUR = 4
-MAX_MORNING_HOUR = 11
+MIN_MORNING_HOUR = 0
+MAX_MORNING_HOUR = 23
 
 # Fallback estimates until l5-3 (`outcomes.py`) supplies historical medians.
 DEFAULT_FIVE_HOUR_SHARE = 0.05
@@ -101,9 +101,9 @@ def compute_morning_target(
 ) -> tuple[datetime, datetime]:
     """Return `(local_now, morning_target)` with the offset valid at each timestamp."""
     if isinstance(morning_hour, bool) or not isinstance(morning_hour, int):
-        raise ValueError("Morning hour must be an integer between 4 and 11.")
+        raise ValueError("Morning hour must be an integer between 0 and 23.")
     if not (MIN_MORNING_HOUR <= morning_hour <= MAX_MORNING_HOUR):
-        raise ValueError("Morning hour must be between 4 and 11.")
+        raise ValueError("Morning hour must be between 0 and 23.")
 
     if tz is None:
         if now is None:

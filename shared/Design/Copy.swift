@@ -4223,7 +4223,9 @@ enum Copy {
         static var readSummaryHint: String { tr("Speaking.readSummaryHint", "Reads a summary of these changes aloud") } // words: draft
         static var micMode: String { tr("Speaking.micMode", "Microphone mode") } // words: draft
         static var firstMessage: String { tr("Speaking.firstMessage", "First message") } // words: draft
-        static var morningReport: String { tr("Speaking.morningReport", "Morning report") } // words: draft
+        static var morningReport: String {
+            NightLimits.nightHours.contains(NightLimits.chosenHour) ? tr("Speaking.morningReport", "Morning report") : tr("Speaking.morningReport.2", "Report") // words: draft
+        }
         // words: draft
         /// Where: mic button label. Longest: 16.
         static var dictate: String { tr("Speaking.dictate", "Dictate") }
@@ -4896,7 +4898,7 @@ enum Copy {
         // words: draft
         static var dstFoldNote: String { tr("Rules.dstFoldNote", "Clocks repeat this time in fall, so it runs once on the first occurrence.") }
         // words: draft
-        static var limitsNote: String { tr("Rules.limitsNote", "Works in its own copy. Asks before merging, pushing, publishing, sending, buying, deleting, or changing rules.") }
+        static var limitsNote: String { tr("Rules.limitsNote", "Works in its own copy. Asks before merging, publishing or deleting outside it. After outside text, before every change.") }
         // words: draft
         static var turnOn: String { tr("Rules.turnOn", "Turn on rule") }
         // words: draft
@@ -8156,17 +8158,25 @@ extension Copy {
         // words: draft
         static var lastNight: String { tr("Night.lastNight", "Last night") }
         // words: draft
-        static var queueForTonight: String { tr("Night.queueForTonight", "Queue for tonight") }
+        static var queueForTonight: String {
+            NightLimits.nightHours.contains(NightLimits.chosenHour) ? tr("Night.queueForTonight", "Queue for tonight") : tr("Night.queueForTonight.2", "Queue for later")
+        }
         // words: draft
         static let slashCommand = "/tonight"
         // words: draft
         static var addFromIssues: String { tr("Night.addFromIssues", "Add from issues") }
         // words: draft
-        static var editMorningTime: String { tr("Night.editMorningTime", "Edit morning time") }
+        static var editMorningTime: String {
+            NightLimits.nightHours.contains(NightLimits.chosenHour) ? tr("Night.editMorningTime", "Edit morning time") : tr("Night.editMorningTime.2", "Edit end time")
+        }
         // words: draft
-        static var emptyQueue: String { tr("Night.emptyQueue", "No tasks queued for tonight.") }
+        static var emptyQueue: String {
+            NightLimits.nightHours.contains(NightLimits.chosenHour) ? tr("Night.emptyQueue", "No tasks queued for tonight.") : tr("Night.emptyQueue.2", "No tasks queued.")
+        }
         // words: draft
-        static var buildingPlan: String { tr("Night.buildingPlan", "Building tonight’s plan") }
+        static var buildingPlan: String {
+            NightLimits.nightHours.contains(NightLimits.chosenHour) ? tr("Night.buildingPlan", "Building tonight’s plan") : tr("Night.buildingPlan.2", "Building the plan")
+        }
         // words: draft
         static var canRun: String { tr("Night.canRun", "Night shift can run.") }
         // words: draft
@@ -8174,7 +8184,9 @@ extension Copy {
         // words: draft
         static var notTouchedNote: String { tr("Night.notTouchedNote", "Won’t merge into main, push, comment on PRs, or touch .env or non-Git folders.") }
         // words: draft
-        static var addedToTonight: String { tr("Night.addedToTonight", "Added to tonight") }
+        static var addedToTonight: String {
+            NightLimits.nightHours.contains(NightLimits.chosenHour) ? tr("Night.addedToTonight", "Added to tonight") : tr("Night.addedToTonight.2", "Added to the queue")
+        }
         // words: draft
         static var nonGitRefusal: String { tr("Night.nonGitRefusal", "Night shift requires a Git project so each task runs in its own copy.") }
         // words: draft
@@ -8186,11 +8198,13 @@ extension Copy {
         // words: draft
         static var couldNotSave: String { tr("Night.couldNotSave", "Couldn’t update Night shift. Your queue stayed unchanged. Try again.") }
         // words: draft
-        static var morningTimeInvalid: String { tr("Night.morningTimeInvalid", "Choose a morning time between 4:00 AM and 11:00 AM.") }
+        static var morningTimeInvalid: String { tr("Night.morningTimeInvalid", "Choose an hour of the day.") }
         // words: draft
         static var diskFloorInvalid: String { tr("Night.diskFloorInvalid", "Choose a minimum free disk space between 1 GB and 100 GB.") }
         // words: draft
-        static var planStale: String { tr("Night.planStale", "Tonight’s plan changed before starting. Review the updated plan.") }
+        static var planStale: String {
+            NightLimits.nightHours.contains(NightLimits.chosenHour) ? tr("Night.planStale", "Tonight’s plan changed before starting. Review the updated plan.") : tr("Night.planStale.2", "The plan changed before starting. Review the updated plan.")
+        }
         // words: draft
         static var fitsFree: String { tr("Night.fitsFree", "Fits, free") }
         // words: draft
@@ -8238,9 +8252,13 @@ extension Copy {
         // words: draft
         static var startConfirmNote: String { tr("Night.startConfirmNote", "Each task runs in its own copy. Never merges, pushes, or sends.") }
         // words: draft
-        static func tonightSummary(tasks: Int, target: String?) -> String {
-            guard tasks > 0 else { return emptyQueue }
+        static func tonightSummary(tasks: Int, target: String?, hour: Int = NightLimits.chosenHour) -> String {
+            let isNight = NightLimits.nightHours.contains(hour)
+            guard tasks > 0 else { return isNight ? tr("Night.emptyQueue", "No tasks queued for tonight.") : tr("Night.emptyQueue.2", "No tasks queued.") }
             let countText = trPlural("CountWords.task", tasks, "{1} task", "{1} tasks", CountWords.number(tasks))
+            if !isNight, let target, !target.isEmpty {
+                return tr("Night.tonightSummary.3", "{1} queued, done by {2}", "\(countText)", "\(target)")
+            }
             if let target, !target.isEmpty {
                 return tr("Night.tonightSummary", "Tonight, {1} queued, morning target {2}", "\(countText)", "\(target)")
             }

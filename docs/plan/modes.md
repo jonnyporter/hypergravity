@@ -23,7 +23,7 @@ Tried on December 26 with the real programs on their smallest models, in a proje
 3. Where an agent has no review of its own, or can't use it now, ours answers (section 4). It asks only about the short list there.
 4. In Bypass the answer to every request of an agent is yes. Only the steps in section 5 stay closed.
 5. Ask, Plan and Confirm stay as they are, also after outside text. `sandbox_policy` `read_only` stays closed for writing in Auto too.
-6. Rules, night plans and other work that nobody watches use Auto, never Bypass. Their walls stay as they are.
+6. Rules, night plans and other work that nobody watches use Auto, never Bypass, and Auto asks there what it asks anywhere. Their walls stay as they are (own copy, the command sandbox without network, no "Always here"). One difference: a rule that outside text has reached asks before every change and command.
 7. The guards that stop a run that goes nowhere (`guards.py`: the same error again and again, no progress, an emptied file, a full disk) stay. They are no questions. In Bypass an emptied file no longer stops the run, because a person asked for no limits, and "Go back" has the file.
 8. The guard for tests (`tests_guard`) never stops a step. It shows its findings when the work is ready, as today, in every mode.
 

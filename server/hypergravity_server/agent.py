@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import base64
 import binascii
@@ -1456,8 +1457,46 @@ class AgentRunner:
         except OSError as exc:
             logger.warning("Could not keep a file from before (%s)", type(exc).__name__)
             return ""
-        self._rt(session_id).kept_before[Path(path).name] = str(copy)
+        self._rt(session_id).kept_before[str((Path(folder) / path).resolve())] = str(copy)
         return str(copy)
+
+    async def put_back(self, session_id: str, call_id: str) -> str:
+        """Give an emptied file its text from before. Returns why not, or nothing when it is done."""
+        session = await self.session_for_step(session_id)
+        found = None
+        if session is not None:
+            for message in reversed(await self.db.list_messages(session_id)):
+                call = next((c for c in message.tool_calls or [] if c.id == call_id and c.kept and c.kept_path), None)
+                if call is not None:
+                    found = message, call
+                    break
+        if found is None:
+            return app_words.nothing_kept()
+        message, call = found
+        copy = self.db.db_path.parent / "kept_before" / session_id / Path(call.kept).name
+
+        def write() -> str:
+            root = Path(session.workspace_path).resolve()
+            target = root / call.kept_path
+            try:
+                data = copy.read_bytes()
+                if target.is_symlink() or not target.resolve().is_relative_to(root):
+                    return app_words.nothing_kept()
+                if hashlib.sha256(target.read_bytes()).hexdigest() != call.kept_after:
+                    return app_words.changed_since(str(copy))
+                target.write_bytes(data)
+            except FileNotFoundError:
+                return app_words.nothing_kept()
+            except OSError:
+                return app_words.changed_since(str(copy))
+            return ""
+
+        if why := await asyncio.to_thread(write):
+            return why
+        line = app_words.file_put_back(call.kept_path)
+        call.kept = call.kept_path = call.kept_after = None
+        await self._add_to_step(session_id, message, call, self.nets.out_of(session_id, line))
+        return ""
 
     async def say_emptied(
         self, session_id: str, assistant_msg: ChatMessage, tc: ToolCallItem, guard: Guard
@@ -1467,7 +1506,12 @@ class AgentRunner:
         name = guard.file or ""
         if session is None or not (Path(session.workspace_path) / name).is_file():
             return
-        kept = self._rt(session_id).kept_before.get(Path(name).name, "")
+        target = (Path(session.workspace_path) / name).resolve()
+        kept = self._rt(session_id).kept_before.get(str(target), "")
+        if kept:
+            with contextlib.suppress(OSError):
+                tc.kept_after = hashlib.sha256(target.read_bytes()).hexdigest()
+                tc.kept, tc.kept_path = Path(kept).name, name
         line = app_words.file_now_empty(name, self.is_guard_saved(session_id), kept)
         await self._add_to_step(session_id, assistant_msg, tc, self.nets.out_of(session_id, line))
 
@@ -6264,6 +6308,8 @@ class AgentRunner:
         tainted = self.tainted_by(session_id)
         is_rule = await self.is_rule_session(session_id)
         bypass = session.agent_mode == "auto" and session.bypass and not is_rule
+        # A rule that outside text has reached asks as before. Without it, Auto is Auto.
+        guarded = is_rule and bool(tainted)
         exec_sandbox_policy = pinned_sandbox_policy
         if (
             tc.name in APPROVAL_REQUIRED_TOOLS - PREVIEW_TOOLS
@@ -6428,6 +6474,7 @@ class AgentRunner:
             await self._wait_pending_taint(session_id)
             tainted = self.tainted_by(session_id)
             start_tainted = bool(tainted)
+            guarded = is_rule and start_tainted
             approval_policy_rev = rt.policy_revision
             taint_gated = start_tainted and _is_taint_gated(tc.name)
             touches_protected = tc.name in ("edit_file", "write_file") and is_rule_protected_path(
@@ -6443,10 +6490,11 @@ class AgentRunner:
             reason = None
             auto = session.agent_mode == "auto"
             serious = not auto and tc.name == "run_command" and await self.serious_command(session, preview.command)
-            if auto and not is_rule:
+            if auto and not guarded:
                 if not bypass:
                     reason = await self.auto_question(session, tc.name, arguments, preview.command)
-                requires_approval = bool(reason)
+                # A rule may never change what rules may do.
+                requires_approval = bool(reason) or (is_rule and touches_protected)
             elif serious or taint_gated or is_rule or touches_protected:
                 requires_approval = True
             elif tc.name == "call_tool":
@@ -6847,7 +6895,7 @@ class AgentRunner:
             session_id, "running_tool", f"Running {tc.name}..."
         )
         await self._wait_pending_taint(session_id)
-        if session.agent_mode == "auto" and not is_rule:
+        if session.agent_mode == "auto" and not guarded:
             current = await self.session_for_step(session_id)
             if current is None:
                 return
@@ -6860,7 +6908,8 @@ class AgentRunner:
             if current.agent_mode != session.agent_mode or current.bypass != bypass:
                 return await retry()
             # Outside text can arrive while the tool start is being broadcast.
-            if not bypass and not start_tainted and not approved_by_person and tc.name == "run_command" and self.tainted_by(session_id):
+            if (not bypass and not start_tainted and not approved_by_person and self.tainted_by(session_id)
+                    and (tc.name == "run_command" or is_rule and _is_taint_gated(tc.name))):
                 return await retry()
         elif (not approved_by_person or not start_tainted) and _is_taint_gated(tc.name) and self.tainted_by(session_id):
             tc.status = "rejected"

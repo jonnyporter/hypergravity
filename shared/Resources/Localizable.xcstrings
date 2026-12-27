@@ -22686,7 +22686,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Works in its own copy. Asks before merging, pushing, publishing, sending, buying, deleting, or changing rules."
+            "value": "Works in its own copy. Asks before merging, publishing or deleting outside it. After outside text, before every change."
           }
         }
       }
@@ -30467,7 +30467,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a morning time between 4:00 AM and 11:00 AM."
+            "value": "Choose an hour of the day."
           }
         }
       }
@@ -55394,17 +55394,6 @@
         }
       }
     },
-    "PullRequest.watchStopped": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stopped. The last tries changed nothing."
-          }
-        }
-      }
-    },
     "Screen.labelPausedMessage": {
       "extractionState": "manual",
       "localizations": {
@@ -55412,6 +55401,94 @@
           "stringUnit": {
             "state": "translated",
             "value": "Paused, not sent"
+          }
+        }
+      }
+    },
+    "Speaking.morningReport.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Report"
+          }
+        }
+      }
+    },
+    "Night.queueForTonight.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queue for later"
+          }
+        }
+      }
+    },
+    "Night.editMorningTime.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit end time"
+          }
+        }
+      }
+    },
+    "Night.emptyQueue.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No tasks queued."
+          }
+        }
+      }
+    },
+    "Night.buildingPlan.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Building the plan"
+          }
+        }
+      }
+    },
+    "Night.addedToTonight.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added to the queue"
+          }
+        }
+      }
+    },
+    "Night.planStale.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The plan changed before starting. Review the updated plan."
+          }
+        }
+      }
+    },
+    "Night.tonightSummary.3": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} queued, done by {2}"
           }
         }
       }

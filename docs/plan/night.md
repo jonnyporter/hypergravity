@@ -113,7 +113,7 @@ Nothing starts, removes, merges, pushes, sends, or writes `AGENTS.md`/`CLAUDE.md
 | --- | --- | --- | --- |
 | `Queue for tonight` / `/tonight` | `POST /api/night/tasks` (`source`: `"composer"`, `"issue"` with `source_ref: "<project>#<n>"`, or `"open_point"` from pending `plan_steps` with `"<session_id>:<index>"`; default `agent_mode: "agent"` runs as Auto, `sandbox_policy: "workspace"`, `auto_approve: true` after plan confirm) | Inline confirmation `Added to tonight` | 403 for unknown phone path; 409 non-Git folder; keeps draft |
 | Remove / reorder queued row | `DELETE /api/night/tasks/{id}` or `POST /api/night/plan/reorder` (drag or move arrows) | Row disabled briefly | Restores row, shows `ProblemLine` |
-| `Edit morning time` / disk floor (Mac) | Popover sets `morning_hour` (04:00 to 11:00, default 07:00) and `disk_floor_gb` (1 to 100, default 5.0) via `PATCH /api/night/settings` | `Save` disabled until valid | 422 inline field note |
+| `Edit morning time` / disk floor (Mac) | Popover sets `morning_hour` (any hour, default 07:00; "tonight" and "morning" are said only for 04:00 to 11:00, otherwise the apps say "done by") and `disk_floor_gb` (1 to 100, default 5.0) via `PATCH /api/night/settings` | `Save` disabled until valid | 422 inline field note |
 | `Start night` | Opens pre-flight confirm summary (`N tasks, never merges or pushes`) -> `POST /api/night/start` with `plan_hash` | Button shows `Starting`; shifts to `Working`, `Pause` / `Stop` | 409 if plan changed or unplugged/low disk; refreshes plan |
 | `Pause` / `Stop` (`⌘.`) | `POST /api/night/pause` or `/stop`; cancels queued starts, lets active step save snapshot and exit cleanly | `Pausing` / `Stopping` | `ProblemLine`; task stays recoverable |
 | `Review N decisions` | Opens `a8`'s `DecisionsView` / `DecisionsScreen` filtered to `report.needs_you` session IDs (`DecisionQueue` in `a8-4` handles eligibility, `/do`, `/questions/{id}`, and Face ID) | Disables current button while sending | 409 refreshes item with `Copy.Row.changedMeanwhile` |
@@ -177,7 +177,7 @@ All routes declare `allow(scope)` using `p8-1`'s `rights.py` (`verify_route_scop
 | `POST /api/night/tasks` | `all` + known-project | Add task (`project`, `prompt`, `source`, `source_ref`, `preferred_agent`, optional `agent_mode`) | 404: hide `Queue for tonight` |
 | `DELETE /api/night/tasks/{id}` | `all` | Remove queued task | 404: hide control |
 | `POST /api/night/plan/reorder` | `all` | Reorder queued IDs (`ids[]`) | 404: hide control |
-| `PATCH /api/night/settings` | `mac_only` | `morning_hour` (4..11), `disk_floor_gb` (1..100), `only_when_idle` | 403/404: `Change on your Mac.` |
+| `PATCH /api/night/settings` | `mac_only` | `morning_hour` (0..23), `disk_floor_gb` (1..100), `only_when_idle` | 403/404: `Change on your Mac.` |
 | `POST /api/night/start` | `all` | Start shift bound to `plan_hash` (409 on stale plan or gate block) | 404: hide button |
 | `POST /api/night/pause`, `/stop` | `answer` | Pause or stop active shift cleanly | 404: hide button |
 | `GET /api/night/report?shift_id=` | `look` | Full morning report (`ready`, `needs_you`, `not_done`, `cost`) | 404: hide report |

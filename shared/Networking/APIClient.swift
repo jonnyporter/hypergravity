@@ -469,6 +469,13 @@ actor APIClient {
         )
     }
 
+    /// Gives a file that a step emptied its text from before.
+    func putBack(sessionID: String, callID: String) async throws {
+        let _: [String: Bool] = try await send(
+            method: "POST", path: "/api/sessions/\(sessionID)/steps/\(callID)/put-back", timeout: 30
+        )
+    }
+
     func deleteSession(id: String) async throws -> DeleteSessionResponse {
         try await send(method: "DELETE", path: "/api/sessions/\(id)", timeout: 40)
     }

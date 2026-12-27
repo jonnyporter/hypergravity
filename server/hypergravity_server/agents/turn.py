@@ -1251,17 +1251,19 @@ class AgentTurn:
         tainted = self._runner.tainted_by(session.id)
         start_tainted = bool(tainted)
         is_rule = await self._runner.is_rule_session(session.id)
-        automatic = session.agent_mode == "auto" and not is_rule
+        # A rule on Auto works like any session on Auto. Once outside text has reached it, it asks as before.
+        automatic = session.agent_mode == "auto" and not (is_rule and start_tainted)
         others: list[int] | None = None
         if automatic:
-            touches_protected = serious = False
+            # A rule may never change what rules may do.
+            touches_protected, serious = is_rule and is_change and self._is_rule_protected(tool), False
             if review == "helper":
                 why = await self._runner.auto_question(session, tool.name, given, command, folder) or ""
                 if why and command and command.startswith(("kill ", "pkill ")) and self.process and (root := self.process.live_pid):
                     others = await asyncio.to_thread(other_targets, command, root)
                     if others == [] and self.process.live_pid == root:
                         why = ""
-                if not why:
+                if not why and not touches_protected:
                     if command and folder and re.fullmatch(r"(?:touch +|(?:echo|printf) +[\w .-]+> *)/[\w./-]+", command):
                         from ..stakes import of_command
                         effects = await asyncio.to_thread(of_command, command, folder, session.workspace_path)
@@ -1274,6 +1276,8 @@ class AgentTurn:
                             or fresh.sandbox_policy != session.sandbox_policy):
                         await self.refuse_step(id, "Blocked: what this session may do was changed meanwhile.")
                         return False
+                    if is_rule and self._runner.tainted_by(session.id):
+                        return await self.may(id, command=command, why=why, always_ask=always_ask, folder=folder, review=review)
                     return True
         else:
             taint_gated = start_tainted and is_taint_gated(tool.name, command=command)

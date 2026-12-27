@@ -98,7 +98,9 @@ private struct AddAlwaysAllowedBody: Encodable {
 
 extension APIClient: NightHelper {
     func fetchNightOverview() async throws -> NightOverviewResponse {
-        try await send(method: "GET", path: "/api/night", timeout: 15)
+        let overview: NightOverviewResponse = try await send(method: "GET", path: "/api/night", timeout: 15)
+        NightLimits.chosenHour = overview.settings.morningHour
+        return overview
     }
 
     func fetchNightPlan() async throws -> NightPlanResponse {
@@ -118,7 +120,9 @@ extension APIClient: NightHelper {
     }
 
     func updateNightSettings(_ update: NightSettingsUpdate) async throws -> NightSettings {
-        try await send(method: "PATCH", path: "/api/night/settings", body: update, timeout: 20)
+        let settings: NightSettings = try await send(method: "PATCH", path: "/api/night/settings", body: update, timeout: 20)
+        NightLimits.chosenHour = settings.morningHour
+        return settings
     }
 
     func startNight(planHash: String) async throws -> NightMutationResponse {

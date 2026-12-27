@@ -20,8 +20,8 @@ from .screen import Screen
 from .words import MODE_NAMES, ModeChoice, count, moment, one_line, plain, span, uses_24_hour_clock, when
 
 _OLD_HELPER = "Update Hypergravity on your Mac to use this command."
-_MIN_MORNING_HOUR = 4
-_MAX_MORNING_HOUR = 11
+_MIN_MORNING_HOUR = 0
+_MAX_MORNING_HOUR = 23
 _MIN_DISK_FLOOR_GB = 1.0
 _MAX_DISK_FLOOR_GB = 100.0
 _SOURCES = ("composer", "issue", "open_point")
@@ -362,7 +362,7 @@ def _render_status(screen: Screen, payload: dict[str, Any]) -> None:
     if queued_count:
         summary_parts.append(i18n.t("hyg.night._render_status", "{value1} queued", value1=count(queued_count, 'task')))
     if morning_hour:
-        summary_parts.append(i18n.t("hyg.night._render_status.1", "morning target {value1}", value1=_format_hour(morning_hour)))
+        summary_parts.append(i18n.t("hyg.night._render_status.1", "done by {value1}", value1=_format_hour(morning_hour)))
     header = screen.bold(hyg_words.NIGHT_TITLE)
     if summary_parts:
         header = f"{header}  {screen.dim(', '.join(summary_parts))}"

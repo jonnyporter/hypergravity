@@ -2056,6 +2056,15 @@ def create_app(
             raise HTTPException(status_code=409, detail="Could not change the queued message.")  # words: draft
         return {"changed": True}
 
+    @app.post("/api/sessions/{session_id}/steps/{call_id}/put-back", dependencies=all_guards)
+    async def put_back(session_id: str, call_id: str, request: Request) -> dict[str, bool]:
+        agent: AgentRunner = request.app.state.agent
+        if await request.app.state.db.get_session(session_id) is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if why := await agent.put_back(session_id, call_id):
+            raise HTTPException(status_code=409, detail=why)
+        return {"put_back": True}
+
     @app.patch("/api/sessions/{session_id}", dependencies=all_guards)
     async def update_session(
         session_id: str,
