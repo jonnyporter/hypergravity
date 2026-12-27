@@ -84,6 +84,7 @@
   "POST /api/sessions/one/request/merge": {},
   "POST /api/sessions/one/reset-care": {},
   "POST /api/sessions/one/restore": {},
+  "POST /api/sessions/one/rewind": {"message_id":"one","last_id":"two","files":true},
   "POST /api/sessions/one/setup/retry": {"trust_hash": "one"},
   "POST /api/sessions/one/undo-merge": {},
   "POST /api/tools/servers": {},

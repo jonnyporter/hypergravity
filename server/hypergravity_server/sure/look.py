@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
-from .. import git_run, git_work, words
+from .. import branches, git_run, git_work, words
 from ..computer import words as computer_words
 from ..files.api import place_for
 from ..files.spots import Refused, find
@@ -44,6 +44,7 @@ class View:
     seen: list[Any] = field(default_factory=list)
     targets: list[Any] = field(default_factory=list)
     checkpoint_tree: str | None = None
+    rewind: branches.Plan | None = None
     approved: dict[str, tuple[str | None, ...]] = field(default_factory=dict)
     push: dict[str, str | None] = field(default_factory=dict)
 
@@ -362,6 +363,20 @@ async def look(
         if kind == "incoming":
             view.undo = words.SURE_REVERT
             view.facts.append(_short(body.get("branch")) + "  " + _short(body.get("tip"))[:10])
+        if kind == "rewind":
+            chosen = branches.Rewind.model_validate(body)
+            plan, index = await branches.review(request, sid, chosen)
+            view.rewind = plan
+            view.seen.append((plan, index))
+            view.facts.append(words.rewind_point(index + 1))
+            view.facts.append(words.REWIND_FILES if chosen.files else words.REWIND_CHAT)
+            view.facts.append(words.FORK_MEMORY)
+            for name in plan.files:
+                view.facts.append(words.rewind_path(name, False, name in plan.removed))
+            for name in plan.kept:
+                view.facts.append(words.rewind_path(name, True))
+            view.undo = words.SAVED_THREAD
+            view.reversible = True
         if route.endswith("/git/bring-back"):
             session = await state.db.get_session(sid)
             if session and session.copy_of:

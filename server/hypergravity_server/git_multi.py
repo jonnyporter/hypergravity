@@ -1088,6 +1088,8 @@ async def go_back_multi(
     repos: Sequence[Any],
     session_id: str,
     name: str,
+    *,
+    reviewed: dict[str, git_work.ReviewedFiles] | None = None,
 ) -> MultiRestore:
     """Stages Undo in every writable repository first, then restores all of them.
 
@@ -1101,6 +1103,8 @@ async def go_back_multi(
         try:
             async with git_work._going_back(folder):
                 found, then, now = await git_work._look_back(folder, session_id, name)
+                if reviewed is not None:
+                    found.reviewed(reviewed[folder])
         except (GitProblem, OSError) as exc:
             raise GitProblem(f"Couldn’t restore {_repo_name(repo)}: {exc}") from exc
         prepared.append((repo, found, then, now))

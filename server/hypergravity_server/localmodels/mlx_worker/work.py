@@ -280,7 +280,16 @@ class Worker:
     def _open(self, order: Order) -> Opened:
         messages = order["messages"]
         text = self._text(order, messages, answer=True)
-        cuts = [*self._beginnings(order, text), common(text, self._text(order, messages))]
+        cuts = self._beginnings(order, text)
+        # A fork can replace the last request. Keep the answer before it, including the
+        # template's closing tokens, for models that can only branch at saved marks.
+        if len(messages) > 2 and messages[-1]["role"] == "user" and isinstance(messages[-1].get("content"), str):
+            other = [*messages[:-1], {**messages[-1], "content": "\u2060"}]
+            try:
+                cuts.append(common(text, self._text(order, other)))
+            except Refused:
+                pass
+        cuts.append(common(text, self._text(order, messages)))
         return self._back_to(order, text, cuts, text[cuts[-1] :])
 
     def _open_ahead(self, order: Order) -> Opened:

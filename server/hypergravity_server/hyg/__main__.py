@@ -112,6 +112,7 @@ Changes
   hyg back             restore files before a message, --before ID or --undo
   /ref @name           in chat find @items, #issues, /commands or $skills,
                        then /ref NUMBER or /unref
+{fork_help}
 
 {finished}
 
@@ -162,6 +163,11 @@ like a command, run: hyg run "stop the timer when the page closes".
 """
     return i18n.t(
         "hyg.help", template,
+        fork_help=i18n.t(
+            "hyg.help.fork",
+            "  hyg fork [SESSION]   list messages and forks, --at ID to fork after a message\n"  # words: draft
+            "  hyg rewind [SESSION] --before ID to go back, add --files to restore edits too"  # words: draft
+        ),
         computer_help=i18n.t("hyg.help.computer", computer.HELP),
         finished=_finished_help(), load_context=i18n.t("hyg.help.context", _LOAD_CONTEXT_HELP), files=hyg_words.HELP_WITH_FILES,
         tools=i18n.t("hyg.help.tools", tools.HELP_WITH_TOOLS), widgets=hyg_words.HELP_WITH_WIDGETS, preview=hyg_words.HELP_PREVIEW,
@@ -340,6 +346,13 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     back = add("back", c.back, on_session=True).add_mutually_exclusive_group()
     back.add_argument("--undo", action="store_true")
     back.add_argument("--before")
+    fork = add("fork", c.fork, on_session=True)
+    fork.add_argument("--at")
+    fork.add_argument("--json", action="store_true")
+    rewind = add("rewind", c.fork, on_session=True)
+    rewind.add_argument("--before", required=True)
+    rewind.add_argument("--files", action="store_true")
+    rewind.add_argument("--json", action="store_true")
     check = add("check", work.check, on_session=True)
     check.add_argument("--list", action="store_true")
     check.add_argument("--choose", action="store_true")

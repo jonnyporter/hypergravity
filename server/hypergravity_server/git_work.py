@@ -39,7 +39,7 @@ from .git_run import start as _start
 from .git_run import talk as _talk
 from .git_run import with_store
 from .hyg.words import span
-from .words import FETCH_FAILED, HOOK_CHANGED, files_named, hook_runs, strip_escapes
+from .words import FETCH_FAILED, HOOK_CHANGED, SURE_CHANGED, files_named, hook_runs, strip_escapes
 
 logger = logging.getLogger(__name__)
 
@@ -186,11 +186,27 @@ class RestoredFile(BaseModel):
     change: Literal["back", "removed"]
 
 
+class ReviewedFiles(BaseModel):
+    tip: str | None
+    versions: dict[str, list[str]] = Field(default_factory=dict)
+
+
 class Restore(BaseModel):
+    _review: ReviewedFiles | None = None
+    _versions: dict[str, list[str]]
     _undo: tuple[str, str, str | None]
     _resume: str | None = None
     _staged_against: str | None = None
     files: list[RestoredFile] = Field(default_factory=list)
+
+    def reviewed(self, review: ReviewedFiles) -> None:
+        versions = review.versions
+        self._review = review
+        if any(self._versions.get(path) != expected for path, expected in versions.items()):
+            raise GitProblem(SURE_CHANGED)
+        self.files = [f for f in self.files if f.path in versions]
+        if len(self.files) != len(versions):
+            raise GitProblem(SURE_CHANGED)
 
 
 def _plain_remote(url: str | None) -> str | None:
@@ -2299,6 +2315,7 @@ async def _look_back(folder: str, session_id: str, name: str) -> tuple[Restore, 
         if path not in kept
     ]
     found = Restore(files=files)
+    found._versions = {path: about for about, path in changes}
     found._resume = resume
     return found, then, now
 
@@ -2375,6 +2392,8 @@ async def _apply_restore(folder: str, found: Restore, then: str) -> None:
         # Git can replace ignored files on checkout. Check even those missing from the real index.
         changed = await _disk_changes(folder, before, env)
         blocked = any(file.path in changed for file in found.files)
+        if found._review and await tip_of(folder, "HEAD") != found._review.tip:
+            blocked = True
         if back and not blocked:
             _, others, _ = await _run_bytes(folder, ["ls-files", "--others", "-z", "--", "."], env=env)
             blocked = bool(others) and await asyncio.to_thread(_would_overwrite, back, others)
@@ -2397,10 +2416,14 @@ async def _apply_restore(folder: str, found: Restore, then: str) -> None:
         await git("read-tree", "-m", "-u", "--no-sparse-checkout", "--no-recurse-submodules", before, target)
 
 
-async def go_back(folder: str, session_id: str, name: str) -> Restore:
+async def go_back(
+    folder: str, session_id: str, name: str, *, reviewed: ReviewedFiles | None = None,
+) -> Restore:
     """Puts the files of the folder back as they were. Commits and branches stay as they are."""
     async with _going_back(folder):
         found, then, now = await _look_back(folder, session_id, name)
+        if reviewed is not None:
+            found.reviewed(reviewed)
         if not found.files:
             return found
         # First of all the way back from here, whatever happens next.

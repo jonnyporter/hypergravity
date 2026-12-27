@@ -174,6 +174,7 @@ struct Sure: Decodable, Equatable, Sendable {
         "POST /api/sessions/{}/pull-requests": { _, _ in Choice(action: Copy.Sure.pulls) },
         "POST /api/sessions/{}/push-all": { _, _ in Choice(action: Copy.Sure.push) },
         "POST /api/sessions/{}/restore": { _, _ in Choice(action: Copy.Sure.restore) },
+        "POST /api/sessions/{}/rewind": { _, _ in Choice(action: "Go back") }, // words: draft
         "POST /api/sessions/{}/undo-merge": { _, _ in Choice(action: Copy.Sure.undoMerge) },
         "POST /api/tools/servers": { _, _ in Choice(action: Copy.Sure.addServer) },
         "POST /api/tools/servers/{}/stop": { _, _ in Choice(action: Copy.Sure.stopServer) },

@@ -233,6 +233,8 @@ _ROUTES = {
     f"POST {_SESSION}/git/pull-request": 404,
     f"GET {_SESSION}/restore": 404,
     f"POST {_SESSION}/restore": 404,
+    f"POST {_SESSION}/rewind": 422,
+    f"POST {_SESSION}/fork": 422,
     f"POST {_SESSION}/seen": 404,
     f"POST {_SESSION}/do": 404,
     f"GET {_SESSION}/agreed": 404,

@@ -18,6 +18,7 @@ ROUTES = {
     "POST /api/sessions/{session_id}/pull-requests": "pulls",
     "POST /api/sessions/{session_id}/undo-merge": "undo_merge",
     "POST /api/sessions/{session_id}/restore": "restore",
+    "POST /api/sessions/{session_id}/rewind": "rewind",
     "POST /api/sessions/{session_id}/parts/undo": "discard",
     "POST /api/sessions/{session_id}/move": "move",
     "POST /api/sessions/{session_id}/move/reclaim": "reclaim",

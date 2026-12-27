@@ -4459,6 +4459,7 @@ SURE_ACTIONS = {
     "delete_session": _i.Word("sure.actions.delete_session", "Delete session"),  # words: draft
     "comment": _i.Word("sure.actions.comment", "Delete comment"),  # words: draft
     "restore": _i.Word("sure.actions.restore", "Restore files"),  # words: draft
+    "rewind": _i.Word("sure.actions.rewind", "Go back in the conversation"),  # words: draft
     "discard": _i.Word("sure.actions.discard", "Discard changes"),  # words: draft
     "space": _i.Word("sure.actions.space", "Delete folders"),  # words: draft
     "file": _i.Word("sure.actions.file", "Move to Trash"),  # words: draft
@@ -4611,4 +4612,37 @@ CHECKPOINT_IGNORED: Sentence = _i.Word("CHECKPOINT_IGNORED", "Choose individual 
 CHECKPOINT_MISSING: Sentence = _i.Word("CHECKPOINT_MISSING", "Could not save all chosen files. Check the files and the engine version.")  # words: draft
 CHECKPOINT_LIMIT: Sentence = _i.Word("CHECKPOINT_LIMIT", "Private files and ignored files outside the checkpoint cannot be restored.")  # words: draft
 CHECKPOINT_SKIPPED: Sentence = _i.Word("CHECKPOINT_SKIPPED", "Cannot restore these ignored files.")  # words: draft
+
+# Conversation forks. Each line is a draft.
+MESSAGE_GONE = _i.Word("MESSAGE_GONE", "That message is no longer here. Refresh the conversation.")  # words: draft
+THREAD_CHANGED = _i.Word("THREAD_CHANGED", "The conversation changed. Refresh it and choose again.")  # words: draft
+NO_MESSAGE_FILES = _i.Word("NO_MESSAGE_FILES", "There is no file checkpoint here. Go back without the files.")  # words: draft
+BRANCH_BUSY = _i.Word("BRANCH_BUSY", "Finish or stop the work and clear any questions and queued messages first.")  # words: draft
+PARTIAL_REWIND = _i.Word("PARTIAL_REWIND", "Some files changed. The conversation stayed here. Use Undo restore to bring the files back.")  # words: draft
+FILES_NOT_REWOUND = _i.Word("FILES_NOT_REWOUND", "Couldn’t finish restoring files. Check Changes and Undo. The conversation stayed here.")  # words: draft
+REWIND_FILES = _i.Word("REWIND_FILES", "Files from before this request. Keep later edits and all commits.")  # words: draft
+REWIND_CHAT = _i.Word("REWIND_CHAT", "Leave the files and commits alone.")  # words: draft
+SAVED_THREAD = _i.Word("SAVED_THREAD", "The full conversation stays in a linked fork.")  # words: draft
+FORK_MEMORY = _i.Word("FORK_MEMORY", "Other workers start fresh with a recap. Their private memory stays behind.")  # words: draft
+
+
+def fork_title(title: str, saved: bool) -> str:
+    if saved:
+        return _i.t("fork.saved", "Before going back · {title}", title=title)  # words: draft
+    return _i.t("fork.title", "Fork · {title}", title=title)  # words: draft
+
+
+def rewind_point(number: int) -> str:
+    return _i.t("fork.point", "Go back to just before message {number}.", number=number)  # words: draft
+
+
+def rewind_path(path: str, kept: bool, removed: bool = False) -> str:
+    name = clean_said(path)
+    if removed:
+        return _i.t("fork.remove", "Remove · {name}", name=name)  # words: draft
+    if kept:
+        return _i.t("fork.keep", "Keep as it is · {name}", name=name)  # words: draft
+    return _i.t("fork.restore", "Restore · {name}", name=name)  # words: draft
+
+
 __getattr__ = _i.constants(globals())

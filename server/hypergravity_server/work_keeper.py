@@ -32,6 +32,7 @@ from .agents import LOCAL_AGENT
 from .agents.catalog import AGENT_NAMES
 from .agents.external_mcp import ExternalMcpServer
 from .docs.tools import document_taint_source
+from .branch_store import remember_edit
 from .db import utc_now
 from .config import default_worker_settings, normalize_worker_settings
 from .engine import Engine, EngineProblem
@@ -1308,6 +1309,11 @@ class WorkKeeper:
         if before == after:
             return
         try:
+            if not git_work.looks_secret(path) and self._scrub_text(session.id, path) == path:
+                await remember_edit(self._db, session.id, path, before, after)
+        except Exception as exc:
+            logger.warning("Could not record an edit for rewind (%s)", type(exc).__name__)
+        try:
             await self.origins.wrote(session.id, self.live(session.id).prompt, step, session.agent_id,
                                      path, before, after, folder=session.workspace_path, project=self.project_of(session))
         except Exception as exc:
@@ -1837,6 +1843,11 @@ class WorkKeeper:
         await asyncio.gather(*self._work, return_exceptions=True)
         await self.origins.close()
         await self._engine.close()
+
+    def forked(self, sid: str, title: str, record: WorkRecord) -> None:
+        self._records[sid] = record
+        self.live(sid).folder, self.live(sid).title = record.folder, title
+        self.tell(sid)
 
     async def created(self, session: SessionSummary, *, target: str | None = None) -> None:
         """A copy belongs to the branch that it was made from."""

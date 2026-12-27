@@ -1772,6 +1772,44 @@ async def pr(desk: Desk) -> int:
     return DONE
 
 
+async def fork(desk: Desk) -> int:
+    session = await desk.session()
+    path = f"/api/sessions/{session['id']}"
+    detail = await desk.mac.get(path)
+    if "forks" not in detail:
+        raise HygProblem("Update Hypergravity on your Mac to use conversation forks.")  # words: draft
+    messages, links = detail["messages"], detail["forks"]
+    before = getattr(desk.args, "before", None)
+    chosen = before or getattr(desk.args, "at", None)
+    if not chosen:
+        if desk.args.json:
+            desk.screen.tell(json.dumps({"messages": messages, "forks": links}, ensure_ascii=False))
+        else:
+            for m in messages:
+                desk.screen.tell(f"{plain(m['id'])}  {m['role']}  {one_line(m['content'], strict=True)}")
+            for link in links:
+                mark = link.get("message_id") or "start"  # words: draft
+                desk.screen.tell(f"{plain(mark)}  →  {plain(link['session_id'])}  {one_line(link['title'])}")
+        return DONE
+    matches = [m["id"] for m in messages if m["id"].startswith(chosen)]
+    if len(matches) != 1:
+        raise HygProblem(texts.MESSAGE_GONE)
+    body = {"message_id": matches[0]}
+    if before:
+        body.update(last_id=messages[-1]["id"], files=desk.args.files)
+        made = await desk.mac.post(f"{path}/rewind", body, limit=120)
+    else:
+        made = await desk.mac.post(f"{path}/fork", body, limit=120)
+    if desk.args.json:
+        desk.screen.tell(json.dumps(made, ensure_ascii=False))
+    else:
+        desk.screen.tell(f"Fork · {plain(made['fork_id'])}")  # words: draft
+        desk.screen.tell(texts.FORK_MEMORY)
+        for name in made["kept"]:
+            desk.screen.tell(texts.rewind_path(plain(name, strict=True), True))
+    return DONE
+
+
 async def back(desk: Desk) -> int:
     """Puts the files back to how they were before a message."""
     session, _ = await _place(desk)

@@ -110,6 +110,23 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_session_seq
     ON messages(session_id, seq);
 
+CREATE TABLE IF NOT EXISTS session_forks (
+    child TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    parent TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    anchor TEXT,
+    point TEXT NOT NULL,
+    saved INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_forks_parent ON session_forks(parent);
+
+CREATE TABLE IF NOT EXISTS message_edits (
+    message TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    prior TEXT NOT NULL,
+    written TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_message_edits ON message_edits(message);
+
 CREATE TABLE IF NOT EXISTS line_comments (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,

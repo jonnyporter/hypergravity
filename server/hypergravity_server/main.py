@@ -36,7 +36,7 @@ from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
-from . import __version__, disk_space, words
+from . import __version__, branch_store, branches, disk_space, words
 from . import i18n
 from .actions_api import register_actions_routes
 from .agent import (
@@ -1850,7 +1850,15 @@ def create_app(
             active_started_at=session.active_started_at,
         )
         suggestions = await request.app.state.guests.list_suggestions(session_id)
-        return {**detail.model_dump(), "suggestions": suggestions}
+        return {**detail.model_dump(), "suggestions": suggestions, "forks": await branch_store.links(database, session_id)}
+
+    @app.post("/api/sessions/{session_id}/fork", dependencies=all_guards)
+    async def fork_session(session_id: str, body: branches.Point, request: Request) -> dict[str, Any]:
+        return await branches.split(request, session_id, body)
+
+    @app.post("/api/sessions/{session_id}/rewind", dependencies=all_guards)
+    async def rewind_session(session_id: str, body: branches.Rewind, request: Request) -> dict[str, Any]:
+        return await branches.split(request, session_id, body)
 
     @app.patch("/api/sessions/{session_id}/steers/{steer_id}", dependencies=all_guards)
     async def change_steer(
