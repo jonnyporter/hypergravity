@@ -11,6 +11,37 @@ struct DocumentWorkTests {
         #expect(SideQuestion.keyName(in: "Why B?") == nil)
     }
 
+    @Test func pasteReturnsToItsPlace() throws {
+        var draft = PastedDraft("before after")
+        let text = "~~~/~~~\n" + String(repeating: "文\n", count: 200)
+        draft.change("before " + text + "after")
+        var file = PastedDraft(draft.message)
+        let first = try #require(file.files.first)
+        let malformed = draft.message.replacingOccurrences(of: ".txt:7\n", with: ".txt:-1\n")
+        #expect(PastedDraft(malformed).prompt == malformed)
+        #expect(file.prompt == "before after")
+        #expect(first.text == text)
+        file.inline(first.id)
+        #expect(file.message == "before " + text + "after")
+        draft.change("why?")
+        #expect(PastedDraft(draft.message).prompt == "why?")
+        var plain = PastedDraft("")
+        plain.change(text)
+        #expect(PastedDraft(plain.message.trimmingCharacters(in: .whitespacesAndNewlines)).files.first?.text == text)
+        var inline = PastedDraft(text)
+        inline.change(text + "a")
+        #expect(inline.message == text + "a")
+    }
+
+    @Test func countBlankLinesInPaste() {
+        var draft = PastedDraft("")
+        draft.change(String(repeating: "\r\n", count: 199))
+        #expect(draft.files.isEmpty)
+        var blank = PastedDraft("")
+        blank.change(String(repeating: "\n", count: 200))
+        #expect(blank.files.count == 1)
+    }
+
     @Test func largePasteRoundTripsAndCanBecomeTextAgain() {
         var draft = PastedDraft("Before after")
         let lines = String(repeating: "one\r\n", count: 200) + "~~~"

@@ -477,8 +477,12 @@ struct PastedDraft {
     struct File: Identifiable {
         var id = UUID()
         var text: String
+        var offset: Int?
         var name: String { "Paste-\(id.uuidString.prefix(6)).txt" }
-        var block: String { "~~~Paste-\(id).txt\n\(text)\n~~~End-\(id)" }
+        var block: String {
+            let position = offset.map { ":\($0)" } ?? ""
+            return "~~~Paste-\(id).txt\(position)\n\(text)\n~~~End-\(id)"
+        }
     }
     var prompt: String
     var files: [File] = []
@@ -488,11 +492,20 @@ struct PastedDraft {
         while prompt.utf8.count >= 43 {
             let end = prompt.suffix(43)
             guard end.hasPrefix("~~~End-"), let id = UUID(uuidString: String(end.suffix(36))),
-                  let start = prompt.range(of: "~~~Paste-\(id).txt\n", options: .backwards),
+                  let start = prompt.range(of: "~~~Paste-\(id).txt", options: .backwards),
                   prompt[..<start.lowerBound].isEmpty || prompt[..<start.lowerBound].hasSuffix("\n\n"),
                   start.upperBound < end.startIndex, prompt[..<end.startIndex].hasSuffix("\n"),
+                  let line = prompt[start.upperBound..<end.startIndex].firstIndex(of: "\n"),
+                  prompt.index(after: line) < end.startIndex,
                   !files.contains(where: { $0.id == id }) else { break }
-            files.insert(File(id: id, text: String(prompt[start.upperBound..<end.startIndex].dropLast())), at: 0)
+            let position = prompt[start.upperBound..<line]
+            var offset: Int?
+            if !position.isEmpty {
+                guard position.first == ":", let value = Int(position.dropFirst()), value >= 0 else { break }
+                offset = value
+            }
+            let text = String(prompt[prompt.index(after: line)..<end.startIndex].dropLast())
+            files.insert(File(id: id, text: text, offset: offset), at: 0)
             prompt = String(prompt[..<start.lowerBound].dropLast(2))
         }
     }
@@ -502,7 +515,7 @@ struct PastedDraft {
     }
 
     mutating func change(_ next: String) {
-        guard next.utf8.count > 200 else { prompt = next; return }
+        guard next.utf8.count >= 200 else { prompt = next; return }
         let front = prompt.commonPrefix(with: next, options: .literal)
         let tail = zip(prompt.dropFirst(front.count).reversed(), next.dropFirst(front.count).reversed())
             .prefix { $0 == $1 }.count
@@ -511,13 +524,19 @@ struct PastedDraft {
             prompt = next
             return
         }
-        files.append(File(text: String(added)))
+        // A single paste can go back exactly where it came from.
+        files.append(File(text: String(added), offset: files.isEmpty ? front.count : nil))
         prompt = front + next.suffix(tail)
     }
 
     mutating func inline(_ id: UUID) {
         guard let index = files.firstIndex(where: { $0.id == id }) else { return }
-        prompt += (prompt.isEmpty ? "" : "\n") + files.remove(at: index).text
+        let file = files.remove(at: index)
+        if files.isEmpty, let offset = file.offset {
+            prompt.insert(contentsOf: file.text, at: prompt.index(prompt.startIndex, offsetBy: min(offset, prompt.count)))
+        } else {
+            prompt += (prompt.isEmpty ? "" : "\n") + file.text
+        }
     }
 
     static func useInPlace(bytes: Int?) -> Bool {
