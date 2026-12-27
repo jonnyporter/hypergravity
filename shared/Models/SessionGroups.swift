@@ -264,7 +264,9 @@ struct SessionGroups: Equatable, Sendable {
             }
 
         case .project:
-            let bucketed = Dictionary(grouping: active) { Self.normalizedProjectPath($0.effectiveProjectPath) }
+            let bucketed = Dictionary(grouping: active) {
+                $0.hasNoProject ? WithoutProject.folder : Self.normalizedProjectPath($0.effectiveProjectPath)
+            }
             let archived = Set(projects.filter { $0.archived }.map { Self.normalizedProjectPath($0.path) })
             let pinned = Set(projects.filter { $0.pinned }.map { "project:" + Self.normalizedProjectPath($0.path) })
             let projectGroups: [Group] = bucketed.compactMap { path, members in
@@ -502,6 +504,7 @@ struct SessionGroups: Equatable, Sendable {
     }
 
     private static func projectName(for path: String) -> String {
+        if path == WithoutProject.folder { return Copy.Screen.labelNoFolder }
         let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if trimmed.isEmpty { return "/" }
         let name = (path as NSString).lastPathComponent
@@ -591,6 +594,11 @@ enum MultiRepoHeaderText {
         return subtitle(place: base, isInCopy: isInCopy, repoCount: repoCount)
             ?? (isInCopy ? Copy.Head.inOwnCopy(base) : base)
     }
+
+    /// Without a project there is no name to begin with, so who works stands alone.
+    static func alone(workerName: String, fast: Bool = false) -> String {
+        String(suffix(workerName: workerName, fast: fast, isInCopy: false, repoCount: 1).dropFirst(2))
+    }
 }
 
 /// The line under a title in a list: why the session stands where it stands, then the folder it
@@ -607,7 +615,7 @@ struct SessionLine: Equatable, Sendable {
     init(_ session: SessionSummary, approval: ApprovalRequest? = nil, question: UserQuestion? = nil) {
         let work = session.work
         if session.isWaiting {
-            folder = session.workspaceName
+            folder = session.projectName
             if let approval {
                 let isKnown = work?.reason == .approval && (work?.asks == nil || work?.asks?.id == approval.id)
                 reason = isKnown && work?.line.isEmpty == false ? work!.line : ApprovalText(approval).line
@@ -621,10 +629,10 @@ struct SessionLine: Equatable, Sendable {
             }
         } else if let work, !work.line.isEmpty {
             reason = work.line
-            folder = session.workspaceName
+            folder = session.projectName
         } else if let guardLine = work?.guard?.line, !guardLine.isEmpty {
             reason = guardLine
-            folder = session.workspaceName
+            folder = session.projectName
         } else if session.isActive {
             let focus = session.currentFocus?.inOneLine ?? ""
             if let step = session.planSteps.first(where: { $0.status == .inProgress }) {
@@ -633,13 +641,14 @@ struct SessionLine: Equatable, Sendable {
                 reason = session.activeState == .runningTool && !focus.isEmpty ? focus : session.activeState.workWords
             }
         } else {
-            let name = session.workspaceName
-            if case let .ended(ending) = RunState(session: session) {
-                reason = Copy.Summary.ended(name, ending.short)
+            var ending: String?
+            if case let .ended(run) = RunState(session: session) { ending = run.short }
+            if let name = session.projectName {
+                reason = ending.map { Copy.Summary.ended(name, $0) } ?? Copy.Summary.notStarted(name)
+                stackedReason = reason.replacingOccurrences(of: name + ", ", with: name + "\n", options: .anchored)
             } else {
-                reason = Copy.Summary.notStarted(name)
+                reason = ending.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? Copy.Summary.notStartedAlone
             }
-            stackedReason = reason.replacingOccurrences(of: name + ", ", with: name + "\n", options: .anchored)
         }
     }
 

@@ -26,7 +26,8 @@ extension WindowModel {
         guard let client = app.client, app.night != nil else { nightNotice = Copy.Night.olderHelper; return }
         let conversation = sessionID.flatMap(app.conversation)
         let text = conversation?.draft ?? new.text
-        let folder = sessionID.flatMap(app.session)?.effectiveProjectPath ?? new.folder ?? app.suggestedFolder
+        let session = sessionID.flatMap(app.session)
+        let folder = session?.effectiveProjectPath ?? new.folder ?? app.suggestedFolder
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let task = Self.isTonight(text) ? String(prompt.dropFirst(Copy.Night.slashCommand.count)) : prompt
         let voice = conversation?.voice ?? startVoice
@@ -36,7 +37,10 @@ extension WindowModel {
             nightNotice = Copy.Screen.labelEnterATextTaskWithoutAttachments // words: draft
             return
         }
-        guard let folder else { nightNotice = Copy.Night.nonGitRefusal; return }
+        guard let folder, session?.hasNoProject != true, !WithoutProject.covers(folder) else {
+            nightNotice = Copy.Night.nonGitRefusal
+            return
+        }
         guard keys.maySend(task) else { return }
         queuingNight = true
         Task {

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .files.hiding import looks_secret
+from .files.rules import WITHOUT_PROJECT
 from .models import (
     MAX_ATTACHMENT_SOURCE_CHARS,
     MAX_ATTACHMENT_TEXT_BYTES,
@@ -745,8 +746,9 @@ def _with_notes(
 
 def _note(session: SessionSummary, mode: str, modes: Mapping[str, str], was_cut: bool) -> str:
     cut = "\nEarlier parts of this conversation were left out to save room." if was_cut else ""
+    where = f"{WITHOUT_PROJECT}\n" if session.without_project else ""
     return (
-        f"<session>\nActive workspace directory: {session.workspace_path}\n"
+        f"<session>\nActive workspace directory: {session.workspace_path}\n{where}"
         f"{modes.get(mode, modes['agent'])}{cut}\n</session>"
     )
 

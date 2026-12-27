@@ -37,7 +37,7 @@ from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
-from . import __version__, branch_store, branches, disk_space, update_activity, words
+from . import __version__, branch_store, branches, disk_space, no_project, update_activity, words
 from . import i18n
 from .agent import (
     MAX_WS_FRAME_BYTES,
@@ -78,6 +78,7 @@ from .files.api import register_file_routes
 from .files.asked import Asked
 from .files.disk import clear_workshop
 from .files.finding import Finder
+from .files.hiding import without_secrets
 from .files.keys import Keys
 from .files.losses import Losses
 from .files.pages import Files
@@ -199,6 +200,8 @@ def _parse_later(raw: str) -> str | None:
 
 
 async def _precheck_copy(session: SessionSummary) -> tuple[str | None, str | None]:
+    if session.without_project and no_project.has_files(session.workspace_path):
+        return None, words.files_stay(no_project.shown(session.workspace_path))
     if not (session.copy_of and is_our_copy(session.workspace_path)):
         return None, None
     try:
@@ -272,6 +275,15 @@ async def _remove_session_files(
     return kept, note
 
 
+async def _let_folder_go(agent: AgentRunner, session: SessionSummary) -> str | None:
+    """After a session without a project. Its folder goes when it is empty, and nobody's files ever do."""
+    if no_project.is_question(agent.db.db_path, session.workspace_path):
+        no_project.leave_nothing(session.workspace_path)
+    elif session.without_project and (folder := await agent.own_folders.let_go(session.workspace_path)):
+        return words.files_stay(no_project.shown(folder))
+    return None
+
+
 async def _purge_session(
     app: FastAPI,
     session_id: str,
@@ -311,6 +323,7 @@ async def _purge_session(
     deleted = await database.delete_session(session_id, only_deleted=True)
     if not deleted:
         return None, None
+    note = await _let_folder_go(agent, session) or note
     await app.state.computer.forget(session_id)
     work.forget(session_id)
     if (simulators := getattr(app.state, "simulators", None)) is not None:
@@ -1097,6 +1110,7 @@ def create_app(
         )
         # Reconcile stale pending approvals/questions from any prior crashed process (H03).
         await agent.reconcile_startup()
+        await agent.own_folders.start()
         await agent.agents.load(database)
         agent.guard_settings_provider = lambda: cfg.workers.get("guards")
         remove_leftovers()
@@ -1387,6 +1401,7 @@ def create_app(
 
         devices.on_terminal_revoke = _on_terminal_revoke
         app.state.terminals = terminals
+        agent.own_folders.is_open = terminals.is_open_in
         app.state.terminal_sockets = terminal_sockets
         app.state.terminals_closing = False
         startup_guest_revokes: list[str] = []
@@ -1752,6 +1767,7 @@ def create_app(
         return {
             "hostname": get_hostname(),
             "bypass_modes": True,
+            "work_without_project": True,
             "server_id": cfg.server_id,
             "lan_url": lan_url,
             "tailscale_url": tailscale_url,
@@ -1890,11 +1906,18 @@ def create_app(
             if not catalog.fast_description(body.agent_id, body.model_id or "default"):
                 raise HTTPException(409, words.NOT_OFFERED)
         # A non-directory identifier keeps old helpers from silently using the default project.
-        standalone = body.workspace_path == "hypergravity://question"
+        standalone = body.workspace_path in (no_project.QUESTION, no_project.WORK)
         workspace = body.workspace_path or cfg.default_workspace
-        if standalone:
-            if body.own_copy or body.repos is not None or body.issue_number is not None:
-                raise HTTPException(409, words.NOT_OFFERED)
+        if standalone and (body.own_copy or body.repos is not None or body.issue_number is not None):
+            raise HTTPException(409, words.NOT_OFFERED)
+        if workspace == no_project.WORK:
+            own_folders = request.app.state.agent.own_folders
+            said = request.app.state.agent.nets.out_of("", without_secrets(body.first_words or body.title or ""))
+            try:
+                workspace = await own_folders.make(said)
+            except GitProblem as exc:
+                raise HTTPException(409, str(exc)) from exc
+        elif standalone:
             parent = database.db_path.absolute().parent / "Questions"
             try:
                 parent.mkdir(mode=0o700, exist_ok=True)
@@ -1961,11 +1984,10 @@ def create_app(
                 auto_approve=body.auto_approve,
             )
         except BaseException:
-            if standalone:
-                try:
-                    Path(folder).rmdir()
-                except OSError:
-                    pass
+            if body.workspace_path == no_project.WORK:
+                await request.app.state.agent.own_folders.let_go(folder)
+            elif standalone:
+                no_project.leave_nothing(folder)
             elif repos:
                 await git_multi.remove_multi_copy(folder, repos)
             elif copy_of is not None:
@@ -2137,6 +2159,8 @@ def create_app(
                 if later_primed and previous_later is not None:
                     work.restore_later(session_id, *previous_later)
                 raise HTTPException(status_code=404, detail="Session not found")
+            if workspace_changed:
+                await _let_folder_go(agent, existing)
 
             model_or_agent_changed = (
                 updated.model_id != existing.model_id
@@ -2167,6 +2191,19 @@ def create_app(
             elif later_changed:
                 work.note_later(updated, shown.work)
             return shown
+
+    @app.post("/api/sessions/{session_id}/project", dependencies=all_guards)
+    async def make_project(session_id: str, request: Request) -> SessionSummary:
+        """The folder of work without a project becomes one, where it is. So the conversation and its agent notice nothing."""
+        database: Database = request.app.state.db
+        session = await database.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if session.without_project:
+            await request.app.state.agent.own_folders.make_project(session.workspace_path)
+            session = await database.get_session(session_id) or session
+            request.app.state.work.tell(session_id)
+        return _as_it_is_now(session, request)
 
     @app.delete("/api/sessions/{session_id}", dependencies=all_guards)
     async def delete_session(
@@ -2219,6 +2256,7 @@ def create_app(
                 projects=request.app.state.projects,
                 repos=repos,
             )
+            note = await _let_folder_go(agent, session) or note
             return {
                 "deleted": True,
                 **({"kept": kept} if kept else {}),

@@ -1344,6 +1344,18 @@ def copy_in_trash(file: str) -> Sentence:
     return _i.t("copy_in_trash", "Copy moved to the Trash because {file} exists only there.", file=file)
 
 
+# Work without a project gets a folder of its own. {folder} is such as "~/Hypergravity/2026-12-27 Letter to my landlord".
+NO_OWN_FOLDER: Sentence = _i.Word("NO_OWN_FOLDER", "Couldn’t make a folder for this work. Check that your home folder has space and can be written to.")  # words: draft
+
+
+def files_stay(folder: str) -> Sentence:
+    return _i.t("files_stay", "Its files are still in {folder}.", folder=folder)  # words: draft
+
+
+# On the question whether a person wants to go on without being asked. Its folder doesn't exist yet.
+SURE_NEW_FOLDER = _i.Word("SURE_NEW_FOLDER", "A new folder in ~/Hypergravity")  # words: draft
+
+
 # A check was to be run or chosen that is not in the project any more, or never was.
 NO_SUCH_CHECK: Sentence = _i.Word("NO_SUCH_CHECK", "This check wasn’t found.")
 

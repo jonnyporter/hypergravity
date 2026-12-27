@@ -146,6 +146,10 @@ enum GlanceCopy {
         tr("GlanceCopy.intentCreateOnly", "Created the session, but couldn’t send your message.") // words: draft
     }
 
+    static func intentStartedAlone(_ title: String) -> String {
+        tr("GlanceCopy.intentStartedAlone", "Started “{1}”", "\(title)") // words: draft
+    }
+
     static func intentStarted(_ title: String, _ project: String) -> String {
         tr("GlanceCopy.intentStarted", "Started “{1}” in {2}", "\(title)", "\(project)") // words: draft
     }
@@ -182,6 +186,8 @@ extension GlanceCopy {
     static var whatShouldTheAgentDo: String { tr("GlanceCopy.whatShouldTheAgentDo", "What should the agent do?") }
     static var chooseAProjectFirst: String { tr("GlanceCopy.chooseAProjectFirst", "Choose a project first.") }
     static var enterAPromptFirst: String { tr("GlanceCopy.enterAPromptFirst", "Enter a prompt first.") }
+    static func startAlone(_ mode: String, _ prompt: String) -> String { tr("GlanceCopy.startAlone", "Start without a folder ({1})? {2}", mode, prompt) } // words: draft
+    static var noFolder: String { tr("GlanceCopy.noFolder", "No folder") } // words: draft
     static func startIn(_ value: String, _ second: String, _ third: String) -> String { tr("GlanceCopy.startIn", "Start in {1} ({2})? {3}", value, second, third) }
     static func label(_ value: String, _ second: String) -> String { tr("GlanceCopy.label", "{1}: {2}", value, second) }
     static var allow: String { tr("GlanceCopy.allow", "Allow") }

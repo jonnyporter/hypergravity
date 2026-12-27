@@ -346,6 +346,22 @@ def get_db_path() -> Path:
     return DEFAULT_CONFIG_DIR / "hypergravity.db"
 
 
+def homes_without_project(database: Path | None = None) -> tuple[Path, Path]:
+    """Where work without a project gets its folders: in the home folder, for which macOS asks nobody for permission.
+    The second place is for a person who has a project called Hypergravity in the first.
+
+    A helper with a database elsewhere, as in tests and trials, stays beside it and out of the home of the person."""
+    beside = Path(os.path.realpath((database or get_db_path()).parent))
+    above = Path(os.path.realpath(Path.home())) if beside == Path(os.path.realpath(DEFAULT_CONFIG_DIR)) else beside
+    return above / "Hypergravity", above / "Hypergravity Files"
+
+
+def without_git_above() -> dict[str, str]:
+    """For Git: a repository further up, such as one with the settings of the home folder, is not the project of such work."""
+    homes = [os.environ.get("GIT_CEILING_DIRECTORIES", ""), *map(str, homes_without_project())]
+    return {"GIT_CEILING_DIRECTORIES": ":".join(filter(None, homes))}
+
+
 def get_peers_path(config_path: Path | None = None) -> Path:
     base = config_path if config_path is not None else get_config_path()
     return base.parent / "peers.json"

@@ -677,7 +677,7 @@ private struct BusyHome: View {
                 HStack(alignment: .center, spacing: 8) {
                     Chevron(direction: isCollapsed ? .forward : .down, width: 6, lineWidth: 1.4)
                         .foregroundStyle(HG.dim)
-                    if case let .project(path) = group.kind {
+                    if case let .project(path) = group.kind, !WithoutProject.covers(path) {
                         ProjectIcon(path: path, name: group.title, client: appState.apiClient)
                     }
                     SectionLabel(group.title, trailing: CountWords.number(group.count))
@@ -1566,7 +1566,11 @@ extension SessionSummary {
     }
 
     /// Where it worked and how it ended.
-    var doneNote: String { "\(workspaceName), \(ending?.short ?? "not started")" }
+    var doneNote: String {
+        let end = ending?.short ?? "not started"
+        guard let projectName else { return end.prefix(1).uppercased() + end.dropFirst() }
+        return "\(projectName), \(end)"
+    }
 
     var pastNote: String {
         if isWaiting { return Copy.Screen.labelWasWaitingForYou }
@@ -2369,7 +2373,7 @@ private struct EmptyHome: View {
 
     private var visibleFolders: [SuggestedFolder] {
         let top = FirstStartState.topFolders(suggestedFolders)
-        guard let chosenPath = draft.folder, chosenPath != ConversationDisplay.questionFolder, !top.contains(where: { $0.path == chosenPath }) else {
+        guard let chosenPath = draft.folder, !WithoutProject.covers(chosenPath), !top.contains(where: { $0.path == chosenPath }) else {
             return top
         }
         let chosen = suggestedFolders.first(where: { $0.path == chosenPath })
@@ -2485,7 +2489,7 @@ private struct EmptyHome: View {
             }
         }
         .onChange(of: appState.startMode, initial: true) { _, mode in
-            if !hasChosenMode, queuedStart == nil, draft.folder != ConversationDisplay.questionFolder {
+            if !hasChosenMode, queuedStart == nil, !WithoutProject.onlyAsks(draft.folder, on: appState.serverStatus) {
                 draft.mode = mode
             }
         }
@@ -2946,16 +2950,16 @@ private struct EmptyHome: View {
             }
 
             let ask = {
-                draft.folder = ConversationDisplay.questionFolder
-                draft.mode = .ask
+                draft.folder = WithoutProject.folder
+                if WithoutProject.onlyAsks(draft.folder, on: appState.serverStatus) { draft.mode = .ask }
                 draft.ownCopy = false
             }
             if firstAction == .folder {
                 Button(Copy.Screen.withoutProject, action: ask).mainButton(isFilled: true, size: .small)
-                Text(Copy.Screen.emptyFolder).type(.small).foregroundStyle(HG.muted)
+                Text(WithoutProject.note(on: appState.serverStatus)).type(.small).foregroundStyle(HG.muted)
             } else {
-                ChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
-                          isOn: draft.folder == ConversationDisplay.questionFolder, hasRule: !folders.isEmpty) { ask() }
+                ChoiceRow(title: Copy.Screen.withoutProject, note: WithoutProject.note(on: appState.serverStatus),
+                          isOn: WithoutProject.covers(draft.folder), hasRule: !folders.isEmpty) { ask() }
             }
             Button { navigator.open(.folder(draft)) } label: {
                 LinkRowLabel(
@@ -3377,7 +3381,8 @@ private struct EmptyHome: View {
                     agentMode: snapshot.mode,
                     sandboxPolicy: snapshot.sandbox,
                     contextLength: snapshot.contextLength,
-                    autoApprove: snapshot.approvesAll
+                    autoApprove: snapshot.approvesAll,
+                    firstWords: snapshot.text
                 )
                 guard let chat = ChatModel(session: session, appState: appState, tipJar: tipJar) else {
                     isStarting = false
@@ -3464,7 +3469,7 @@ private struct EmptyHome: View {
 
     private func loadStarters(for path: String) {
         startersTask?.cancel()
-        if path == ConversationDisplay.questionFolder {
+        if WithoutProject.covers(path) {
             startersPath = path
             starters = []
             isLoadingStarters = false
@@ -3548,7 +3553,7 @@ private struct EmptyReachSheet: View {
                 onChooseMode(mode)
             }
             .padding(.top, 20)
-            .disabled(draft.folder == ConversationDisplay.questionFolder)
+            .disabled(WithoutProject.onlyAsks(draft.folder, on: appState.serverStatus))
             FreelyChoices(
                 mode: draft.mode,
                 agent: (draft.worker ?? appState.suggestedWorker)?.modeAgent(in: appState.agents),
@@ -3556,7 +3561,7 @@ private struct EmptyReachSheet: View {
                 sandbox: $draft.sandbox
             )
             .padding(.top, 16)
-            if draft.folder != ConversationDisplay.questionFolder {
+            if !WithoutProject.covers(draft.folder) {
                 SessionRepositoryMenu(client: appState.apiClient, path: draft.folder, selection: $draft.repositories)
                 Toggle(isOn: $draft.ownCopy) {
                     RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote)

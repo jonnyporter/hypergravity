@@ -10227,6 +10227,8 @@ extension Copy {
         static var widgetChoose: String { tr("Screen.widgetChoose", "2. Tap Edit, then Add Widget. Search for Hypergravity.") } // words: draft
         static var widgetAdd: String { tr("Screen.widgetAdd", "3. Choose a widget and size, then tap Add Widget.") } // words: draft
         static var showQuietSteps: String { tr("Screen.showQuietSteps", "Show steps") } // words: draft
+        /// Where: below “No folder”. Longest: 70.
+        static var ownFolder: String { tr("Screen.ownFolder", "Files go to a new folder in ~/Hypergravity") } // words: draft
         static var emptyFolder: String { tr("Screen.emptyFolder", "Ask in a new empty folder on the Mac.") } // words: draft
         static var withoutProject: String { tr("Screen.withoutProject", "Without a project") } // words: draft
         static var retitle: String { tr("Screen.retitle", "Generate title again") } // words: draft
@@ -10725,6 +10727,8 @@ extension Copy {
         static var labelNoChanges: String { tr("Screen.labelNoChanges", "No changes") }
         static var labelNoChanges2: String { tr("Screen.labelNoChanges2", "No changes.") }
         static var labelNoConnection: String { tr("Screen.labelNoConnection", "No connection") }
+        /// Where: in place of the project, where work has none. Longest: 24.
+        static var labelNoFolder: String { tr("Screen.labelNoFolder", "No folder") } // words: draft
         static var labelNoFoldersHere: String { tr("Screen.labelNoFoldersHere", "No folders here") }
         static var labelNoKeySaved: String { tr("Screen.labelNoKeySaved", "No key saved") }
         static var labelNoLineChangesToShowForThis: String { tr("Screen.labelNoLineChangesToShowForThis", "No line changes to show for this file") }
@@ -11630,6 +11634,7 @@ extension Copy {
         static func waitsFor(_ first: String) -> String { tr("Summary.waitsFor", "1 waiting for {1}", "\(first)") }
         static func ended(_ first: String, _ second: String) -> String { tr("Summary.ended", "{1}, {2}", "\(first)", "\(second)") }
         static func notStarted(_ first: String) -> String { tr("Summary.notStarted", "{1}, not started", "\(first)") }
+        static var notStartedAlone: String { tr("Summary.notStartedAlone", "Not started") } // words: draft
         static var less: String { tr("Summary.less", "Hide details") }
         static var details: String { tr("Summary.details", "Show details") }
         static func loading(_ first: String, _ second: String) -> String { tr("Summary.loading", "Loading {1}, {2}", "\(first)", "\(second)") }

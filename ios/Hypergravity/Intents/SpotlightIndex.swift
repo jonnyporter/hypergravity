@@ -38,7 +38,7 @@ enum SpotlightIndex {
     }
 
     static func attributeDescription(for session: SessionSummary) -> String {
-        let project = GlanceTimestamp.optionalCappedText(session.workspaceName, limit: GlanceSnapshot.maxProjectLength)
+        let project = GlanceTimestamp.optionalCappedText(session.projectName, limit: GlanceSnapshot.maxProjectLength)
         let line = session.work.flatMap { GlanceTimestamp.optionalCappedText($0.line, limit: GlanceSnapshot.maxLineLength) }
         return [project, line].compactMap { $0 }.joined(separator: ", ")
     }

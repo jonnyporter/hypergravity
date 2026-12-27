@@ -250,7 +250,7 @@ struct Sidebar: View {
     }
 
     private func projectPath(of group: SessionGroups.Group) -> String? {
-        guard case let .project(path) = group.kind else { return nil }
+        guard case let .project(path) = group.kind, !WithoutProject.covers(path) else { return nil }
         return WindowModel.normalizedProjectPath(path)
     }
 
@@ -1185,7 +1185,7 @@ struct SessionRow: View {
         let question = app.question(for: session.id)
         let line: SessionLine = {
             var line = SessionLine(session, approval: approval, question: question)
-            if !showsFolder, line.folder == session.workspaceName { line.folder = nil }
+            if !showsFolder, line.folder == session.projectName { line.folder = nil }
             return line
         }()
         let actions: ListRowActions = showsActions
@@ -2057,7 +2057,7 @@ struct SessionMenu: View {
         if window.sessionID == session.id {
             Button(Copy.Agreed.label) { window.toggleAgreed() }
         }
-        if app.supportsProjects {
+        if app.supportsProjects, !session.hasNoProject {
             Button(Copy.Project.openProject) {
                 let path = session.effectiveProjectPath
                 if window.isSingle { Desk.shared.showProject(path) } else { window.showProject(path) }

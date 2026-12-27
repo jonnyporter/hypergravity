@@ -701,7 +701,7 @@ async def build_glance(
 
     top: dict[str, Any] | None = None
     if top_pair is not None:
-        from .work_details import folder_name
+        from .work_details import project_name
 
         top_session, top_work = top_pair
         values = await scrubber.values_for(session_id=top_session.id)
@@ -709,7 +709,7 @@ async def build_glance(
             top_session,
             top_work,
             title=scrub_text(values, top_session.title),
-            project=scrub_text(values, folder_name(top_session)),
+            project=scrub_text(values, project_name(top_session)),
             line=scrub_text(values, top_work.line),
         )
 

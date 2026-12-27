@@ -49,6 +49,7 @@ from .drafts import DraftFollower
 from .files import env
 from .files.hiding import Values, has_secret, without_secrets
 from .files.net import Nets, scrub_image_data_url
+from .files.rules import WITHOUT_PROJECT
 from .work_agreed import _merge_net_values
 from .git_multi import take_multi_snapshot
 from .git_work import GitProblem, name_copy, take_snapshot
@@ -56,6 +57,7 @@ from .guards import FileEmptiedError, GuardSettings, SessionGuard
 from .lmstudio import DEFAULT_CONTEXT, AccumulatedToolCall, LMStudioClient, LMStudioError, StreamEvent
 from .localmodels import words as model_words
 from .localmodels.process import ConversationTooLong, EngineError
+from .no_project import OwnFolders
 from .outcomes import Outcomes
 from .work_details import Guard, limit_of, line_of
 from .work import WorkRecord, _guard as render_guard, clean_taint_source
@@ -1260,6 +1262,7 @@ class AgentRunner:
         self.nets = broadcaster.nets = Nets()
         db.without_values = self.nets.out_of
         self.outcomes = Outcomes(db)
+        self.own_folders = OwnFolders(db)
         # Optional provider for user-configured guard thresholds (defaults until l5-1 is connected).
         self.guard_settings_provider: Callable[[], Any] | None = None
 
@@ -2081,6 +2084,7 @@ class AgentRunner:
         if active_run_id is not None:
             await self._after_run(session_id, active_run_id, usage.worker)
             await self._record_outcome(session_id, active_run_id, run, usage)
+            await self.own_folders.end(active_run_id)
 
     async def _end_run(
         self,
@@ -4098,6 +4102,8 @@ class AgentRunner:
                     session_id, {"type": "error", "message": "Session not found."}
                 )
                 return
+            if session.without_project:
+                await self.own_folders.begin(session.workspace_path, run_id)
             if self.keeper is not None:
                 session = (await self.keeper.lander.made_ready(session)).for_turn(selected)
 
@@ -4484,6 +4490,8 @@ class AgentRunner:
         agreed: Agreed | None = None,
     ) -> list[dict[str, Any]]:
         system_content = build_system_prompt(session)
+        if session.without_project:
+            system_content += f"\n\n{WITHOUT_PROJECT}"
         if self.computer:
             system_content += self.computer.prompt(session.id)
         ctx_limit = max(1024, int(session.context_length or DEFAULT_CONTEXT))

@@ -2161,7 +2161,7 @@ final class AppModel {
         var result: [String] = []
         result.reserveCapacity(min(all.count, limit))
         for path in all {
-            guard !path.isEmpty, !ConversationDisplay.isQuestionFolder(path), seen.insert(path).inserted else { continue }
+            guard !path.isEmpty, !WithoutProject.covers(path), seen.insert(path).inserted else { continue }
             result.append(path)
             if result.count >= limit { break }
         }
@@ -2495,24 +2495,24 @@ final class AppModel {
             problem = Copy.Speaking.audioUnsupported
             return nil
         }
+        let start = WithoutProject.start(folder, mode: new.mode, on: status)
         do {
             let session = try await client.createSession(CreateSessionRequest(
                 title: nil,
-                workspacePath: folder,
+                workspacePath: start.path,
                 agentID: worker.agentID,
                 ownCopy: new.ownCopy,
                 modelID: worker.modelID,
                 reasoningEffort: new.effort,
-                agentMode: new.mode,
+                agentMode: start.mode,
                 sandboxPolicy: new.sandbox,
                 contextLength: new.contextLength,
                 autoApprove: new.approvesAll,
-                repos: new.repositories.ids(in: folder)
+                repos: new.repositories.ids(in: folder),
+                firstWords: new.text
             ), bypassDefault: startMode == .bypass ? preferences.bypassDefault : nil)
-            if !isQuick && folder != ConversationDisplay.questionFolder {
-                preferences.used(folder: folder)
-                preferences.lastMode = preferences.lastMode.remembered(after: new.mode, in: folder)
-            }
+            if !isQuick, !WithoutProject.covers(folder) { preferences.used(folder: folder) }
+            if !isQuick { preferences.lastMode = preferences.lastMode.remembered(after: start.mode, in: start.path) }
             savedCount += 1
             replace(session)
             if let conversation = conversation(session.id) {

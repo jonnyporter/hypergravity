@@ -33,7 +33,7 @@ from .rights import allow
 from .work import active_guard_findings, order_of
 from .work_agreed import _fresh_values, _merge_net_values, _merge_values
 from .work_api import _checked_project
-from .work_details import failure, fits_banner, folder_name, is_at_stake, line_of, moment, question_of, stake_of
+from .work_details import failure, fits_banner, is_at_stake, line_of, moment, project_name, question_of, stake_of
 from .work_keeper import WorkKeeper
 
 _MAX_TERMS = 500
@@ -584,7 +584,7 @@ async def _build_session_decision(
     scrub: Callable[[str], str],
 ) -> DecisionItem:
     title = scrub(session.title)
-    project = scrub(folder_name(session))
+    project = scrub(project_name(session))
     raw_line = work.line
     scrubbed_full, clean_line = _untruncated_session_line(session, work, keeper, scrub)
     why = work.why

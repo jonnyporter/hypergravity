@@ -13,7 +13,7 @@ from typing import Any
 from .. import __version__, update_paths
 from ..computer.tools import COMPUTER_TOOLS
 from ..efforts import nearest
-from ..files.rules import FOR_AGENTS
+from ..files.rules import for_agent
 from ..models import PlanStep, SessionSummary, ToolCallItem
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
@@ -196,7 +196,7 @@ class Codex:
                 "approvalPolicy": asks,
                 "approvalsReviewer": reviewer,
                 "sandbox": kinds.get(sandbox, "danger-full-access"),
-                "developerInstructions": FOR_AGENTS,
+                "developerInstructions": for_agent(session),
             }
             await self._open_thread(opening)
             self._is_open = True

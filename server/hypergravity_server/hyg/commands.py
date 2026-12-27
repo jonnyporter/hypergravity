@@ -656,6 +656,18 @@ async def change_mode(desk: Desk) -> int:
     return DONE
 
 
+async def place_for_new(desk: Desk) -> dict[str, Any]:
+    """This folder, or without a project one that is made for the work. `hyg ask` only needs an empty one to look at."""
+    args = desk.args
+    if not getattr(args, "no_project", False):
+        return {"workspace_path": str(desk.folder)}
+    if args.mode == "ask":
+        return {"workspace_path": "hypergravity://question"}
+    if (await desk.mac.get("/api/status")).get("work_without_project") is not True:
+        raise HygProblem(hyg_words.NO_PROJECT_OLD)
+    return {"workspace_path": "hypergravity://work", "first_words": (getattr(args, "text", None) or "")[:400]}
+
+
 async def begin(desk: Desk) -> dict[str, Any]:
     """A new session in this folder, with what was chosen on the command line."""
     args, mac = desk.args, desk.mac
@@ -666,7 +678,7 @@ async def begin(desk: Desk) -> dict[str, Any]:
     if args.effort is not None:
         await check_effort(mac, agent, model, args.effort)
     body = {
-        "workspace_path": "hypergravity://question" if getattr(args, "no_project", False) else str(desk.folder),
+        **await place_for_new(desk),
         "agent_id": agent,
         **fields,
         "own_copy": args.copy,

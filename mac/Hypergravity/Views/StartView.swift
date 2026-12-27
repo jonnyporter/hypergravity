@@ -69,7 +69,7 @@ struct StartView: View {
                             whoSection(worker: worker)
                             whereSection(selectedFolder: selectedFolder)
                         }
-                        if waiting || (selectedFolder != nil && selectedFolder != ConversationDisplay.questionFolder && !starters.isEmpty) {
+                        if waiting || (selectedFolder != nil && !WithoutProject.covers(selectedFolder) && !starters.isEmpty) {
                             startersSection.disabled(waiting)
                         }
                         if importEntry.showsLink {
@@ -108,7 +108,7 @@ struct StartView: View {
                 window.new.folder = selectedFolder
                 if selectedFolder == nil && window.new.text.isEmpty { window.selectDraft(nil) }
             }
-            if window.new.text.isEmpty && selectedFolder != ConversationDisplay.questionFolder { window.new.mode = app.startMode }
+            if window.new.text.isEmpty, !WithoutProject.onlyAsks(selectedFolder, on: app.status) { window.new.mode = app.startMode }
             voice.updateSystem(.live(client: app.client))
             voice.attachPlaybackListener()
             window.syncQueuedStartWatch(with: app.modelsWork)
@@ -118,7 +118,7 @@ struct StartView: View {
         }
         .onChange(of: app.startMode) { _, mode in
             if !hasChosenMode, window.queuedStart == nil, window.new.text.isEmpty,
-               window.new.pictures.isEmpty, selectedFolder != ConversationDisplay.questionFolder {
+               window.new.pictures.isEmpty, !WithoutProject.onlyAsks(selectedFolder, on: app.status) {
                 window.new.mode = mode
             }
         }
@@ -486,7 +486,7 @@ struct StartView: View {
 
     private func displayedFolders(selected: String?) -> [SuggestedFolder] {
         var list = FirstStartState.topFolders(app.suggestedFolders, limit: FirstStartState.visibleFolderCount)
-        if let selected, selected != ConversationDisplay.questionFolder, !list.contains(where: { $0.path == selected }) {
+        if let selected, !WithoutProject.covers(selected), !list.contains(where: { $0.path == selected }) {
             let entry = app.suggestedFolders.first { $0.path == selected }
                 ?? SuggestedFolder(path: selected, source: .recent)
             list = [entry] + Array(list.prefix(FirstStartState.visibleFolderCount - 1))
@@ -525,25 +525,25 @@ struct StartView: View {
                 }
             }
             let ask = {
-                window.new.folder = ConversationDisplay.questionFolder
+                window.new.folder = WithoutProject.folder
                 window.new.ownCopy = false
-                window.new.mode = .ask
+                if WithoutProject.onlyAsks(WithoutProject.folder, on: app.status) { window.new.mode = .ask }
             }
             if primary == .folder {
                 HStack {
                     Button(Copy.Screen.withoutProject, action: ask).buttonStyle(.macPill())
-                    Text(Copy.Screen.emptyFolder).type(.macNote).foregroundStyle(HG.muted)
+                    Text(WithoutProject.note(on: app.status)).type(.macNote).foregroundStyle(HG.muted)
                 }.padding(.vertical, 8)
             } else {
-                MacChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
-                             isOn: selectedFolder == ConversationDisplay.questionFolder, action: ask)
+                MacChoiceRow(title: Copy.Screen.withoutProject, note: WithoutProject.note(on: app.status),
+                             isOn: WithoutProject.covers(selectedFolder), action: ask)
             }
             MacChoiceRow(
                 title: Copy.FirstStart.chooseFolder,
                 note: PermissionHint.macFolders.text,
                 isOn: false
             ) {
-                FolderPanel.choose(from: selectedFolder == ConversationDisplay.questionFolder ? nil : selectedFolder) { chosen in
+                FolderPanel.choose(from: WithoutProject.covers(selectedFolder) ? nil : selectedFolder) { chosen in
                     window.new.folder = chosen
                 }
             }
@@ -655,7 +655,7 @@ struct StartView: View {
                 seesPictures: selectedDownload != nil ? true : (worker?.seesPictures(models: app.models) ?? true),
                 focusRequest: window.focusRequest,
                 voice: voice,
-                voiceSource: .project(path: selectedFolder, workspaceName: selectedFolder.map(PathWords.name)),
+                voiceSource: .project(path: selectedFolder, workspaceName: WithoutProject.covers(selectedFolder) ? nil : selectedFolder.map(PathWords.name)),
                 acceptsAudio: selectedDownload == nil && worker?.acceptsAudio(agents: app.agents, models: app.models) == true,
                 onSend: { window.send(now: false, app) }
             ) {
@@ -664,13 +664,13 @@ struct StartView: View {
                     hasChosenMode = true
                     window.new.mode = mode
                 }
-                .disabled(selectedFolder == ConversationDisplay.questionFolder)
+                .disabled(WithoutProject.onlyAsks(selectedFolder, on: app.status))
                 WorkerChoice(worker: worker, effort: $window.new.effort, context: $window.new.contextLength) {
                     window.new.worker = $0
                 }
                 FolderChoice(folder: selectedFolder, ownCopy: $window.new.ownCopy, repositories: $window.new.repositories) {
                     window.new.folder = $0
-                    if $0 == ConversationDisplay.questionFolder { window.new.mode = .ask }
+                    if WithoutProject.onlyAsks($0, on: app.status) { window.new.mode = .ask }
                 }
             } actions: {
                 Group {
@@ -705,7 +705,7 @@ struct StartView: View {
     // MARK: - Helpers
 
     private func loadStarters(for path: String?) async {
-        guard let path, !path.isEmpty, path != ConversationDisplay.questionFolder else {
+        guard let path, !path.isEmpty, !WithoutProject.covers(path) else {
             starters = FirstStartState.fallbackStarters(for: "").starters
             isLoadingStarters = false
             return

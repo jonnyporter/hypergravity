@@ -57,6 +57,13 @@ def folder_name(session: SessionSummary) -> str:
     return folder_of({"copy_of": session.copy_of, "workspace_path": session.workspace_path})
 
 
+def project_name(session: SessionSummary) -> str:
+    """For a line that says it only where there is one. A folder for questions is called after an ID."""
+    place = Path(session.workspace_path)
+    has_none = session.without_project or place.parent.name == "Questions" and re.fullmatch(r"[0-9a-f-]{36}", place.name)
+    return "" if has_none else folder_name(session)
+
+
 def moment(stamp: str | None) -> datetime | None:
     try:
         return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone() if stamp else None

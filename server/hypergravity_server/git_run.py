@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .agents.programs import search_path
+from .config import without_git_above
 from .hyg.words import span
 
 
@@ -51,6 +52,7 @@ async def start(
             "GIT_TERMINAL_PROMPT": "0",
             "GH_PROMPT_DISABLED": "1",
             "GIT_OPTIONAL_LOCKS": "0",
+            **without_git_above(),
             **(_elsewhere.get() or {}),
             **(env or {}),
         },

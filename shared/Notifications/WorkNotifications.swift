@@ -104,7 +104,7 @@ enum WorkNotifications {
             eventID: id,
             sessionID: session.id,
             title: session.title,
-            project: session.workspaceName,
+            project: session.projectName,
             body: body.isEmpty ? nil : body,
             why: work.why,
             asksID: work.asks?.id,

@@ -22,7 +22,7 @@ from typing import Any
 from . import words
 from .agents.process import AgentProblem, AgentProcess
 from .agents.programs import search_path, surroundings
-from .config import get_db_path
+from .config import get_db_path, without_git_above
 from .tools import without_secrets
 
 logger = logging.getLogger(__name__)
@@ -160,7 +160,7 @@ class Engine:
                 raise EngineGone(words.ENGINE_KEEPS_ENDING)
             await asyncio.to_thread(self._store.mkdir, mode=0o700, parents=True, exist_ok=True)
             # It runs commands of the projects, and those get no keys of the person.
-            env = {**without_secrets(surroundings(await search_path())), "GIT_TERMINAL_PROMPT": "0"}
+            env = {**without_secrets(surroundings(await search_path())), "GIT_TERMINAL_PROMPT": "0", **without_git_above()}
             try:
                 self._process = await AgentProcess.start(
                     [str(self._program), str(self._store)], cwd=str(self._store), env=env

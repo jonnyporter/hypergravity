@@ -223,6 +223,7 @@ _ROUTES = {
     f"GET {_SESSION}": 404,
     f"DELETE {_SESSION}": 404,
     f"POST {_SESSION}/undo-delete": 404,
+    f"POST {_SESSION}/project": 404,
     f"PATCH {_SESSION}": 422,
     f"PATCH {_SESSION}/steers/{{steer_id}}": 422,
     f"POST {_SESSION}/undo-delete": 404,

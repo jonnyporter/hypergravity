@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from .. import update_paths
-from ..files.rules import FOR_AGENTS
+from ..files.rules import for_agent
 from ..models import SessionSummary
 from ..words import UPDATE_PRIVATE
 from . import inventory
@@ -49,7 +49,7 @@ class Native:
         self.child = await inventory.start(self.program, self.env, self.turn.folder, self.muse, actions=actions)
         try:
             await self.turn.status("thinking", "Thinking")
-            text = FOR_AGENTS + "\n\n" + text
+            text = for_agent(session) + "\n\n" + text
             if self.muse:
                 await self._muse(text, session, actions)
             else:

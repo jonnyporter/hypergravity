@@ -25,6 +25,8 @@ MODES = {
 BYPASS_TERMINAL = _i.Word("hyg.bypass.terminal", "Bypass requires a person in a foreground terminal.")  # words: draft
 BYPASS_CONFIRM = _i.Word("hyg.bypass.confirm", "Type yes to turn on Bypass.")  # words: draft
 BYPASS_OLD = _i.Word("hyg.bypass.old", "Update Hypergravity on this Mac to use Bypass.")  # words: draft
+NO_PROJECT_OLD = _i.Word("hyg.noProject.old", "Update Hypergravity on this Mac to work without a project. Questions work with hyg ask --no-project.")  # words: draft
+HAS_PROJECT = _i.Word("hyg.noProject.has", "This session already belongs to a project.")  # words: draft
 BYPASS_ON = _i.Word("hyg.bypass.on", "Bypass: works without asking and can write outside the project.")  # words: draft
 
 
@@ -607,6 +609,7 @@ FIRST_START_NO_WORKER = (
 # words: draft
 HELP_WITH_PROJECT = _i.Word("hyg.HELP_WITH_PROJECT", """\
                        --open [FOLDER], init, checkpoints, save [LABEL]
+                       make [SESSION] turns work without a project into one
                        save --keep-ignored PATH or --no-ignored
                        --pin, --unpin, --archive or --unarchive
                        restore ID [--file PATH] [--undo]

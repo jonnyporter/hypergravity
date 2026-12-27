@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
-from .. import branches, git_run, git_work, words
+from .. import branches, git_run, git_work, no_project, words
 from ..computer import words as computer_words
 from ..config import get_hostname
 from ..models import NEW_SESSION_TITLE, CreateSessionRequest, UpdateSessionRequest
@@ -294,7 +294,7 @@ async def _bypass(request: Request, sid: str | None, body: dict[str, Any]) -> Vi
     except ValueError as exc:
         raise HTTPException(422, words.SURE_UNAVAILABLE) from exc
     mode = change.agent_mode or (session and session.agent_mode)
-    if mode != "auto" or change.workspace_path == "hypergravity://question":
+    if mode != "auto" or change.workspace_path == no_project.QUESTION:
         raise HTTPException(422, words.NOT_OFFERED)
     title = change.title if change.title is not None else session.title if session else ""
     folder = change.workspace_path or (session.workspace_path if session else state.config.default_workspace)
@@ -302,7 +302,7 @@ async def _bypass(request: Request, sid: str | None, body: dict[str, Any]) -> Vi
     name = agent._agent_display_name(agent_id) or (words.SURE_LOCAL_MODEL if agent_id == "local" else agent_id)
     title = title.strip() or NEW_SESSION_TITLE
     shown = state.work._scrub_text(sid, title) if sid else agent.nets.out_of("", title)
-    path = str(Path(folder).expanduser().resolve())
+    path = str(words.SURE_NEW_FOLDER) if folder == no_project.WORK else str(Path(folder).expanduser().resolve())
     view = View("bypass", subject=_short(shown), warning=words.SURE_BYPASS,
                 undo=words.SURE_UNDO["bypass"], reversible=True)
     view.facts.extend([view.subject, _short(name), clean_said(path), _short(get_hostname())])

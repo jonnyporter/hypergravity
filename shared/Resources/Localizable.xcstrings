@@ -54224,6 +54224,72 @@
           }
         }
       }
+    },
+    "Screen.ownFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files go to a new folder in ~/Hypergravity"
+          }
+        }
+      }
+    },
+    "Screen.labelNoFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No folder"
+          }
+        }
+      }
+    },
+    "Summary.notStartedAlone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not started"
+          }
+        }
+      }
+    },
+    "GlanceCopy.intentStartedAlone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Started “{1}”"
+          }
+        }
+      }
+    },
+    "GlanceCopy.startAlone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start without a folder ({1})? {2}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.noFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No folder"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

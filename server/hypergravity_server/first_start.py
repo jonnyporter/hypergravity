@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 
-from . import words
+from . import no_project, words
 from .clients import is_this_mac
 from .db import Database
 from .rights import allow
@@ -1273,8 +1273,8 @@ def register_first_start_routes(app: FastAPI, require_auth: Callable[..., Any]) 
     async def suggested_workspaces(request: Request) -> dict[str, Any]:
         database: Database = request.app.state.db
         work: WorkKeeper = request.app.state.work
-        questions = database.db_path.parent.resolve() / "Questions"
-        sessions = [s for s in await database.list_sessions() if Path(s.workspace_path).parent != questions]
+        # Folders that were made for a question, or for work without a project, are nobody's project.
+        sessions = [s for s in await database.list_sessions() if not no_project.is_without(database.db_path, s)]
         home = Path.home()
         deadline = time.monotonic() + SUGGESTED_DEADLINE
         facts_by_session = {

@@ -143,7 +143,7 @@ enum GlanceSnapshotBuilder {
 
         let top = topEntry.map { entry in
             let session = entry.session
-            let projectName = session.workspaceName == "/" ? nil : session.workspaceName
+            let projectName = session.workspaceName == "/" ? nil : session.projectName
             return GlanceTopSession(
                 sessionID: session.id,
                 title: session.title,
@@ -692,6 +692,8 @@ struct StartSessionIntent: AppIntent {
             }
         } else if projects.count == 1 {
             resolvedProject = projects[0].path
+        } else if projects.isEmpty, (try? await client.fetchStatus())?.workWithoutProject == true {
+            resolvedProject = WithoutProject.folder
         } else if !projects.isEmpty {
             let names = projects.map(\.name)
             let picked = try await $project.requestDisambiguation(
@@ -736,8 +738,9 @@ struct StartSessionIntent: AppIntent {
         case .plan: resolvedAgentMode = .plan
         case .agent: resolvedAgentMode = .agent
         }
-        let projectName = PathWords.name(validated.project)
-        let confirmText = GlanceCopy.startIn("\(projectName)", "\(validated.mode.rawValue)", "\(validated.prompt)") // words: draft
+        let projectName = WithoutProject.covers(validated.project) ? nil : PathWords.name(validated.project)
+        let confirmText = projectName.map { GlanceCopy.startIn($0, validated.mode.rawValue, validated.prompt) }
+            ?? GlanceCopy.startAlone(validated.mode.rawValue, validated.prompt)
         try await confirmFirst(
             .start,
             IntentDialog(stringLiteral: confirmText)
@@ -753,7 +756,8 @@ struct StartSessionIntent: AppIntent {
             agentMode: resolvedAgentMode,
             sandboxPolicy: .workspace,
             contextLength: 0,
-            autoApprove: false
+            autoApprove: false,
+            firstWords: validated.prompt
         )
         let created = try await client.createSession(createRequest)
 
@@ -769,7 +773,8 @@ struct StartSessionIntent: AppIntent {
         }
 
         await refreshSnapshotBestEffort(with: client)
-        return .result(dialog: IntentDialog(stringLiteral: GlanceCopy.intentStarted(created.title, projectName)))
+        let started = projectName.map { GlanceCopy.intentStarted(created.title, $0) } ?? GlanceCopy.intentStartedAlone(created.title)
+        return .result(dialog: IntentDialog(stringLiteral: started))
     }
 
     private func pickReadyWorker(client: APIClient) async throws -> Worker? {
@@ -960,7 +965,7 @@ struct AnswerSessionIntent: ForegroundContinuableIntent {
         let liveItem = DecisionItem(
             sessionID: sid,
             title: detail.session.title,
-            project: detail.session.workspaceName,
+            project: detail.session.projectName ?? "",
             why: "question",
             line: liveQuestion.question,
             asks: detail.session.work?.asks?.id == liveQuestion.id ? detail.session.work?.asks : nil,

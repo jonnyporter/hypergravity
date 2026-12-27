@@ -388,8 +388,7 @@ final class ModelTests: XCTestCase {
                 app.setOverviewForTesting(models: [], agents: [AgentInfo(id: "claude", name: "Claude Code")])
             }
             XCTAssertEqual(next(), .folder)
-            window.new.folder = ConversationDisplay.questionFolder
-            window.new.mode = .ask
+            window.new.folder = WithoutProject.folder
             XCTAssertEqual(next(), .start)
             XCTAssertFalse(window.canSendFromStart(app: app))
             window.new.text = "How do weekends affect shipping dates?"

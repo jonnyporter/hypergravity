@@ -22,7 +22,7 @@ enum MacSpotlightIndex {
                   id == session.id, KeyFinder.keys(in: session.title).isEmpty,
                   KeyFinder.keys(in: session.workspaceName).isEmpty else { return nil }
             return Entry(id: id, title: String(session.title.prefix(GlanceSnapshot.maxTitleLength)),
-                         project: String(session.workspaceName.prefix(GlanceSnapshot.maxProjectLength)),
+                         project: String((session.projectName ?? "").prefix(GlanceSnapshot.maxProjectLength)),
                          date: TimestampFormatter.parse(session.updatedAt))
         }.sorted {
             if $0.date == $1.date { return $0.id < $1.id }

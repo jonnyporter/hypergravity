@@ -6,6 +6,9 @@ POST computer/stop
 # Start a separate conversation without running it or changing files.
 POST sessions/{}/fork
 
+# Keep the folder of work without a project as one. Nothing moves and no file changes.
+POST sessions/{}/project
+
 # Cancel pending, unfinished or temporary work. No saved work is removed.
 DELETE agents/{}/sign-in pairing project/merge-all sessions/{}/checks sessions/{}/land sessions/{}/review
 DELETE places/{}/ports/{} rules/suggestions/{}

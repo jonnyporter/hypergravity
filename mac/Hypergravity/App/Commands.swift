@@ -304,7 +304,7 @@ extension Desk {
         if window.place == .start {
             let path = window.new.folder ?? app.suggestedFolder
             voice = window.startVoice
-            source = .project(path: path, workspaceName: path.map(PathWords.name))
+            source = .project(path: path, workspaceName: WithoutProject.covers(path) ? nil : path.map(PathWords.name))
             read = { [weak window] in window?.new.text ?? "" }
             write = { [weak window] in window?.new.text = $0 }
         } else if let session, let conversation {

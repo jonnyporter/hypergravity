@@ -11,7 +11,7 @@ from typing import Any
 from .. import __version__, update_paths, words
 from ..computer.tools import COMPUTER_TOOLS
 from ..efforts import nearest
-from ..files.rules import FOR_AGENTS
+from ..files.rules import for_agent
 from ..models import PlanStep, SessionSummary
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
@@ -300,7 +300,8 @@ class AcpAgent:
         self._speaks = False
         await self._turn.status("thinking", "Thinking")
         if self._needs_rules:
-            text = f"{FOR_AGENTS}\n\n{text}" if text else FOR_AGENTS
+            rules = for_agent(await self._turn.session_now())
+            text = f"{rules}\n\n{text}" if text else rules
         text = self._bridge.with_apps(text)
         content: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []
         for url in images:

@@ -57,7 +57,7 @@ final class NewSessionDraft: ObservableObject, Hashable {
         where !folders.contains(session.copyOf ?? session.workspacePath) {
             // A copy belongs to one session. The next one starts from the folder itself.
             let path = session.copyOf ?? session.workspacePath
-            guard !ConversationDisplay.isQuestionFolder(path) else { continue }
+            guard !WithoutProject.covers(path) else { continue }
             folders.append(path)
             if folders.count == count { break }
         }

@@ -792,7 +792,8 @@ struct ChatScreen: View {
     }
 
     private func place(_ worker: String) -> String {
-        chat.session.workspaceName + MultiRepoHeaderText.suffix(
+        if chat.session.hasNoProject { return MultiRepoHeaderText.alone(workerName: worker, fast: chat.session.fast) }
+        return chat.session.workspaceName + MultiRepoHeaderText.suffix(
             workerName: worker, fast: chat.session.fast, isInCopy: chat.session.isInCopy,
             repoCount: chat.work?.repos?.count ?? 1)
     }

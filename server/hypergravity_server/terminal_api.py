@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import words
 from .db import Database, TerminalRecord
 from .files.hiding import Values, without_secrets
+from .git_run import GitProblem
 from .rights import ALL, MAC_ONLY, allow, caller_rights
 from .terminal import (
     DEFAULT_COLS,
@@ -601,6 +602,8 @@ def register_terminal_routes(
         cwd = session.workspace_path
         project_root = session.copy_of or session.workspace_path
         try:
+            if session.without_project:
+                await request.app.state.agent.own_folders.ready(cwd)
             term = await terminals.create(
                 session.id,
                 cwd,
@@ -609,7 +612,7 @@ def register_terminal_routes(
                 cols=body.cols,
                 rows=body.rows,
             )
-        except TooManyTerminals as exc:
+        except (TooManyTerminals, GitProblem) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

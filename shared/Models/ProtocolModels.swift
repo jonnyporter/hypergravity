@@ -1096,6 +1096,8 @@ struct HealthResponse: Codable, Sendable {
 
 struct ServerStatus: Codable, Equatable, Sendable {
     let bypassModes: Bool
+    /// Work without a project gets a folder of its own there. An older helper only answers questions.
+    let workWithoutProject: Bool
     let serverID: String?
     let hostname: String
     let lanURL: String?
@@ -1141,6 +1143,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         case model
         case lastModel = "last_model"
         case bypassModes = "bypass_modes"
+        case workWithoutProject = "work_without_project"
         case pushReady = "push_ready"
         case pushDevices = "push_devices"
     }
@@ -1167,6 +1170,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         model = c.kindly(.model)
         lastModel = c.kindly(.lastModel)
         bypassModes = c.kindly(.bypassModes) ?? false
+        workWithoutProject = c.kindly(.workWithoutProject) ?? false
         pushReady = c.kindly(.pushReady) ?? false
         pushDevices = max(0, c.kindly(.pushDevices) ?? 0)
     }
@@ -1484,6 +1488,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     var move: SessionMove? = nil
     /// Human-readable origin model label for sessions imported from iPhone.
     var originLabel: String? = nil
+    /// It works in a folder of its own that the Mac made for it. See `WithoutProject`.
+    var withoutProject = false
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -1528,6 +1534,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case targetID = "target_id"
         case targetName = "target_name"
         case originLabel = "origin_label"
+        case withoutProject = "without_project"
     }
 
     init(
@@ -1562,7 +1569,8 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         placeID: String? = nil,
         placeName: String? = nil,
         move: SessionMove? = nil,
-        originLabel: String? = nil
+        originLabel: String? = nil,
+        withoutProject: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -1596,6 +1604,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.placeName = placeName
         self.move = move
         self.originLabel = originLabel
+        self.withoutProject = withoutProject
     }
 
     init(from decoder: Decoder) throws {
@@ -1646,6 +1655,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         branch = (rawBranch?.isEmpty == false) ? rawBranch : nil
         let rawOrigin = (c.kindly(.originLabel) as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)
         originLabel = (rawOrigin?.isEmpty == false) ? rawOrigin : nil
+        withoutProject = c.kindly(.withoutProject) ?? false
 
         let rawPlaceID: String? = c.kindly(.placeID)
         let trimmedPlaceID = rawPlaceID?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1725,6 +1735,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(placeName, forKey: .placeName)
         try c.encodeIfPresent(move, forKey: .move)
         try c.encodeIfPresent(originLabel, forKey: .originLabel)
+        if withoutProject { try c.encode(withoutProject, forKey: .withoutProject) }
     }
 
     /// It works in a folder of its own. Once its work is in main that copy can be taken away. Then
@@ -1745,6 +1756,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
 
     var workspaceName: String {
         if isImportedPhone { return "iPhone" }
+        if hasNoProject { return Copy.Screen.labelNoFolder }
         let trimmed = workspacePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if trimmed.isEmpty { return "/" }
         // A copy is known by the folder it was made from.
@@ -1765,9 +1777,12 @@ struct CreateSessionRequest: Codable, Sendable {
     let autoApprove: Bool
     var repos: [String]?
     var placeID: String? = nil
+    /// Names the folder of work without a project.
+    var firstWords: String?
 
     enum CodingKeys: String, CodingKey {
         case title
+        case firstWords = "first_words"
         case workspacePath = "workspace_path"
         case agentID = "agent_id"
         case ownCopy = "own_copy"
@@ -1794,10 +1809,13 @@ struct CreateSessionRequest: Codable, Sendable {
         contextLength: Int,
         autoApprove: Bool,
         repos: [String]? = nil,
-        placeID: String? = nil
+        placeID: String? = nil,
+        firstWords: String? = nil
     ) {
         self.title = title
         self.workspacePath = workspacePath
+        // The helper takes no more than it needs for a name.
+        self.firstWords = workspacePath == WithoutProject.folder ? firstWords.map { String($0.prefix(400)) } : nil
         self.agentID = agentID
         self.ownCopy = ownCopy
         self.repos = repos
@@ -1828,11 +1846,13 @@ struct CreateSessionRequest: Codable, Sendable {
         let rawPlace: String? = c.kindly(.placeID)
         let trimmedPlace = rawPlace?.trimmingCharacters(in: .whitespacesAndNewlines)
         placeID = (trimmedPlace?.isEmpty == false) ? trimmedPlace : nil
+        firstWords = c.kindly(.firstWords)
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(title, forKey: .title)
+        try c.encodeIfPresent(firstWords, forKey: .firstWords)
         try c.encode(workspacePath, forKey: .workspacePath)
         try c.encode(agentID, forKey: .agentID)
         try c.encode(ownCopy, forKey: .ownCopy)

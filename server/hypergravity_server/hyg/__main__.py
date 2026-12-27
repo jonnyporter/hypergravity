@@ -53,7 +53,9 @@ def _help() -> str:
 hyg, Hypergravity in Terminal
 
   hyg "fix the failing test"      start a new session in this folder
-  hyg ask --no-project "why?"     ask in an empty folder
+  hyg --no-project "a packing list as a table"
+                                  work in a new folder in ~/Hypergravity
+  hyg ask --no-project "why?"     ask a question that needs no files
   hyg quiet on|off               remember whether to hide routine steps
   hyg retitle [SESSION]           name the session from recent messages
   hyg snip [NAME] [--save TEXT]  list, read or save text
@@ -267,7 +269,9 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
         made[name] = (parser, command)
         return parser
 
-    _session_choices(add("run", c.run))
+    run = add("run", c.run)
+    _session_choices(run)
+    run.add_argument("--no-project", action="store_true")
     ls = add("ls", c.ls)
     ls.add_argument("--project", action="store_true")
     ls.add_argument("--search", nargs="+", metavar="WORDS")
@@ -287,8 +291,7 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
         parser = add(mode, c.run)
         _session_choices(parser)
         parser.set_defaults(mode=mode)
-        if mode == "ask":
-            parser.add_argument("--no-project", action="store_true")
+        parser.add_argument("--no-project", action="store_true")
     mode_parser = add("mode", c.change_mode)
     mode_parser.add_argument("mode", choices=[*c.MODES, "bypass"])
     mode_parser.add_argument("session", nargs="*")

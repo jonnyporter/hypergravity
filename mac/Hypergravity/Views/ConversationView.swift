@@ -242,7 +242,12 @@ struct ConversationView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     SessionHeading(title: session.title, mode: session.agentMode)
                     HStack(spacing: 0) {
-                        if app.supportsProjects {
+                        if session.hasNoProject {
+                            Text(MultiRepoHeaderText.alone(workerName: app.name(session.worker), fast: session.fast))
+                                .type(.macNote)
+                                .foregroundStyle(HG.muted)
+                                .lineLimit(1)
+                        } else if app.supportsProjects {
                             Button {
                                 let path = session.effectiveProjectPath
                                 if window.isSingle { Desk.shared.showProject(path) } else { window.showProject(path) }

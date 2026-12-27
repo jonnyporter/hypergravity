@@ -363,6 +363,7 @@
 		DF97D6CCF40E0DF4EDBBA2DD /* ImportedWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12CFF91B86AEF65A477435D4 /* ImportedWork.swift */; };
 		E22FA1C4BC65B5F661526AB8 /* GhosttyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B43B3A1074176BB09E89880 /* GhosttyView.swift */; };
 		E30C6BDD5032C1592619948F /* CodeColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F8234731C0C415095D99DE4 /* CodeColors.swift */; };
+		E3BFE88D1E627F0D32E87273 /* WithoutProject.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78C8F6832ED30E819C3282A4 /* WithoutProject.swift */; };
 		E3D1160D859A925CABC614B5 /* RequestScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC21E1517A4062E0D531C4B4 /* RequestScreen.swift */; };
 		E45190D20A5B63A50845732A /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = D680877C279CE0B307AFFF6F /* Timeline.swift */; };
 		E4E493FAA2A84AB3C260E6B2 /* ghostty.txt in Resources */ = {isa = PBXBuildFile; fileRef = D89ECAA50013AF4CF7AE5F30 /* ghostty.txt */; };
@@ -600,6 +601,7 @@
 		778625A9302B312209AE9583 /* AgentWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentWidget.swift; sourceTree = "<group>"; };
 		7796458A979236179F8FBB23 /* PlacesCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacesCalls.swift; sourceTree = "<group>"; };
 		7805E073EE64B72FFF351A81 /* MTTypesetter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTTypesetter.swift; sourceTree = "<group>"; };
+		78C8F6832ED30E819C3282A4 /* WithoutProject.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WithoutProject.swift; sourceTree = "<group>"; };
 		790167CEB2C05550E73ABE63 /* FilesCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesCalls.swift; sourceTree = "<group>"; };
 		79E14430B064B44AEE87A5B7 /* TrackerWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerWork.swift; sourceTree = "<group>"; };
 		7B2565D127395EC4C249575E /* ConnectionScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionScreen.swift; sourceTree = "<group>"; };
@@ -1023,6 +1025,7 @@
 				79E14430B064B44AEE87A5B7 /* TrackerWork.swift */,
 				F2CE4C71ECF29F58DA5E9233 /* WeekReport.swift */,
 				36CCB8274468B9A131148D8C /* WhileVisible.swift */,
+				78C8F6832ED30E819C3282A4 /* WithoutProject.swift */,
 				5B362303B56E0CFCCFDCC454 /* Work.swift */,
 				BCDAAEE570DC634B13DDA6F7 /* Workers.swift */,
 				048D07A70F114F0A1E94BC34 /* WorkFacts.swift */,
@@ -1965,6 +1968,7 @@
 				98A16460F498A55ACCA19082 /* WhyLineSheet.swift in Sources */,
 				AA125FF6044E0F9C0DBEF3B2 /* WidgetClient.swift in Sources */,
 				796C9FBE402D076C5EAD9AA6 /* WidgetConnectionStore.swift in Sources */,
+				E3BFE88D1E627F0D32E87273 /* WithoutProject.swift in Sources */,
 				4DFAD79636C71F1704E30208 /* Words.swift in Sources */,
 				BFF95CD73064C271838D3805 /* Work.swift in Sources */,
 				ABD2FBDBF80E3AD08E2961B5 /* WorkCalls.swift in Sources */,
