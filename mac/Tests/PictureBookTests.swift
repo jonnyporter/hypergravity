@@ -23,6 +23,18 @@ import XCTest
         func setCheckRounds(_ rounds: Int, project path: String) async throws {}
     }
 
+    func testPairingModules() throws {
+        let rows = try XCTUnwrap(QRCode("https://example.invalid/demo")).modules
+        XCTAssertGreaterThanOrEqual(rows.count, 21)
+        let marker = ["1111111", "1000001", "1011101", "1011101", "1011101", "1000001", "1111111"]
+        for (x, y) in [(0, 0), (rows.count - 7, 0), (0, rows.count - 7)] {
+            let corner = rows.dropFirst(y).prefix(7).map { row in
+                row.dropFirst(x).prefix(7).map { $0 ? "1" : "0" }.joined()
+            }
+            XCTAssertEqual(corner, marker)
+        }
+    }
+
     func testOpenCheckAction() {
         let fix = Work.Step(.fixChecks, "Fix")
         let actions = ListRowActions.work(.init(next: fix, also: [], note: nil, showsStop: false))

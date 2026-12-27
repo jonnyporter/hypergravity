@@ -155,11 +155,24 @@ struct QRCode: Equatable {
         let side = Int(extent.width)
         guard side > 0, extent.height == extent.width else { return nil }
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        CIContext(options: [.useSoftwareRenderer: true]).render(
-            image, toBitmap: &pixels, rowBytes: side * 4, bounds: extent,
-            format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)
-        )
+        if let source = image.cgImage {
+            let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+                guard let context = CGContext(data: bytes.baseAddress, width: side, height: side,
+                    bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
+                return true
+            }
+            guard drawn else { return nil }
+        } else {
+            CIContext(options: [.useSoftwareRenderer: true]).render(
+                image, toBitmap: &pixels, rowBytes: side * 4, bounds: extent,
+                format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)
+            )
+        }
         var rows = (0..<side).map { row in (0..<side).map { pixels[(row * side + $0) * 4] < 128 } }
+        // A failed Core Image render can leave a uniformly black buffer.
+        guard rows.contains(where: { $0.contains(false) }) else { return nil }
         // The generator leaves a light edge; the view draws its own.
         while let first = rows.first, !first.contains(true) { rows.removeFirst() }
         while let last = rows.last, !last.contains(true) { rows.removeLast() }
