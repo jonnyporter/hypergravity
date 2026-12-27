@@ -175,7 +175,7 @@ from .host_keys import keys as host_keys
 from .project_api import register_project_routes
 from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
-from . import change_ranges, git_multi, work_multi_api
+from . import change_ranges, git_multi, git_work, work_multi_api
 from .work import RepoRecord
 from .work_review import changes_for
 from .work_steps import WorkSteps
@@ -1722,6 +1722,7 @@ def create_app(
         session_id = str(uuid.uuid4())
         folder = str(ws_path.resolve())
         issue_source = None
+        copy_target = None
         if body.issue_number is not None:
             try:
                 issue_source = await request.app.state.work.requests.issue_source(folder, body.issue_number, body.tracker)
@@ -1742,7 +1743,11 @@ def create_app(
         elif body.own_copy:
             copy_of = folder
             try:
-                folder = await make_copy(folder, session_id)
+                base = None
+                project = await git_work.project_of(folder)
+                if keeper._chosen.of(project).fetch_before_merge:
+                    copy_target, base = await git_work.copy_source(folder)
+                folder = await make_copy(folder, session_id, base_commit=base)
             except GitProblem as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             await request.app.state.work.setup_copy(
@@ -1770,7 +1775,7 @@ def create_app(
             elif copy_of is not None:
                 await request.app.state.work.cancel_setup(session_id, folder)
             raise
-        await keeper.created(session)
+        await keeper.created(session, target=copy_target)
         if repos:
             record = keeper.records[session_id]
             record.repos, record.project = repos, copy_of

@@ -35,10 +35,20 @@ struct MainView: View {
             }
         } foot: {
             VStack(alignment: .leading, spacing: 12) {
+                if let offer = main.incoming?.offer, isOwnCopy {
+                    Text(offer).type(.small)
+                    Button(Copy.Main.takeIn) {
+                        Task { if let updated = await main.takeIn(sessionID) { onUndo(updated) } }
+                    }
+                    .disabled(main.updating || main.isUndoing || running != nil)
+                }
                 SingleUndoButton(main: main, work: work, sessionID: sessionID, onUndo: onUndo)
                     .disabled(running != nil)
                 buttons.disabled(main.isUndoing)
             }
+        }
+        .task(id: sessionID) {
+            if isOwnCopy && !work.isMultiRepo { await main.checkIncoming(sessionID) }
         }
         .task(id: work.main) { await main.look(work.main, project: path) }
     }

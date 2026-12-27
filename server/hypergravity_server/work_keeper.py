@@ -1838,11 +1838,12 @@ class WorkKeeper:
         await self.origins.close()
         await self._engine.close()
 
-    async def created(self, session: SessionSummary) -> None:
+    async def created(self, session: SessionSummary, *, target: str | None = None) -> None:
         """A copy belongs to the branch that it was made from."""
         live = self.live(session.id)
         project = await project_of(session.copy_of or session.workspace_path)
-        target = await current_branch(session.copy_of) if session.copy_of and session.is_in_copy else None
+        if target is None and session.copy_of and session.is_in_copy:
+            target = await current_branch(session.copy_of)
         async with live.noting:
             existing = self._records.get(session.id)
             if existing is not None and existing.folder == session.workspace_path:

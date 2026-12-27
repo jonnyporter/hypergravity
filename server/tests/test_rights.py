@@ -207,6 +207,8 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/sessions/{session_id}/git": "look",
     "POST /api/sessions/{session_id}/git/commit": "all",
     "POST /api/sessions/{session_id}/git/push": "all",
+    "GET /api/sessions/{session_id}/git/incoming": "all",
+    "POST /api/sessions/{session_id}/git/incoming": "all",
     "POST /api/sessions/{session_id}/git/bring-back": "all",
     "POST /api/sessions/{session_id}/git/branch": "all",
     "POST /api/sessions/{session_id}/git/pull-request": "all",

@@ -89,6 +89,7 @@ Changes
   hyg new ADDRESS      fetch a project here, -C FOLDER to choose where
   hyg diff             uncommitted, --turn, --main or --commit ID, --names
   hyg project --repos  list repositories or choose them by relative path
+  hyg incoming         count commits from main, --take to merge into the copy
   hyg land --undo      undo a local merge, --only-safe after a partial merge
   hyg check --repo ID  list or run checks for one repository
   hyg commit           -m "message", --push
@@ -285,6 +286,7 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     commit.add_argument("-m", "--message")
     commit.add_argument("--push", action="store_true")
     add("push", c.push, on_session=True)
+    add("incoming", c.incoming, on_session=True).add_argument("--take", action="store_true")
     add("merge", c.merge, on_session=True)
     pr = add("pr", c.pr, on_session=True)
     pr.add_argument("--title")

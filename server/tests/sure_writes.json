@@ -71,6 +71,7 @@
   "POST /api/sessions/one/clean-up": {},
   "POST /api/sessions/one/do": {"do": "land"},
   "POST /api/sessions/one/git/bring-back": {},
+  "POST /api/sessions/one/git/incoming": {"branch": "main", "before": "aaaaaaa", "tip": "bbbbbbb", "count": 1},
   "POST /api/sessions/one/git/commit": {"push": true},
   "POST /api/sessions/one/git/pull-request": {},
   "POST /api/sessions/one/git/push": {},

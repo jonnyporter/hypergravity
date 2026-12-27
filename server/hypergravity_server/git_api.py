@@ -11,7 +11,9 @@ from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 
-from . import git_run, git_multi, git_work, words
+from pydantic import BaseModel
+
+from . import git_merge, git_run, git_multi, git_work, words
 from .git_work import GitProblem, GitState, PullRequest, Restore
 from .models import (
     BranchRequest,
@@ -52,6 +54,30 @@ def _session_lock(request: Request, session_id: str) -> Any:
     return lock_for(session_id) if callable(lock_for) else nullcontext()
 
 
+class Incoming(BaseModel):
+    branch: str
+    before: str
+    tip: str
+    count: int
+
+
+async def _incoming(session: SessionSummary, request: Request) -> Incoming:
+    keeper = request.app.state.work
+    record = keeper.record_of(session.id)
+    if not session.is_in_copy or not session.copy_of or not record or not record.target or len(record.repos) >= 2:
+        raise HTTPException(409, words.NOT_OFFERED)
+    folder, branch = session.workspace_path, record.target
+    if keeper._chosen.of(record.project or session.copy_of).fetch_before_merge:
+        tip = await git_work.fresh_base(folder, branch)
+    else:
+        tip = await git_work.tip_of(folder, "refs/heads/" + branch)
+    before = await git_work.tip_of(folder, "HEAD")
+    if not tip or not before:
+        raise HTTPException(409, words.COULD_NOT_LOOK)
+    count = await git_run.do(folder, "rev-list", "--count", f"{before}..{tip}")
+    return Incoming(branch=branch, before=before, tip=tip, count=int(count))
+
+
 def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
     look_guards = [Depends(require_auth), allow("look")]
     all_guards = [Depends(require_auth), allow("all")]
@@ -76,6 +102,28 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
                 copy_of=session.copy_of if session.is_in_copy else None
             )
         )
+
+    @app.get("/api/sessions/{session_id}/git/incoming", dependencies=all_guards)
+    async def incoming(session: Session, request: Request) -> Incoming:
+        return await tried(_incoming(session, request))
+
+    @app.post("/api/sessions/{session_id}/git/incoming", dependencies=all_guards)
+    async def take_in(session: Session, body: Incoming, request: Request) -> dict[str, Any]:
+        keeper = request.app.state.work
+        async with _session_lock(request, session.id):
+            session = await _found(session.id, request)
+            _ensure_writable(session, request)
+            if session.is_active or not session.copy_of or body.count < 1:
+                raise HTTPException(409, words.NOT_OFFERED)
+            async with keeper.lander._turn_lock(session.copy_of):
+                if await tried(_incoming(session, request)) != body:
+                    raise HTTPException(409, words.SURE_MOVED)
+                opts = await tried(keeper.git_options(session.id, session.copy_of, git_work.MERGE_HOOKS))
+                await recheck(request)
+                await tried(git_merge.take_in(session.workspace_path, body.branch, incoming=body.tip,
+                                              expected=body.before, **opts))
+            await keeper.look(session.id)
+            return {"work": keeper.work_for(session)}
 
     @app.post("/api/sessions/{session_id}/git/commit", dependencies=all_guards)
     async def commit(session: Session, body: CommitRequest, request: Request) -> dict[str, Any]:

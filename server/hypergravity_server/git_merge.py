@@ -336,6 +336,8 @@ async def take_in(
     root: str,
     branch: str,
     *,
+    incoming: str | None = None,
+    expected: str | None = None,
     remember: Callable[[list[SolvedPlace]], Awaitable[None]] | None = None,
     blocked: Collection[str] = (),
     approved_hooks: Mapping[str, str] | None = None,
@@ -343,14 +345,19 @@ async def take_in(
 ) -> None:
     """The same as a merge of that branch, when there is nothing to decide."""
     own = await ask(root, "symbolic-ref", "--short", "HEAD") or "HEAD"
-    ours, theirs = await tip_of(root, "HEAD"), await tip_of(root, f"refs/heads/{branch}")
+    ours, theirs = await tip_of(root, "HEAD"), incoming or await tip_of(root, f"refs/heads/{branch}")
+    if expected and (expected != ours or own == branch or own == "HEAD"):
+        raise Moved
     if not ours or not theirs:
         raise Moved
     ref = await ask(root, "symbolic-ref", "-q", "HEAD")
     message = f"Merge branch '{branch}' into {own}"
     places: list[SolvedPlace] = []
     try:
-        both = await join(root, ours, theirs, message)
+        if incoming and (await run(["git", "merge-base", "--is-ancestor", ours, theirs], root))[0] == 0:
+            both = theirs
+        else:
+            both = await join(root, ours, theirs, message)
     except Clash as clash:
         if not remember or not ref or not clash.tree or not clash.files or set(blocked).intersection(clash.files):
             raise

@@ -1650,6 +1650,16 @@ async def push(desk: Desk) -> int:
     return DONE
 
 
+async def incoming(desk: Desk) -> int:
+    session = await desk.session()
+    route = f"/api/sessions/{session['id']}/git/incoming"
+    item = await desk.mac.get(route, limit=45)
+    desk.screen.say(plain(texts.takes_in_first(item["count"], item["branch"]), strict=True))
+    if desk.args.take and item["count"]:
+        await desk.mac.post(route, item, limit=90)
+    return DONE
+
+
 async def merge(desk: Desk) -> int:
     session, state = await _place(desk)
     if not in_own_copy(session):

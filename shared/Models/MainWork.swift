@@ -1,5 +1,14 @@
 import Foundation
 
+struct Incoming: Codable, Equatable, Sendable {
+    let branch: String
+    let before: String
+    let tip: String
+    let count: Int
+
+    var offer: String? { count > 0 ? Copy.Main.behindNote(count, branch) : nil }
+}
+
 /// A piece of work on its way into the main branch, in full, for the page that shows it.
 @MainActor
 final class MainWork: ObservableObject {
@@ -7,6 +16,39 @@ final class MainWork: ObservableObject {
     @Published private(set) var problem: String?
     @Published private(set) var isUndoing = false
     private let client: APIClient
+
+    @Published private(set) var incoming: Incoming?
+    @Published private(set) var updating = false
+
+    func checkIncoming(_ id: String) async {
+        do {
+            let next: Incoming = try await client.send(method: "GET", path: "/api/sessions/\(id)/git/incoming", timeout: 40)
+            if !Task.isCancelled { incoming = next }
+        } catch {
+            if !error.isCancellation, (error as? APIError)?.statusCode != 404 { problem = error.localizedDescription }
+        }
+    }
+
+    func takeIn(_ id: String) async -> Work? {
+        guard let incoming, !updating else { return nil }
+        updating = true
+        problem = nil
+        defer { updating = false }
+        do {
+            struct Answer: Decodable { let work: Work }
+            let result: Answer = try await client.send(method: "POST", path: "/api/sessions/\(id)/git/incoming",
+                                                       body: incoming, timeout: 90)
+            self.incoming = nil
+            asked = nil
+            return result.work
+        } catch {
+            if !error.isCancellation {
+                problem = error.localizedDescription
+                await checkIncoming(id)
+            }
+            return nil
+        }
+    }
 
     func undo(_ request: UndoMergeRequest, sessionID: String) async -> Work? {
         guard !isUndoing else { return nil }

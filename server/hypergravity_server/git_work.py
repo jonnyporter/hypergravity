@@ -304,6 +304,28 @@ async def fetch_target(folder: str, branch: str) -> str | None:
     raise GitProblem(FETCH_FAILED)
 
 
+async def copy_source(folder: str) -> tuple[str | None, str | None]:
+    """A remote's main can be different from the branch open in the person's folder."""
+    branch = await _main_branch(folder) or await current_branch(folder)
+    if not branch or await _remote_of(folder, branch) is None:
+        return None, None
+    return branch, await fresh_base(folder, branch)
+
+
+async def fresh_base(folder: str, branch: str | None = None) -> str | None:
+    """Prefer the newer tip when local main already includes the fetched commits."""
+    branch = branch or await current_branch(folder)
+    if not branch:
+        return None
+    remote = await fetch_target(folder, branch)
+    local = await tip_of(folder, "refs/heads/" + branch)
+    if remote and local:
+        code, _, _ = await _run(["git", "merge-base", "--is-ancestor", remote, local], folder)
+        if code == 0:
+            return local
+    return remote or local
+
+
 async def _count(folder: str | Path, commits: str) -> int:
     return int(await _ask(folder, "rev-list", "--count", commits) or 0)
 

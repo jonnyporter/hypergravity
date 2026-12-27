@@ -124,9 +124,10 @@ class WorkMultiLander:
                 r = selected[0]
                 if r.read_only or r.kind != "git":
                     raise GitProblem(words.NOT_OFFERED)
-                return await git_work.make_copy(r.path, sid), [], r.path
+                base = await git_work.fresh_base(r.path, r.target) if project.fetch_before_merge else None
+                return await git_work.make_copy(r.path, sid, base_commit=base), [], r.path
             result = await git_multi.make_multi_copy(
-                root, sid, selected, nets=self.keeper._agent.nets,
+                root, sid, selected, nets=self.keeper._agent.nets, fetch_first=project.fetch_before_merge,
                 approved_actions={r.id: self.keeper._chosen.of(r.path).approved_actions for r in selected},
                 approved_layout={r.id: self.keeper._chosen.of(r.path).approved_layout for r in selected},
             )

@@ -8,6 +8,7 @@ from typing import Any
 ROUTES = {
     "DELETE /api/sessions/{session_id}": "delete_session",
     "POST /api/sessions/{session_id}/land": "merge",
+    "POST /api/sessions/{session_id}/git/incoming": "incoming",
     "POST /api/sessions/{session_id}/git/bring-back": "merge",
     "POST /api/sessions/{session_id}/git/push": "push",
     "POST /api/sessions/{session_id}/git/pull-request": "pull",

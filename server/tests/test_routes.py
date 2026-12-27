@@ -224,6 +224,8 @@ _ROUTES = {
     f"GET {_SESSION}/request": 404,
     f"POST {_SESSION}/request/{{action}}": 404,
     f"POST {_SESSION}/git/push": 404,
+    f"GET {_SESSION}/git/incoming": 404,
+    f"POST {_SESSION}/git/incoming": 404,
     f"POST {_SESSION}/git/bring-back": 404,
     f"POST {_SESSION}/git/branch": 404,
     f"POST {_SESSION}/git/pull-request": 404,

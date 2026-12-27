@@ -17,7 +17,7 @@ from ..files.api import place_for
 from ..files.spots import Refused, find
 from ..words import clean_said
 
-GIT = {"commit", "merge", "merge_all", "push", "commit_push", "copy", "restore", "discard", "pull", "pulls",
+GIT = {"incoming", "commit", "merge", "merge_all", "push", "commit_push", "copy", "restore", "discard", "pull", "pulls",
        "undo_merge", "publish", "move", "merge_pr", "squash", "close_pr", "ready", "base", "auto_merge"}
 OUTSIDE = {"push", "commit_push", "pull", "pulls", "publish", "move", "merge_pr", "squash", "close_pr",
            "reopen_pr", "ready", "auto_merge", "reviewers", "base", "link_pr", "issue"}
@@ -359,6 +359,9 @@ async def look(
             view.facts.append(_short(state.work._scrub_text(sid, asked["summary"])))
     if sid:
         await _session(request, view, sid, body)
+        if kind == "incoming":
+            view.undo = words.SURE_REVERT
+            view.facts.append(_short(body.get("branch")) + "  " + _short(body.get("tip"))[:10])
         if route.endswith("/git/bring-back"):
             session = await state.db.get_session(sid)
             if session and session.copy_of:
