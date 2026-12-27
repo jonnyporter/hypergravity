@@ -5,6 +5,14 @@ import Testing
 @testable import Shared
 
 struct PreviewWorkTests {
+    @Test func phoneConsoleAndSimulatorChoices() {
+        var log = PhoneConsole()
+        for i in 1...105 { log.record(String(i)) }
+        #expect(log.count == 105 && log.recent.count == 100 && log.recent.first == "6")
+        #expect(SimulatorInfo(udid: "free", isFree: true).available(to: "s"))
+        #expect(!SimulatorInfo(udid: "busy", inUseBySession: "other").available(to: "s"))
+    }
+
     // MARK: - Pins, proofs, preview info, and simulators
 
     @Test func decodesPinFromContractExampleAndRoundTrips() throws {
