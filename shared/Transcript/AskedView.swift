@@ -52,6 +52,7 @@ struct AskedSection: View {
                     .contentShape(Rectangle().inset(by: Sized.factReach))
                 }
                 .buttonStyle(.row)
+                .accessibilityLabel(shown.line)
                 .accessibilityValue(isOpen ? Copy.Finished.shown : Copy.Finished.hidden)
             } else {
                 line.frame(minHeight: Sized.factHeight)

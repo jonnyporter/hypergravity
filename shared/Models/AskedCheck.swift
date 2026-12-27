@@ -121,7 +121,7 @@ struct AskedReader: Codable, Equatable, Sendable {
     var free: Bool
 }
 
-/// "Check finished work" in Settings, as the helper keeps it.
+/// When finished work is held against the request, as the helper keeps it.
 enum AskedSetting: String, CaseIterable, Sendable {
     case off, free, always
 
