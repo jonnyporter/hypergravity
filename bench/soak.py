@@ -112,7 +112,10 @@ def check(h: Home, sid: str, expected: str, **options: Any) -> None:
                 if value["state"] in ("passed", "failed") and not value.get("is_old"):
                     return value
     found = until(result)
-    assert found["state"] == expected, found
+    # A check that could not start is also shown as failed.
+    if found.get("reason") == "no_start":
+        raise RuntimeError("The fixture check could not start. See docs/soak.md for nested sandboxes.")
+    assert found["state"] == expected and not found.get("reason") and found.get("at"), found
 
 
 def copy_work(h: Home, project: Path, lap: int) -> None:

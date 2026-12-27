@@ -1,7 +1,11 @@
 """The counters should show a leak after startup, even if setup used more memory."""
 
 import os
+from unittest.mock import Mock
 
+import pytest
+
+from soak import check
 from soak_meter import frequent, resources, slope
 
 
@@ -28,3 +32,13 @@ def test_open_file_is_counted_until_close() -> None:
     assert now["mib"] > 0 and now["threads"] > 0 and after["cpu_ms"] >= before["cpu_ms"]
     assert now["vnodes"] == before["vnodes"] + 1 == after["vnodes"] + 1
     assert now["fds"] == before["fds"] + 1 == after["fds"] + 1
+
+
+def test_blocked_check_is_not_a_failing_test() -> None:
+    home = Mock()
+    home.call.return_value = {
+        "work": {"state": "needs_you"},
+        "checks": [{"is_chosen": True, "result": {"state": "failed", "reason": "no_start", "at": None}}],
+    }
+    with pytest.raises(RuntimeError, match="could not start"):
+        check(home, "session", "failed")
