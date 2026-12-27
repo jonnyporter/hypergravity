@@ -98,9 +98,9 @@ Changes
   hyg merge            merge a copy back into its project
   hyg pr               open a pull request, --title, --body, --draft
   hyg pr --list        list open pull requests, --show for the current one
-  hyg theme FILE       print importable VS Code colours without extensions
+  hyg theme FILE       print VS Code colours, --use to apply, --reset to undo
   hyg views            --issues QUERY or --requests mine|review|open
-                       --filter WORDS, --forget, --open NUMBER, --json
+                       --filter WORDS, --forget, --open NUMBER, --page N, --json
   hyg issue [WORDS]    search issues in this project
   hyg why FILE:LINE    see where a line came from
   hyg land --all       merge ready sessions in order
@@ -303,13 +303,17 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     pr.add_argument("--list", choices=("mine", "review", "open"), nargs="?", const="open")
     pr.add_argument("--show", action="store_true")
     theme = add("theme", work.theme)
-    theme.add_argument("file")
+    theme.add_argument("file", nargs="?")
+    action = theme.add_mutually_exclusive_group()
+    action.add_argument("--use", action="store_true")
+    action.add_argument("--reset", action="store_true")
     views = add("views", work.views)
     choice = views.add_mutually_exclusive_group()
     choice.add_argument("--issues")
     choice.add_argument("--requests", choices=("open", "review", "mine"))
     choice.add_argument("--open", type=int)
     views.add_argument("--filter")
+    views.add_argument("--page", type=int)
     views.add_argument("--forget", action="store_true")
     views.add_argument("--json", action="store_true")
     issue = add("issue", work.issue)
@@ -557,7 +561,7 @@ def _start(args: argparse.Namespace, command: Action, screen: Screen) -> int:
         from . import files, keys, link, mcp, widget, work
 
         if command is work.theme:
-            return work.print_theme(args.file, screen)
+            return work.print_theme(args, screen)
         if command is files.edit:
             asyncio.run(Mac.check_before_edit())
             return files.edit(args)

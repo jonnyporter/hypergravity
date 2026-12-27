@@ -38,6 +38,9 @@ class Screen:
         self.has_color = self.is_live and not no_color
         self.answers_live = _shows(self.out)
         self._answer_color = self.answers_live and not no_color
+        from .theme import chosen
+
+        self._colors = chosen() if self.has_color else {}
         self._prose: Prose | None = None
         self._raw_open = False
         self._last = ""
@@ -62,13 +65,13 @@ class Screen:
         return self._paint(text, "1", "22")
 
     def good(self, text: str) -> str:
-        return self._paint(text, "32", "39")
+        return self._paint(text, self._colors.get("good", "32"), "39")
 
     def bad(self, text: str) -> str:
-        return self._paint(text, "31", "39")
+        return self._paint(text, self._colors.get("bad", "31"), "39")
 
     def accent(self, text: str) -> str:
-        return self._paint(text, "38;5;105", "39")
+        return self._paint(text, self._colors.get("accent", "38;5;105"), "39")
 
     def counts(self, added: int, removed: int) -> str:
         parts = []

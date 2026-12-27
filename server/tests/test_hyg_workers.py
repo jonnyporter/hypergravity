@@ -1340,3 +1340,51 @@ def test_usage_by_model() -> None:
     rows = json.loads(out)["usage"]
     assert code == 0 and [r["model_id"] for r in rows] == ["small", "large"]
     assert rows[0]["is_estimate"] and rows[1]["estimated_usd"] is None
+
+
+def test_terminal_theme_is_a_choice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server.hyg import theme
+
+    monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    file = tmp_path / "theme.json"
+    file.write_text('{"include":"ignored", "colors":{"focusBorder":"#1230", "button.background":"#abc",'
+                    '"editorGutter.addedBackground":"#f0804099"}}')
+
+    def offline(request: httpx.Request) -> httpx.Response:
+        pytest.fail("Theme import should stay local")
+
+    assert _run_cli(offline, ["theme", str(file)])[0] == 0 and not theme.chosen()
+    assert _run_cli(offline, ["theme", str(file), "--use"])[0] == 0
+    saved = tmp_path / "config.json.colors"
+    assert json.loads(saved.read_text()) == {"accent": 0xaabbcc, "good": 0xf08040}
+    with patch("hypergravity_server.hyg.screen._shows", return_value=True):
+        screen = Screen(io.StringIO(), io.StringIO())
+        assert screen.accent("abc") == "\033[38;2;170;187;204mabc\033[39m"
+        assert "\033[38;2;240;128;64m" in screen.counts(2, 0)
+        monkeypatch.setenv("NO_COLOR", "1")
+        assert Screen(io.StringIO(), io.StringIO()).accent("abc") == "abc"
+    assert Screen(io.StringIO(), io.StringIO()).accent("abc") == "abc"
+    saved.write_text(json.dumps({"good": "\033[2J", "bad": -5}))
+    assert theme.chosen() == {}
+    assert _run_cli(offline, ["theme", "--reset"])[0] == 0 and not saved.exists()
+
+
+def test_open_saved_page() -> None:
+    def remote(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/project":
+            assert "page" not in request.url.params
+            return httpx.Response(200, json={"saved_views": [
+                {"scope": "issues", "query": "bug"}, {"scope": "review", "query": "test"},
+            ]})
+        if request.url.path == "/api/project/issues":
+            assert request.url.params["page"] == "2" and request.url.params["q"] == "bug"
+            return httpx.Response(200, json={"issues": [{"number": 5, "title": "Bug"}]})
+        assert request.url.params["page"] == "3" and request.url.params["view"] == "review"
+        return httpx.Response(200, json={"requests": [{"number": 7, "title": "Test"}, {"number": 8, "title": "Other"}]})
+
+    code, out, _ = _run_cli(remote, ["views", "--open", "1", "--page", "2"])
+    assert code == 0 and "#5" in out
+    code, out, _ = _run_cli(remote, ["views", "--open", "2", "--page", "3"])
+    assert code == 0 and "#7" in out and "#8" not in out

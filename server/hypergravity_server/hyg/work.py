@@ -316,13 +316,15 @@ async def report(desk: Desk) -> int:
 
 
 async def theme(desk: Desk) -> int:
-    return print_theme(desk.args.file, desk.screen)
+    return print_theme(desk.args, desk.screen)
 
 
-def print_theme(file: str, screen: Screen) -> int:
+def print_theme(args: argparse.Namespace, screen: Screen) -> int:
     """Write a single importable palette with no references to other files."""
     import re
     import stat
+
+    from . import theme as terminal
 
     keys = {
         "editor.background", "editor.foreground", "focusBorder", "button.background",
@@ -332,7 +334,14 @@ def print_theme(file: str, screen: Screen) -> int:
     }
     limit = 2 * 1024 * 1024
     try:
-        fd = os.open(Path(file).expanduser(), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        if args.reset:
+            if args.file is not None:
+                raise ValueError
+            terminal.reset()
+            return DONE
+        if not args.file:
+            raise ValueError
+        fd = os.open(Path(args.file).expanduser(), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as source:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError
@@ -352,6 +361,8 @@ def print_theme(file: str, screen: Screen) -> int:
         }
         if not palette:
             raise ValueError
+        if args.use:
+            terminal.save(palette)
     except (OSError, AttributeError, KeyError, TypeError, ValueError, RecursionError):
         raise HygProblem(words.NOT_OFFERED) from None
     screen.tell(json.dumps({"colors": palette}))
@@ -361,6 +372,8 @@ def print_theme(file: str, screen: Screen) -> int:
 async def views(desk: Desk) -> int:
     args = desk.args
     path = {"path": str(desk.folder)}
+    if args.page is not None and (args.open is None or args.page < 1):
+        raise HygProblem(words.NOT_OFFERED)
     if args.filter and not args.requests:
         raise HygProblem(words.NOT_OFFERED)
     if args.requests or args.issues is not None:
@@ -387,7 +400,9 @@ async def views(desk: Desk) -> int:
     item = saved[args.open - 1]
     if item["scope"] == "issues":
         args.query, args.state = [item["query"]], "open"
-        return await issue(desk)
+        return await issue(desk, page=args.page)
+    if args.page:
+        path["page"] = str(args.page)
     result = await desk.mac.get("/api/project/requests", params={**path, "view": item["scope"]})
     query = item["query"].casefold()
     result["requests"] = [
@@ -402,9 +417,10 @@ async def views(desk: Desk) -> int:
     return DONE
 
 
-async def issue(desk: Desk) -> int:
+async def issue(desk: Desk, *, page: int | None = None) -> int:
     result = await desk.mac.get("/api/project/issues", params={
         "path": str(desk.folder), "state": desk.args.state, "q": " ".join(desk.args.query),
+        **({"page": page} if page else {}),
     })
     if desk.args.json:
         _json(desk, result)
