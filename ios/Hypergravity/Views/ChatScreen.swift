@@ -19,7 +19,8 @@ struct SessionIndex: View {
                                 Text(session.workspaceName).type(.label).foregroundStyle(HG.muted).lineLimit(1)
                                 Text(session.title).type(.body).foregroundStyle(HG.ink).lineLimit(3)
                             }
-                            .padding(14)
+                            .padding(.horizontal, Space.side)
+                            .padding(.vertical, 12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(selected ? HG.raised : HG.background)
                             .contentShape(Rectangle())
@@ -159,11 +160,8 @@ struct ChatScreen: View {
 
     var body: some View {
         let look = WorkSteps.Look(chat.work, isHere: isOnTop && scenePhase == .active && !showsReach && !showsTip)
-        let reading = fit.readingHeight(available: height)
         VStack(spacing: 0) {
             readingPane
-                .frame(maxHeight: reading)
-            if reading != nil { Spacer(minLength: fit.gap) }
             controls
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }

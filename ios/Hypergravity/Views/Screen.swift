@@ -39,6 +39,22 @@ extension ScreenHead where Trailing == EmptyView {
     }
 }
 
+/// The heading of a list that stands beside a page, level with the page's own.
+struct ListHead: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .type(.bar)
+            .foregroundStyle(HG.ink)
+            .accessibilityAddTraits(.isHeader)
+            .frame(minHeight: 44)
+            .padding(.top, 3)
+            .padding(.horizontal, Space.side)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct BackButton: View {
     let action: () -> Void
 

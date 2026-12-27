@@ -28,19 +28,7 @@ struct HomeScreen: View {
             if let issue = appState.connectionIssue, !appState.isConnected {
                 OfflineHome(issue: issue)
             } else if let list = appState.launchList, !list.rows.isEmpty {
-                Text(Copy.Terminal.connecting).foregroundStyle(HG.muted)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(list.rows) { row in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: row.title).lineLimit(1)
-                                if let folder = row.folder {
-                                    Text(verbatim: folder).font(.footnote).foregroundStyle(HG.muted).lineLimit(1)
-                                }
-                            }
-                        }
-                    }.padding()
-                }
+                KnownHome(rows: list.rows, isCovered: !isOnTop)
             } else if !hasLoadedHome {
                 LoadingHome(isCovered: !isOnTop)
             } else if hasNoSessionsAtAll {
@@ -249,6 +237,7 @@ private struct BusyHome: View {
                         navigator.open(.decisions(nil))
                     }
                     .buttonStyle(.quiet(HG.accentText, .body, alignment: .leading))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 ForEach(groups) { group in
                     groupSection(
@@ -2194,6 +2183,73 @@ struct MacSentence {
 }
 
 // MARK: - Loading
+
+/// The list as it was the last time, in its place, until the Mac has answered. Nothing in it is live yet, so nothing
+/// looks as if it were. The box below already takes a message.
+private struct KnownHome: View {
+    let rows: [LaunchList.Row]
+    let isCovered: Bool
+
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    MacHero(isCovered: isCovered)
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
+                    Group {
+                        SegmentRow(
+                            label: Copy.Screen.labelSessionOrder,
+                            options: ListOrder.allCases,
+                            selection: .constant(appState.listOrder)
+                        ) { $0.title }
+                        .padding(.top, 12)
+                        HStack(spacing: 16) {
+                            Text(Copy.Project.name)
+                            Spacer(minLength: 0)
+                            Text(Copy.Rules.title)
+                        }
+                        .type(.row)
+                        .foregroundStyle(HG.dim)
+                        .frame(minHeight: 44)
+                        .padding(.top, 8)
+                        .padding(.bottom, 14)
+                    }
+                    .disabled(true)
+                    .accessibilityHidden(true)
+                    ForEach(rows) { row in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: row.title)
+                                .type(.rowStrong)
+                                .foregroundStyle(HG.muted)
+                            if let folder = row.folder, !folder.isEmpty {
+                                Text(verbatim: folder)
+                                    .type(.label)
+                                    .foregroundStyle(HG.dim)
+                            }
+                        }
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .padding(.leading, SessionRow.indent)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                        .overlay(alignment: .top) { Rule() }
+                        .padding(.top, row.startsGroup && row.id != rows.first?.id ? 30 : 0)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .frame(maxWidth: ScreenWidth.column - 2 * Space.side)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Space.side)
+                .padding(.bottom, 24)
+            }
+            ClosedBox()
+        }
+        .accessibilityHidden(isCovered)
+    }
+}
 
 /// Shown until the first status response lands so returning users never see the empty-Mac setup.
 private struct LoadingHome: View {

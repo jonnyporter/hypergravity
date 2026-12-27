@@ -19,8 +19,10 @@ struct ChangeRanges: Decodable, Sendable {
         } + commits
     }
 
-    func selection(_ saved: String) -> String {
-        choices.contains { $0.id == saved } ? saved : (ranges["session"] == nil ? "pending" : "session")
+    /// What was chosen, or what shows something. After a commit nothing is open any more, and the work is still there.
+    func selection(_ saved: String?) -> String {
+        if let saved, choices.contains(where: { $0.id == saved }) { return saved }
+        return ["pending", "session", "main"].first { ranges[$0, default: 0] > 0 } ?? (ranges["session"] == nil ? "pending" : "session")
     }
 }
 
@@ -40,7 +42,7 @@ struct ChangeRange<Pending: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             if let choice = choices.first(where: { $0.id == selected }) {
-                HStack {
+                HStack(spacing: 16) {
                     Menu {
                         ForEach(choices) { item in
                             Button(item.label) {
@@ -61,27 +63,31 @@ struct ChangeRange<Pending: View>: View {
                     .menuStyle(.button)
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
+                    Spacer(minLength: 0)
                     if selected == "pending", session.work?.isMultiRepo == true {
                         Button(reviewingPending ? Copy.Project.changes : Copy.Review.startReview) {
                             reviewingPending.toggle()
                         }
+                        .buttonStyle(.quiet(HG.accentText, .small))
                     }
                 }
-                .padding(8)
-                .frame(maxWidth: fit.pageWidth)
+                .padding(.horizontal, Space.side)
+                .padding(.vertical, 4)
+                .frame(maxWidth: fit.pageWidth ?? ScreenWidth.column)
                 .frame(maxWidth: .infinity, alignment: fit.pageWidth == nil ? .center : .trailing)
             }
             if selected == "pending" && !reviewingPending {
                 pending()
             } else if let client {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         if let problem {
-                            Text(verbatim: problem)
+                            Text(verbatim: problem).type(.small).foregroundStyle(HG.bad)
                             Button(Copy.Changes.tryAgain) { Task { await load(client) } }
+                                .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
                         }
                         if let answer {
-                            if answer.files.isEmpty { Text(Copy.Multi.noChanges) }
+                            if answer.files.isEmpty { Text(Copy.Multi.noChanges).type(.body).foregroundStyle(HG.muted) }
                             ForEach(answer.files) { file in
                                 DiffView(path: file.path, diff: FileDiff.cached(file.diff), file: file,
                                          comments: answer.comments.filter { $0.path == file.path },
@@ -97,12 +103,18 @@ struct ChangeRange<Pending: View>: View {
                                             } catch { problem = error.localizedDescription }
                                         }
                                     }
+                                    .buttonStyle(.quiet(file.isFine == true ? HG.muted : HG.accentText, .small, alignment: .leading))
+                                    .padding(.bottom, 8)
                                 }
                             }
                         } else if problem == nil {
-                            ProgressView()
+                            ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.top, 24)
                         }
-                    }.padding()
+                    }
+                    .padding(.horizontal, Space.side)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: fit.pageWidth == nil ? ScreenWidth.column : nil)
+                    .frame(maxWidth: .infinity)
                 }
                 .frame(maxWidth: fit.pageWidth, maxHeight: fit.below)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -119,7 +131,7 @@ struct ChangeRange<Pending: View>: View {
                 queryItems: [URLQueryItem(name: "scope", value: "list")], timeout: 60
             ), !Task.isCancelled else { return }
             choices = list.choices
-            let saved = list.selection(UserDefaults.standard.string(forKey: key) ?? "pending")
+            let saved = list.selection(UserDefaults.standard.string(forKey: key))
             if selected == saved, selected != "pending" { await load(client) }
             selected = saved
         }

@@ -694,58 +694,7 @@ struct DiffLines: View {
     }
 
     private func partHeader(bound: BoundPart, place: DiffPlace, hasTopRule: Bool) -> some View {
-        let header = bound.part.header.isEmpty ? place.header : bound.part.header
-        let isInReach = partActions?.isInReach ?? true
-        let isBusy = partActions?.inFlightPartIDs.contains(bound.target.partID) == true
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
-
-        return layout {
-            HStack(spacing: 8) {
-                Text(verbatim: header)
-                    .type(.monoSmall)
-                    .foregroundStyle(HG.muted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if bound.part.excluded {
-                    Text(Copy.Changes.leftOutPart)
-                        .type(Sized.note)
-                        .foregroundStyle(HG.dim)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let actions = partActions {
-                Flow(spacing: 14, lineSpacing: 4) {
-                    if let onTakeBack = actions.onTakeBackPart {
-                        Button(Copy.Changes.takeBack) { onTakeBack(bound.target) }
-                            .plainButton(HG.muted)
-                            .disabled(!isInReach || isBusy || !bound.target.canUndo)
-                    }
-                    if let onSetIncluded = actions.onSetPartIncluded {
-                        Button(bound.part.excluded ? Copy.Changes.include : Copy.Changes.leaveOut) {
-                            onSetIncluded(bound.target, bound.part.excluded)
-                        }
-                        .plainButton(isBusy ? HG.dim : HG.muted)
-                        .disabled(!isInReach || isBusy)
-                    }
-                    if actions.onCreateComment != nil {
-                        Button(Copy.Changes.comment) {
-                            draftStore.open(DiffCommentAnchor.forPart(bound, lines: place.lines))
-                        }
-                        .plainButton(HG.muted)
-                        .disabled(!isInReach)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, sidePadding)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(HG.code)
-        .overlay(alignment: .top) { if hasTopRule { Rule() } }
-        .overlay(alignment: .bottom) { Rule() }
+        PartHead(bound: bound, place: place, hasTopRule: hasTopRule, actions: partActions, sidePadding: sidePadding) { draftStore.open($0) }
     }
 
     private func commentEditor(_ anchor: DiffCommentAnchor) -> some View {
@@ -1033,10 +982,11 @@ struct DiffRow: View {
         let added = line?.kind == .added
         let removed = line?.kind == .removed
         HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text(verbatim: line?.number.map(String.init) ?? (line == nil && !isBlank ? "···" : ""))
+            // Never an empty text: one that can be selected would make its line higher than the others.
+            Text(verbatim: line?.number.map(String.init) ?? (line == nil && !isBlank ? "···" : " "))
                 .foregroundStyle(added || removed ? HG.muted : HG.dim)
                 .frame(width: numberWidth, alignment: .trailing)
-            Text(verbatim: added ? "+" : removed ? "-" : "")
+            Text(verbatim: added ? "+" : removed ? "-" : " ")
                 .foregroundStyle(added ? HG.added : HG.removed)
                 .frame(width: signWidth)
             Text(code)

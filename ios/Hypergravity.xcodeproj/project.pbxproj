@@ -121,6 +121,7 @@
 		45E8D8810BE6CD99C7CFFE04 /* EnvPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F6CE9A9F61B6AE56AC3A162 /* EnvPage.swift */; };
 		467CD2BE09187998F558661C /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16CF24A7C0270FA05307BE02 /* AppState.swift */; };
 		4691A2987F87282B81BADA43 /* ArchivePreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15209358F78CE946FF41D99F /* ArchivePreviewView.swift */; };
+		46ED3AF36C0E9D10EE1897D6 /* PartHead.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB6FE35F5EB681BFB507AEAE /* PartHead.swift */; };
 		482B5AD651650F55BA31E9B7 /* AgentSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F8BAC37E63A38098ADBEF0E /* AgentSetup.swift */; };
 		48BD5D3BE3ACC39F87A8B2D7 /* TerminalWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F8B8DFB066B2CC8A9297C44 /* TerminalWork.swift */; };
 		48FDA8282BABD7CAA706B7C9 /* ChecksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87928F119162B159398D5919 /* ChecksView.swift */; };
@@ -827,6 +828,7 @@
 		F803E17760D7B6009198E59D /* MessageText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageText.swift; sourceTree = "<group>"; };
 		F83F0FE5B88E284F7B3E30B8 /* Hypergravity.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Hypergravity.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FA3B8F41FE814D3AB557F643 /* TrackersScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackersScreen.swift; sourceTree = "<group>"; };
+		FB6FE35F5EB681BFB507AEAE /* PartHead.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PartHead.swift; sourceTree = "<group>"; };
 		FBC85DB70B0EBA443A9E49EA /* VTGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VTGrid.swift; sourceTree = "<group>"; };
 		FCEF6C4FB876880A4117B8FB /* ScanScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanScreen.swift; sourceTree = "<group>"; };
 		FD2E752035A92B96A0D830CE /* NotificationPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationPolicy.swift; sourceTree = "<group>"; };
@@ -1400,6 +1402,7 @@
 				DF38276892371B4FA8FF5C70 /* MCPAppCard.swift */,
 				F803E17760D7B6009198E59D /* MessageText.swift */,
 				5E9145C17B6186FF0446B136 /* PageEnd.swift */,
+				FB6FE35F5EB681BFB507AEAE /* PartHead.swift */,
 				BDA4DA4BE7288B36F45FCC78 /* PinLine.swift */,
 				50A883031BF452DF53946BC3 /* Plan.swift */,
 				E37DC755E6C654FA1557750B /* PromptHistory.swift */,
@@ -1909,6 +1912,7 @@
 				838A7C212429A1F458C63D80 /* PageEnd.swift in Sources */,
 				714D78857C09F21F3415278B /* PairScreens.swift in Sources */,
 				F93D3FDBC3DCCF37978C68BE /* PairingModel.swift in Sources */,
+				46ED3AF36C0E9D10EE1897D6 /* PartHead.swift in Sources */,
 				D3313FA93AC15970F70A39C5 /* PartWork.swift in Sources */,
 				81AE92C6B406565220B53F59 /* PhoneEndpointClient.swift in Sources */,
 				16807FD3B67995C3BD705A3A /* PhoneEndpointKeychain.swift in Sources */,

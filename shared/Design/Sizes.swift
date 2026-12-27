@@ -32,12 +32,6 @@ struct WindowFit: Equatable {
         guard !largeText, !across, size.width >= 640, size.height >= 500 else { return nil }
         return fold.map { max(0, $0.minX) } ?? min(320, (size.width * 0.33).rounded())
     }
-
-    /// Nothing stands above the fold on its own while the keyboard covers most of the rest.
-    func readingHeight(available: CGFloat) -> CGFloat? {
-        guard let above, let fold, available > fold.maxY + 76 else { return nil }
-        return above
-    }
 }
 
 extension EnvironmentValues {
@@ -64,30 +58,36 @@ struct ReadingColumns<Index: View, Detail: View>: View {
     }
 }
 
-/// A single page uses one side of a partially open display. If a keyboard
-/// covers the lower half, keep its controls just above the hinge.
+/// Beside an upright fold a single page stands in the second half. Across a level one it goes on, because what scrolls
+/// may lie in the fold for a moment. While the keyboard fills the lower half, the field to type in stands above the fold.
 struct FoldPage: ViewModifier {
+    /// The page has two columns of its own where there is room.
     var columns = false
-    var splitVertically = false
-    var readsAbove = false
     @Environment(\.windowFit) private var fit
 
     func body(content: Content) -> some View {
         GeometryReader { area in
             let width = columns && fit.sidebar != nil ? nil : fit.pageWidth
-            let split = splitVertically && fit.readingHeight(available: area.size.height) != nil
-            let lower = fit.across && !readsAbove && !splitVertically && area.size.height >= fit.size.height - fit.gap / 2
+            let isTyping = fit.across && area.size.height < fit.size.height - fit.gap / 2
             content
-                .frame(maxWidth: width, maxHeight: split ? nil : (lower ? fit.below : fit.above))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: lower ? .bottom : (width == nil ? .top : .topTrailing))
+                .frame(maxWidth: width, maxHeight: isTyping ? fit.above : nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: width == nil ? .top : .topTrailing)
+                .clipShape(PageSides())
         }
         .background(HG.background.ignoresSafeArea())
     }
 }
 
+/// Beside a page may be the clock and the camera. What scrolls sideways would run on below them, so it ends where the
+/// page ends. Above and below, a page goes on to the edge of the display.
+private struct PageSides: Shape {
+    func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -4000)) }
+}
+
 enum ScreenWidth {
-    /// Text does not get wider than this on an iPad or a phone held sideways.
-    static let column: CGFloat = 640
+    /// Text does not get wider than this on an iPad or a phone held sideways. A foldable phone held upright is narrower:
+    /// there a page and its lines reach from side to side.
+    static let column: CGFloat = 680
 }
 
 /// Sizes for what both apps show: for a finger on the phone, for a pointer on the Mac.

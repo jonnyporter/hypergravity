@@ -311,11 +311,11 @@ struct SplitDiffLines: View {
                 ForEach(items) { item in
                     switch item {
                     case .partHeader(_, let bound, let place, let hasTopRule):
-                        DiffPartHeader(
+                        PartHead(
                             bound: bound,
                             place: place,
                             hasTopRule: hasTopRule,
-                            partActions: partActions,
+                            actions: partActions,
                             sidePadding: sidePadding
                         ) { anchor in
                             draftStoreBinding.wrappedValue.open(anchor)
@@ -542,11 +542,11 @@ struct UnifiedDiffLines: View {
                 ForEach(items) { item in
                     switch item {
                     case .partHeader(_, let bound, let place, let hasTopRule):
-                        DiffPartHeader(
+                        PartHead(
                             bound: bound,
                             place: place,
                             hasTopRule: hasTopRule,
-                            partActions: partActions,
+                            actions: partActions,
                             sidePadding: sidePadding
                         ) { anchor in
                             externalDraftStore.open(anchor)
@@ -691,72 +691,6 @@ extension View {
                 Color.clear.preference(key: DiffItemHeightsKey.self, value: [id: proxy.size.height])
             }
         }
-    }
-}
-
-private struct DiffPartHeader: View {
-    let bound: BoundPart
-    let place: DiffPlace
-    let hasTopRule: Bool
-    let partActions: DiffPartActions?
-    let sidePadding: CGFloat
-    let onComment: (DiffCommentAnchor) -> Void
-
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        let header = bound.part.header.isEmpty ? place.header : bound.part.header
-        let isInReach = partActions?.isInReach ?? true
-        let isBusy = partActions?.inFlightPartIDs.contains(bound.target.partID) == true
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
-
-        layout {
-            HStack(spacing: 8) {
-                Text(verbatim: header)
-                    .type(.monoSmall)
-                    .foregroundStyle(HG.muted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if bound.part.excluded {
-                    Text(Copy.Changes.leftOutPart)
-                        .type(Sized.note)
-                        .foregroundStyle(HG.dim)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let actions = partActions {
-                Flow(spacing: 14, lineSpacing: 4) {
-                    if let onTakeBack = actions.onTakeBackPart {
-                        Button(Copy.Changes.takeBack) { onTakeBack(bound.target) }
-                            .plainButton(HG.muted)
-                            .disabled(!isInReach || isBusy || !bound.target.canUndo)
-                    }
-                    if let onSetIncluded = actions.onSetPartIncluded {
-                        Button(bound.part.excluded ? Copy.Changes.include : Copy.Changes.leaveOut) {
-                            onSetIncluded(bound.target, bound.part.excluded)
-                        }
-                        .plainButton(isBusy ? HG.dim : HG.muted)
-                        .disabled(!isInReach || isBusy)
-                    }
-                    if actions.onCreateComment != nil {
-                        Button(Copy.Changes.comment) {
-                            onComment(DiffCommentAnchor.forPart(bound, lines: place.lines))
-                        }
-                        .plainButton(HG.muted)
-                        .disabled(!isInReach)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, sidePadding)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(HG.code)
-        .overlay(alignment: .top) { if hasTopRule { Rule() } }
-        .overlay(alignment: .bottom) { Rule() }
     }
 }
 

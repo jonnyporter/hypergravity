@@ -4331,8 +4331,6 @@ enum Copy {
         // words: draft
         static var resize: String { tr("Terminal.resize", "Resize terminal") }
         // words: draft
-        static var askShort: String { tr("Terminal.askShort", "Ask") }
-        // words: draft
         static var openTermNote: String { tr("Terminal.openTermNote", "Open terminal") }
         // words: draft
         static var sessionMenu: String { tr("Terminal.sessionMenu", "Session actions") }

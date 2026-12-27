@@ -901,7 +901,7 @@ def test_from_the_checks_to_main(home: Home, rounds: int) -> None:
     done = home.hyg(folder, "go", "--edits", "[write broken]")
     assert done.returncode == 1 and f"{texts.FIX_CHECKS}: hyg fix" in done.stderr, done.stderr
     assert not home.last()["is_active"]
-    assert ("round 1 of 3" in done.stderr) == bool(rounds)
+    assert ("failed checks, round 1\n" in done.stderr) == bool(rounds)
     assert "1 is not 2" in home.hyg(folder, "check").stdout
     assert home.hyg(folder, "land", "--yes").returncode == 1
     assert home.hyg(folder, "ls", "--here").stdout.startswith(texts.STATES["needs_you"])

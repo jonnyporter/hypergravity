@@ -369,7 +369,6 @@ struct TerminalRouteTests {
     @Test func addedRouteCopyStringsMatchVoiceRules() {
         let texts = [
             Copy.Project.overviewTab,
-            Copy.Terminal.askShort,
             Copy.Terminal.openTermNote,
             Copy.Terminal.sessionMenu,
             Copy.Actions.commandLabel,

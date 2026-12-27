@@ -8,6 +8,8 @@ struct FirstMessage<More: View>: View {
     let isOnTop: Bool
     /// On a page of its own the keyboard comes by itself.
     var typesAtOnce = true
+    /// Beside the list the Mac already has its black hole.
+    var hasHole = true
     /// What else the page has, below what could be begun with.
     @ViewBuilder let more: More
 
@@ -106,7 +108,7 @@ struct FirstMessage<More: View>: View {
                     // About where it stands in the conversation.
                     SentMessage(message: said.message).padding(.top, 6)
                 } else {
-                    if !typesAtOnce, hasRoom, waiting == nil, !typeSize.isAccessibilitySize {
+                    if !typesAtOnce, hasHole, hasRoom, waiting == nil, !typeSize.isAccessibilitySize {
                         BlackHoleView(state: .opening, size: 148, framing: .open, touch: .turnAndRipple)
                             .frame(maxWidth: .infinity)
                             .padding(.bottom, 12)
@@ -152,7 +154,14 @@ struct FirstMessage<More: View>: View {
                 draft.voice.cancelAll()
             }
         }
-        .onChange(of: isTyping) { _, isTyping in if isTyping { hasTyped = true } }
+        .onChange(of: isTyping) { _, isTyping in
+            if isTyping {
+                hasTyped = true
+            } else if draft.prompt.allSatisfy(\.isWhitespace) {
+                // Blanks alone would hide what the box asks and what could be begun with.
+                draft.prompt = ""
+            }
+        }
         .onChange(of: message) { _, message in first.keep(only: message, from: draft) }
         .onChange(of: appState.modelsWork?.rows) { _, _ in appState.syncModelsFromWork() }
         .photosPicker(isPresented: $picksPictures, selection: $picked,
@@ -543,18 +552,22 @@ struct ClosedBox: View {
     @EnvironmentObject private var first: FirstMessages
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.bottomSpace) private var bottomSpace
+    @Environment(\.windowFit) private var fit
 
     var body: some View {
-        let draft = first.next
-        Button { navigator.open(.newSession(draft)) } label: { Words(draft: draft, waits: first.waiting?.statusLine) }
-            .buttonStyle(.row)
-            .accessibilityHint(Copy.Screen.labelNewSession)
-            .padding(.horizontal, Space.side)
-            .padding(.top, 10)
-            .padding(.bottom, bottomSpace)
-            .frame(maxWidth: ScreenWidth.column)
-            .frame(maxWidth: .infinity)
-            .ruledOff(true)
+        // With room for two columns the open box stands beside the list.
+        if fit.sidebar == nil {
+            let draft = first.next
+            Button { navigator.open(.newSession(draft)) } label: { Words(draft: draft, waits: first.waiting?.statusLine) }
+                .buttonStyle(.row)
+                .accessibilityHint(Copy.Screen.labelNewSession)
+                .padding(.horizontal, Space.side)
+                .padding(.top, 10)
+                .padding(.bottom, bottomSpace)
+                .frame(maxWidth: ScreenWidth.column)
+                .frame(maxWidth: .infinity)
+                .ruledOff(true)
+        }
     }
 
     private struct Words: View {
@@ -562,10 +575,11 @@ struct ClosedBox: View {
         let waits: String?
 
         var body: some View {
+            let begun = draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: draft.prompt.isEmpty ? Copy.FirstStart.prompt : draft.prompt)
+                Text(verbatim: begun.isEmpty ? Copy.FirstStart.prompt : begun)
                     .type(.body)
-                    .foregroundStyle(draft.prompt.isEmpty ? HG.dim : HG.ink)
+                    .foregroundStyle(begun.isEmpty ? HG.dim : HG.ink)
                     .lineLimit(1)
                 if let waits { Text(waits).type(.small).foregroundStyle(HG.muted) }
             }

@@ -199,7 +199,8 @@ private struct PhonePicture: View {
 struct FilesScreen: View {
     @ObservedObject var chat: ChatModel
     @Binding var search: String
-    var besideFile = false
+    /// The file that is open beside this list.
+    var besideFile: String?
 
     @EnvironmentObject private var navigator: Navigator
     @State private var lookup: FileLookup?
@@ -210,8 +211,8 @@ struct FilesScreen: View {
     var body: some View {
         let files = PhoneFiles.of(chat.client), place = FilePlace.session(chat.session.id), tree = files.tree(place)
         VStack(spacing: 0) {
-            if besideFile {
-                Text(Copy.Files.title).type(.bar).frame(minHeight: 50).accessibilityAddTraits(.isHeader)
+            if besideFile != nil {
+                ListHead(title: Copy.Files.title)
             } else {
                 ScreenHead(title: Copy.Files.title)
             }
@@ -251,7 +252,7 @@ struct FilesScreen: View {
                         } else if !tree.isLoaded { quiet(Copy.Models.loading) }
                         else if tree.rows.isEmpty { quiet(Copy.Files.empty) }
                         ForEach(tree.rows) { row in
-                            TreeLine(row: row, isOpen: tree.open.contains(row.file.path)) {
+                            TreeLine(row: row, isOpen: tree.open.contains(row.file.path), isBeside: row.file.path == besideFile) {
                                 if row.file.isFolder { Task { await tree.toggle(row.file.path) } } else { open(row.file.path) }
                             }
                         }
@@ -263,7 +264,10 @@ struct FilesScreen: View {
             .scrollDismissesKeyboard(.immediately)
         }
         .screen()
-        .task { await tree.load() }
+        .task(id: besideFile) {
+            await tree.load()
+            if let besideFile { await tree.reveal(besideFile) }
+        }
         .task(id: [words, String(retry)]) {
             guard !words.isEmpty else { return lookup = nil }
             let next = FileLookup(words)
@@ -276,7 +280,7 @@ struct FilesScreen: View {
 
     private func open(_ path: String, _ line: Int? = nil) {
         let route = Route.chatFile(chat, path: path, line: line, word: line == nil ? nil : search.trimmingCharacters(in: .whitespaces))
-        if besideFile { navigator.replaceTop(with: route) } else { navigator.open(route) }
+        if besideFile != nil { navigator.replaceTop(with: route) } else { navigator.open(route) }
     }
 
     private func line(_ title: String, _ note: String, isCode: Bool = false, action: @escaping () -> Void) -> some View {
@@ -298,6 +302,7 @@ struct FilesScreen: View {
 private struct TreeLine: View {
     let row: FolderTree.Row
     let isOpen: Bool
+    let isBeside: Bool
     let action: () -> Void
 
     var body: some View {
@@ -310,9 +315,11 @@ private struct TreeLine: View {
             .padding(.leading, Space.side + CGFloat(row.depth) * 18)
             .padding(.trailing, Space.side)
             .frame(minHeight: 46)
+            .background { if isBeside { HG.raised } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.row)
+        .accessibilityAddTraits(isBeside ? .isSelected : [])
         .accessibilityValue(row.file.isFolder ? (isOpen ? Copy.Files.isOpen : Copy.Files.isClosed) : "")
     }
 }
