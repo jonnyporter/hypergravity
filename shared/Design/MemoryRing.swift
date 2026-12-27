@@ -130,7 +130,8 @@ struct MemoryHole: View {
     }
 }
 
-/// The black hole while a model loads: the ring fills, and the dot marks how far it is.
+/// The black hole while a model loads. The small body goes round it once, and what it has done
+/// of its way stays lit. While nobody knows how much there is to load, it just goes round.
 struct LoadingHole: View {
     /// 0...1, or `nil` while the amount is unknown.
     let progress: Double?
@@ -140,40 +141,50 @@ struct LoadingHole: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Too small for an orbit that one could read. A ring around it says the same.
     private var isSmall: Bool { size < 110 }
-    private var lineWidth: CGFloat { isSmall ? 3 : 5 }
-    private var dotSize: CGFloat { isSmall ? 9 : 18 }
 
     var body: some View {
-        ZStack {
-            BlackHoleView(state: .loading, size: size - (isSmall ? 14 : 28), framing: .ring, touch: touch, isCovered: isCovered)
-                .opacity(0.7)
-            if let progress {
-                let done = min(max(progress, 0), 1)
-                Circle()
-                    .strokeBorder(HG.rule, lineWidth: lineWidth)
-                    .padding(1.5)
-                Circle()
-                    .trim(from: 0, to: done)
-                    .stroke(HG.accent, style: StrokeStyle(lineWidth: lineWidth))
-                    .padding(1.5 + lineWidth / 2)
-                    .rotationEffect(.degrees(-90))
-                Circle()
-                    .fill(HG.dot)
-                    .frame(width: dotSize, height: dotSize)
-                    .offset(y: -(size / 2 - 1.5 - lineWidth / 2))
-                    .rotationEffect(.degrees(done * 360))
-            } else {
-                OrbitRing(size: size - 3, dotSize: dotSize, lineWidth: lineWidth, color: HG.rule, period: 6)
+        Group {
+            if isSmall { small } else {
+                BlackHoleView(
+                    state: .loading, size: size, framing: .open, touch: touch,
+                    companion: progress.map(HoleCompanion.loading) ?? HoleCompanion(rests: false), light: 0.8, isCovered: isCovered
+                )
             }
         }
         .allowsHitTesting(true)
         .frame(width: size, height: size)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.4), value: progress)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Copy.Screen.labelLoading2)
         .accessibilityValue(progress.map { Copy.Screen.labelPercent("\(Int(($0 * 100).rounded()))") } ?? "")
         .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private var small: some View {
+        ZStack {
+            BlackHoleView(state: .loading, size: size - 14, framing: .ring, touch: touch, isCovered: isCovered)
+                .opacity(0.7)
+            if let progress {
+                let done = min(max(progress, 0), 1)
+                Circle()
+                    .strokeBorder(HG.rule, lineWidth: 3)
+                    .padding(1.5)
+                Circle()
+                    .trim(from: 0, to: done)
+                    .stroke(HG.accent, style: StrokeStyle(lineWidth: 3))
+                    .padding(3)
+                    .rotationEffect(.degrees(-90))
+                Circle()
+                    .fill(HG.dot)
+                    .frame(width: 9, height: 9)
+                    .offset(y: -(size / 2 - 3))
+                    .rotationEffect(.degrees(done * 360))
+            } else {
+                OrbitRing(size: size - 3, dotSize: 9, lineWidth: 3, color: HG.rule, period: 6)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.4), value: progress)
     }
 }
 

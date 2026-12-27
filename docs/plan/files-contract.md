@@ -1,6 +1,6 @@
 # Files and `.env`: what the helper offers to the apps
 
-The contract between `server/hypergravity_server/files/` and `shared/Files/`. What it is for stands in [files.md](files.md). Whoever has to change it tells the other side, and changes this page in the same commit.
+The contract between `server/hypergravity_server/files/` and `shared/Files/`. Whoever has to change it tells the other side, and changes this page in the same commit.
 
 A paired phone uses the [encrypted channel](../../CHANNEL.md) at home and through the relay. The channel identifies the phone. The Mac app and local programs use a bearer header on loopback. The helper checks which program called. Both rules apply to HTTP and the file socket. The phone can work in a session or a known project. Only the Mac can open a standalone file. The helper's settings stay private even inside a project.
 

@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import git_run, project_text, words
+from . import copy_packages, git_run, project_text, words
 from .agents.programs import search_path, surroundings
 from .config import is_config_file
 from .db import utc_now
@@ -431,6 +431,7 @@ async def run_after_make(
     on_update: Callable[[SetupRun], Awaitable[None] | None] | None = None,
     on_background: Callable[[asyncio.Task[None]], None] | None = None,
     script_timeout: float = _SCRIPT_TIMEOUT,
+    copy_folders: Sequence[str] = (),
 ) -> SetupRun:
     """Runs copy provisioning after `make_copy` while keeping the copy usable on any failure."""
     real_project = os.path.realpath(project_root)
@@ -440,6 +441,7 @@ async def run_after_make(
     if os.path.isdir(real_copy):
         values.merge(await _load_project_values(real_copy))
 
+    brought_line = ""
     missing: list[str] = []
     warnings: list[str] = list(config.warnings)
     first_step: str | None = None
@@ -460,6 +462,8 @@ async def run_after_make(
         failure_output = (failure_output + "\n" + _scrub(text, values))[-_MAX_SCRIPT_OUTPUT_BYTES:]
 
     def snapshot(state: SetupState, step: str | None, line: str) -> SetupRun:
+        if brought_line and state in ("ready", "failed"):
+            line = f"{line} {brought_line}".strip()
         return SetupRun(
             copy_path=real_copy,
             session_id=session_id,
@@ -521,8 +525,13 @@ async def run_after_make(
     _, inc_warnings = await _copy_worktreeinclude(real_project, real_copy)
     warnings.extend(inc_warnings)
 
+    brought = await copy_packages.prepare(real_project, real_copy, copy_folders)
+    if brought:
+        brought_line = words.cloned_folders(brought)
+
     # Step 4: trusted `runOnWorktreeCreate` scripts.
     async_scripts = []
+    can_skip = not ran_layout_create and "node_modules" in brought
     for script in config.scripts:
         if not script.run_on_create:
             continue
@@ -539,6 +548,12 @@ async def run_after_make(
         if not os.path.isdir(real_copy):
             record_failure(script.name, "Copy folder not found")  # words: draft
             continue
+        if can_skip:
+            can_skip = False
+            if script.command.strip() in ("npm install", "npm i") and await asyncio.to_thread(
+                copy_packages.installed, real_project, real_copy
+            ):
+                continue
         if script.is_async:
             async_scripts.append(script)
             continue

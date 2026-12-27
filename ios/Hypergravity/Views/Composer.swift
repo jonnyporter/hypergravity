@@ -108,6 +108,8 @@ enum ChatCommand: String, CaseIterable, Identifiable {
 struct ComposerBar: View {
     @ObservedObject var chat: ChatModel
     @Binding var showsReach: Bool
+    @AppStorage(NextPrompt.key) private var suggests = true
+    @State private var ignoredPrompt: String?
     let isTyping: FocusState<Bool>.Binding
     /// The keyboard leaves little room. What is not needed to write goes until it closes.
     let isTight: Bool
@@ -168,7 +170,10 @@ struct ComposerBar: View {
         isCommand && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines) == "/"
     }
 
-    private var hasFooter: Bool { chat.isWorking && chat.canSend && !isCommand && !isTight }
+    private var hasFooter: Bool { canSteer && !isTight }
+    private var canSteer: Bool {
+        chat.isWorking && chat.canSend && !isCommand && chat.socket.connectionState.isConnected && chat.socket.waiting.isEmpty
+    }
 
     var body: some View {
         let row = chat.row
@@ -194,8 +199,9 @@ struct ComposerBar: View {
                         commands
                         ScrollView { commands }.frame(minHeight: 46, maxHeight: 260)
                     }
-                } else {
-                    ComposerReferences(client: chat.client, session: chat.session, draft: $chat.draft)
+                }
+                Group {
+                    ComposerReferences(client: chat.client, session: chat.session, draft: $chat.draft, socket: chat.socket)
                         .id(chat.session.id)
                 }
                 VStack(alignment: .leading, spacing: 0) {
@@ -224,6 +230,7 @@ struct ComposerBar: View {
                 Text(Copy.Screen.labelSteerNowInterruptsTheAgent).type(.label).foregroundStyle(HG.dim).padding(.top, 8)
             }
         }
+        .modifier(SnippetMenu(client: chat.client, text: chat.draft))
         .looksForKeys(in: chat.draft, keys)
         .onChange(of: picksPictures || pendingTrustAction != nil) { _, covered in
             if covered { chat.voice.cancelAll() }
@@ -539,9 +546,15 @@ struct ComposerBar: View {
     @State private var editor = PromptEditor()
 
     private var field: some View {
-        TextField(
+        let last = chat.socket.messages.last
+        let hint = suggests && chat.draft.isEmpty && ignoredPrompt != last?.id &&
+            chat.pictures.isEmpty && chat.pins.isEmpty && chat.voice.state.attachedClip == nil
+            ? NextPrompt.make(message: last, work: chat.work,
+                              plan: chat.socket.planSteps.isEmpty ? chat.session.planSteps : chat.socket.planSteps,
+                              busy: chat.isWorking || chat.need != nil) : nil
+        return TextField(
             "", text: PastedDraft.field($chat.draft),
-            prompt: Text(ChoiceWords.prompt(isWorking: chat.isWorking, isWaiting: chat.need != nil)).foregroundStyle(HG.dim),
+            prompt: Text(hint == nil ? ChoiceWords.prompt(isWorking: chat.isWorking, isWaiting: chat.need != nil) : "").foregroundStyle(HG.dim),
             axis: .vertical
         )
         .type(isCommand ? .mono : .body)
@@ -550,6 +563,16 @@ struct ComposerBar: View {
         .lineLimit(1...(typeSize.isAccessibilitySize || isTight ? 2 : 7))
         .fixedSize(horizontal: false, vertical: true)
         .focused(isTyping)
+        .overlay(alignment: .leading) {
+            if let hint {
+                Button { chat.draft = hint; isTyping.wrappedValue = true } label: {
+                    Text(hint).type(.body).foregroundStyle(HG.dim).lineLimit(1)
+                }.buttonStyle(.plain)
+            }
+        }
+        .onChange(of: chat.draft) { _, draft in
+            if !draft.isEmpty { ignoredPrompt = last?.id }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) {
             editor.input = $0.object as? UITextView
         }
@@ -570,7 +593,7 @@ struct ComposerBar: View {
     @ViewBuilder
     private func buttons(_ isFilled: Bool) -> some View {
         // Two answers need the room while it works, and nobody else can take over then.
-        let isSteering = chat.isWorking && chat.canSend && !isCommand
+        let isSteering = canSteer
         let mic = VoiceMicControls(voice: chat.voice, draft: $chat.draft, acceptsAudio: chat.acceptsAudio,
                                    source: source, imported: chat.session.isImportedPhone)
             .disabled(chat.sendingDraft)

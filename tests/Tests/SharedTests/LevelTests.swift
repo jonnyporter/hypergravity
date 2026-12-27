@@ -4,6 +4,56 @@ import Testing
 @testable import Shared
 
 struct LevelTests {
+    @Test func placesStayInsideTheVisiblePage() {
+        #expect(PagePlace.scrollOffset(-12, content: 900, visible: 360, inset: 27) == -27)
+        #expect(PagePlace.scrollOffset(200, content: 900, visible: 360, inset: 27) == 173)
+        #expect(PagePlace.scrollOffset(850, content: 900, visible: 360, inset: 27) == 513)
+        #expect(PagePlace.scrollOffset(120, content: 200, visible: 360, inset: 0) == 0)
+    }
+
+    @Test func windowFitFollowsEachResize() {
+        var fit = WindowFit()
+        for size in [CGSize(width: 320, height: 568), CGSize(width: 466, height: 678), CGSize(width: 678, height: 466)] {
+            fit.size = size
+            #expect(fit.sidebar == nil)
+        }
+        for size in [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669), CGSize(width: 1024, height: 768)] {
+            fit.size = size
+            #expect((fit.sidebar ?? 0) >= 220)
+            fit.largeText = true
+            #expect(fit.sidebar == nil)
+            fit.largeText = false
+        }
+        fit = WindowFit(size: CGSize(width: 951, height: 669), bent: true)
+        #expect(fit.sidebar == nil)
+        #expect(fit.readingHeight(available: 669) == 314.5)
+        #expect(fit.readingHeight(available: 390) == nil)
+        fit.size = CGSize(width: 669, height: 951)
+        #expect(fit.sidebar == 314.5)
+        #expect(fit.pageHeight == nil)
+        fit.largeText = true
+        #expect(fit.pageWidth == 314.5)
+        #expect(fit.sidebar == nil)
+        #expect(fit.gap == 40)
+    }
+
+    @Test func onlyOfferedModelsShowFast() throws {
+        let json = """
+        {"id":"codex","state":"ready","name":"Codex","models":[
+            {"id":"new","name":"New","fast_description":"2x speed, increased usage"},
+            {"id":"other","name":"Other"}
+        ]}
+        """
+        let agent = try JSONDecoder().decode(AgentInfo.self, from: Data(json.utf8))
+        #expect(agent.models.map(\.fastDescription) == ["2x speed, increased usage", nil])
+    }
+    @Test func restrictedTextAgentsShowTheirLimitInTheRow() throws {
+        let json = """
+        {"id":"pi","name":"Pi","state":"ready","notes":["Text only"]}
+        """
+        let agent = try JSONDecoder().decode(AgentInfo.self, from: Data(json.utf8))
+        #expect(agent.standing == "Text only")
+    }
 
     // MARK: - Decoding old and new answers
 

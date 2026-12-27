@@ -313,9 +313,18 @@ class PermissionBridge:
             work = asyncio.create_task(self._reply(message))
         finally:
             _REQUEST_TOKEN_VERSION.reset(ctx_token)
+        params = message.get("params")
+        watching = message.get("method") == "tools/call" and isinstance(params, dict) and params.get("name") == "wait_events"
+        gone = asyncio.create_task(reader.read(1)) if watching else None
         try:
             # A person may need an hour. A sign of life keeps the connection from being given up.
-            while not (await asyncio.wait({work}, timeout=10))[0]:
+            while not work.done():
+                waiting = (work, gone) if gone else (work,)
+                ready, _ = await asyncio.wait(waiting, timeout=10, return_when=asyncio.FIRST_COMPLETED)
+                if work in ready:
+                    break
+                if gone in ready:
+                    return
                 if self._token_version != token_version:
                     return
                 writer.write(b": waiting\n\n")
@@ -333,6 +342,9 @@ class PermissionBridge:
             await writer.drain()
         finally:
             work.cancel()
+            if gone:
+                gone.cancel()
+                await asyncio.gather(gone, return_exceptions=True)
             await asyncio.gather(work, return_exceptions=True)
 
     def preview_on(self) -> bool:

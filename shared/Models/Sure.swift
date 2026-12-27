@@ -17,6 +17,7 @@ struct Sure: Decodable, Equatable, Sendable {
         var added: Int?
         var removed: Int?
         var summary: String?
+        var tests: [String]?
         var multi: Bool?
     }
 
@@ -28,6 +29,7 @@ struct Sure: Decodable, Equatable, Sendable {
     let destructive: Bool
     var checks: Checks?
     var warning: String?
+    var comparison: [GuardFinding]?
     var code: String?
     var tasks: [Item]?
     var afterwards: String?
@@ -42,8 +44,24 @@ struct Sure: Decodable, Equatable, Sendable {
         return facts.filter { !shown.contains($0) && !title.contains("“\($0)”") }
     }
 
+    /// Flat previews put the consequence after the names. Keep every other fact,
+    /// including paths and destinations, in its original order.
+    var consequence: String? {
+        guard !(tasks ?? []).contains(where: { $0.files != nil }) else { return nil }
+        return details.last
+    }
+
+    var context: [String] {
+        consequence == nil ? details : Array(details.dropLast())
+    }
+
     var spoken: String {
-        ([title, warning] + facts + [checks?.text, undo]).compactMap { $0 }.joined(separator: ". ")
+        let ordered = consequence.map { first in [first] + facts.filter { $0 != first } } ?? facts
+        let change = comparison?.first
+        let code = [change?.path, change?.name,
+                    change.map { Copy.Checks.guardBefore + " " + $0.before },
+                    change.map { Copy.Checks.guardAfter + " " + $0.after }]
+        return ([title, warning] + code + ordered + [checks?.text, undo]).compactMap { $0 }.joined(separator: ". ")
     }
 
     static func decode(_ data: Data) throws -> Self? {
@@ -127,6 +145,8 @@ struct Sure: Decodable, Equatable, Sendable {
         "DELETE /api/sessions/{}": { _, _ in Choice(action: Copy.Sure.deleteSession, destructive: true) },
         "DELETE /api/sessions/{}/comments/{}": { _, _ in Choice(action: Copy.Sure.comment, destructive: true) },
         "DELETE /api/sessions/{}/computer/allowed/**": { _, _ in Choice(action: Copy.Sure.revokeApp) },
+        "POST /api/agents/{}/install": { _, _ in Choice(action: Copy.Install.install) },
+        "POST /api/agents/{}/update": { _, _ in Choice(action: Copy.Agents.updateAgent) },
         "DELETE /api/terminals/{}": { _, _ in Choice(action: Copy.Sure.terminal) },
         "DELETE /api/tools/servers/{}": { _, _ in Choice(action: Copy.Sure.server) },
         "DELETE /api/tools/servers/{}/sign-in": { _, _ in Choice(action: Copy.Sure.disconnect) },
@@ -156,6 +176,16 @@ struct Sure: Decodable, Equatable, Sendable {
         "POST /api/project/issues/{}/link-pr": { _, _ in Choice(action: Copy.Sure.linkPr) },
         "POST /api/project/merge-all": { _, _ in Choice(action: Copy.Sure.mergeAll) },
         "POST /api/project/publish": { _, _ in Choice(action: Copy.Sure.publish) },
+        "POST /api/doctor": { body, _ in
+            body["action"] as? String == "processes" ? Choice(action: Copy.List.endLeft, destructive: true) : nil
+        },
+        "POST /api/storage": { body, _ in
+            switch body["kind"] as? String {
+            case "kept": return Choice(action: Copy.List.clearStates, destructive: true)
+            case "checkpoints": return Choice(action: Copy.List.packGit)
+            default: return nil
+            }
+        },
         "POST /api/project/space/clear": { _, _ in Choice(action: Copy.Sure.space, destructive: true) },
         "POST /api/races/{}/remove-loser": { _, _ in Choice(action: Copy.Sure.copy) },
         "POST /api/rules/suggestions/{}/accept": { _, _ in Choice(action: Copy.Sure.acceptRule) },

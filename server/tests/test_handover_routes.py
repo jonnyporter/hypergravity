@@ -150,8 +150,11 @@ async def test_helpers_local_filter_ranking_limits_and_advice(tmp_path: Path) ->
         catalog.pacer.saw("antigravity", [{"name": "Week", "used": 0.1, "resets_at": now + 5 * DAY}], now)
         catalog._known["antigravity"].info.usage = [AgentUsage(name="Week", used=0.1, resets_at=now + 5 * DAY)]
 
+        catalog._known["codex"].info.usage.append(AgentUsage(name="5 hours", used=0.90, resets_at=now + HOUR))
         helpers = keeper._helpers(session)
         assert [h[0] for h in helpers] == ["antigravity", LOCAL_AGENT, "codex"]
+        assert helpers[2][2] == pytest.approx(0.35)
+        catalog._known["codex"].info.usage.pop()
         assert helpers[1][1] == "Loaded Big"
 
         codex = catalog._known["codex"]

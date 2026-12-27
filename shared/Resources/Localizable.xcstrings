@@ -1,6 +1,314 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Preview.aim": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a position"
+          }
+        }
+      }
+    },
+    "Preview.across": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From left"
+          }
+        }
+      }
+    },
+    "Preview.down": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From top"
+          }
+        }
+      }
+    },
+    "Preview.tapHere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap here"
+          }
+        }
+      }
+    },
+    "Project.chooseIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose project picture"
+          }
+        }
+      }
+    },
+    "Project.removeIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove project picture"
+          }
+        }
+      }
+    },
+    "Project.badIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a PNG or JPEG up to 256 KB and 2048 pixels per side."
+          }
+        }
+      }
+    },
+    "Screen.nextPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggest the next message"
+          }
+        }
+      }
+    },
+    "Screen.fixFailedPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix the failed check"
+          }
+        }
+      }
+    },
+    "Screen.planPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue with"
+          }
+        }
+      }
+    },
+    "Screen.commitPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review the changes and commit them."
+          }
+        }
+      }
+    },
+    "Screen.questionPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please clarify this question"
+          }
+        }
+      }
+    },
+    "Screen.snippet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snippet"
+          }
+        }
+      }
+    },
+    "Screen.saveSnippet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save as snippet"
+          }
+        }
+      }
+    },
+    "Screen.snippetName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name without spaces"
+          }
+        }
+      }
+    },
+    "Screen.removeSnippet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove snippet?"
+          }
+        }
+      }
+    },
+    "FirstStart.noRecentFolders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recent folders found. Choose one or ask without a project."
+          }
+        }
+      }
+    },
+    "FirstStart.loadingWork": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looking for agents and models on this Mac."
+          }
+        }
+      }
+    },
+    "Screen.widgetHold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. Touch and hold an empty spot on your Home Screen."
+          }
+        }
+      }
+    },
+    "Screen.widgetChoose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2. Tap Edit, then Add Widget. Search for Hypergravity."
+          }
+        }
+      }
+    },
+    "Screen.widgetAdd": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3. Choose a widget and size, then tap Add Widget."
+          }
+        }
+      }
+    },
+    "Main.returnLines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put back"
+          }
+        }
+      }
+    },
+    "Main.omitLines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave out"
+          }
+        }
+      }
+    },
+    "Main.omittedHere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Left out on this device"
+          }
+        }
+      }
+    },
+    "Main.reviewOmission": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remember this choice on this device. The file stays as it is."
+          }
+        }
+      }
+    },
+    "Main.reviewReturn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review the proposed file change. Saving edits the working file without committing."
+          }
+        }
+      }
+    },
+    "Main.reviewUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t safely place these lines. Check the branch and file, or ask the agent."
+          }
+        }
+      }
+    },
+    "Main.savedLines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved in the working file"
+          }
+        }
+      }
+    },
     "Limits.asOf": {
       "extractionState": "manual",
       "localizations": {
@@ -217,17 +525,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Used up"
-          }
-        }
-      }
-    },
-    "Limits.usedUpInLine": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "used up"
           }
         }
       }
@@ -5368,6 +5665,61 @@
       },
       "comment": "When: it has to be signed in or updated in Terminal. Copies the command that stands above the button."
     },
+    "Agents.speedFast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speed · Fast"
+          }
+        }
+      }
+    },
+    "Agents.versions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} → {2}"
+          }
+        }
+      }
+    },
+    "Agents.checkUpdate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for updates"
+          }
+        }
+      }
+    },
+    "Agents.noUpdate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No update found."
+          }
+        }
+      }
+    },
+    "Agents.updateAgent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update"
+          }
+        }
+      }
+    },
     "Agents.copied": {
       "extractionState": "manual",
       "localizations": {
@@ -5789,7 +6141,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Let other agents ask Hypergravity about clashes, checks, commits, questions, and merges over MCP."
+            "value": "Let other agents use MCP to check for clashes, run checks, save checkpoints, ask questions, request merges, update widgets and follow session events."
           }
         }
       }
@@ -17334,6 +17686,193 @@
         }
       }
     },
+    "Screen.extrasOnline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send recordings, pins or interruptions when your Mac is connected."
+          }
+        }
+      }
+    },
+    "Screen.outboxUpdate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to an updated Mac before sending offline."
+          }
+        }
+      }
+    },
+    "Screen.outboxRefused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save this message. Check for keys and available space."
+          }
+        }
+      }
+    },
+    "Screen.outboxCount": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for your Mac · {1}"
+          }
+        }
+      }
+    },
+    "Screen.outboxWaiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for your Mac"
+          }
+        }
+      }
+    },
+    "Screen.outboxChecking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking whether your Mac received this"
+          }
+        }
+      }
+    },
+    "Screen.outboxOld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Over an hour has passed. Review before sending."
+          }
+        }
+      }
+    },
+    "Screen.outboxChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation changed. Review before sending."
+          }
+        }
+      }
+    },
+    "Screen.outboxGone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The session is gone. You can copy the words here."
+          }
+        }
+      }
+    },
+    "Screen.outboxBlocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t send. Check the message and try again."
+          }
+        }
+      }
+    },
+    "Screen.outboxKeys": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove keys before saving."
+          }
+        }
+      }
+    },
+    "Screen.outboxStorage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save this change. Check available space."
+          }
+        }
+      }
+    },
+    "Screen.extraFolders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extra folders for new copies"
+          }
+        }
+      }
+    },
+    "Screen.extraFolderHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One ignored folder per line. Include only dependencies or build results."
+          }
+        }
+      }
+    },
+    "Screen.ignoredFolders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignored folders"
+          }
+        }
+      }
+    },
+    "Screen.oneMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only this message"
+          }
+        }
+      }
+    },
+    "Screen.workerGone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This agent or model is unavailable. Check the helper and try again."
+          }
+        }
+      }
+    },
     "Screen.sideHint": {
       "extractionState": "manual",
       "localizations": {
@@ -17792,28 +18331,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Couldn’t hand over to {1}. Files are unchanged. Try again or pick another agent."
-          }
-        }
-      }
-    },
-    "Workers.remainingUsage": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{1}% of {2} left"
-          }
-        }
-      }
-    },
-    "Workers.remainingUsage.2": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "{1}, resets {2}"
           }
         }
       }
@@ -29765,7 +30282,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fits, {1}% left"
+            "value": "Fits, {1}"
           }
         }
       }
@@ -32886,7 +33403,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device forgets your Mac and its pairing keys. Sessions on your Mac won’t be deleted."
+            "value": "This iPhone forgets the pairing keys and clears drafts and waiting messages for this Mac. Sessions on the Mac stay in place."
           }
         }
       },
@@ -39723,6 +40240,42 @@
       },
       "comment": "ColorChoices.swift"
     },
+    "Screen.contrastNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low contrast. Text uses a more readable shade. Your chosen colors are saved."
+          }
+        }
+      },
+      "comment": "ColorChoices.swift"
+    },
+    "Screen.previousChange": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous change"
+          }
+        }
+      },
+      "comment": "SettingsView.swift"
+    },
+    "Screen.nextChange": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next change"
+          }
+        }
+      },
+      "comment": "SettingsView.swift"
+    },
     "Screen.labelCustomAccent": {
       "extractionState": "manual",
       "localizations": {
@@ -43401,13 +43954,13 @@
       },
       "comment": "System language"
     },
-    "Check remaining plan limits and reset times.": {
+    "Check plan usage and reset times.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check remaining plan limits and reset times."
+            "value": "Check plan usage and reset times."
           }
         }
       },
@@ -51528,6 +52081,50 @@
         }
       }
     },
+    "Sure.moreInTest.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more change in this test"
+          }
+        }
+      }
+    },
+    "Sure.moreInTest.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more changes in this test"
+          }
+        }
+      }
+    },
+    "Sure.moreInTest.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more changes in this test"
+          }
+        }
+      }
+    },
+    "Sure.moreInTest.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} more changes in this test"
+          }
+        }
+      }
+    },
     "Sure.pairTitle": {
       "extractionState": "manual",
       "localizations": {
@@ -51567,7 +52164,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This replaces the current pairing and clears message drafts on this iPhone."
+            "value": "This replaces the pairing and clears drafts and waiting messages for the previous pairing on this iPhone."
           }
         }
       }
@@ -51946,6 +52543,160 @@
         }
       }
     },
+    "List.diskUse": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space on this Mac"
+          }
+        }
+      }
+    },
+    "List.measure": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check again"
+          }
+        }
+      }
+    },
+    "List.storedChats": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversations and history"
+          }
+        }
+      }
+    },
+    "List.storedCopies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session copies"
+          }
+        }
+      }
+    },
+    "List.storedGit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checkpoint objects"
+          }
+        }
+      }
+    },
+    "List.storedStates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved model states"
+          }
+        }
+      }
+    },
+    "List.clearStates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear saved states"
+          }
+        }
+      }
+    },
+    "List.packGit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pack Git objects"
+          }
+        }
+      }
+    },
+    "List.packChats": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pack older results"
+          }
+        }
+      }
+    },
+    "List.clearBuilds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear build caches"
+          }
+        }
+      }
+    },
+    "List.doctor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Health check"
+          }
+        }
+      }
+    },
+    "List.runChecks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check this Mac"
+          }
+        }
+      }
+    },
+    "List.fix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try safe repairs"
+          }
+        }
+      }
+    },
+    "List.endLeft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop leftover commands"
+          }
+        }
+      }
+    },
     "Pairing.scan": {
       "extractionState": "manual",
       "localizations": {
@@ -52030,6 +52781,787 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mac connected"
+          }
+        }
+      }
+    },
+    "Updates.opening": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening Hypergravity"
+          }
+        }
+      }
+    },
+    "Updates.installing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installing in Applications"
+          }
+        }
+      }
+    },
+    "Updates.updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates"
+          }
+        }
+      }
+    },
+    "Updates.menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates…"
+          }
+        }
+      }
+    },
+    "Updates.automatic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for updates"
+          }
+        }
+      }
+    },
+    "Updates.privacy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once a day the app asks for one public file. It sends no details about you or this Mac."
+          }
+        }
+      }
+    },
+    "Updates.check": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check now"
+          }
+        }
+      }
+    },
+    "Updates.look": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review update"
+          }
+        }
+      }
+    },
+    "Updates.stop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        }
+      }
+    },
+    "Updates.later": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        }
+      }
+    },
+    "Updates.skip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip this version"
+          }
+        }
+      }
+    },
+    "Updates.now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop work and update now"
+          }
+        }
+      }
+    },
+    "Updates.manual": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This copy is updated by hand."
+          }
+        }
+      }
+    },
+    "Updates.move": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install in Applications"
+          }
+        }
+      }
+    },
+    "Updates.moveFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install this copy in Applications to get updates."
+          }
+        }
+      }
+    },
+    "Updates.website": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app can’t be replaced here. Download the new version from the website."
+          }
+        }
+      }
+    },
+    "Updates.disabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates are off because the app can’t read or save its update files."
+          }
+        }
+      }
+    },
+    "Updates.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The helper isn’t ready. Open this copy on its own and try again."
+          }
+        }
+      }
+    },
+    "Updates.timeout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last version is still in use. Nothing was installed."
+          }
+        }
+      }
+    },
+    "Updates.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close other copies of the app and hyg in Terminal, then try again."
+          }
+        }
+      }
+    },
+    "Updates.restoreFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The previous version is back. The backup couldn’t be restored, so the current database and settings are still in use."
+          }
+        }
+      }
+    },
+    "Updates.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The update didn’t start. The previous version is back."
+          }
+        }
+      }
+    },
+    "Updates.cost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for a connection that allows downloads."
+          }
+        }
+      }
+    },
+    "Updates.checkFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The update couldn’t be verified. This copy is unchanged."
+          }
+        }
+      }
+    },
+    "Updates.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See what’s new"
+          }
+        }
+      }
+    },
+    "Updates.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready, waiting for work to finish"
+          }
+        }
+      }
+    },
+    "Updates.space": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There wasn’t enough space or permission to save the update."
+          }
+        }
+      }
+    },
+    "Updates.resume": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The download stopped. Try again to continue."
+          }
+        }
+      }
+    },
+    "Updates.interrupted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t reach the update server. Try again later."
+          }
+        }
+      }
+    },
+    "Updates.back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go back"
+          }
+        }
+      }
+    },
+    "Updates.previous": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous version"
+          }
+        }
+      }
+    },
+    "Updates.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking for updates…"
+          }
+        }
+      }
+    },
+    "Updates.verifying": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the downloaded app…"
+          }
+        }
+      }
+    },
+    "Updates.restarting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving your work and reopening…"
+          }
+        }
+      }
+    },
+    "Updates.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No check yet"
+          }
+        }
+      }
+    },
+    "Updates.done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "Updates.undo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can go back in Settings for 14 days."
+          }
+        }
+      }
+    },
+    "Updates.wait": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait for work to finish"
+          }
+        }
+      }
+    },
+    "Updates.apply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update and reopen"
+          }
+        }
+      }
+    },
+    "Updates.stopWork": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating now stops running work."
+          }
+        }
+      }
+    },
+    "Updates.reopen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app closes and reopens. Your sessions stay here."
+          }
+        }
+      }
+    },
+    "Updates.installTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Hypergravity in Applications?"
+          }
+        }
+      }
+    },
+    "Updates.installOpen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app will open from there and can then update itself."
+          }
+        }
+      }
+    },
+    "Updates.original": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original stays where it is."
+          }
+        }
+      }
+    },
+    "Updates.costTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use this connection for the update?"
+          }
+        }
+      }
+    },
+    "Updates.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use this connection"
+          }
+        }
+      }
+    },
+    "Updates.money": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It may cost money or use data you chose to save."
+          }
+        }
+      }
+    },
+    "Updates.once": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This applies to this transfer only."
+          }
+        }
+      }
+    },
+    "Updates.backTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go back from {1} to {2}?"
+          }
+        }
+      }
+    },
+    "Updates.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update from {1} to {2}?"
+          }
+        }
+      }
+    },
+    "Updates.sizeLine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download {1}"
+          }
+        }
+      }
+    },
+    "Updates.returnTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can return to {1} in Settings for 14 days."
+          }
+        }
+      }
+    },
+    "Updates.downloading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading {1}%"
+          }
+        }
+      }
+    },
+    "Updates.kept": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} · {2} · Kept until {3}"
+          }
+        }
+      }
+    },
+    "Updates.installed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Now running {1}"
+          }
+        }
+      }
+    },
+    "Updates.ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version {1} is ready"
+          }
+        }
+      }
+    },
+    "Updates.latest": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to date · Checked {1}"
+          }
+        }
+      }
+    },
+    "Updates.last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last checked {1}"
+          }
+        }
+      }
+    },
+    "Updates.news": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity {1}"
+          }
+        }
+      }
+    },
+    "Updates.openCopy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open installed copy"
+          }
+        }
+      }
+    },
+    "Updates.openTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Hypergravity {1} in Applications?"
+          }
+        }
+      }
+    },
+    "Updates.existing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The same version or a newer one is already there."
+          }
+        }
+      }
+    },
+    "Updates.unchanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neither copy will change."
+          }
+        }
+      }
+    },
+    "Updates.older": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An older copy is there. In Finder, drag this app to Applications and choose Replace."
+          }
+        }
+      }
+    },
+    "Updates.foreign": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another app has this name in Applications. Check it in Finder before trying again."
+          }
+        }
+      }
+    },
+    "Install.install": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install"
+          }
+        }
+      }
+    },
+    "List.iconSetting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App icon"
+          }
+        }
+      }
+    },
+    "List.iconOriginal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original"
+          }
+        }
+      }
+    },
+    "List.iconLens": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lens"
+          }
+        }
+      }
+    },
+    "List.iconWaves": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waves"
+          }
+        }
+      }
+    },
+    "List.iconFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not change the app icon."
           }
         }
       }

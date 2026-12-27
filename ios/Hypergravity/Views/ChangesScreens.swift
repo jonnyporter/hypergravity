@@ -10,9 +10,13 @@ struct ChangesScreen: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var navigator: Navigator
     @EnvironmentObject private var tipJar: TipJarManager
+    @Environment(\.windowFit) private var fit
+    @State private var height: CGFloat = 0
+    @State private var listTop: CGFloat = 0
     @State private var whyTarget: WhyLineTarget?
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.bottomSpace) private var bottomSpace
 
@@ -44,7 +48,13 @@ struct ChangesScreen: View {
     private var answer: WorkspaceChangesResponse? { chat.changesResponse }
     private var supportsStep3: Bool { chat.supportsStep3Changes }
     private var currentReview: ChangeReview? { chat.currentReview }
-    private var isBottomInPage: Bool { typeSize.isAccessibilitySize || heightClass == .compact }
+    private var reading: CGFloat? {
+        fit.readingHeight(available: height).map { max(0, $0 - listTop) }
+    }
+
+    private var isBottomInPage: Bool {
+        typeSize.isAccessibilitySize || (heightClass == .compact && reading == nil)
+    }
 
     private var trimmedFind: String {
         findQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -87,6 +97,8 @@ struct ChangesScreen: View {
                     .fixedSize()
                 }
             }
+            .frame(maxWidth: fit.pageWidth)
+            .frame(maxWidth: .infinity, alignment: .trailing)
 
             ChangeRange(session: chat.session, client: chat.client) {
                 if showsMultiRepo {
@@ -95,56 +107,75 @@ struct ChangesScreen: View {
                     MultiRepoChangesContent(chat: chat, model: multi, canRestore: canRestore)
                 } else {
                     ScrollViewReader { proxy in
-                        VStack(spacing: 0) {
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    heading
-                                    notices
-                                    if isFinding, showsFindButton {
-                                        findBar
-                                    }
-                                    if let answer {
-                                        if supportsStep3, answer.isGitRepo, !answer.files.isEmpty {
-                                            reviewSummary(answer, proxy: proxy)
-                                        }
-                                        if !answer.files.isEmpty { readSummary(answer) }
-                                        fileList(answer, proxy: proxy)
-                                        if answer.isGitRepo, canRestore {
-                                            Button { navigator.open(.chatRestore(chat)) } label: {
-                                                LinkRowLabel(
-                                                    title: Copy.Restore.name, note: Copy.Screen.labelBackToBeforeAnEarlierMessage,
-                                                    hasRule: !filteredFiles.isEmpty && filteredFiles.last?.path != openPath
-                                                )
+                        ReadingColumns {
+                            changeIndex(proxy)
+                        } detail: {
+                            VStack(spacing: 0) {
+                                ScrollView {
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        heading
+                                        if let findings = answer?.guardFindings, !findings.isEmpty {
+                                            ForEach(findings.prefix(3)) { finding in
+                                                Button { openFile(finding.path, expanded: true, proxy: proxy) } label: {
+                                                    TestComparison(finding: finding).padding(.vertical, 6)
+                                                }
+                                                .buttonStyle(.row)
+                                                .accessibilityHint(finding.fact)
                                             }
-                                            .buttonStyle(.row)
-                                            .padding(.horizontal, Space.side)
-                                            .accessibilityElement(children: .combine)
-                                            .accessibilityAddTraits(.isButton)
+                                            .task(id: findings) {
+                                                await chat.client.sawTests(findings.map(\.id), sessionID: chat.session.id)
+                                            }
+                                        }
+                                        notices
+                                        if isFinding, showsFindButton {
+                                            findBar
+                                        }
+                                        if let answer {
+                                            if supportsStep3, answer.isGitRepo, !answer.files.isEmpty {
+                                                reviewSummary(answer, proxy: proxy)
+                                            }
+                                            if !answer.files.isEmpty { readSummary(answer) }
+                                            fileList(answer, proxy: proxy)
+                                            if answer.isGitRepo, canRestore {
+                                                Button { navigator.open(.chatRestore(chat)) } label: {
+                                                    LinkRowLabel(
+                                                        title: Copy.Restore.name, note: Copy.Screen.labelBackToBeforeAnEarlierMessage,
+                                                        hasRule: !filteredFiles.isEmpty && filteredFiles.last?.path != openPath
+                                                    )
+                                                }
+                                                .buttonStyle(.row)
+                                                .padding(.horizontal, Space.side)
+                                                .accessibilityElement(children: .combine)
+                                                .accessibilityAddTraits(.isButton)
+                                            }
+                                        }
+                                        if isBottomInPage {
+                                            bottomActions
+                                                .padding(.horizontal, Space.side)
+                                                .padding(.top, 24)
                                         }
                                     }
-                                    if isBottomInPage {
-                                        bottomActions
-                                            .padding(.horizontal, Space.side)
-                                            .padding(.top, 24)
-                                    }
-                                }
-                                .frame(maxWidth: ScreenWidth.column, alignment: .leading)
-                                .frame(maxWidth: .infinity)
-                                .padding(.bottom, 24)
-                                .goesOnBelow($goesOn, room: 24)
-                            }
-                            .scrollBounceBehavior(.basedOnSize)
-                            .scrollDismissesKeyboard(.interactively)
-                            .pullForNews { await load() }
-
-                            if !isBottomInPage {
-                                bottomActions
-                                    .padding(.horizontal, Space.side)
-                                    .padding(.top, 10)
-                                    .padding(.bottom, bottomSpace)
-                                    .frame(maxWidth: ScreenWidth.column)
+                                    .frame(maxWidth: ScreenWidth.column, alignment: .leading)
                                     .frame(maxWidth: .infinity)
-                                    .ruledOff(goesOn)
+                                    .padding(.bottom, 24)
+                                    .goesOnBelow($goesOn, room: 24)
+                                }
+                                .scrollBounceBehavior(.basedOnSize)
+                                .scrollDismissesKeyboard(.interactively)
+                                .pullForNews { await load() }
+                                .frame(maxHeight: reading)
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { listTop = $0 }
+                                if reading != nil { Spacer(minLength: fit.gap) }
+
+                                if !isBottomInPage {
+                                    bottomActions
+                                        .padding(.horizontal, Space.side)
+                                        .padding(.top, 10)
+                                        .padding(.bottom, bottomSpace)
+                                        .frame(maxWidth: ScreenWidth.column)
+                                        .frame(maxWidth: .infinity)
+                                        .ruledOff(goesOn)
+                                }
                             }
                         }
                         .onAppear {
@@ -155,9 +186,14 @@ struct ChangesScreen: View {
                         }
                     }
                 }
-            }.id(chat.session.id)
+            }
+            .frame(maxWidth: showsMultiRepo ? fit.pageWidth : nil)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .id(chat.session.id)
         }
+        .frame(maxHeight: showsMultiRepo ? fit.pageHeight : nil)
         .screen()
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .environment(\.isMacInReach, chat.isInReach)
         .task {
             async let agents: () = appState.lookForAgents()
@@ -334,7 +370,7 @@ struct ChangesScreen: View {
         let actionLayout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(Flow(spacing: 16, lineSpacing: 4))
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: Sized.blockGap) {
             if let readFirst = answer.readFirst {
                 let firstCount = readFirstLineCount(readFirst)
                 if firstCount > 0, readFirst.total > 0 {
@@ -471,7 +507,8 @@ struct ChangesScreen: View {
                                 Text(verbatim: note.line.map { "\(note.path):\($0)" } ?? note.path)
                                     .type(.monoSmall)
                                     .foregroundStyle(HG.muted)
-                                    .lineLimit(1)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                    .fixedSize(horizontal: false, vertical: true)
                                     .truncationMode(.head)
                                 Text(verbatim: note.text)
                                     .type(Sized.note)
@@ -788,6 +825,30 @@ struct ChangesScreen: View {
         }
     }
 
+    private func changeIndex(_ proxy: ScrollViewProxy) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(filteredFiles.enumerated()), id: \.offset) { _, file in
+                    let selected = file.path == openPath
+                    Button {
+                        openFile(file.path, expanded: false, proxy: proxy)
+                    } label: {
+                        Text(verbatim: file.path)
+                            .type(.body)
+                            .foregroundStyle(HG.ink)
+                            .lineLimit(3)
+                            .truncationMode(.middle)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .background(selected ? HG.raised : HG.background)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+    }
+
     private func applyFocus(proxy: ScrollViewProxy) {
         guard let answer = chat.changesResponse,
               let focus = chat.consumeChangesFocus(ifPresentIn: answer.files) else { return }
@@ -817,10 +878,10 @@ struct ChangesScreen: View {
         if needsLayout {
             Task { @MainActor in
                 await Task.yield()
-                withAnimation { proxy.scrollTo(path, anchor: .top) }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(path, anchor: .top) }
             }
         } else {
-            withAnimation { proxy.scrollTo(path, anchor: .top) }
+            withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(path, anchor: .top) }
         }
     }
 }
@@ -828,6 +889,7 @@ struct ChangesScreen: View {
 // MARK: - File row and open file
 
 struct FileRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let file: ChangedFileItem
     let isOpen: Bool
     let hasRule: Bool
@@ -860,13 +922,15 @@ struct FileRow: View {
                         Text(verbatim: isOpen ? file.path : file.fileName)
                             .type(.mono)
                             .foregroundStyle(HG.ink)
-                            .lineLimit(1)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: true)
                             .truncationMode(isOpen ? .head : .middle)
                         if !isOpen {
                             Text(reasonText ?? note(diff))
                                 .type(.label)
                                 .foregroundStyle(reasonIsBad ? HG.bad : HG.muted)
-                                .lineLimit(1)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -878,6 +942,7 @@ struct FileRow: View {
             }
             .buttonStyle(.row)
             .accessibilityElement(children: .combine)
+            .accessibilityValue(isOpen ? Copy.Files.isOpen : Copy.Files.isClosed)
             .accessibilityHint(isOpen ? Copy.Screen.labelHidesChanges : Copy.Screen.labelShowsChanges)
             if isOpen {
                 OpenFile(
@@ -1037,7 +1102,7 @@ private struct OpenFile: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(finding.clear ? Copy.Checks.guardBlockedLabel : Copy.Checks.guardWarningLabel)
                         .type(Sized.note)
-                        .foregroundStyle(finding.clear ? HG.bad : HG.muted)
+                        .foregroundStyle(finding.isWarning ? HG.bad : HG.muted)
                     if !finding.fact.isEmpty {
                         Text(verbatim: finding.fact)
                             .type(Sized.note)

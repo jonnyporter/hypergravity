@@ -10,6 +10,7 @@ final class PreviewBridge: NSObject, ObservableObject, WKURLSchemeHandler, WKScr
     let client: APIClient
     let sessionID: String
     var allowedPorts: [Int] = []
+    var onError: (String) -> Void = { _ in }
     var onPointed: (Any) -> Void = { _ in }
 
     private var loads: [ObjectIdentifier: Task<Void, Never>] = [:]
@@ -94,6 +95,13 @@ final class PreviewBridge: NSObject, ObservableObject, WKURLSchemeHandler, WKScr
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.protocol == PreviewAddress.scheme else { return }
+        if message.name == "hgPageError" {
+            guard message.webView === webView, let url = message.frameInfo.request.url,
+                  PreviewAddress.mayOpen(url, allowedPorts: allowedPorts),
+                  let text = message.body as? String else { return }
+            onError(text)
+            return
+        }
         if message.name == PreviewPointing.handlerName {
             onPointed(message.body)
             return

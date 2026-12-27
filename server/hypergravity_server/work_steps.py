@@ -623,10 +623,15 @@ class WorkSteps:
 
     async def _watch_the_clock(self) -> None:
         """Looks at the time again and again, since a Mac that sleeps does not count the seconds."""
+        db = self._agent.db
+        empty_at: int | None = None
         while True:
             now, soonest = datetime.now(UTC), _LOOK_EVERY
             try:
-                waiting_later = await self._agent.db.sessions_waiting_later()
+                # Limits live in memory. An empty Later queue needs no SQL until a write.
+                revision = db.write_revision
+                waiting_later = [] if revision == empty_at else await db.sessions_waiting_later()
+                empty_at = None if waiting_later else revision
             except Exception:
                 logger.exception("Could not read sessions waiting for later")
                 waiting_later = []

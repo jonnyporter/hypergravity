@@ -1,8 +1,75 @@
 import SwiftUI
 
 extension EnvironmentValues {
+    /// A surrounding column may already have provided the page margins.
+    @Entry var pageSide: CGFloat = Sized.side
+
     /// Between the last button and the bottom safe area. Phones without a home bar need more.
     @Entry var bottomSpace: CGFloat = Space.bottom
+}
+
+/// The window before the keyboard takes space. Hinge status has no crease coordinates.
+struct WindowFit: Equatable {
+    var size: CGSize = .zero
+    var bent = false
+    var largeText = false
+
+    var across: Bool { bent && size.width > size.height }
+    var pageWidth: CGFloat? { bent && !across ? max(0, (size.width - gap) / 2) : nil }
+    var pageHeight: CGFloat? { across ? max(0, (size.height - gap) / 2) : nil }
+
+    var sidebar: CGFloat? {
+        guard !largeText, !across, size.width >= 640, size.height >= 500 else { return nil }
+        return pageWidth ?? min(320, (size.width * 0.33).rounded())
+    }
+    var gap: CGFloat { bent ? 40 : 1 }
+
+    func readingHeight(available: CGFloat) -> CGFloat? {
+        guard across, available > size.height / 2 + 96 else { return nil }
+        return pageHeight
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var windowFit = WindowFit()
+}
+
+/// Keep the detail in the same position in the view tree through every resize.
+struct ReadingColumns<Index: View, Detail: View>: View {
+    @Environment(\.windowFit) private var fit
+    @ViewBuilder let index: () -> Index
+    @ViewBuilder let detail: () -> Detail
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let width = fit.sidebar {
+                index().frame(width: width).clipped()
+                HG.rule.frame(width: fit.gap)
+            }
+            detail().frame(maxWidth: .infinity)
+        }
+    }
+}
+
+/// A single page uses one side of a partially open display. If a keyboard
+/// covers the lower half, keep its controls just above the hinge.
+struct FoldPage: ViewModifier {
+    var columns = false
+    var splitVertically = false
+    var readsAbove = false
+    @Environment(\.windowFit) private var fit
+
+    func body(content: Content) -> some View {
+        GeometryReader { area in
+            let width = columns && fit.sidebar != nil ? nil : fit.pageWidth
+            let split = splitVertically && fit.readingHeight(available: area.size.height) != nil
+            let lower = fit.across && !readsAbove && !splitVertically && area.size.height >= fit.size.height - fit.gap / 2
+            content
+                .frame(maxWidth: width, maxHeight: split ? nil : fit.pageHeight)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: lower ? .bottom : (width == nil ? .top : .topTrailing))
+        }
+        .background(HG.background.ignoresSafeArea())
+    }
 }
 
 enum ScreenWidth {
@@ -12,6 +79,10 @@ enum ScreenWidth {
 
 /// Sizes for what both apps show: for a finger on the phone, for a pointer on the Mac.
 enum Sized {
+    /// Separate blocks of content more than the lines or items within one block.
+    static let blockGap: CGFloat = 18
+    static let itemGap: CGFloat = 8
+
     #if os(macOS)
     static let title = TypeStyle.macTitle
     static let text = TypeStyle.macBody
@@ -67,6 +138,19 @@ enum MainButtonSize {
     case row
     /// As wide as its words.
     case small
+}
+
+extension View {
+    func pageMargins() -> some View {
+        modifier(PageMargins())
+    }
+}
+
+private struct PageMargins: ViewModifier {
+    @Environment(\.pageSide) private var side
+    func body(content: Content) -> some View {
+        content.environment(\.pageSide, 0).padding(.horizontal, side)
+    }
 }
 
 extension View {

@@ -15,6 +15,14 @@ private func usage(_ name: String, _ used: Double, _ resets: Double? = nil) -> A
 }
 
 struct PlanLimitsTests {
+    @Test func resetColumnNeedsATime() {
+        func limits(_ reset: Double?) -> PlanLimits {
+            PlanLimits(agents: [AgentInfo(id: "codex", name: "Codex", usage: [usage("Week", 0.5, reset)])], now: now)
+        }
+        #expect(!limits(nil).showsResetTimes)
+        #expect(limits(at + 1000).showsResetTimes)
+    }
+
     @Test func oneRowForEachSignedInPlanInTheGivenOrder() {
         let limits = PlanLimits(agents: [
             AgentInfo(id: "codex", name: "Codex", usage: [usage("5 hours", 0.12, at + 100), usage("Week", 0.03, at + 1000)]),

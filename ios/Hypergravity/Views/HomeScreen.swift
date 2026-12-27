@@ -11,10 +11,11 @@ struct HomeScreen: View {
     @EnvironmentObject private var navigator: Navigator
     @Environment(\.scenePhase) private var scenePhase
 
+    @Environment(\.dynamicTypeSize) private var titleSize
     @State private var showsSearch = false
     @State private var pendingSearchTarget: (session: SessionSummary, messageID: String?)?
 
-    private var isOnTop: Bool { navigator.path.isEmpty }
+    private var isOnTop: Bool { navigator.path.isEmpty && !showsSearch }
     private var hasLoadedHome: Bool { appState.serverStatus != nil && appState.hasLoadedSessions }
     private var hasNoSessionsAtAll: Bool {
         appState.sessions.isEmpty && (appState.archivedCount ?? 0) == 0 && appState.listUndo.current == nil
@@ -23,6 +24,9 @@ struct HomeScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             head
+            WaitingList(serverID: appState.connectionConfig?.serverID) {
+                navigator.openSession(id: $0, in: appState, tipJar: tipJar)
+            }
             if let issue = appState.connectionIssue, !appState.isConnected {
                 OfflineHome(issue: issue)
             } else if !hasLoadedHome {
@@ -30,7 +34,7 @@ struct HomeScreen: View {
             } else if hasNoSessionsAtAll {
                 EmptyHome(isActive: scenePhase == .active && isOnTop, isOnTop: isOnTop)
             } else {
-                BusyHome(isCovered: !isOnTop || showsSearch)
+                BusyHome(isCovered: !isOnTop)
             }
         }
         .screen()
@@ -67,24 +71,28 @@ struct HomeScreen: View {
 
     private var head: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            let layout = titleSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 12))
+            layout {
                 Text(Copy.Screen.labelHypergravity)
                     .type(.brand)
                     .foregroundStyle(HG.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
+                if !titleSize.isAccessibilitySize { Spacer(minLength: 0) }
                 if hasLoadedHome, appState.isConnected || appState.connectionIssue == nil {
                     if hasNoSessionsAtAll {
                         Button(MacWords.kind(appState.connectionConfig?.macName ?? "")) { navigator.open(.mac) }
                             .buttonStyle(.quiet())
                     } else {
-                        Button(Copy.Screen.labelSearch) { showsSearch = true } // words: draft
-                            .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
-                            .fixedSize()
-                            .accessibilityLabel(Copy.Screen.labelSearchSessions) // words: draft
-                        PlusButton(label: Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft())) }
+                        HStack(spacing: 12) {
+                            Button(Copy.Screen.labelSearch) { showsSearch = true } // words: draft
+                                .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
+                                .accessibilityLabel(Copy.Screen.labelSearchSessions) // words: draft
+                            PlusButton(label: Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft())) }
+                        }
                     }
                 }
             }
@@ -269,12 +277,12 @@ private struct BusyHome: View {
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
-        .contentMargins(.bottom, appState.listUndo.current != nil ? 80 : 24, for: .scrollContent)
+        .contentMargins(.bottom, 24, for: .scrollContent)
         .background {
             ListScrollWatcher(freeze: freeze)
                 .accessibilityHidden(true)
         }
-        .overlay(alignment: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if let entry = appState.listUndo.current {
                 undoStrip(entry)
             } else if let receipt = appState.listUndo.completed {
@@ -655,12 +663,17 @@ private struct BusyHome: View {
                 HStack(alignment: .center, spacing: 8) {
                     Chevron(direction: isCollapsed ? .forward : .down, width: 6, lineWidth: 1.4)
                         .foregroundStyle(HG.dim)
+                    if case let .project(path) = group.kind {
+                        ProjectIcon(path: path, name: group.title, client: appState.apiClient)
+                    }
                     SectionLabel(group.title, trailing: CountWords.number(group.count))
                 }
                 .frame(minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.row)
+            .accessibilityLabel(group.title)
+            .accessibilityValue([Copy.Rules.sessionsCount(group.count), isCollapsed ? Copy.Files.isClosed : Copy.Files.isOpen].joined(separator: ", "))
             .accessibilityHint(isCollapsed ? Copy.Screen.labelShowsSessions : Copy.Screen.labelHidesSessions) // words: draft
         } else {
             SectionLabel(group.title)
@@ -2195,6 +2208,8 @@ struct MacSentence {
 /// Shown until the first status response lands so returning users never see the empty-Mac setup.
 private struct LoadingHome: View {
     let isCovered: Bool
+    @EnvironmentObject private var navigator: Navigator
+    @State private var offersConnection = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -2215,6 +2230,16 @@ private struct LoadingHome: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityHidden(isCovered)
+        .safeAreaInset(edge: .bottom) {
+            if offersConnection && !isCovered {
+                Button(Copy.Screen.labelConnection) { navigator.open(.connection) }
+                    .buttonStyle(.quiet()).frame(minHeight: 44)
+            }
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { offersConnection = true }
+        }
     }
 }
 
@@ -2272,6 +2297,11 @@ private struct EmptyHome: View {
     }
 
     private var work: ModelsWork? { appState.modelsWork }
+
+    private var firstAction: FirstStartState.Primary {
+        .choose(agents: appState.agents, hasWorker: activeReadyWorker != nil || selectedDownload != nil,
+                hasFolder: draft.folder != nil)
+    }
 
     private var localRows: [ModelInfo] {
         work?.rows ?? appState.models
@@ -2582,12 +2612,11 @@ private struct EmptyHome: View {
                 ChoiceMark(isOn: false)
                     .padding(.top, 2)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(agent.name)
-                        .type(.row)
-                        .foregroundStyle(HG.ink)
+                    if agent.needsSetupHeading { Text(agent.name).type(.row).foregroundStyle(HG.ink) }
                     AgentSetup(
                         agent: agent,
-                        isFilled: false,
+                        client: appState.apiClient,
+                        isFilled: firstAction == .agent(agent.id),
                         signIn: { await appState.signIn(to: agent.id) },
                         stop: { await appState.stopSigningIn(to: agent.id) },
                         lookAgain: { await appState.lookForAgents(again: true) }
@@ -2622,6 +2651,10 @@ private struct EmptyHome: View {
             activeModelRow(model, hasRule: hasPreviousRows || !ready.isEmpty || index > 0)
         }
 
+        ForEach(localRows.filter { $0.state == .tooLarge }) { model in
+            RowText(title: model.displayName, note: Copy.Models.fitTooLarge)
+                .padding(.vertical, 8)
+        }
         if ready.isEmpty && active.isEmpty {
             suggestedModelRow(hasRule: hasPreviousRows)
         }
@@ -2866,7 +2899,7 @@ private struct EmptyHome: View {
             Button(action.title) {
                 handleOfferAction(action)
             }
-            .buttonStyle(.pill(.outlined, height: 44, fillsWidth: false))
+            .buttonStyle(.pill(firstAction == .model ? .filled : .outlined, height: 44, fillsWidth: false))
             .fixedSize()
             .disabled(isDisabled)
             .accessibilityLabel(Copy.Phrase.modelAction("\(action.title)", "\(displayName)"))
@@ -2905,6 +2938,10 @@ private struct EmptyHome: View {
             SectionLabel(Copy.FirstStart.whereHeading)
                 .padding(.bottom, 8)
 
+            if !isLoadingFolders && folders.isEmpty {
+                Text(Copy.FirstStart.noRecentFolders).type(.small).foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
+            }
             if isLoadingFolders && folders.isEmpty {
                 HStack(spacing: 12) {
                     StatusMark(kind: .working, size: 14)
@@ -2926,11 +2963,17 @@ private struct EmptyHome: View {
                 }
             }
 
-            ChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
-                      isOn: draft.folder == ConversationDisplay.questionFolder, hasRule: !folders.isEmpty) {
+            let ask = {
                 draft.folder = ConversationDisplay.questionFolder
                 draft.mode = .ask
                 draft.ownCopy = false
+            }
+            if firstAction == .folder {
+                Button(Copy.Screen.withoutProject, action: ask).mainButton(isFilled: true, size: .small)
+                Text(Copy.Screen.emptyFolder).type(.small).foregroundStyle(HG.muted)
+            } else {
+                ChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
+                          isOn: draft.folder == ConversationDisplay.questionFolder, hasRule: !folders.isEmpty) { ask() }
             }
             Button { navigator.open(.folder(draft)) } label: {
                 LinkRowLabel(
@@ -3170,7 +3213,7 @@ private struct EmptyHome: View {
         return Button(title) {
             primaryTapped(autoConfirmed: hasConfirmedAuto)
         }
-        .buttonStyle(.pill(.filled, height: 44, fillsWidth: false))
+        .buttonStyle(.pill(firstAction == .start ? .filled : .outlined, height: 44, fillsWidth: false))
         .fixedSize()
         .disabled(!canTapPrimary)
     }

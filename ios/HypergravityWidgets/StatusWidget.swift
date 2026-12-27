@@ -166,7 +166,7 @@ private struct StatusWidgetView: View {
                         .privacySensitive(false)
                 } else if !snapshot.limits.isEmpty {
                     let text = snapshot.limits.prefix(2)
-                        .map { "\($0.name) \(GlanceCopy.leftPercent($0.percentLeft))" }
+                        .map { "\($0.name) \($0.usageWords(now: entry.date))" }
                         .joined(separator: ", ")
                     Text(verbatim: text)
                         .type(.monoSmall)
@@ -211,7 +211,7 @@ private struct StatusWidgetView: View {
                         .truncationMode(.tail)
                         .privacySensitive(!entry.showTitlesLocked)
                 } else if let limit = snapshot.limits.first {
-                    Text(verbatim: "\(limit.name) \(GlanceCopy.leftPercent(limit.percentLeft))")
+                    Text(verbatim: "\(limit.name) \(limit.usageWords(now: entry.date))")
                         .type(.monoSmall)
                         .foregroundStyle(palette.muted.color)
                         .lineLimit(1)

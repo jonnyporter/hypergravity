@@ -961,110 +961,49 @@ struct DiffBlock: View {
     }
 
     var body: some View {
-        let added = HG.addedBack
-        let removed = HG.removedBack
-        HStack(alignment: .top, spacing: 0) {
-            column(numbers)
-                .frame(width: numberWidth, alignment: .trailing)
-                .contentShape(Rectangle())
-            column(signs).frame(width: signWidth)
-            column(code).padding(.trailing, 20)
-        }
-        .frame(minWidth: minWidth, alignment: .leading)
-        .frame(height: pitch * CGFloat(lines.count), alignment: .top)
-        .contentShape(Rectangle())
-        .simultaneousGesture(
-            SpatialTapGesture(coordinateSpace: .local).onEnded { value in
-                guard let line = Self.tappedLine(y: value.location.y, pitch: pitch, in: lines) else { return }
-                #if os(macOS)
-                if NSEvent.modifierFlags.contains(.option), let showLineOrigin {
-                    if let number = line.currentLine { showLineOrigin(number) }
-                    return
-                }
-                #endif
-                onTapLine?(line)
-            },
-            including: onTapLine == nil && showLineOrigin == nil ? .none : .all
-        )
-        #if os(iOS)
-        .simultaneousGesture(
-            LongPressGesture().simultaneously(with: DragGesture(minimumDistance: 0))
-                .onEnded { value in
-                    guard value.first == true, let point = value.second?.startLocation,
-                          let number = Self.tappedLine(y: point.y, pitch: pitch, in: lines)?.currentLine else { return }
-                    showLineOrigin?(number)
-                },
-            including: showLineOrigin == nil ? .none : .all
-        )
-        #endif
-        .background(alignment: .topLeading) {
-            Canvas { context, size in
-                for (row, line) in lines.enumerated() {
-                    let color: Color
-                    switch line?.kind {
-                    case .added: color = added
-                    case .removed: color = removed
-                    default: continue
+        let pieces = code
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(lines.indices, id: \.self) { index in
+                let line = lines[index]
+                DiffRow(line: line, code: pieces[index], pitch: pitch, numberWidth: numberWidth,
+                        signWidth: signWidth, minWidth: minWidth)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(
+                        SpatialTapGesture().onEnded { _ in
+                            guard let line, line.isCommentable else { return }
+                            #if os(macOS)
+                            if NSEvent.modifierFlags.contains(.option), let showLineOrigin {
+                                if let number = line.currentLine { showLineOrigin(number) }
+                                return
+                            }
+                            #endif
+                            onTapLine?(line)
+                        }, including: onTapLine == nil && showLineOrigin == nil ? .none : .all
+                    )
+                    #if os(iOS)
+                    .simultaneousGesture(LongPressGesture().onEnded { _ in
+                        if let number = line?.currentLine { showLineOrigin?(number) }
+                    }, including: showLineOrigin == nil ? .none : .all)
+                    #endif
+                    .accessibilityRepresentation {
+                        if let line {
+                            if let onTapLine, line.isCommentable {
+                                Button(line.spoken) { onTapLine(line) }
+                            } else {
+                                Text(line.spoken)
+                            }
+                        }
                     }
-                    // Half a point of overlap, so no hairline shows between two rows.
-                    let rect = CGRect(x: 0, y: CGFloat(row) * pitch, width: size.width, height: pitch + 0.5)
-                    context.fill(Path(rect), with: .color(color))
-                }
-            }
-        }
-        .accessibilityChildren {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                if let line {
-                    if let onTapLine, line.isCommentable {
-                        Button(line.spoken) { onTapLine(line) }
-                    } else {
-                        Text(line.spoken)
-                    }
-                }
-            }
-        }
-    }
-
-    private func column(_ text: AttributedString) -> some View {
-        MonoColumn(text: text, pitch: pitch)
-    }
-
-    private func join(_ part: (DiffLine?) -> (String, Color)) -> AttributedString {
-        var result = AttributedString()
-        for (index, line) in lines.enumerated() {
-            let (string, color) = part(line)
-            var piece = AttributedString((string.isEmpty ? " " : string) + (index + 1 < lines.count ? "\n" : ""))
-            piece.foregroundColor = color
-            result += piece
-        }
-        return result
-    }
-
-    private var numbers: AttributedString {
-        let quiet = HG.dim, onColor = HG.muted
-        return join { line in
-            guard let line else { return ("···", quiet) }
-            let isChanged = line.kind == .added || line.kind == .removed
-            return (line.number.map(String.init) ?? "", isChanged ? onColor : quiet)
-        }
-    }
-
-    private var signs: AttributedString {
-        let added = HG.added, removed = HG.removed
-        return join { line in
-            switch line?.kind {
-            case .added: return ("+", added)
-            case .removed: return ("-", removed)
-            default: return ("", added)
             }
         }
     }
 
     /// What changed is in colour, what stands around it is quiet. Each side is read for itself.
-    private var code: AttributedString {
+    private var code: [AttributedString] {
         let ink = HG.ink, muted = HG.muted, dim = HG.dim
-        var old = CodeText(language, isOnColor: true), new = CodeText(language, isOnColor: true), result = AttributedString()
-        for (index, line) in lines.enumerated() {
+        var old = CodeText(language, isOnColor: true), new = CodeText(language, isOnColor: true)
+        var result = [AttributedString]()
+        for line in lines {
             let text = line?.text.replacingOccurrences(of: "\t", with: "    ") ?? ""
             var piece: AttributedString
             switch line?.kind {
@@ -1077,28 +1016,37 @@ struct DiffBlock: View {
                 if line == nil { (old, new) = (CodeText(language, isOnColor: true), CodeText(language, isOnColor: true)) } else { _ = (old.line(text, muted), new.line(text, muted)) }
             }
             if text.isEmpty { piece = AttributedString(" ") }
-            result += piece
-            if index + 1 < lines.count { result += AttributedString("\n") }
+            result.append(piece)
         }
         return result
     }
 }
 
-/// Text whose lines stand exactly `pitch` apart.
-private struct MonoColumn: View {
-    let text: AttributedString
-    let pitch: CGFloat
-
-    @ScaledMetric(relativeTo: .footnote) private var natural: CGFloat = 13 * 1.3
+/// Text, tap target and tint share one layout, including fallback glyphs and wrapped lines.
+struct DiffRow: View {
+    let line: DiffLine?
+    let code: AttributedString
+    let pitch, numberWidth, signWidth, minWidth: CGFloat
+    var isBlank = false
 
     var body: some View {
-        Text(text)
-            .font(TypeStyle.monoSmall.font)
-            .lineSpacing(max(0, pitch - natural))
-            .multilineTextAlignment(.leading)
-            .fixedSize()
-            .textSelection(.enabled)
-            .padding(.top, max(0, pitch - natural) / 2)
+        let added = line?.kind == .added
+        let removed = line?.kind == .removed
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(verbatim: line?.number.map(String.init) ?? (line == nil && !isBlank ? "···" : ""))
+                .foregroundStyle(added || removed ? HG.muted : HG.dim)
+                .frame(width: numberWidth, alignment: .trailing)
+            Text(verbatim: added ? "+" : removed ? "-" : "")
+                .foregroundStyle(added ? HG.added : HG.removed)
+                .frame(width: signWidth)
+            Text(code)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.trailing, 20)
+        }
+        .font(TypeStyle.monoSmall.font)
+        .textSelection(.enabled)
+        .frame(minWidth: minWidth, maxWidth: .infinity, minHeight: pitch, alignment: .leading)
+        .background(added ? HG.addedBack : removed ? HG.removedBack : isBlank ? HG.raised.opacity(0.5) : Color.clear)
     }
 }
 

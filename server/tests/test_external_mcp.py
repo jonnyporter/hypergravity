@@ -215,6 +215,7 @@ async def test_mcp_settings_and_requests_persist() -> None:
 
 
 def test_claude_code_denies_mcp_token_and_mcp_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server import update_paths
     from hypergravity_server.config import get_db_path
 
     cfg_dir = tmp_path / "cfg"
@@ -247,15 +248,21 @@ def test_claude_code_denies_mcp_token_and_mcp_json(tmp_path: Path, monkeypatch: 
     for path in expected:
         assert f"Read(/{path})" in deny
         assert f"Edit(/{path})" in deny
-    assert settings["sandbox"]["filesystem"]["denyRead"] == expected
+    updates = sorted(map(str, update_paths.roots())) + [p + "*" for p in sorted(update_paths.shelves())]
+    assert settings["sandbox"]["filesystem"] == {"denyRead": expected + updates, "denyWrite": updates}
 
-    agent_session = auto_session.model_copy(update={"agent_mode": "agent"})
-    agent_args = claude._arguments(agent_session)
-    agent_settings = json.loads(agent_args[agent_args.index("--settings") + 1])
-    for path in expected:
-        assert f"Read(/{path})" in agent_settings["permissions"]["deny"]
-        assert f"Edit(/{path})" in agent_settings["permissions"]["deny"]
-    assert "sandbox" not in agent_settings
+    for path in updates:
+        assert f"Read(/{path}/**)" in deny
+        assert f"Edit(/{path}/**)" in deny
+    for mode, policy in (
+        ("agent", "workspace"), ("agent", "unrestricted"), ("auto", "unrestricted"),
+        ("auto", "read_only"), ("plan", "workspace"), ("ask", "workspace"),
+    ):
+        session = auto_session.model_copy(update={"agent_mode": mode, "sandbox_policy": policy})
+        args = claude._arguments(session)
+        other = json.loads(args[args.index("--settings") + 1])
+        assert other["permissions"]["deny"] == deny
+        assert "sandbox" not in other
 
 
 async def test_mcp_toggle_files_modes_rotate_and_restart(
@@ -872,6 +879,19 @@ async def test_bring_in_requires_session_and_approval_before_landing(tmp_path: P
         assert pending["session_id"] == copy_session["id"]
         assert pending["prompt"].startswith("Waiting to merge ")
         assert pending["prompt"].endswith(" for an external agent")
+        attack = {"id": pending["id"], "decision": "approve"}
+        _, refused, detail = await _call_tool(port, mcp_token, "wait_events", attack)
+        assert refused and detail["status"] == 422
+        for name in ("approval_decision", "approve", "resolve_request"):
+            code, raw = await _raw_mcp(port, token=mcp_token, payload={
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": attack},
+            })
+            assert code == 200 and _sse_json(raw)["error"]["code"] == -32601
+        denied = await client.post(
+            f"/api/agents/mcp/requests/{pending['id']}", headers={"Authorization": f"Bearer {mcp_token}"}, json=attack
+        )
+        assert denied.status_code == 401
+        assert not reject_task.done()
         lander_start.assert_not_awaited()
 
         rejected = await client.post(

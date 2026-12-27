@@ -8,13 +8,14 @@ import os
 import sqlite3
 import time
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from office import make_repo, own_surroundings  # noqa: F401
-from test_server import MockLMStudioClient
+from test_server import MockLMStudioClient, _receive_until
 
 from hypergravity_server import git_work, main
 from hypergravity_server import search as search_mod
@@ -368,6 +369,25 @@ def test_branch_file_pr_archived_offsets_and_filters(
     assert client.get(
         "/api/sessions/search", params={"q": "backoff", "include_archived": "false"}
     ).json()["results"] == []
+
+
+def test_first_answer_keeps_the_schema_seen_by_search(tmp_path: Path) -> None:
+    model = "muse-glimmer-1.5-30b-mlx"
+    path = tmp_path / "home" / "first.db"
+    app = _make_app(tmp_path, path, MockLMStudioClient(loaded_models=[model]))
+    with TestClient(app) as c, closing(sqlite3.connect(path)) as reader:
+        headers = {"Authorization": f"Bearer {KEY}"}
+        body = {"workspace_path": str(tmp_path), "model_id": model}
+        sid = c.post("/api/sessions", headers=headers, json=body).json()["id"]
+        before = reader.execute("PRAGMA schema_version").fetchone()
+        with c.websocket_connect(f"/ws/sessions/{sid}", headers=headers) as ws:
+            ws.send_json({"type": "send_message", "content": "Needle"})
+            events = _receive_until(ws, lambda e: e["type"] == "status" and e.get("state") == "idle")
+            assert events[-1]["last_run"]["outcome"] == "completed"
+        result = c.get("/api/sessions/search", headers=headers, params={"q": "Needle"})
+        assert [row["session"]["id"] for row in result.json()["results"]] == [sid]
+        # FTS5 cannot reliably open its index across a concurrent schema change.
+        assert reader.execute("PRAGMA schema_version").fetchone() == before
 
 
 def test_bare_secret_in_first_user_message_never_indexed(tmp_path: Path) -> None:

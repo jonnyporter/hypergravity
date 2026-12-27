@@ -15,6 +15,9 @@ from .agents.programs import search_path
 from .hyg.words import span
 
 
+GIT_UNAVAILABLE = 127
+
+
 class GitProblem(RuntimeError):
     """Something did not work, said in words for the person."""
 
@@ -102,7 +105,15 @@ async def run(
     given: str | None = None,
     env: dict[str, str] | None = None,
 ) -> tuple[int, str, str]:
-    process = await start(argv, folder, takes_input=given is not None, env=env)
+    try:
+        process = await start(argv, folder, takes_input=given is not None, env=env)
+    except (FileNotFoundError, PermissionError, NotADirectoryError) as exc:
+        if argv[0] != "git":
+            raise
+        if not os.path.isdir(folder):
+            return 128, "", "The session folder wasn’t found."  # words: draft
+        # Optional probes can still read the folder. Required operations must report the failure.
+        return GIT_UNAVAILABLE, "", "Git couldn’t start. Check its installation and try again."  # words: draft
     try:
         out, err = await asyncio.wait_for(talk(process, given.encode() if given is not None else None), limit)
     except BaseException as exc:

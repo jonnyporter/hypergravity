@@ -364,7 +364,7 @@ def test_after_a_restart_and_a_change_by_hand(repo: Path, tmp_path: Path) -> Non
 
 def test_nothing_that_may_be_secret_is_kept(tmp_path: Path) -> None:
     db = tmp_path / "db"
-    hidden = ["Use the password hunter2 for it", "The key is sk-proj-abcdefghij0123456789", "Log in at https://alex:s3cret@example.org/x",
+    hidden = ["Use the password hunter2 for it", "The key is sk-proj-abcdefghij0123456789", "Log in at https://sam:s3cret@example.org/x",
               "a" * 1990 + " AKIAIOSFODNN7EXAMPLE", "TOKEN=8f14e45fceea167a5a36dedd4bea2543 and go"]  # fmt: skip
     with Notes(db) as notes:
         text = ""

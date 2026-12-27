@@ -15,13 +15,16 @@ from .. import branches, git_run, git_work, words
 from ..computer import words as computer_words
 from ..files.api import place_for
 from ..files.spots import Refused, find
+from ..lifecycle import CommandRegistry
+from ..work import GuardFinding, active_guard_findings, test_differences, test_notice
 from ..words import clean_said
 
+TEST_ACTIONS = {"merge", "merge_all", "pull", "pulls", "merge_pr", "squash", "auto_merge", "commit", "commit_push", "push"}
 GIT = {"incoming", "commit", "merge", "merge_all", "push", "commit_push", "copy", "restore", "discard", "pull", "pulls",
        "undo_merge", "publish", "move", "merge_pr", "squash", "close_pr", "ready", "base", "auto_merge"}
 OUTSIDE = {"push", "commit_push", "pull", "pulls", "publish", "move", "merge_pr", "squash", "close_pr",
            "reopen_pr", "ready", "auto_merge", "reviewers", "base", "link_pr", "issue"}
-LOSS = {"lines", "discard", "space", "comment", "rule", "night_task", "delete_session", "keys", "index", "widget"}
+LOSS = {"stop_left", "states", "lines", "discard", "space", "comment", "rule", "night_task", "delete_session", "keys", "index", "widget"}
 
 
 @dataclass
@@ -29,6 +32,9 @@ class View:
     kind: str
     subject: str = ""
     step: bool = False
+    tests: list[GuardFinding] = field(default_factory=list)
+    reviewed: dict[str, list[str]] = field(default_factory=dict)
+    group_tests: list[str] | None = None
     group_merge: bool = False
     branch: str = ""
     facts: list[str] = field(default_factory=list)
@@ -43,21 +49,31 @@ class View:
     # Only a digest of these values survives the request.
     seen: list[Any] = field(default_factory=list)
     targets: list[Any] = field(default_factory=list)
+    leftovers: dict[int, str] = field(default_factory=dict)
     checkpoint_tree: str | None = None
     rewind: branches.Plan | None = None
     approved: dict[str, tuple[str | None, ...]] = field(default_factory=dict)
     push: dict[str, str | None] = field(default_factory=dict)
 
-    def show(self) -> dict[str, Any]:
+    def show(self, *, structured: bool = True) -> dict[str, Any]:
         verb = words.SURE_ACTIONS[self.kind]
         if self.kind == "push" and self.commits > 0:
             verb = words.sure_push(self.commits)
         title = words.sure_question(verb, self.subject)
         if self.kind in {"merge", "merge_all"} and self.branch:
             title = words.sure_merge(_short(self.branch))
-        return dict(required=True, title=title, action=verb, facts=list(dict.fromkeys(filter(None, self.facts))),
+        extra = {}
+        warning = self.warning
+        if self.tests:
+            ordered = sorted(self.tests, key=lambda f: f.kind != "reversed")
+            notice = test_notice(ordered) if structured else test_differences(ordered)
+            warning = "\n".join(filter(None, [notice, warning]))
+            extra["changed_tests"] = True
+            if structured:
+                extra["comparison"] = [f.model_dump() for f in ordered]
+        return dict(**extra, required=True, title=title, action=verb, facts=list(dict.fromkeys(filter(None, self.facts))),
                     tasks=self.tasks, afterwards=self.afterwards,
-                    checks=self.checks, warning=self.warning, undo=self.undo, reversible=self.reversible,
+                    checks=self.checks, warning=warning, undo=self.undo, reversible=self.reversible,
                     destructive=self.kind in LOSS and not self.reversible)
 
 
@@ -157,7 +173,12 @@ async def _session(request: Request, view: View, sid: str, proposal: dict[str, A
     if multi:
         await keeper.refresh_repos(sid, record)
     elif record and (record.is_copy or record.touched):
-        await keeper.look(sid, update_read_first=False)
+        await keeper.look(sid, run_guard=view.kind in TEST_ACTIONS, update_read_first=False)
+    if view.kind in TEST_ACTIONS and (found := active_guard_findings(record)):
+        view.tests.extend(found)
+        view.reviewed[sid] = [f.id for f in found]
+        item["tests"] = view.reviewed[sid]
+        view.seen.append((sid, found))
     work = keeper.work_for(session)
     facts = keeper.facts_of(sid)
     view.seen.append((work.checks, work.main, work.changes, work.clash, work.request, work.repos, work.landing_id))
@@ -174,7 +195,7 @@ async def _session(request: Request, view: View, sid: str, proposal: dict[str, A
     if facts:
         view.seen.append((facts.branch, facts.tip, facts.tree, facts.results, facts.remote))
         view.targets.append((facts.target, facts.target_tip))
-        view.approved[sid] = (facts.tip, facts.tree, facts.target, facts.target_tip)
+        view.approved[sid] = (facts.tip, facts.tree, facts.target, facts.target_tip, *view.reviewed.get(sid, []))
         view.commits += facts.unpushed
         if view.kind in {"merge", "merge_all", "undo_merge"}:
             view.branch = facts.target or view.branch
@@ -258,6 +279,16 @@ async def look(
     state = request.app.state
     view = View(kind, undo=words.SURE_UNDO.get(kind, words.SURE_NO_UNDO),
                 reversible=kind in {"file", "model", "apps", "allow_app", "rights"})
+    if kind == "stop_left":
+        view.leftovers = await asyncio.to_thread(CommandRegistry.shared().leftovers)
+        view.seen.append(view.leftovers)
+        view.facts.append(words.LEFT_COMMANDS)
+    if kind == "states":
+        view.facts.append(words.READ_AGAIN)
+    if kind == "pack_git":
+        view.subject = _short(str(body.get("path", "")))
+        view.undo = words.KEEP_CHECKPOINTS
+        view.facts.append(words.LOOSE_OBJECTS)
     if kind == "merge":
         view.undo = words.SURE_REVERT
     if kind == "merge_all" or "group_id" in path:
@@ -292,6 +323,21 @@ async def look(
         for part in group.parts:
             if part.session_id:
                 await _session(request, view, part.session_id)
+        if kind == "merge":
+            from ..groups import _project_values, _scrub
+            source = await git_work.tip_of(group.project, f"refs/heads/{group.integration_branch}")
+            target = await git_work.tip_of(group.project, f"refs/heads/{group.target}")
+            if source and target:
+                values = await _project_values(group.project)
+                try:
+                    found = await request.app.state.work.lander.branch_findings(
+                        group.project, target, source, task=group.title, scrub=lambda text: _scrub(text, values)
+                    )
+                except git_run.GitProblem as exc:
+                    raise HTTPException(409, words.COULD_NOT_LOOK) from exc
+                view.tests = found
+                view.group_tests = [source, target, *(f.id for f in found)]
+                view.seen.append(view.group_tests)
         view.subject, view.branch = _short(group.title), group.target
         await _tree(group.project, view, group.target)
     if race := path.get("race_id"):
@@ -304,6 +350,25 @@ async def look(
         for entry in comparison.entries:
             if entry.session_id != comparison.kept_session_id and body.get("session_id") in (None, entry.session_id):
                 await _session(request, view, entry.session_id)
+    if kind == "update_agent":
+        from time import monotonic
+        from ..agents.adapters import ADAPTERS
+
+        offer = state.agent.agents.offers.get(path["id"])
+        if not offer or offer.copy_only or offer.expires < monotonic():
+            raise HTTPException(409, words.SURE_CHANGED)
+        spec = ADAPTERS[path["id"]]
+        view.subject = spec.name
+        view.facts.extend([f"{offer.current} → {offer.latest}", offer.command])
+        view.seen.append(offer.marks)
+    if kind == "install_agent":
+        from ..agents.adapters import ADAPTERS
+
+        spec = ADAPTERS.get(path["id"])
+        if not spec or not spec.install_command or not spec.install_page:
+            raise HTTPException(404, words.SURE_UNAVAILABLE)
+        view.subject = spec.name
+        view.facts.extend([spec.install_command, spec.install_page])
     if terminal := path.get("terminal_id"):
         if term := await state.db.get_terminal(terminal):
             view.seen.append((term.id, term.status, term.created_at, term.title))
@@ -526,4 +591,7 @@ async def look(
         view.subject = _short(specific)
     if not view.subject:
         view.subject = _short(next(iter(path.values()), None))
+    if view.tests:
+        if view.checks and view.checks["state"] == "passed":
+            view.checks = None
     return view

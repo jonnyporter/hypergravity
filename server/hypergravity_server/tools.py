@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import update_paths, words
 from .computer.tools import COMPUTER_TOOLS, checked
 from .config import get_config_path, get_db_path, is_config_file
 from .files import disk
@@ -971,6 +972,8 @@ def resolve_workspace_path(workspace_path: str | Path, target_path: str = ".") -
     root = Path(workspace_path).expanduser().resolve()
     resolved = root if not target_path or target_path.strip() == "." else (root / target_path).resolve()
 
+    if update_paths.private(resolved) or update_paths.private(root / target_path):
+        raise WorkspaceSecurityError(words.UPDATE_PRIVATE)
     if resolved.is_relative_to((get_db_path().parent / "computer").resolve()):
         raise WorkspaceSecurityError("This folder holds private windows.")  # words: draft
     if not resolved.is_relative_to(root):
@@ -1095,7 +1098,8 @@ def list_dir(workspace_path: str | Path, path: str = ".") -> str:
     if not target.is_dir():
         raise NotADirectoryError(f"Not a directory: {path}")
 
-    entries = list(target.iterdir())
+    entries = [p for p in target.iterdir() if not update_paths.private(p)
+               and not update_paths.private(p.resolve())]
     entries.sort(key=lambda p: (not p.is_dir(), p.name.lower()))
 
     lines: list[str] = []
@@ -1130,12 +1134,13 @@ def find_files(
     glob_pat = pattern or "*"
     results: list[str] = []
     for dirpath, dirnames, filenames in os.walk(start_dir):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS
+                             and not update_paths.private(Path(dirpath) / d))
         for filename in sorted(filenames):
             full = Path(dirpath) / filename
             try:
                 resolved = full.resolve()
-                if not resolved.is_relative_to(root):
+                if not resolved.is_relative_to(root) or update_paths.private(resolved):
                     continue
                 rel = resolved.relative_to(root).as_posix()
             except (OSError, ValueError):
@@ -1242,12 +1247,13 @@ def _search_files_python(root: Path, query: str, glob: str) -> str:
 
     matches: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS
+                             and not update_paths.private(Path(dirpath) / d))
         for filename in sorted(filenames):
             file_path = Path(dirpath) / filename
             try:
                 resolved = file_path.resolve()
-                if not resolved.is_relative_to(root):
+                if not resolved.is_relative_to(root) or update_paths.private(resolved):
                     continue
                 rel = resolved.relative_to(root).as_posix()
             except (OSError, ValueError):
@@ -1360,7 +1366,9 @@ async def search_files(
     # If the settings could be here, check each open file before reading it.
     settings = get_config_path().resolve()
     private = (get_db_path().parent / "computer").resolve()
-    if private.is_relative_to(root) or settings.is_relative_to(root) or (settings.exists() and settings.stat().st_nlink > 1):
+    if (update_paths.contains(root)
+            or private.is_relative_to(root) or settings.is_relative_to(root)
+            or (settings.exists() and settings.stat().st_nlink > 1)):
         return await asyncio.to_thread(_search_files_python, root, query, glob)
     rg_bin = shutil.which("rg")
     if rg_bin:
@@ -2229,6 +2237,8 @@ def is_rule_protected_path(path: str, folder: str | Path) -> bool:
         real = (root / path).resolve().relative_to(root)
     except (OSError, ValueError):
         return True
+    if update_paths.private(root / written) or update_paths.private(root / real):
+        return True
     for rel in (written, real):
         parts = [part.lower() for part in rel.parts]
         if not parts:
@@ -2250,7 +2260,7 @@ def _key_rules() -> str:
     which of them may be used, is closed to it as well."""
     places = (("literal", get_config_path()), ("subpath", get_db_path().parent / "computer"))
     rules = dict.fromkeys(f"    ({kind} {_quoted(p)})" for kind, place in places for p in (place, place.resolve()))
-    return "(deny file-read* file-write*\n" + "\n".join(rules) + ")\n"
+    return "(deny file-read* file-write*\n" + "\n".join(rules) + ")\n" + update_paths.rules()
 
 
 def _command_rules() -> str:
@@ -2530,7 +2540,8 @@ def command_profile(
 
     # Even a command allowed outside the workspace must leave the key alone.
     # Rules for its name cannot cover a second hard link.
-    if settings and (settings.st_nlink > 1 or not _probe_sandbox_exec()):
+    protect = settings is not None or update_paths.required()
+    if (settings and settings.st_nlink > 1) or (protect and not _probe_sandbox_exec()):
         raise WorkspaceSecurityError("This Mac can’t protect its pairing key, so the command didn’t run.")
     effective_policy = "workspace" if is_rule_run and policy == "unrestricted" else policy
     if not is_shell_sandbox_enabled(effective_policy):
@@ -2548,7 +2559,7 @@ def command_profile(
             raise WorkspaceSecurityError(
                 "This Mac can’t protect read-only repositories, so the command didn’t run."  # words: draft
             )
-        return _key_only_profile() if settings else None
+        return _key_only_profile() if protect else None
     if workspace is not None:
         return _build_sandbox_profile(
             workspace,

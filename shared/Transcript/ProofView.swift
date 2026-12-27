@@ -676,7 +676,7 @@ private struct ProofCornerLabel: View {
             .foregroundStyle(HG.ink)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(HG.background.opacity(0.82), in: RoundedRectangle(cornerRadius: 4))
+            .background(HG.background, in: RoundedRectangle(cornerRadius: 4))
             .padding(8)
             .accessibilityHidden(true)
     }

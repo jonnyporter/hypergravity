@@ -65,9 +65,6 @@ struct WorkRowView: View {
         ([subject ?? ""] + ([row.next].compactMap { $0 } + row.also).map(\.id) + shownQuickAnswers).joined(separator: " ")
     }
 
-    /// Without the running clock and the live words, which change all the time.
-    private var spokenState: String { row.isWorking ? "working" : "\(row.mark) \(row.line)" }
-
     var body: some View {
         Group {
             if !shownQuickAnswers.isEmpty, let onQuickAnswer {
@@ -84,9 +81,6 @@ struct WorkRowView: View {
             armed = nil
             try? await Task.sleep(for: ApprovalGuard.delay)
             if !Task.isCancelled { armed = key }
-        }
-        .onChange(of: spokenState) { _, _ in
-            AccessibilityNotification.Announcement("\(row.mark.spoken). \(row.line.withoutMarks)").post()
         }
     }
 
@@ -183,7 +177,7 @@ struct WorkRowView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text.marked(short ?? row.line, code: Sized.mono)
                         .type(Sized.strong)
-                        .foregroundStyle(row.mark == .done || row.mark == .arrived ? HG.muted : HG.ink)
+                        .foregroundStyle(row.mark == .failed ? HG.bad : (row.mark == .done || row.mark == .arrived ? HG.muted : HG.ink))
                         .lineLimit(typeSize.isAccessibilitySize || showsWholeSentence ? nil : mostLines)
                         .truncationMode(.tail)
                         .multilineTextAlignment(.leading)

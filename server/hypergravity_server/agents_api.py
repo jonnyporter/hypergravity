@@ -17,7 +17,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -31,11 +31,12 @@ from .agents.programs import Place, create_account_dir, path_marks, search_path,
 from .agents.external_mcp import ExternalMcpError, ExternalMcpServer
 from .agents.setup import Where
 from .db import Database
+from .work_events import EventWait
 from .git_run import GitProblem
 from .lifecycle import STARTED_BY_APP
 from .local_api import require_this_mac
 from .models import AGENT_ID_PATTERN, is_valid_agent_id
-from .rights import MAC_ONLY, allow, caller_rights, require_rights
+from .rights import MAC_ONLY, allow, caller_rights, has_rights, require_rights
 from .work_steps import StepRefused
 
 AgentId = Annotated[str, Path(pattern=AGENT_ID_PATTERN)]
@@ -272,7 +273,8 @@ def register_agent_routes(
 
     @app.get("/api/agents", dependencies=look_guards)
     async def list_agents(
-        request: Request, again: bool = False, in_view: bool = False
+        request: Request, again: bool = False, in_view: bool = False,
+        installable: bool = False, for_message: str | None = None,
     ) -> dict[str, Any]:
         """The other agents on this Mac. Answers at once, and says which it still looks at.
 
@@ -280,6 +282,19 @@ def register_agent_routes(
         itself when somebody has signed in somewhere else. `again` is for a button."""
         catalog: AgentCatalog = request.app.state.agent.agents
         infos = await catalog.look(again=again, in_view=in_view)
+        if for_message is not None and has_rights(caller_rights(request), "all"):
+            agent = request.app.state.agent
+            if for_message:
+                session = await agent.db.get_session(for_message)
+                if not session or session.agent_id == "phone":
+                    return {"turn_workers": []}
+            choices = await agent.turn_workers(for_message)
+            return {"turn_workers": [row.model_dump() for row in choices]}
+        if installable:
+            from .agents.checks import missing
+
+            known = {item.id for item in infos}
+            infos = [*infos, *(missing(key, None) for key in ADAPTERS if key not in known)]
         return {
             "agents": [info.model_dump() for info in infos],
             "supports_management": caller_rights(request) == MAC_ONLY,
@@ -769,6 +784,26 @@ def register_agent_routes(
             content={"ok": True, "models": models, "detail": None},
             headers=_NO_STORE,
         )
+
+    @app.get("/api/agents/events", dependencies=only_here_no_store)
+    async def wait_events(request: Request, query: Annotated[EventWait, Query()]) -> dict[str, Any]:
+        # A terminal that closes its pipe should leave no long wait behind.
+        task = asyncio.create_task(request.app.state.work.feed.wait(query))
+
+        async def disconnected() -> None:
+            while (await request.receive())["type"] != "http.disconnect":
+                pass
+
+        gone = asyncio.create_task(disconnected())
+        try:
+            await asyncio.wait((task, gone), return_when=asyncio.FIRST_COMPLETED)
+            if task.done():
+                return task.result()
+            raise HTTPException(status_code=499)
+        finally:
+            gone.cancel()
+            task.cancel()
+            await asyncio.gather(gone, task, return_exceptions=True)
 
     @app.get("/api/agents/mcp", dependencies=look_guards)
     async def get_mcp(request: Request) -> dict[str, Any]:

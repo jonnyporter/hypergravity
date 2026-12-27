@@ -500,7 +500,7 @@ def test_git_is_not_used_without_developer_tools(monkeypatch) -> None:
 
 
 class Started:
-    def __init__(self, folder: Path, *args: str, port: int | None = None) -> None:
+    def __init__(self, folder: Path, *args: str, port: int | None = None, trial: bool = False) -> None:
         self.port = port or _free_port()
         env = {
             "HOME": str(folder),
@@ -517,6 +517,11 @@ class Started:
             "HYPERGRAVITY_DISABLE_WORMHOLE": "1",
             "HYPERGRAVITY_DISABLE_MDNS": "1",
         }
+        if trial:
+            env["HYPERGRAVITY_APP_PIPE"] = "trial"
+            # Session creation needs the same Git as the test runner.
+            env["SHELL"] = "/usr/bin/false"
+            env["PATH"] = str(Path(shutil.which("git") or "/usr/bin/git").parent) + ":/usr/bin:/bin"
         self.process = subprocess.Popen(
             [
                 sys.executable,

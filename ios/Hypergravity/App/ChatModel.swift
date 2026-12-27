@@ -1110,6 +1110,7 @@ final class ChatModel: ObservableObject, Hashable {
     /// Clear only the parts that arrived and have not changed.
     func send(_ steer: SteerMode? = nil) {
         guard canSend else { return }
+        let worker = socket.turnWorker
         let words = draft, sentPictures = pictures, sentPins = pins
         let audio = voice.state.attachedClip, source = linkSource
         if audio != nil, voice.sendRefusalMessage(content: words, images: sentPictures,
@@ -1120,19 +1121,25 @@ final class ChatModel: ObservableObject, Hashable {
         sentCount += 1
         Task {
             defer { sendingDraft = false }
-            guard !session.isImportedPhone, audio == nil || acceptsAudio else { return }
+            guard !session.isImportedPhone, audio == nil || acceptsAudio, socket.turnWorker == worker else { return }
             let arrived: Bool
-            if let steer {
-                arrived = await socket.sendSteer(content: words, mode: steer, images: sentPictures, pins: sentPins, audio: audio)
+            if let kept = await socket.keepIfOffline(words, images: sentPictures, hasExtras: !sentPins.isEmpty || audio != nil, interrupt: steer == .interrupt) {
+                arrived = kept
+            } else if !(await socket.checkWorker(worker)) {
+                return
+            } else if let steer {
+                arrived = await socket.sendSteer(content: words, mode: steer, images: sentPictures, pins: sentPins, audio: audio, worker: worker)
             } else {
-                arrived = await socket.sendMessage(content: words, images: sentPictures, pins: sentPins, audio: audio)
+                arrived = await socket.sendMessage(content: words, images: sentPictures, pins: sentPins, audio: audio, worker: worker)
             }
             guard arrived else { return }
+            if socket.turnWorker?.id == worker?.id { socket.turnWorker = nil }
             appState.requestNotificationPermissionIfNeededForFirstMessage()
             if draft == words && linkSource == source {
                 draft = history.afterSend()
                 linkSource = nil
             }
+            if !socket.waiting.isEmpty { MessageDrafts.shared.flush() }
             if pictures == sentPictures { pictures = [] }
             pins.removeAll { sentPins.contains($0) }
             if voice.state.attachedClip == audio { voice.removeClip() }
@@ -1172,7 +1179,7 @@ final class ChatModel: ObservableObject, Hashable {
             }
             do {
                 confirmed = try await appState.updateSession(
-                    id: session.id, title: change.title, worker: change.worker, reasoningEffort: change.effort,
+                    id: session.id, title: change.title, worker: change.worker, fast: change.fast, reasoningEffort: change.effort,
                     agentMode: change.mode, sandboxPolicy: change.sandbox, contextLength: change.context,
                     autoApprove: change.approvesEverything, workspacePath: change.folder
                 )

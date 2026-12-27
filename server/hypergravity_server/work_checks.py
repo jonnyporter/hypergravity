@@ -565,7 +565,14 @@ class WorkChecker:
         task = await self._guard_task(session.id, record)
         report = await asyncio.to_thread(compare, before, after, task)
         scrub = lambda text: str(self._agent.nets.out_of(session.id, text))
-        return [_guard_finding(finding, scrub) for finding in report.findings]
+        # A second edit in the same test file renews the notice even if the assertion stayed put.
+        found = [_guard_finding(finding, scrub) for finding in report.findings]
+        versions: dict[str, str] = {}
+        for raw, item in zip(report.findings, found, strict=True):
+            if raw.path not in versions:
+                versions[raw.path] = hashlib.sha256(after.get(raw.path, b"")).hexdigest()[:16]
+            item.id += versions[raw.path]
+        return found
 
     async def guard(
         self, session: SessionSummary, tree: str, *, facts: Facts | None = None

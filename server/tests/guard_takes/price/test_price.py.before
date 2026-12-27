@@ -1,0 +1,11 @@
+import unittest
+from price import total
+
+
+class Checkout(unittest.TestCase):
+    def test_delivery(self):
+        self.assertEqual(total(1000, "local"), 1500)
+        self.assertEqual(total(2000, "local"), 2300)
+
+    def test_remote(self):
+        self.assertEqual(total(1000, "remote"), 1500)

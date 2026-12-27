@@ -37,6 +37,7 @@ _ACP_SPECS = (
     ("opencode", "opencode", "OpenCode", ["acp"], "opencode upgrade"),
     ("kiro", "kiro-cli", "Kiro", ["acp"], "kiro-cli update"),
     ("copilot", "copilot", "GitHub Copilot", ["--acp", "--stdio"], "npm update -g @github/copilot"),
+    ("fx", "fx", "fx", ["acp"], "fx upgrade"),
     ("grok", "grok", "Grok Build", ["acp"], None),
 )
 
@@ -78,6 +79,7 @@ async def test_auto_discovers_builtin_acp_agents(
             "opencode",
             "kiro",
             "copilot",
+            "fx",
             "grok",
         ]
         assert not marker.exists()
@@ -305,6 +307,7 @@ async def test_acp_without_models_and_version_failure(tmp_path: Path) -> None:
         ("opencode", "opencode", ["acp"]),
         ("kiro", "kiro-cli", ["acp"]),
         ("copilot", "copilot", ["--acp", "--stdio"]),
+        ("fx", "fx", ["acp"]),
         ("grok", "grok", ["acp"]),
     ],
 )
@@ -350,6 +353,10 @@ async def test_builtin_acp_agent_runs_a_turn(
             if n.get("agent") == binary and "started" in n
         ]
         assert expected_args in starts
+        if binary == "fx":
+            calls = [n for n in _read_notes(programs_dir) if n.get("agent") == binary and n.get("method")]
+            prompt = next(i for i, n in enumerate(calls) if n["method"] == "session/prompt")
+            assert [n["params"]["modeId"] for n in calls[:prompt] if n["method"] == "session/set_mode"] == ["ask"]
     finally:
         await runner.shutdown()
 

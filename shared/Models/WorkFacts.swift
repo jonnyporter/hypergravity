@@ -103,6 +103,7 @@ struct WorkFact: Equatable, Identifiable, Sendable {
         case .running: return fact(Copy.Fact.checksRun)
         case .old: return fact(Copy.Fact.notChecked)
         case .stopped: return fact(Copy.Fact.checksStopped)
+        case .passed where checks.guardWarned > 0: return fact(Copy.Changes.guardFindings, .bad)
         case .passed: return fact(checks.passed > 0 ? Copy.Fact.passed(checks.passed) : Copy.Fact.checksPassed, .strong)
         case .failed: return fact(checks.failed > 0 ? Copy.Fact.failed(checks.failed) : Copy.Fact.checksFailed, .bad)
         }
@@ -119,6 +120,7 @@ struct WorkFact: Equatable, Identifiable, Sendable {
             return WorkFact(id: "clash", words: .text(words(short)), tone: tone, opens: .clash, inFull: short == name ? nil : words(name))
         }
         switch clash.state {
+        case .none where (work.checks?.guardWarned ?? 0) > 0: return nil
         case .none: return WorkFact(id: "clash", words: .text(Copy.Fact.noClash))
         case .looking: return WorkFact(id: "clash", words: .text(Copy.Fact.looksForClashes), isOpen: true)
         // With other work nobody has to do anything yet. Whoever is merged second takes it in.

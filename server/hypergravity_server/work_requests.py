@@ -51,7 +51,7 @@ from .hosts import (
 from .hosts.base import clean_host_text, clean_url, refuse_host_secrets
 from .hosts.github import read_pull_request as _read_github_pr
 from .models import Asked, SessionSummary, WorkRequest
-from .work import Facts, WorkRecord
+from .work import Facts, WorkRecord, active_guard_findings
 from .work_agreed import _fresh_values, _merge_net_values
 
 if TYPE_CHECKING:
@@ -217,10 +217,16 @@ class WorkRequests:
         reviewers: list[str] | None = None,
         base: str | None = None,
         squash: bool = False,
+        reviewed: list[str] | None = None,
     ) -> SessionRequestDetail:
         record = self._keeper.record_of(session_id)
         if record is None or record.request is None or not record.folder:
             raise HostNotFound(words.NOT_OFFERED)
+        if action in {"merge", "squash"} or (action == "auto_merge" and enabled):
+            findings = active_guard_findings(record)
+            if findings and (action == "auto_merge" or any(f.clear for f in findings)
+                             or reviewed != [f.id for f in findings]):
+                raise HostConflict(words.TEST_REVIEW)
         if action == "watch":
             if enabled is None:
                 raise HostProblem(words.host_missing_field("a watch setting"))

@@ -4,36 +4,17 @@ from __future__ import annotations
 import argparse
 import json
 import textwrap
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from .. import i18n
+from ..plan_limits import line as _line, moment, rank as _rank, span as _span, title as _title
 from .commands import DONE, Desk, all_agents, uses_24_hour_clock
 from .mac import HygProblem
 
 # Numbers older than this say from when they are.
 _FRESH_FOR = 15 * 60
 _PLAN_AGENTS = frozenset({"claude", "codex", "antigravity"})
-
-
-def _rank(name: str) -> int:
-    lower = name.lower()
-    if name == "Week":
-        return 6
-    for rank, parts in ((5, ("month",)), (4, ("seven day", "week")), (3, ("day",)), (2, ("hour",)), (1, ("minute",))):
-        if any(part in lower for part in parts):
-            return rank
-    return 0
-
-
-def _span(usage: dict[str, Any], now: float) -> dict[str, Any]:
-    used, resets = usage.get("used") or 0, usage.get("resets_at")
-    if resets and resets <= now:
-        return {"name": usage["name"], "state": "started_over", "used": None, "resets_at": None}
-    # Only a full one says "Used up", so 99.6 percent stays 99.
-    state = "used_up" if used >= 1 else "used"
-    percent = 100 if used >= 1 else min(99, max(0, int(used * 100 + 0.5)))
-    return {"name": usage["name"], "state": state, "used": percent, "resets_at": resets}
 
 
 def _empty(state: str, resets: float | None = None) -> dict[str, Any]:
@@ -83,33 +64,6 @@ def rows(agents: list[dict[str, Any]], workers: list[dict[str, Any]], now: float
     return found
 
 
-def moment(timestamp: float, now: float, military: bool, form: str = "column") -> str:
-    at, today = datetime.fromtimestamp(timestamp), datetime.fromtimestamp(now).date()
-    clock = i18n.clock(at, military)
-    if at.date() == today:
-        if form == "sentence":
-            return i18n.t("hyg.limits.today_at", "today at {time}", time=clock) # words: draft
-        if form == "since":
-            return i18n.t("hyg.limits.today_since", "today, {time}", time=clock) # words: draft
-        return i18n.t("hyg.limits.today", "Today, {time}", time=clock) # words: draft
-    if at.date() == today + timedelta(days=1):
-        if form != "column":
-            return i18n.t("hyg.limits.tomorrow_at", "tomorrow at {time}", time=clock) # words: draft
-        return i18n.t("hyg.limits.tomorrow", "Tomorrow, {time}", time=clock) # words: draft
-    day = at.strftime("%a") if i18n.CURRENT_LOCALE.get() == "en" else i18n.date(at, True)
-    return f"{day}, {i18n.date(at, False)}, {clock}"
-
-
-def _title(name: str) -> str:
-    words = name.split()
-    if name == "Week":
-        return i18n.t("hyg.limits.week", "Week") # words: draft
-    if len(words) > 2 and words[:2] == ["seven", "day"]:
-        model = " ".join(word.capitalize() for word in words[2:])
-        return i18n.t("hyg.limits.week_of", "Week, {model}", model=model) # words: draft
-    return name
-
-
 def _value(span: dict[str, Any]) -> str:
     match span["state"]:
         case "used":
@@ -125,20 +79,6 @@ def column(span: dict[str, Any]) -> str:
     if span["name"] == "Week" or span["state"] == "no_numbers":
         return _value(span)
     return f"{_title(span['name'])}: {_value(span)}"
-
-
-def _line(span: dict[str, Any], now: float, military: bool) -> str:
-    match span["state"]:
-        case "used":
-            value = i18n.t("hyg.limits.used", "{percent}% used", percent=span["used"]) # words: draft
-        case "used_up":
-            value = i18n.t("hyg.limits.used_up_in_line", "used up") # words: draft
-        case _:
-            value = i18n.t("hyg.limits.unchecked", "limit reset, not checked yet") # words: draft
-    line = f"{_title(span['name'])}: {value}"
-    if span["resets_at"]:
-        line = i18n.t("hyg.limits.resets_after", "{line}, resets {moment}", line=line, moment=moment(span["resets_at"], now, military, "sentence")) # words: draft
-    return line
 
 
 def notes(row: dict[str, Any], now: float, military: bool) -> list[str]:
@@ -164,9 +104,10 @@ def table(found: list[dict[str, Any]], now: float, military: bool, width: int = 
     first = max(8, min(max(len(row["name"]) for row in found), width - second - third - 4))
     lines = [("head", f"{'':<{first}}  {used:>{second}}  {resets}".rstrip())]
     for row, value, time in zip(found, values, times, strict=True):
-        name = textwrap.shorten(row["name"], first, placeholder="…") if len(row["name"]) > first else row["name"]
+        name, *rest = textwrap.wrap(row["name"], first, break_on_hyphens=False) or [""]
         kind = "full" if row["main"]["state"] == "used_up" else "row"
         lines.append((kind, f"{name:<{first}}  {value:>{second}}  {time}".rstrip()))
+        lines.extend((kind, part) for part in rest)
         for note in notes(row, now, military):
             lines += [("note", part) for part in textwrap.wrap(note, width, initial_indent="  ", subsequent_indent="    ")]
     return lines

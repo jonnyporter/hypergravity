@@ -287,7 +287,7 @@ async def _serve_stdio(
 
 def _app_secret(app_owned: bool) -> str | None:
     """Read the one fixed-size line written before launch. Never pass it to children."""
-    if os.environ.pop("HYPERGRAVITY_APP_PIPE", None) != "1" or not app_owned:
+    if os.environ.pop("HYPERGRAVITY_APP_PIPE", None) not in ("1", "trial") or not app_owned:
         return None
     try:
         line = os.read(sys.stdin.fileno(), 45)
@@ -313,12 +313,21 @@ def _serve(
         print(f"Stopped {ended} {'command' if ended == 1 else 'commands'} left over from a crash.", flush=True)
 
     allow_many_connections()
+    trial = args.app_owned and os.environ.get("HYPERGRAVITY_APP_PIPE") == "trial"
+    committed = threading.Event() if trial else None
     app = create_app(
         config=cfg, network=network, callers=Callers.when_possible(cfg.port, started_by_app=args.app_owned),
-        mac_app_secret=_app_secret(args.app_owned),
+        mac_app_secret=_app_secret(args.app_owned), update_committed=committed,
     )
     app.state.started_by = STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL
-    server = uvicorn.Server(
+
+    class HelperServer(uvicorn.Server):
+        async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+            # Uvicorn waits for outstanding requests before it runs the lifespan cleanup.
+            app.state.work.feed.close()
+            await super().shutdown(sockets)
+
+    server = HelperServer(
         uvicorn.Config(
             app,
             host="127.0.0.1",
@@ -343,7 +352,7 @@ def _serve(
             server.should_exit = True
             exit_after(8.0)
 
-        watch_owner(_owner_gone)
+        watch_owner(_owner_gone, committed)
         if not args.no_lms_autostart:
             threading.Thread(
                 target=_ensure_local_lm_studio_started,

@@ -15,6 +15,7 @@ from pydantic import BaseModel, TypeAdapter
 
 from . import __version__
 from .config import get_memory_telemetry, write_private_file
+from .doctor import Finding
 from .engine import EngineProblem
 
 if TYPE_CHECKING:
@@ -51,6 +52,7 @@ class SupportReport(BaseModel):
     utc: int
     errors: list[Failure]
     programs: list[Process] | None
+    checks: list[Finding] | None = None
     memory: list[MemoryPoint]
 
 

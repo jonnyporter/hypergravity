@@ -299,6 +299,10 @@ struct SimulatorInfo: Codable, Equatable, Hashable, Identifiable, Sendable {
     var isFree: Bool
 
     var id: String { udid }
+    func available(to session: String) -> Bool {
+        isFree || inUseBySession == session
+    }
+
     var isBooted: Bool { state.lowercased() == "booted" }
 
     enum CodingKeys: String, CodingKey {
@@ -538,5 +542,17 @@ enum JSONValue: Codable, Equatable, Hashable, Sendable {
         case let .object(value): try container.encode(value)
         case .null: try container.encodeNil()
         }
+    }
+}
+
+struct PhoneConsole {
+    private(set) var count = 0
+    private(set) var recent: [String] = []
+
+    mutating func record(_ text: String) {
+        guard !text.isEmpty, text.utf8.count <= 4096 else { return }
+        count += 1
+        if recent.count == 100 { recent.removeFirst() }
+        recent.append(KeyFinder.keys(in: text).isEmpty ? text : Copy.Screen.labelApiKey)
     }
 }

@@ -35,3 +35,27 @@ async def test_references_use_visible_summaries() -> None:
     assert await choices(desk, "here", "#3", []) == [("Pull request", "#3 pull b")]
     assert await choices(desk, "here", "$", []) == [("Skill", "$check")]
     assert await choices(desk, "here", "/ba", ["back", "go"]) == [("Command", "/back")]
+
+
+async def test_only_the_efforts_of_the_selected_model() -> None:
+    class Visible:
+        async def sessions(self) -> list[dict[str, str]]:
+            return []
+
+        async def get(self, path: str, **kwargs: Any) -> dict[str, Any]:
+            assert path == "/api/agents"
+            return {"turn_workers": [
+                {"name": "Codex", "agent_id": "codex", "model_id": "luna", "model_name": "Luna", "efforts": ["medium", "high"]},
+                {"name": "Codex", "agent_id": "codex", "model_id": "one", "model_name": "One"},
+            ]}
+
+        @property
+        def mac(self) -> "Visible":
+            return self
+
+    desk = cast(Desk, Visible())
+    workers: dict[int, dict[str, str]] = {}
+    rows = await choices(desk, "", "@codex:luna:", [], workers)
+    assert len(rows) == 2 and "@codex:luna:high" in rows[1][1]
+    assert workers[1] == {"agent_id": "codex", "model_id": "luna", "effort": "high", "blocked": ""}
+    assert not await choices(desk, "", "@codex:one:high", [])

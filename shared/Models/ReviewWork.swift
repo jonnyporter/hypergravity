@@ -14,6 +14,7 @@ struct GuardFinding: Codable, Equatable, Hashable, Identifiable, Sendable {
     var afterLine: Int?
     var fact: String
 
+    var isWarning: Bool { clear || kind == "reversed" }
     var line: Int? { afterLine ?? beforeLine }
 
     enum CodingKeys: String, CodingKey {

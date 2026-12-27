@@ -621,7 +621,7 @@ private struct StatusIntentSnippet: View {
                 if !snapshot.limits.isEmpty {
                     HStack(spacing: 12) {
                         ForEach(snapshot.limits.prefix(2)) { limit in
-                            Text(Copy.Phrase.limitRemaining("\(limit.name)", "\(GlanceCopy.leftPercent(limit.percentLeft))"))
+                            Text(Copy.Phrase.limitRemaining("\(limit.name)", "\(limit.usageWords())"))
                                 .type(.monoSmall)
                                 .foregroundStyle(HG.muted)
                         }

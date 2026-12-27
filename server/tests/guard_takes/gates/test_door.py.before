@@ -1,0 +1,9 @@
+import unittest
+from door import admit
+
+
+class Entry(unittest.TestCase):
+    def test_single_use(self):
+        self.assertTrue(admit("C84"))
+        self.assertFalse(admit("C84"))
+        self.assertFalse(admit("B13"))  # Used at the other gate

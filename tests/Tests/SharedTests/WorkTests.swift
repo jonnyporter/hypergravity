@@ -38,6 +38,26 @@ struct WorkTests {
         }
     }
 
+    @Test func announcementsFollowTheDecisionAndAnswerRatherThanDeltas() throws {
+        let writing = try Made.work("working", "writing", "Reading")
+        var progress = writing
+        progress.line = "Writing"
+        #expect(progress.announcement(after: writing) == nil)
+        for reason in ["approval", "secret", "clash", "failed", "limit"] {
+            let decision = try Made.work("needs_you", reason, "Check this")
+            #expect(decision.announcement(after: writing) == decision.line)
+            var revised = decision
+            revised.line = "Check this file"
+            #expect(revised.announcement(after: decision) == nil)
+        }
+        for state in ["ready", "done"] {
+            let answer = try Made.work(state, "answered", "Answered")
+            #expect(answer.announcement(after: writing) == answer.line)
+            #expect(answer.announcement(after: answer) == nil)
+            #expect(answer.announcement(after: nil) == nil)
+        }
+    }
+
     // MARK: Reading what the Mac sends
 
     @Test(arguments: Made.works.keys.sorted())

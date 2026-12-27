@@ -1042,3 +1042,30 @@ def test_why_not_tolerates_missing_fields() -> None:
     assert c.why_not({"id": "x", "name": "X", "state": "too_old", "detail": "Too old."}) == "Too old."
     assert c.why_not({"id": "x", "name": "X", "state": "missing", "detail": "Not installed."}) == "Not installed."
     assert c.why_not({"id": "x", "name": "X", "state": "problem"}) == "X isn’t responding."
+
+
+@pytest.mark.parametrize("action", ["install", "check", "update"])
+async def test_hyg_agent_setup_in_the_terminal(tmp_path: Path, action: str) -> None:
+    class Setup(_FakeAgentsMac):
+        async def get(self, path: str, **kwargs: Any) -> Any:
+            if path == "/api/agents/pi/update":
+                return {"latest": "1.2.3"}
+            if path == "/api/terminals":
+                assert kwargs["params"] == {"session": "install-pi"}
+                return {"terminals": [{"id": "tab", "status": "exited", "exit_code": 0}]}
+            if path == "/api/terminals/tab/log":
+                return {"text": "Terminal output"}
+            if path == "/api/agents?again=true":
+                return {"agents": self.agents}
+            return await super().get(path, **kwargs)
+
+        async def post(self, path: str, body: dict[str, Any] | None = None, **kwargs: Any) -> Any:
+            self.calls.append(("POST", path, body))
+            return {"id": "tab", "session_id": "install-pi"}
+
+    mac = Setup([{"id": "pi", "state": "ready"}])
+    desk, out, err = _desk(mac, ["agents", action, "pi"], tmp_path)
+    assert await c.agents(desk) == 0
+    writes = [call for call in mac.calls if call[0] == "POST"]
+    assert writes == ([] if action == "check" else [("POST", f"/api/agents/pi/{action}", {})])
+    assert ("1.2.3" if action == "check" else "Terminal output") in out.getvalue() + err.getvalue()

@@ -13,27 +13,7 @@ enum SpotlightIndex {
     /// Returns up to `limit` non-archived sessions sorted newest first.
     static func topSessions(from sessions: [SessionSummary], limit: Int = maxItems) -> [SessionSummary] {
         guard limit > 0 else { return [] }
-        return sessions
-            .filter { !$0.isArchived }
-            .sorted { lhs, rhs in
-                let leftDate = TimestampFormatter.parse(lhs.updatedAt)
-                let rightDate = TimestampFormatter.parse(rhs.updatedAt)
-                switch (leftDate, rightDate) {
-                case let (l?, r?) where l != r:
-                    return l > r
-                case (_?, nil):
-                    return true
-                case (nil, _?):
-                    return false
-                default:
-                    if lhs.updatedAt != rhs.updatedAt {
-                        return lhs.updatedAt > rhs.updatedAt
-                    }
-                    return lhs.id < rhs.id
-                }
-            }
-            .prefix(limit)
-            .map { $0 }
+        return SessionGroups.newest(sessions, limit: limit, parse: TimestampFormatter.parse)
     }
 
     static func sessionURL(for sessionID: String) -> URL? {

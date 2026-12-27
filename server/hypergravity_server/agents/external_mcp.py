@@ -18,6 +18,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ValidationError
+
 from .. import words
 from ..callers import Callers
 from ..config import _write_private_file, get_config_path
@@ -31,6 +33,7 @@ from ..tools import WorkspaceSecurityError, _quoted, _write_only_here, command_p
 from ..work_agreed import _fresh_values, _merge_net_values
 from ..work_checkpoints import CheckpointConflict, CheckpointNotFound
 from ..work_checks import CheckProblem
+from ..work_events import RESOURCE, EventWait
 from .bridge import CallerCheck, PermissionBridge, request_token_version
 
 if TYPE_CHECKING:
@@ -48,6 +51,7 @@ EXTERNAL_MCP_TOOLS: tuple[str, ...] = (
     "ask_person",
     "bring_in",
     "update_widget",
+    "wait_events",
 )
 _CHECK_TEXT_FIELDS = {"output", "first_failure", "failures", "name"}
 _START_MERGE_FAILED = "Could not start the merge."
@@ -280,6 +284,17 @@ def _tool_definitions() -> list[dict[str, Any]]:
             },
             "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
         },
+        {
+            "name": "wait_events",
+            # words: draft
+            "description": (
+                "Wait up to 60 seconds for session events since a cursor. Omit since to start now. "
+                "Filter by kind or absolute project folder. Use the returned cursor for the next call. "
+                "If missed is true, the history has a gap. Only a person can answer a question or approve a step."
+            ),
+            "inputSchema": EventWait.model_json_schema(),
+            "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+        },
     ]
 
 
@@ -296,6 +311,24 @@ class ExternalMcpBridge(PermissionBridge):
 
     def _tools(self) -> list[dict[str, Any]]:
         return _tool_definitions()
+
+    async def _reply(self, message: dict[str, Any]) -> dict[str, Any]:
+        method = message.get("method")
+        params = message.get("params")
+        resource = {"uri": RESOURCE, "mimeType": "application/json"}
+        if method == "resources/list":
+            return {"result": {"resources": [{**resource, "name": "Session events"}]}}  # words: draft
+        if method == "resources/templates/list":
+            return {"result": {"resourceTemplates": []}}
+        if method == "resources/read":
+            if not isinstance(params, dict) or params.get("uri") != RESOURCE or params.keys() - {"uri", "_meta"}:
+                return {"error": {"code": -32002, "message": "Resource not found"}}
+            page = await self._service.events(EventWait(since=0, timeout=0))
+            return {"result": {"contents": [{**resource, "text": json.dumps(page)}]}}
+        reply = await super()._reply(message)
+        if method == "initialize" and isinstance(params, dict) and params.get("protocolVersion"):
+            reply["result"]["capabilities"]["resources"] = {}
+        return reply
 
     async def _call_tool(self, params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
@@ -534,9 +567,18 @@ class ExternalMcpServer:
 
     # Tool dispatch
 
+    async def events(self, query: EventWait) -> dict[str, Any]:
+        return await self._keeper.feed.wait(query)
+
     async def call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         try:
             match name:
+                case "wait_events":
+                    try:
+                        query = EventWait.model_validate(args, strict=True)
+                    except ValidationError:
+                        raise ExternalMcpError(422, "Invalid event filter.") from None  # words: draft
+                    return await self.events(query)
                 case "check_clash":
                     return await self._check_clash(args)
                 case "run_checks":

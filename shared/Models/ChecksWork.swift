@@ -140,7 +140,7 @@ struct ChecksWords: Equatable, Sendable {
 
     let stage: Stage
     var isBlocked = false
-    let title: String
+    private(set) var title: String
     var note: String?
     /// The first failure of all, with the name of its check.
     var firstFailure: (check: String, text: String)?
@@ -222,6 +222,11 @@ struct ChecksWords: Equatable, Sendable {
         let time = last.map { seconds > 0 ? Copy.Row.ended($0, after: DurationFormatter.short(seconds: seconds)) : $0 }
         note = [Self.place(results.first?.place, isOver: true), time.map { "\($0)." }].compactMap { $0 }.joined(separator: " ")
         if stage == .passed {
+            if !list.guardFindings.isEmpty || (work?.guardWarned ?? 0) > 0 {
+                title = Copy.Changes.guardFindings
+                note = list.guardFindings.first?.fact
+                return
+            }
             note = [note, Copy.Checks.secretChanges].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         }
         firstFailure = chosen.lazy.compactMap { check in

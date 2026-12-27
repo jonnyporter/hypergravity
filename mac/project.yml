@@ -4,6 +4,9 @@ options:
   deploymentTarget:
     macOS: "14.0"
   createIntermediateGroups: true
+configFiles:
+  Debug: ../Version.xcconfig
+  Release: ../Version.xcconfig
 settings:
   base:
     HYPERGRAVITY_VENDOR: "$(SRCROOT)/../vendor"
@@ -15,17 +18,28 @@ settings:
     LIBRARY_SEARCH_PATHS: '$(inherited) "$(VT_ROOT)/$(VT_SLICE)"'
     SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HG_SWIFTMATH"
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "2.0.0"
-    CURRENT_PROJECT_VERSION: "1"
     MACOSX_DEPLOYMENT_TARGET: "14.0"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     # make-app.sh signs the finished app, together with the helper it puts inside.
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
+packages:
+  updater:
+    path: ../updater
 targets:
   Hypergravity:
     type: application
     platform: macOS
+    dependencies:
+      - target: DockTile
+        embed: true
+        link: false
+        copy:
+          destination: plugins
+      - package: updater
+        product: UpdateKit
+      - package: updater
+        product: UpdateDelivery
     sources:
       - path: Hypergravity
       - path: ../shared
@@ -46,6 +60,7 @@ targets:
     info:
       path: Hypergravity/Info.plist
       properties:
+        NSDockTilePlugIn: DockTile.docktileplugin
         CFBundleDisplayName: Hypergravity
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
@@ -78,14 +93,36 @@ targets:
             LSHandlerRank: None
             LSItemContentTypes:
               - public.folder
+  DockTile:
+    type: bundle
+    platform: macOS
+    sources: [DockTile]
+    settings:
+      base:
+        WRAPPER_EXTENSION: docktileplugin
+        MACH_O_TYPE: mh_bundle
+        CLANG_ENABLE_OBJC_ARC: YES
+        PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity.mac.docktile
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
+    info:
+      path: DockTile/Info.plist
+      properties:
+        CFBundleExecutable: "$(EXECUTABLE_NAME)"
+        NSPrincipalClass: HGDockTile
   HypergravityTests:
     type: bundle.unit-test
     platform: macOS
+    dependencies:
+      - package: updater
+        product: UpdateKit
+      - package: updater
+        product: UpdateDelivery
     # No host app: the tests must not open a window. `run-tests.sh` runs the same ones without Xcode's builder.
     sources:
       - path: Tests
       - path: Hypergravity
-        excludes: [App/Main.swift, Info.plist, Assets.xcassets, Hypergravity.entitlements]
+        excludes: [App/Main.swift, Info.plist, Assets.xcassets, "*.icon", Hypergravity.entitlements]
       - path: ../shared
       - path: ../mac/licenses/ghostty.txt
       - path: ../vendor/SwiftMath

@@ -153,11 +153,13 @@ def allow_many_connections(count: int = 4096) -> None:
             resource.setrlimit(resource.RLIMIT_NOFILE, (count if hard < 0 else min(count, hard), hard))
 
 
-def watch_owner(on_gone: Callable[[], None]) -> threading.Thread:
+def watch_owner(on_gone: Callable[[], None], committed: threading.Event | None = None) -> threading.Thread:
     """Call `on_gone` once the process that started the helper has closed its end of stdin."""
 
     def _wait() -> None:
         try:
+            if committed is not None and os.read(sys.stdin.fileno(), 1) == b"\x01":
+                committed.set()
             while os.read(sys.stdin.fileno(), 1024):
                 pass
         except (OSError, ValueError):
@@ -204,6 +206,7 @@ class CommandRegistry:
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = path
+        self._survivors: dict[int, str] = {}
         self._running: dict[int, str | None] = {}
         self._lock = threading.Lock()
 
@@ -236,6 +239,19 @@ class CommandRegistry:
         for pid in pids:
             _kill_group(pid)
 
+    def leftovers(self) -> dict[int, str]:
+        """Only commands identified at startup that survived the initial stop."""
+        with self._lock:
+            possible = self._survivors.copy()
+            for pid in self._running:
+                possible.pop(pid, None)
+        return {pid: start for pid, start in possible.items() if _process_start(pid) == start}
+
+    def stop_leftovers(self, approved: dict[int, str]) -> None:
+        for pid, start in self.leftovers().items():
+            if approved.get(pid) == start and _process_start(pid) == start:
+                _kill_group(pid)
+
     def end_leftovers(self) -> int:
         """End commands of a helper that crashed. Returns how many were still running."""
         if self.path is None:
@@ -253,6 +269,8 @@ class CommandRegistry:
                     continue
                 if pid > 1 and start and _process_start(pid) == start:
                     _kill_group(pid)
+                    if _process_start(pid) == start:
+                        self._survivors[pid] = start
                     ended += 1
         with self._lock:
             self._save()

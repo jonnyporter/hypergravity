@@ -27,7 +27,7 @@ from .night_store import (
     _scrub_text_with,
 )
 from .projects import Project
-from .work import WorkRecord
+from .work import WorkRecord, active_guard_findings, test_notice
 
 
 class ReadyReportItem(BaseModel):
@@ -215,7 +215,9 @@ def _proof_for(record: WorkRecord | None, project: Project | None) -> str:
         return words.NIGHT_NO_CHANGES
     parts = [words.night_diff_counts(facts.added, facts.removed)]
     chosen = project.checks if project is not None else []
-    if chosen:
+    if findings := active_guard_findings(record):
+        parts.append(test_notice(findings))
+    elif chosen:
         chosen_ids = {check.id for check in chosen}
         tree = facts.tree
         results = {

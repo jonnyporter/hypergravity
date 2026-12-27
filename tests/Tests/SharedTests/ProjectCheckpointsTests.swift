@@ -805,6 +805,20 @@ private actor FakeCheckpointHelper: ProjectHelper {
 }
 
 struct CheckpointSelectionTests {
+    @Test func separateChoicesForCopiesAndCheckpoints() throws {
+        let decoder = JSONDecoder()
+        let older = try decoder.decode(ProjectPicture.self, from: Data(#"{"path":"p"}"#.utf8))
+        #expect(older.copyFolders == nil)
+        let data = Data(#"{"path":"p","checkpoint_ignored":["a"],"copy_folders":["cache"]}"#.utf8)
+        let picture = try decoder.decode(ProjectPicture.self, from: data)
+        #expect(picture.copyFolders == ["cache"])
+        #expect(picture.checkpointIgnored == ["a"])
+        var change = ProjectChange()
+        change.copyFolders = []
+        let json = try decoder.decode([String: [String]].self, from: JSONEncoder().encode(change))
+        #expect(json == ["copy_folders": []])
+    }
+
     @Test func ignoredFilesAndOlderHelpers() throws {
         #expect(CheckpointSelection("abc\n\n a file \nabc").names == ["abc", "a file"])
         let decoder = JSONDecoder()

@@ -674,7 +674,7 @@ struct RaceComparisonView: View {
             Text(name)
                 .type(.rowStrong)
                 .foregroundStyle(HG.ink)
-                .lineLimit(2)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .truncationMode(.tail)
                 .accessibilityAddTraits(.isHeader)
             if let badge {
@@ -1191,6 +1191,7 @@ struct SplitPlanSheetView: View {
 }
 
 struct GroupDetailView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let groupID: String
     var initialGroup: GroupSummary?
     var isActive = true
@@ -1327,7 +1328,7 @@ struct GroupDetailView: View {
                 Text(group.integrationBranch.map { Copy.Screen.labelTarget("\($0)", "\(group.displayTarget)") } ?? group.displayTarget)
                     .type(.monoSmall)
                     .foregroundStyle(HG.dim)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     .truncationMode(.middle)
                     .padding(.top, 6)
 
@@ -1372,7 +1373,7 @@ struct GroupDetailView: View {
                 Text(part.title.isEmpty ? part.id : part.title)
                     .type(.rowStrong)
                     .foregroundStyle(HG.ink)
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     .truncationMode(.tail)
                 Text(Copy.Phrase.agentStage("\(agentName)", "\(Copy.Workers.stageLabel(part.stage))"))
                     .type(.label)
@@ -1381,14 +1382,14 @@ struct GroupDetailView: View {
                     Text(Copy.Transcript.labeled(Copy.Workers.touchesLabel, part.touches.joined(separator: ", ")))
                         .type(.monoSmall)
                         .foregroundStyle(HG.dim)
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .truncationMode(.middle)
                 }
                 if !deps.isEmpty {
                     Text(Copy.Transcript.labeled(Copy.Workers.afterLabel, deps.joined(separator: ", ")))
                         .type(.label)
                         .foregroundStyle(HG.dim)
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

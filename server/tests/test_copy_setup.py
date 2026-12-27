@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import errno
 import json
 import subprocess
+import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from hypergravity_server import copy_setup, git_run, git_work, words
+from hypergravity_server import copy_packages, copy_setup, git_run, git_work, words
 from hypergravity_server.engine import Engine, EngineProblem, find_engine
 from hypergravity_server.project_config import action_trust_hash, layout_trust_hash
 
@@ -792,3 +796,177 @@ async def test_symlinked_env_is_learned_and_generic_not_found_ignored(tmp_path: 
     assert copy_setup._failure_reason("Install", 127, "", "/bin/sh: 1: pnpm: not found\n", values) == "missing pnpm"
     assert copy_setup._failure_reason("Install", 127, "", "zsh:1: command not found: pnpm\n", values) == "missing pnpm"
     assert copy_setup._failure_reason("Install", 127, "", "sh: cmd_zxcvbn1234: command not found\n", values) == "missing cmd_(hidden: SHORT_TOKEN)"
+
+
+def _with_packages(repo: Path, *paths: str) -> None:
+    write(repo / ".gitignore", "".join(f"/{name}/\n" for name in paths))
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "ignore dependencies")
+
+
+async def test_brought_folders_are_independent_and_ready_before_setup(repo: Path) -> None:
+    _with_packages(repo, "node_modules", "web/cache", "vendor/bundle", "target")
+    package = write(repo / "node_modules/tool/bin", "source")
+    link = repo / "node_modules/.bin/tool"
+    link.parent.mkdir()
+    link.symlink_to("../tool/bin")
+    write(repo / "web/cache/check", "cached")
+    write(repo / "vendor/bundle/gem", "1")
+    write(repo / "target/clean", "tracked")
+    git(repo, "add", "-f", "target/clean")
+    git(repo, "commit", "-qm", "keep target")
+    command = "cat node_modules/.bin/tool web/cache/check vendor/bundle/gem > checked"
+    write(repo / "t3.json", json.dumps({"scripts": [
+        {"name": "Check", "command": command, "runOnWorktreeCreate": True},
+    ]}))
+    copy = Path(await git_work.make_copy(str(repo), "pkgs"))
+    result = await copy_setup.run_after_make(
+        str(repo), str(copy), copy_folders=["web/cache", "docs"],
+        approved_actions={"check": action_trust_hash(command, str(repo))},
+    )
+    assert result.state == "ready"
+    assert result.line == words.cloned_folders(["node_modules", "vendor/bundle", "web/cache"])
+    assert (copy / "checked").read_text() == "sourcecached1"
+    (copy / "node_modules/.bin/tool").write_text("changed")
+    assert package.read_text() == "source"
+    assert (copy / "target/clean").read_text() == "tracked"
+
+
+@pytest.mark.parametrize("entry", [
+    "secrets/config", "deep/.env.test", ".npmrc", "deep/key.pem", "CMakeCache.txt", ".git/config",
+    "DerivedData/Cache", ".build/release", "outside", "chain", "absolute",
+])
+async def test_no_unsafe_folder_or_partial_tree(repo: Path, entry: str) -> None:
+    _with_packages(repo, "cache")
+    root = repo / "cache"
+    write(root / "good", "x")
+    if entry in ("outside", "absolute", "chain"):
+        (root / "link").symlink_to({"outside": "../app.py", "absolute": str(repo / "app.py"), "chain": "other"}[entry])
+        if entry == "chain":
+            (root / "other").symlink_to("../../")
+    else:
+        write(root / entry, "private")
+    copy = await git_work.make_copy(str(repo), "unsafe")
+    assert not await copy_packages.prepare(str(repo), copy, ["cache", "../", ".git", ".env", "docs"])
+    assert not (Path(copy) / "cache").exists()
+
+
+@pytest.mark.parametrize("mismatch", ["", "Cargo.lock", "package-lock.json", "package.json", "hook", "incomplete"])
+async def test_only_verified_plain_install_can_be_skipped(repo: Path, monkeypatch: pytest.MonkeyPatch, mismatch: str) -> None:
+    _with_packages(repo, "node_modules")
+    versions = json.dumps({"packages": {"node_modules/demo": {"version": "1.0.0"}}})
+    write(repo / "package-lock.json", versions)
+    write(repo / "package.json", json.dumps({"scripts": {"install": "build"}} if mismatch == "hook" else {}))
+    write(repo / "Cargo.lock", "v1")
+    write(repo / "node_modules/.package-lock.json", versions)
+    if mismatch != "incomplete":
+        write(repo / "node_modules/demo/package.json", "{}")
+    git(repo, "add", "package.json", "package-lock.json", "Cargo.lock")
+    git(repo, "commit", "-qm", "lock")
+    copy = await git_work.make_copy(str(repo), "install")
+    if mismatch and mismatch not in ("hook", "incomplete"):
+        write(repo / mismatch, "v2")
+    commands = ["npm install", "npm install --offline", "npm install && build", "npm ci", "do more"]
+    write(repo / "t3.json", json.dumps({"scripts": [
+        {"name": f"Install{i}", "command": command, "runOnWorktreeCreate": True}
+        for i, command in enumerate(commands)
+    ]}))
+    ran: list[str] = []
+
+    async def run(command: str, **kwargs: object) -> copy_setup._CommandOutcome:
+        ran.append(command)
+        return copy_setup._CommandOutcome(code=0, stdout="", stderr="")
+
+    monkeypatch.setattr(copy_setup, "_run_shell_command", run)
+    await copy_setup.run_after_make(
+        str(repo), copy,
+        approved_actions={f"install{i}": action_trust_hash(cmd, str(repo)) for i, cmd in enumerate(commands[:-1])},
+    )
+    assert ran == (commands[:-1] if mismatch else commands[1:-1])
+    if mismatch.endswith((".lock", ".json")):
+        assert not (Path(copy) / "node_modules").exists()
+
+
+async def test_python_entry_points_use_the_copy(repo: Path) -> None:
+    _with_packages(repo, ".venv")
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", "--copies", ".venv"], cwd=repo, check=True)
+    first = f"#!{repo}/.venv/bin/python\n"
+    script = write(repo / ".venv/bin/demo", first + "import sys\nprint(sys.prefix)\n")
+    script.chmod(0o755)
+    copy = Path(await git_work.make_copy(str(repo), "python"))
+    assert await copy_packages.prepare(str(repo), str(copy), []) == [".venv"]
+    assert subprocess.check_output([copy / ".venv/bin/demo"], text=True).strip() == str(copy / ".venv")
+    assert script.read_text().startswith(first)
+    assert str(repo) not in (copy / ".venv/pyvenv.cfg").read_text()
+
+
+@pytest.mark.parametrize("count", [16, 600])
+async def test_large_and_small_leaves_check_for_changes(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
+    _with_packages(repo, "target")
+    for i in range(count):
+        write(repo / f"target/{i}", "compiled")
+    copy = Path(await git_work.make_copy(str(repo), "flat"))
+    call = "fclonefileat" if count == 16 else "clonefileat"
+    clone = getattr(copy_packages._LIB, call)
+    calls = 0
+
+    def replace(*args: object) -> int:
+        nonlocal calls
+        calls += 1
+        code = clone(*args)
+        if calls == 1:
+            write(repo / "target/0", "other")
+        return code
+
+    monkeypatch.setattr(copy_packages._LIB, call, replace)
+    assert await copy_packages.prepare(str(repo), str(copy), []) == []
+    assert calls >= 1 and not (copy / "target").exists()
+    assert await copy_packages.prepare(str(repo), str(copy), []) == ["target"]
+    assert (copy / "target/0").read_text() == "other"
+
+
+@pytest.mark.parametrize("fault", ["changed", "lock", "full", "other", "unsupported", "existing", "stop"])
+async def test_unfinished_clone_is_never_published(repo: Path, monkeypatch: pytest.MonkeyPatch, fault: str) -> None:
+    _with_packages(repo, "target")
+    source = write(repo / "target/file", "before")
+    copy = Path(await git_work.make_copy(str(repo), "partial"))
+    old = set(copy.parent.iterdir())
+    clone = copy_packages._LIB.clonefileat
+    started, finish = threading.Event(), threading.Event()
+
+    def attempt(*args: object) -> int:
+        code = clone(*args)
+        assert code == 0
+        if fault == "stop":
+            started.set()
+            assert finish.wait(5)
+        elif fault == "existing":
+            write(copy / "target/file", "new")
+        elif fault == "lock":
+            write(repo / "Cargo.lock", "new")
+        elif fault == "changed":
+            source.write_text("after")
+        else:
+            ctypes.set_errno({"full": errno.ENOSPC, "other": errno.EXDEV, "unsupported": errno.ENOTSUP}[fault])
+            return -1
+        return code
+
+    monkeypatch.setattr(copy_packages._LIB, "clonefileat", attempt)
+    work = asyncio.create_task(copy_packages.prepare(str(repo), str(copy), []))
+    if fault == "stop":
+        assert await asyncio.to_thread(started.wait, 5)
+        assert not (copy / "target").exists()
+        work.cancel()
+        await asyncio.sleep(0)
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await work
+    else:
+        assert await work == []
+    assert set(copy.parent.iterdir()) == old
+    if fault == "existing":
+        assert (copy / "target/file").read_text() == "new"
+    else:
+        assert not (copy / "target").exists()

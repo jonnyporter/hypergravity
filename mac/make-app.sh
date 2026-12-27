@@ -17,6 +17,11 @@ BUILD_DIR="${BUILD_DIR:-$MAC/build}"
 ENGINES="${ENGINES:-$MAC/engines/build/ready}"
 CONDITIONS="${CONDITIONS:-}"
 PYTHON_VERSION=3.13
+flags=()
+if [[ -n "${RELEASE_CONFIG:-}" && "${TRIAL_FENCED:-}" == 1 ]] &&
+   cmp -s ../tools/release/{apple.sh,tests/standin.sh}; then
+  flags=(--disable-sandbox --build-system native)
+fi
 
 say() { print -r -- "==> $*"; }
 stop() { print -r -- "make-app: $*" >&2; exit 1; }
@@ -88,7 +93,7 @@ say "Compiling"
 "$RUN" -I -B -m compileall -q -j 0 -s "$HELPER" -p /helper --invalidation-mode unchecked-hash "$HELPER" >/dev/null
 
 say "The engine"
-engine=(swift build --package-path ../engine --scratch-path "$BUILD_DIR/engine" -c release --arch arm64 --product hypergravity-engine -j 6)
+engine=(swift build $flags --package-path ../engine --scratch-path "$BUILD_DIR/engine" -c release --arch arm64 --product hypergravity-engine -j 6)
 "${engine[@]}" > "$BUILD_DIR/engine.log" 2>&1 \
   || { grep -E 'error:' "$BUILD_DIR/engine.log" | sort -u >&2; stop "The engine did not build. All of it: $BUILD_DIR/engine.log"; }
 # Without the notes for a debugger, which name the folder it was built in.
@@ -98,7 +103,7 @@ if otool -L "$HELPER/bin/hypergravity-engine" | grep $'^\t' | grep -qvE '^\s(/us
 fi
 
 say "The docs helper"
-docs=(swift build --package-path ../docs-helper --scratch-path "$BUILD_DIR/docs-helper" -c release --arch arm64 --product hypergravity-docs -j 6)
+docs=(swift build $flags --package-path ../docs-helper --scratch-path "$BUILD_DIR/docs-helper" -c release --arch arm64 --product hypergravity-docs -j 6)
 "${docs[@]}" > "$BUILD_DIR/docs-helper.log" 2>&1 \
   || { grep -E 'error:' "$BUILD_DIR/docs-helper.log" | sort -u >&2; stop "The docs helper did not build. All of it: $BUILD_DIR/docs-helper.log"; }
 # Without the notes for a debugger, which name the folder it was built in.
@@ -115,24 +120,51 @@ conditions=()
   "SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$(inherited) $CONDITIONS"
   PRODUCT_BUNDLE_IDENTIFIER=net.oovra.hypergravity.mac.testing
 )
-xcodebuild build -project Hypergravity.xcodeproj -scheme Hypergravity -configuration Release \
-  -destination 'platform=macOS,arch=arm64' ONLY_ACTIVE_ARCH=YES -derivedDataPath "$BUILD_DIR/dd" -jobs 6 \
-  HYPERGRAVITY_VENDOR="$VENDOR" CODE_SIGNING_ALLOWED=NO $conditions > "$BUILD_DIR/xcodebuild.log" 2>&1 \
-  || { grep -E 'error:' "$BUILD_DIR/xcodebuild.log" | sort -u >&2; stop "The app did not build. All of it: $BUILD_DIR/xcodebuild.log"; }
-
+if [[ -n "${RELEASE_CONFIG:-}" ]]; then
+  [[ -z "$CONDITIONS" && ( "$ENGINES" != none || $#flags -gt 0 ) && "$SIGN_ID" == "Developer ID Application: "* ]] \
+    || stop "A release needs the model engines, Developer ID and no test conditions."
+  conditions=("MARKETING_VERSION=$RELEASE_VERSION" "CURRENT_PROJECT_VERSION=$RELEASE_BUILD")
+fi
 NEW="$STAGE/Hypergravity.app"
-ditto "$BUILD_DIR/dd/Build/Products/Release/Hypergravity.app" "$NEW"
-# As for the engine: the notes for a debugger name the folder it was built in.
-strip -S "$NEW/Contents/MacOS/Hypergravity" 2>/dev/null
+if (( $#flags )); then
+  zsh ../tools/release/tests/compile.sh "$NEW" "$slice"
+else
+  xcodebuild build -project Hypergravity.xcodeproj -scheme Hypergravity -configuration Release \
+    -destination 'platform=macOS,arch=arm64' ONLY_ACTIVE_ARCH=YES -derivedDataPath "$BUILD_DIR/dd" -jobs 6 \
+    HYPERGRAVITY_VENDOR="$VENDOR" CODE_SIGNING_ALLOWED=NO $conditions > "$BUILD_DIR/xcodebuild.log" 2>&1 \
+    || { grep -E 'error:' "$BUILD_DIR/xcodebuild.log" | sort -u >&2; stop "The app did not build. All of it: $BUILD_DIR/xcodebuild.log"; }
+  ditto "$BUILD_DIR/dd/Build/Products/Release/Hypergravity.app" "$NEW"
+fi
+# As for the engine: the notes for a debugger name the folder it was built in. The plug-ins have such notes too.
+for program in "$NEW/Contents/MacOS/Hypergravity" "$NEW"/Contents/PlugIns/*/Contents/MacOS/*(N); do
+  strip -S "$program" 2>/dev/null
+done
 mv "$HELPER" "$NEW/Contents/Resources/helper"
 cp "$STAGE/Acknowledgements.txt" "$NEW/Contents/Resources/"
 mkdir -p "$NEW/Contents/Resources/bin"
 install -m 755 tools/hyg "$NEW/Contents/Resources/bin/hyg"
 say "The hands"
-../hands/pack.sh "$NEW" "$BUILD_DIR/hands" || stop "Without them no agent can work in other apps."
+../hands/pack.sh "$NEW" "$BUILD_DIR/hands" $flags || stop "Without them no agent can work in other apps."
+# The distribution script adds the signed update URL and public keys before the final seal.
+if [[ "$SIGN_ID" != - && -z "$CONDITIONS" ]]; then
+  say "The updater"
+  /bin/bash ../updater/pack.sh "$NEW" "$BUILD_DIR/updater" > "$BUILD_DIR/updater.log" 2>&1 \
+    || stop "The updater did not build. See $BUILD_DIR/updater.log"
+fi
 xattr -cr "$NEW"
 found="$(grep -rlF -e "$HOME" -e "${${MAC:h}#/private}" "$NEW" || true)"
 [[ -z "$found" ]] || stop "Your home folder, or the one this was built in, is named in: $found"
+
+if [[ -n "${RELEASE_CONFIG:-}" ]]; then
+  if [[ ! -x "$NEW/Contents/Helpers/hypergravity-update" ]]; then
+    updater=(swift build $flags --package-path ../updater --scratch-path "$BUILD_DIR/updater" -c release --arch arm64 --product hypergravity-update)
+    "${updater[@]}"
+    strip -S -x -o "$NEW/Contents/Helpers/hypergravity-update" "$("${updater[@]}" --show-bin-path)/hypergravity-update"
+  fi
+  "$PYTHON" -E -s -B ../tools/release/seal.py "$NEW" "$RELEASE_CONFIG"
+  mv "$NEW" "$BUILD_DIR/Hypergravity.app"
+  exit 0
+fi
 
 say "Signing with ${SIGN_ID/#-/an ad hoc signature}"
 sign=(codesign --force --options runtime --sign "$SIGN_ID")
@@ -158,6 +190,12 @@ done < <(find "$IN" -type f ! -path "$IN/bin/*" \( -name '*.so' -o -name '*.dyli
 "${sign[@]}" --identifier net.oovra.hypergravity.docs "$IN/bin/hypergravity-docs" 2>/dev/null
 "${sign[@]}" $entitled --identifier net.oovra.hypergravity.helper "$IN/bin/hypergravity-helper" 2>/dev/null
 "${sign[@]}" "$NEW/Contents/Helpers/Hypergravity Hands.app" 2>/dev/null
+"${sign[@]}" "$NEW/Contents/PlugIns/DockTile.docktileplugin"
+signedParts=$(( $#libraries + 5 ))
+if [[ -x "$NEW/Contents/Helpers/hypergravity-update" ]]; then
+  (( signedParts += 1 ))
+  "${sign[@]}" --identifier net.oovra.hypergravity.update "$NEW/Contents/Helpers/hypergravity-update"
+fi
 "${sign[@]}" --entitlements "$MAC/Hypergravity/Hypergravity.entitlements" "$NEW" 2>/dev/null
 codesign --verify --deep --strict "$NEW"
 if find "$NEW" -type l -exec readlink {} + | grep -q '^/'; then stop "A link points outside the app."; fi
@@ -166,4 +204,4 @@ APP="$BUILD_DIR/Hypergravity.app"
 if [[ -e "$APP" ]]; then mv "$APP" "$STAGE/before.app"; fi
 mv "$NEW" "$APP"
 say "$APP"
-say "$(du -sm "$APP" | cut -f1) MB, of which the helper $(du -sm "$APP/Contents/Resources/helper" | cut -f1) MB, $(( $#libraries + 4 )) signed parts inside"
+say "$(du -sm "$APP" | cut -f1) MB, of which the helper $(du -sm "$APP/Contents/Resources/helper" | cut -f1) MB, $signedParts signed parts inside"

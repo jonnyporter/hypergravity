@@ -19,9 +19,10 @@ from typing import Any, Literal, TypeVar
 import aiosqlite
 from pydantic import ValidationError
 
-from . import disk_space, git_run
+from . import disk_space, git_run, packing
 from . import i18n
 from .config import get_db_path, is_config_file
+from .delivery import Delivery
 from .conversation import is_secret_path
 from .files import text as texts
 from .files.hiding import Values, looks_secret, without_secrets
@@ -37,6 +38,7 @@ from .models import (
     AudioClip,
     CatalogSnapshot,
     ChatMessage,
+    TurnWorker,
     CommentSide,
     Instructions,
     LastRun,
@@ -67,6 +69,7 @@ def utc_now() -> str:
 
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
+PRAGMA auto_vacuum = INCREMENTAL;
 PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 5000;
 
@@ -84,6 +87,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     current_focus TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS packing_progress (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    last_row INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -104,11 +112,15 @@ CREATE TABLE IF NOT EXISTS messages (
     by_hand_json TEXT,
     pins_json TEXT,
     attachments_json TEXT,
+    worker_json TEXT,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
-CREATE INDEX IF NOT EXISTS idx_messages_session_seq
-    ON messages(session_id, seq);
+CREATE TABLE IF NOT EXISTS deliveries (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    message_id TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS session_forks (
     child TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -317,6 +329,10 @@ CREATE TABLE IF NOT EXISTS search_index_map (
 CREATE INDEX IF NOT EXISTS idx_search_index_map_session
     ON search_index_map(session_id);
 
+CREATE TABLE IF NOT EXISTS project_icons (path TEXT PRIMARY KEY, picture TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS snippets (name TEXT PRIMARY KEY COLLATE NOCASE, body TEXT NOT NULL);
+
 CREATE TABLE IF NOT EXISTS search_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -365,6 +381,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS import_search USING fts5(
 CREATE TABLE IF NOT EXISTS import_search_map (
     import_id TEXT PRIMARY KEY,
     fts_rowid INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS event_clock (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    next_number INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS mcp_settings (
@@ -647,6 +668,7 @@ SCHEMA_SQL += _keep_new_fields(
 
 _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("title_key", "TEXT"),
+    ("fast", "INTEGER NOT NULL DEFAULT 0"),
     ("agent_mode", "TEXT NOT NULL DEFAULT 'agent'"),
     ("sandbox_policy", "TEXT NOT NULL DEFAULT 'workspace'"),
     ("context_length", "INTEGER NOT NULL DEFAULT 32768"),
@@ -706,6 +728,7 @@ _MESSAGE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("by_hand_json", "TEXT"),
     ("pins_json", "TEXT"),
     ("attachments_json", "TEXT"),
+    ("worker_json", "TEXT"),
     ("audio_clips_json", "TEXT NOT NULL DEFAULT '[]'"),
 )
 
@@ -1385,6 +1408,8 @@ class _PendingMessage:
 class Database:
     def __init__(self, db_path: Path | str | None = None) -> None:
         self.db_path = Path(db_path) if db_path is not None else get_db_path()
+        self.on_change: Callable[[], None] | None = None
+        self.write_revision = 0
         self._write_lock = asyncio.Lock()
         self._flush_lock = asyncio.Lock()
         self.disk_paused: set[str] = set()
@@ -1414,6 +1439,7 @@ class Database:
         conn: aiosqlite.Connection,
         synchronous: str | None = None,
     ) -> None:
+        await conn.execute("PRAGMA journal_size_limit = 4194304")
         await conn.execute("PRAGMA foreign_keys = ON")
         await conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         if synchronous is not None:
@@ -1433,6 +1459,11 @@ class Database:
                         await asyncio.sleep(0.02 * (attempt + 1))
                         continue
                     raise
+                finally:
+                    # A cancelled caller may already have committed.
+                    self.write_revision += 1
+                    if self.on_change is not None:
+                        self.on_change()
             raise RuntimeError("Exceeded SQLite write retry budget")
 
     async def init(self) -> None:
@@ -1495,45 +1526,49 @@ class Database:
                             f"ALTER TABLE copy_setup_runs ADD COLUMN {col_name} {col_def}"
                         )
 
-                # Repair any existing duplicate (session_id, seq) ties in stable rowid order
-                # before enforcing UNIQUE(session_id, seq).
-                async with conn.execute(
-                    """
-                    SELECT DISTINCT session_id FROM messages
-                    GROUP BY session_id, seq
-                    HAVING COUNT(*) > 1
-                    """
-                ) as cur:
-                    dup_sessions = [row[0] for row in await cur.fetchall()]
-
-                for sid in dup_sessions:
+                async with conn.execute("PRAGMA index_list(messages)") as cur:
+                    unique = any(row[1] == "uq_messages_session_seq" and row[2] for row in await cur.fetchall())
+                if not unique:
+                    # Repair any existing duplicate (session_id, seq) ties in stable rowid order
+                    # before enforcing UNIQUE(session_id, seq).
                     async with conn.execute(
                         """
-                        SELECT id FROM messages
-                        WHERE session_id = ?
-                        ORDER BY seq ASC, rowid ASC
-                        """,
-                        (sid,),
+                        SELECT DISTINCT session_id FROM messages
+                        GROUP BY session_id, seq
+                        HAVING COUNT(*) > 1
+                        """
                     ) as cur:
-                        msg_ids = [row[0] for row in await cur.fetchall()]
-                    # Shift to negative temporary values first to avoid transient collisions.
-                    for idx, mid in enumerate(msg_ids, start=1):
-                        await conn.execute(
-                            "UPDATE messages SET seq = ? WHERE id = ?",
-                            (-idx, mid),
-                        )
-                    for idx, mid in enumerate(msg_ids, start=1):
-                        await conn.execute(
-                            "UPDATE messages SET seq = ? WHERE id = ?",
-                            (idx, mid),
-                        )
+                        dup_sessions = [row[0] for row in await cur.fetchall()]
 
-                await conn.execute(
-                    """
-                    CREATE UNIQUE INDEX IF NOT EXISTS uq_messages_session_seq
-                        ON messages(session_id, seq)
-                    """
-                )
+                    for sid in dup_sessions:
+                        async with conn.execute(
+                            """
+                            SELECT id FROM messages
+                            WHERE session_id = ?
+                            ORDER BY seq ASC, rowid ASC
+                            """,
+                            (sid,),
+                        ) as cur:
+                            msg_ids = [row[0] for row in await cur.fetchall()]
+                        # Shift to negative temporary values first to avoid transient collisions.
+                        for idx, mid in enumerate(msg_ids, start=1):
+                            await conn.execute(
+                                "UPDATE messages SET seq = ? WHERE id = ?",
+                                (-idx, mid),
+                            )
+                        for idx, mid in enumerate(msg_ids, start=1):
+                            await conn.execute(
+                                "UPDATE messages SET seq = ? WHERE id = ?",
+                                (idx, mid),
+                            )
+
+                    await conn.execute(
+                        """
+                        CREATE UNIQUE INDEX IF NOT EXISTS uq_messages_session_seq
+                            ON messages(session_id, seq)
+                        """
+                    )
+                await conn.execute("DROP INDEX IF EXISTS idx_messages_session_seq")
                 await conn.execute(
                     """
                     CREATE UNIQUE INDEX IF NOT EXISTS uq_sessions_imported_from
@@ -1572,6 +1607,7 @@ class Database:
             copy_of=row["copy_of"],
             model_id=row["model_id"],
             reasoning_effort=row["reasoning_effort"],
+            fast=bool(row["fast"]),
             agent_mode=row["agent_mode"] or "agent",
             sandbox_policy=row["sandbox_policy"] or "workspace",
             context_length=int(row["context_length"]),
@@ -1754,6 +1790,7 @@ class Database:
         workspace_path: str,
         model_id: str,
         reasoning_effort: ReasoningEffort = "medium",
+        fast: bool = False,
         agent_mode: AgentMode = "agent",
         sandbox_policy: SandboxPolicy = "workspace",
         context_length: int = 0,
@@ -1788,11 +1825,11 @@ class Database:
                         """
                         INSERT INTO sessions (
                             id, title, title_key, workspace_path, agent_id, copy_of, model_id,
-                            reasoning_effort, agent_mode, sandbox_policy, context_length,
+                            reasoning_effort, fast, agent_mode, sandbox_policy, context_length,
                             auto_approve, plan_steps_json, current_focus,
                             created_at, updated_at, agent_refs_json,
                             imported_from, imported_summary, imported_source_path
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             sid,
@@ -1803,6 +1840,7 @@ class Database:
                             copy_of,
                             model_id,
                             reasoning_effort,
+                            int(fast),
                             agent_mode,
                             sandbox_policy,
                             int(context_length),
@@ -1961,6 +1999,7 @@ class Database:
             "agent_id",
             "model_id",
             "reasoning_effort",
+            "fast",
             "agent_mode",
             "sandbox_policy",
             "context_length",
@@ -1987,6 +2026,8 @@ class Database:
                     fields[k] = int(v)
                 else:
                     fields[k] = v
+        if "agent_id" in fields or "model_id" in fields:
+            fields.setdefault("fast", False)
         if "title" in fields:
             fields["title_key"] = "custom"
         if self.prepare_search is not None and ("title" in fields or "workspace_path" in fields):
@@ -2059,7 +2100,7 @@ class Database:
                 conn.row_factory = aiosqlite.Row
                 await self._configure_conn(conn)
                 cur = await conn.execute(
-                    "UPDATE sessions SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+                    "UPDATE sessions SET deleted_at = ?, history_revision = history_revision + 1 WHERE id = ? AND deleted_at IS NULL",
                     (deleted_at, session_id),
                 )
                 await conn.commit()
@@ -2404,6 +2445,34 @@ class Database:
 
         await self._run_write(_op)
 
+    async def project_icon(self, path: str) -> str | None:
+        async with self._connect() as conn:
+            await self._configure_conn(conn)
+            async with conn.execute("SELECT picture FROM project_icons WHERE path=?", (path,)) as cur:
+                row = await cur.fetchone()
+                return str(row[0]) if row else None
+
+    async def save_icon(self, path: str, picture: str, *, automatic: bool = False) -> None:
+        statement = ("INSERT OR IGNORE INTO project_icons VALUES (?, ?)" if automatic
+                     else "INSERT OR REPLACE INTO project_icons VALUES (?, ?)")
+        await self._save_pair(statement, (path, picture))
+
+    async def snippets(self) -> dict[str, str]:
+        return await self._load_pairs("SELECT name, body FROM snippets ORDER BY name COLLATE NOCASE")
+
+    async def change_snippet(self, name: str, text: str, remove: bool) -> bool:
+        if remove:
+            await self._save_pair("DELETE FROM snippets WHERE name=? AND body=?", (name, text))
+            return True
+        if without_secrets(name) != name or without_secrets(text) != text:
+            return False
+        folders = [path for _, paths in await self.all_session_folders() for path in paths]
+        values = await self._load_values_for_folders(folders)
+        if values.out_of(text) != text or values.out_of(name) != name:
+            return False
+        await self._save_pair("INSERT OR IGNORE INTO snippets VALUES (?, ?)", (name, text))
+        return (await self.snippets()).get(name) == text
+
     async def _load_pairs(self, question: str) -> dict[str, str]:
         async with self._connect() as conn:
             await self._configure_conn(conn)
@@ -2466,6 +2535,11 @@ class Database:
                             (session_id,),
                         )
                     await conn.execute("COMMIT")
+                    if removed:
+                        self.disk_paused.discard(session_id)
+                        for mid, item in list(self._unsaved.items()):
+                            if item.message.session_id == session_id:
+                                del self._unsaved[mid]
                     return removed
                 except Exception:
                     await conn.execute("ROLLBACK")
@@ -2888,13 +2962,15 @@ class Database:
         self,
         msg: ChatMessage,
         *,
+        delivery: Delivery | None = None,
         attach_comments: bool = False,
         scrub: Callable[[str], str] | None = None,
     ) -> ChatMessage | None:
         try:
-            return await self._add_message(msg, attach_comments=attach_comments, scrub=scrub)
+            return await self._add_message(msg, attach_comments=attach_comments, scrub=scrub, delivery=delivery)
         except Exception as exc:
-            if disk_space.is_disk_full_error(exc, self.db_path) and msg.asked is None:
+            # The sender keeps a durable outbox until its receipt arrives.
+            if delivery is None and disk_space.is_disk_full_error(exc, self.db_path) and msg.asked is None:
                 self._unsaved[msg.id] = _PendingMessage(msg.model_copy(deep=True), True, attach_comments, scrub)
                 self.disk_paused.add(msg.session_id)
             raise
@@ -2903,6 +2979,7 @@ class Database:
         self,
         msg: ChatMessage,
         *,
+        delivery: Delivery | None = None,
         attach_comments: bool = False,
         scrub: Callable[[str], str] | None = None,
     ) -> ChatMessage | None:
@@ -2943,6 +3020,9 @@ class Database:
                             await conn.execute("ROLLBACK")
                             return None
 
+                    if delivery is not None and not await delivery.record(conn, msg.session_id, msg.id):
+                        await conn.execute("ROLLBACK")
+                        return None
                     async with conn.execute(
                         "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?",
                         (msg.session_id,),
@@ -2955,8 +3035,8 @@ class Database:
                         INSERT INTO messages (
                             id, session_id, role, content, reasoning_content,
                             thinking_seconds, image_data_urls_json, audio_clips_json, tool_calls_json,
-                            agent_mode, created_at, seq, asked_json, instructions_json, catalog_json, by_hand_json, pins_json, attachments_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            agent_mode, created_at, seq, asked_json, instructions_json, catalog_json, by_hand_json, pins_json, attachments_json, worker_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             msg.id,
@@ -2977,6 +3057,7 @@ class Database:
                             json.dumps(msg.by_hand) if msg.by_hand else None,
                             pins_json,
                             attachments_json,
+                            msg.worker.model_dump_json() if msg.worker else None,
                         ),
                     )
                     attached: list[LineComment] = []
@@ -3144,7 +3225,7 @@ class Database:
     ) -> ChatMessage:
         raw_images = json.loads(row["image_data_urls_json"] or "[]")
         audio_clips = _decode_audio_clips(row["audio_clips_json"])
-        raw_tools = json.loads(row["tool_calls_json"] or "[]")
+        raw_tools = json.loads(packing.unpack(row["tool_calls_json"] or "[]"))
         raw_thinking = row["thinking_seconds"]
         return ChatMessage(
             id=row["id"],
@@ -3165,6 +3246,7 @@ class Database:
             comments=list(comments) if comments is not None else [],
             pins=decode_pins(row["pins_json"]),
             attachments=_decode_attachments(row["attachments_json"]),
+            worker=TurnWorker.model_validate_json(row["worker_json"]) if row["worker_json"] else None,
         )
 
     async def last_instructions(self, session_id: str) -> Instructions | None:
@@ -3277,7 +3359,7 @@ class Database:
             if not raw_tools or raw_tools == "[]":
                 continue
             try:
-                tools = json.loads(raw_tools)
+                tools = json.loads(packing.unpack(raw_tools))
             except ValueError:
                 continue
             if isinstance(tools, list) and any(
@@ -4681,6 +4763,18 @@ class Database:
             "created_at": str(row["created_at"]),
             "resolved_at": str(row["resolved_at"]) if row["resolved_at"] is not None else None,
         }
+
+    async def reserve_event_numbers(self, size: int) -> int:
+        """Reserve once per helper lifetime in normal use. A crash can only leave a gap."""
+        async with self._connect() as conn:
+            await conn.execute(
+                "INSERT INTO event_clock VALUES (1, ?) "
+                "ON CONFLICT(id) DO UPDATE SET next_number=next_number+excluded.next_number",
+                (size,),
+            )
+            rows = await conn.execute_fetchall("SELECT next_number FROM event_clock WHERE id=1")
+            await conn.commit()
+        return int(rows[0][0]) - size
 
     async def get_mcp_enabled(self) -> bool:
         async with self._connect() as conn:

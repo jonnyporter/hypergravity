@@ -221,6 +221,9 @@ def note_for(origin: LineOrigin) -> str:
     return line_of(_outside_note(origin.author, day))
 
 
+_OPEN_PROJECTS = 4
+
+
 class WorkWhy:
     def __init__(
         self,
@@ -252,29 +255,34 @@ class WorkWhy:
         with self._lock:
             if self._closed:
                 return None
-            found = self._origins.get(root)
+            found = self._origins.pop(root, None)
             if found is None:
                 db_path = _db_path_for(root, self._store_dir)
                 db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 found = Origins(db_path)
-                self._origins[root] = found
+            self._origins[root] = found
             return found
 
     async def _run_guarded[T](self, fn: Callable[[], T]) -> tuple[bool, T | None]:
-        with self._lock:
-            if self._closed:
-                return False, None
-            self._in_flight += 1
-            self._idle.clear()
-
         def run() -> tuple[bool, T | None]:
+            with self._lock:
+                if self._closed:
+                    return False, None
+                self._in_flight += 1
+                self._idle.clear()
             try:
                 return True, fn()
             finally:
                 with self._lock:
                     self._in_flight -= 1
                     if self._in_flight == 0:
-                        self._idle.set()
+                        try:
+                            # Only the last worker can retire a journal. A Git reader may still be indexing.
+                            for root in list(self._origins)[:-_OPEN_PROJECTS]:
+                                if not self._origins[root].is_reading():
+                                    self._origins.pop(root).close()
+                        finally:
+                            self._idle.set()
 
         return await asyncio.to_thread(run)
 

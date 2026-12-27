@@ -206,7 +206,12 @@ struct LimitsTests {
         #expect(claude.outlook?.paceLine(now: now) == Copy.Workers.aheadOfPace)
         #expect(claude.record?.line(projectName: "harbor-api") == "In harbor-api, 12 of 14 reached main, 14 min median, 2 rounds")
         #expect(claude.cost?.line(isLocal: false) == "1.2M read, 84% cached, about $14.20 if billed by API")
-        #expect(claude.usageLine(now: now)?.hasPrefix("8% of 5 hours left, resets ") == true)
+        let expired = WorkerEntry(id: "c", name: "Claude", outlook: WorkerOutlook(seenAt: 1))
+        #expect(expired.usageLines(now: now) == ["Week: limit reset, not checked yet"])
+        let lines = claude.usageLines(now: now)
+        #expect(lines.count == 2)
+        #expect(lines.last?.hasPrefix("5 hours: 92% used, resets ") == true)
+        #expect(lines.first?.hasPrefix("Week: 60% used, resets ") == true)
 
         #expect(response.advice?.worker == "local")
         #expect(response.advice?.others == ["codex", "claude"])
@@ -660,6 +665,35 @@ struct LimitsTests {
         #expect(logSupported.snapshot().filter { $0.path == "/api/workers" }.count == 2)
     }
 
+    @Test func outboxDoesNotFollowAnotherMacDuringRouteSelection() async throws {
+        let entered = Gate(), release = Gate()
+        let (client, _) = makeClient(port: 19427) { _ in
+            entered.open()
+            release.wait(timeout: 5)
+            return (503, Data())
+        }
+        let log = RequestLog()
+        StubURLProtocol.register(port: 19428, log: log) { _ in
+            (200, Data(#"{"status":"ok","app":"Hypergravity","server_id":"B","hostname":"B","version":"1"}"#.utf8))
+        }
+        defer {
+            release.open()
+            StubURLProtocol.unregister(port: 19427)
+            StubURLProtocol.unregister(port: 19428)
+        }
+        let first = "http://127.0.0.1:19427"
+        await client.updateConfig(.init(macName: "A", lanURL: first, tailscaleURL: first, token: "a", serverID: "A"))
+        let body = WaitingMessage.Request(id: UUID().uuidString, serverID: "A", stamp: "one",
+                                          lastID: nil, afterID: nil, writtenAt: 1, content: "For A only")
+        let sending = Task { try? await client.deliver(sessionID: "s", request: body) }
+        for _ in 0..<500 where !entered.isOpened { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(entered.isOpened)
+        await client.updateConfig(.init(macName: "B", lanURL: "http://127.0.0.1:19428", token: "b", serverID: "B"))
+        release.open()
+        _ = await sending.value
+        #expect(log.snapshot().allSatisfy { $0.method == "GET" })
+    }
+
     @Test func apiClientIgnoresStaleWorkersProbeAfterUpdateConfig() async throws {
         let portA = 19405
         let portB = 19406
@@ -746,6 +780,44 @@ struct LimitsTests {
                 try APIClient.safePathSegment(bad, under: "/api/races")
             }
         }
+    }
+
+    @MainActor
+    @Test func sessionChangeSubscriptionEndsWithTheSocket() {
+        let socket = EventsSocket(client: FakeEventsHelper())
+        var changes = 0
+        socket.onSessionsChanged = { changes += 1 }
+        socket.handleEventData(Data(#"{"type":"pong"}"#.utf8))
+        #expect(!socket.watchesSessions)
+        socket.handleEventData(Data(#"{"type":"sessions_changed"}"#.utf8))
+        #expect(socket.watchesSessions)
+        #expect(changes == 1)
+        socket.stop()
+        #expect(!socket.watchesSessions)
+        #expect(changes == 2)
+        socket.clearCallbacks()
+        #expect(socket.onSessionsChanged == nil)
+    }
+
+    @MainActor
+    @Test func progressReadersResumeTogetherAndCanLeaveWhilePaused() async {
+        let readers = ProgressReaders()
+        readers.paused = true
+        var reads = 0
+        let first = Task { await readers.wait(); reads += 1 }
+        let second = Task { await readers.wait(); reads += 1 }
+        let third = Task { await readers.wait() }
+        await Task.yield()
+        third.cancel()
+        await third.value
+        #expect(reads == 0)
+        readers.paused = false
+        await first.value
+        await second.value
+        #expect(reads == 2)
+        let waiting = Task { await waitForCancellation() }
+        waiting.cancel()
+        await waiting.value
     }
 
     // MARK: - /ws/events polling fallback

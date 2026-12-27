@@ -27,13 +27,19 @@ from hypergravity_server.main import create_app
 
 PROGRAMS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}
 CLAUDE_SUPPORT = Path("Library/Application Support/Claude")
-CLAUDE_MAC = "claude.app/Contents/MacOS/claude"
+CLAUDE_MAC = "claude.fixture/Contents/MacOS/claude"
 IN_APP = {
     "Claude": str(CLAUDE_SUPPORT / "claude-code-fixed/a" / CLAUDE_MAC),
-    "ChatGPT": "ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-    "Gemini": "Gemini.app/Contents/Helpers/agy",
+    "ChatGPT": "ChatGPT.fixture/Contents/Resources/codex-cli/bin/codex",
+    "Gemini": "Gemini.fixture/Contents/Helpers/agy",
 }
 Agent = dict[str, Any]
+
+
+@pytest.fixture(autouse=True)
+def stand_in_bundles(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The test sandbox denies execution inside .app bundles, even for our scripts.
+    monkeypatch.setattr(programs, "_APP_SUFFIX", ".fixture")
 
 
 class Mac:
@@ -47,7 +53,7 @@ class Mac:
 
     def install(self, id: str, app: str | None = None, *, signed_out: bool = False, version: str = "") -> None:
         if app == "Claude":
-            (self.folder / "Claude.app").mkdir(exist_ok=True)
+            (self.folder / "Claude.fixture").mkdir(exist_ok=True)
         program = self.folder / (IN_APP[app] if app else PROGRAMS[id])
         self.places[id] = program.parent
         if signed_out:
@@ -263,7 +269,7 @@ async def test_prefers_the_desktop_app_for_models_and_work(
     desk: Desk, signed_claude: None, id: str, app: str, field: str, value: str
 ) -> None:
     folder = desk.notes_file.parent
-    (folder / "Claude.app").mkdir()
+    (folder / "Claude.fixture").mkdir()
     desktop = folder / IN_APP[app]
     put_stand_in(desktop)
     desktop.with_name(f"version-{PROGRAMS[id]}").write_text("8.0.0")
@@ -305,7 +311,7 @@ def test_desktop_claude_replacement_and_removal(mac: Mac, signed_claude: None) -
     assert mac.until("claude", lambda a: a["found_in"] == "Claude")["version"] == "2.1.354"
     mac.install("claude", "Claude", version="2.1.358")
     mac.until("claude", lambda a: a["version"] == "2.1.358")
-    (mac.folder / "Claude.app").rmdir()
+    (mac.folder / "Claude.fixture").rmdir()
     assert mac.until("claude", lambda a: a["version"] == "2.1.352")["found_in"] is None
 
 
@@ -357,7 +363,7 @@ def test_codex_update_behind_an_unchanged_launcher(mac: Mac) -> None:
     mac.install("codex", "ChatGPT")
     assert mac.becomes("codex", "ready")["version"] == "9.9.9"
     mac.put("codex", "version-codex", "10.0.0")
-    put_stand_in(mac.places["codex"].parent / "CodexCLI.app/Contents/MacOS/codex")
+    put_stand_in(mac.places["codex"].parent / "CodexCLI.fixture/Contents/MacOS/codex")
     mac.until("codex", lambda a: a["version"] == "10.0.0")
 
 
@@ -380,7 +386,7 @@ def test_takes_the_one_in_the_app_when_the_other_is_no_good(mac: Mac) -> None:
 
 @pytest.mark.parametrize("app", ["ChatGPT", "Codex"])
 def test_never_starts_what_the_maker_has_taken_back(mac: Mac, app: str) -> None:
-    old = mac.folder / f"{app}.app/Contents/Resources/codex"
+    old = mac.folder / f"{app}.fixture/Contents/Resources/codex"
     put_stand_in(old)
     os.symlink(old, mac.folder / "codex")  # The old app has also put itself on the search path.
     codex = mac.becomes("codex", "too_old")
@@ -655,7 +661,8 @@ def test_goes_on_without_what_it_can_do_without(mac: Mac, id: str, gone: str, no
     mac.install(id)
     mac.put(id, "gone", gone)
     agent = mac.becomes(id, "ready")
-    assert agent["notes"] == [note, words.EXTERNAL_TAINT_BOUNDARY]
+    settings = [words.ACP_SETTINGS] if id == "antigravity" else []
+    assert agent["notes"] == [note, *settings, words.EXTERNAL_TAINT_BOUNDARY]
     if note == words.TELLS_NO_MODELS:  # There is always something to choose.
         assert [model["id"] for model in agent["models"]] == [agent["default_model"]] == ["default"]
 

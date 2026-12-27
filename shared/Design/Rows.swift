@@ -136,33 +136,14 @@ struct SegmentRow<Value: Hashable>: View {
     @Environment(\.accessibilityShowBorders) private var showBorders
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(SegmentLayout())
-        layout {
-            ForEach(options, id: \.self) { option in
-                let isOn = option == selection
-                Button { selection = option } label: {
-                    Text(title(option))
-                        .type(isMono ? .mono : .label)
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.75)
-                        .foregroundStyle(isOn ? HG.ink : HG.muted)
-                        .padding(.horizontal, 5)
-                        .frame(maxWidth: .infinity, minHeight: minHeight)
-                        .background {
-                            if isOn { RoundedRectangle(cornerRadius: 10).fill(HG.accentSoft) }
-                        }
-                        .overlay {
-                            if showBorders || contrast == .increased {
-                                RoundedRectangle(cornerRadius: 10)
-                                    .strokeBorder(isOn ? HG.ink : HG.muted, lineWidth: isOn ? 2 : 1)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .contentShape(Rectangle())
+        Group {
+            if typeSize.isAccessibilitySize {
+                ViewThatFits(in: .horizontal) {
+                    SegmentLayout { choices }
+                    VStack(spacing: 4) { choices }
                 }
-                .buttonStyle(.row)
-                .accessibilityAddTraits(isOn ? .isSelected : [])
+            } else {
+                SegmentLayout { choices }
             }
         }
         .sensoryFeedback(.selection, trigger: selection)
@@ -170,6 +151,35 @@ struct SegmentRow<Value: Hashable>: View {
         .background { RoundedRectangle(cornerRadius: 13).fill(HG.raised) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
+    }
+
+    private var choices: some View {
+        ForEach(options, id: \.self) { option in
+            let isOn = option == selection
+            Button { selection = option } label: {
+                Text(title(option))
+                    .type(isMono ? .mono : .label)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.75)
+                    .foregroundStyle(isOn ? HG.ink : HG.muted)
+                    .padding(.horizontal, 5)
+                    .frame(maxWidth: .infinity, minHeight: minHeight)
+                    .background {
+                        if isOn { RoundedRectangle(cornerRadius: 10).fill(HG.accentSoft) }
+                    }
+                    .overlay {
+                        if showBorders || contrast == .increased {
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(isOn ? HG.ink : HG.muted, lineWidth: isOn ? 2 : 1)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.row)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+        }
     }
 }
 
@@ -428,19 +438,22 @@ struct SessionReason: View {
     var lines: Int?
     var folder = HG.dim
 
+    private func withFolder(_ text: Text, separator: String) -> Text {
+        guard let name = line.folder, !name.isEmpty else { return text }
+        return text + Text(verbatim: separator + name).foregroundStyle(folder)
+    }
+
     var body: some View {
         let reason = Text.marked(line.reason, code: code, HG.muted)
-        let whole = line.folder.map { reason + Text(verbatim: ", \($0)").foregroundStyle(folder) } ?? reason
-        Group {
+        let stacked = line.stackedReason.map { Text.marked($0, code: code, HG.muted) } ?? reason
+        ViewThatFits(in: .horizontal) {
+            withFolder(reason, separator: ", ").lineLimit(1)
             if lines == 1 {
-                ViewThatFits(in: .horizontal) {
-                    whole.lineLimit(1)
-                    reason.lineLimit(1)
-                    // The folder can go, but not the end of the reason.
-                    reason.lineLimit(2)
-                }
+                reason.lineLimit(1)
+                // The folder can go, but not the end of the reason.
+                stacked.lineLimit(2)
             } else {
-                whole.lineLimit(lines)
+                withFolder(stacked, separator: "\n").lineLimit(lines)
             }
         }
         .foregroundStyle(HG.muted)
@@ -493,7 +506,7 @@ struct PlanLimitsTable: View {
             HStack(alignment: .lastTextBaseline, spacing: 10) {
                 Spacer(minLength: 0)
                 usedColumn { heading }
-                resetsColumn(now: now) { Text(Copy.Limits.resets).type(note) }
+                if limits.showsResetTimes { resetsColumn(now: now) { Text(Copy.Limits.resets).type(note) } }
             }
             .foregroundStyle(HG.dim)
             .padding(.bottom, 6)
@@ -509,13 +522,13 @@ struct PlanLimitsTable: View {
                             ZStack(alignment: .leading) {
                                 HStack(spacing: 10) {
                                     usedColumn { EmptyView() }
-                                    resetsColumn(now: now) { EmptyView() }
+                                    if limits.showsResetTimes { resetsColumn(now: now) { EmptyView() } }
                                 }
                                 value(row).fixedSize()
                             }
                         } else {
                             usedColumn { value(row) }
-                            resetsColumn(now: now) { time(row, now: now) }
+                            if limits.showsResetTimes { resetsColumn(now: now) { time(row, now: now) } }
                         }
                     }
                     ForEach(Array((isShort ? [] : PlanLimits.notes(row, now: now)).enumerated()), id: \.offset) { _, item in
@@ -571,8 +584,17 @@ struct PlanLimitsTable: View {
 
     private func stacked(_ row: PlanLimits.Row, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: row.name).type(text).foregroundStyle(HG.ink)
-            value(row)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(verbatim: row.name).type(text).foregroundStyle(HG.ink).fixedSize()
+                    Spacer(minLength: 0)
+                    value(row).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: row.name).type(text).foregroundStyle(HG.ink)
+                    value(row).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
             if let resets = row.main.resetsAt {
                 Text(verbatim: Copy.Limits.resetsAfter(Copy.Limits.usedThisWeek, PlanLimits.moment(resets, now: now, form: .sentence)))
                     .type(note).foregroundStyle(HG.muted)

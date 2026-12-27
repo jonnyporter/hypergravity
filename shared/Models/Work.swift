@@ -76,7 +76,11 @@ struct Work: Codable, Equatable, Hashable, Sendable {
     /// The open conversation does not get notification banners. Speak only a new decision or result.
     func announcement(after previous: Work?) -> String? {
         guard let previous, !line.isEmpty else { return nil }
+        if state == .needsYou && previous.state != .needsYou { return line }
+        if previous.reason == .writing && (state == .ready || state == .done) { return line }
         switch reason {
+        case .answered:
+            return previous.reason == .answered ? nil : line
         case .question:
             if previous.reason != .question { return line }
             guard let eventID, let prior = previous.eventID else { return nil }

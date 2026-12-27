@@ -647,6 +647,7 @@ private struct AgentModelList: View {
                 if Copy.Agents.showsSetup(for: agent) {
                     AgentSetup(
                         agent: agent,
+                        client: appState.apiClient,
                         isFilled: isFilled,
                         signIn: { await appState.signIn(to: agent.id) },
                         stop: { await appState.stopSigningIn(to: agent.id) },

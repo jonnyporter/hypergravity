@@ -1,6 +1,6 @@
 # Step 8 contract: moving in, languages, keys, and trackers
 
-Contract for the final part of step 8 in [the plan](README.md). Covers continuing past conversations from Claude Code, Codex, Pi, and T3 Code, localizing the apps and helper into the eleven T3 Code languages, conditional custom key commands, and pluggable issue and pull request adapters.
+Contract for the final part of step 8 in [the design notes](../contracts.md). Covers continuing past conversations from Claude Code, Codex, Pi, and T3 Code, localizing the apps and helper into the eleven T3 Code languages, conditional custom key commands, and pluggable issue and pull request adapters.
 
 ## 1. What it is for
 
@@ -129,7 +129,7 @@ Nothing scans external tool folders, starts a session, modifies a keymap, signs 
 | Sign in / bind tracker | Click `Sign in`, `Copy command`, or `Save key` | CLI hosts watch login; MCP hosts run `mcp_oauth.py` (`t5-4`); token hosts store in `KeychainStore(service="net.oovra.hypergravity.hosts")` (`no-store`) and merge into global `Values` | Scrubbed reason shown; origin change wipes stored token/OAuth state |
 | Link issue / PR URL | Click `Start session` on issue, `Open pull request`, or `Link PR to issue` | Issue imports append source to `tainted_by` (`t5-2b`/`t5-2c`); pure trackers delegate PR creation to `Project.host_kind` and post PR URL back only on explicit `POST .../link-pr` tap | 401/403 prompts re-auth; nothing posted without explicit tap |
 
-Tap check against [README.md](README.md): see what needs me (0), know whether it works (0), say yes/no (1), find older work (1 tap `⌘K` + word), change a key (2 taps in Settings or via `⌘K`), continue an imported session (2 taps after scan).
+Tap check against [the design notes](../contracts.md): see what needs me (0), know whether it works (0), say yes/no (1), find older work (1 tap `⌘K` + word), change a key (2 taps in Settings or via `⌘K`), continue an imported session (2 taps after scan).
 
 ## 5. Data
 

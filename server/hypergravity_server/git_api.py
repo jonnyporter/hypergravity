@@ -232,6 +232,13 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
             keeper = request.app.state.work
             async with keeper.lander._turn_lock(session.copy_of):
                 await recheck(request)
+                from .work import active_guard_findings
+                if not hasattr(request.state, "receipt"):
+                    await keeper.look(session.id, run_guard=True)
+                findings = active_guard_findings(keeper.record_of(session.id))
+                reviewed = getattr(request.state, "reviewed_tests", {}).get(session.id)
+                if findings and (any(f.clear for f in findings) or reviewed != [f.id for f in findings]):
+                    raise HTTPException(409, words.TEST_REVIEW)
                 source = await git_work.tip_of(session.workspace_path, "HEAD")
                 before = await git_work.tip_of(session.copy_of, "HEAD")
                 receipt = uuid.uuid4().hex

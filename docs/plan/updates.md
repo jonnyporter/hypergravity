@@ -16,7 +16,7 @@ A copy that wasn't made by `tools/release/` (built by hand, signed for developme
 
 ## The list
 
-One file at one https address that is fixed in the app when it is built. At most 256 KB. The signed app's Info.plist holds HGUpdateURL and HGUpdateKeys. The latter maps active and spare to base64 public keys.
+One file at one https address that is fixed in the app when it is built. At most 256 KB. The signed app's Info.plist holds HGUpdateURL and HGUpdateKeys. The latter maps active and spare to base64 public keys. HGUpdateNumber is the integer number of the list for this release in the same Info.plist. The highest seen is always at least HGUpdateNumber, even on the first start.
 
 ```
 {"list": "<base64 of the exact bytes of the inner JSON>", "signatures": [{"key": "<id>", "signature": "<base64>"}]}
@@ -63,6 +63,8 @@ What is under way stands in a small file, so that after a power cut at any point
 ## Who may start it
 
 A person in the Mac app, or in a real terminal with `hyg update`. No agent, no tool, no rule, no night shift, no request over MCP, no phone and no guest. The folders for the download, the version before, the file with the state, and the app itself are closed for everything that agents run, in every mode.
+
+For external programs we refuse requests that name these places, but cannot stop access that their sandbox allows without asking us.
 
 ## Moving into Applications
 

@@ -89,7 +89,7 @@ def normalize_worker_settings(raw: object) -> dict[str, Any]:
                 guards[key] = float(value)
     return settings
 # The relay's first address. It leads to the same rooms, so phones paired with it keep working.
-FORMER_WORMHOLE_URLS = frozenset({"https://hypergravity-wormhole.example.workers.dev"})
+FORMER_RELAY_SHA256 = "5c0e2f3a80a0bc838cb200fd6b0ad7819184ea8f66398dfdaa9ec17310b919f2"
 
 _WORMHOLE_ROOM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _WORMHOLE_B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -442,7 +442,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
 
     if "wormhole_url" in data:
         disk_wormhole_url = normalize_wormhole_url(data.get("wormhole_url"))
-        if disk_wormhole_url in FORMER_WORMHOLE_URLS:
+        if disk_wormhole_url and hashlib.sha256(disk_wormhole_url.encode()).hexdigest() == FORMER_RELAY_SHA256:
             disk_wormhole_url = DEFAULT_WORMHOLE_URL
             dirty = True
     else:

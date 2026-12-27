@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
+from .. import update_paths
 from ..computer.tools import COMPUTER_TOOLS
 from ..config import get_config_path, get_db_path
 from ..efforts import nearest
@@ -20,7 +21,7 @@ from ..files.rules import FOR_AGENTS, claude_config_folder, for_claude_code
 from ..models import PlanStep, RunOutcome, SessionSummary
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
-from ..words import clean_error, clean_said, program_failed, sign_in_first
+from ..words import UPDATE_PRIVATE, clean_error, clean_said, program_failed, sign_in_first
 from ..work_details import Guard, limit_of, moment
 from .bridge import (
     CALL_TOOL_NAME,
@@ -93,6 +94,7 @@ class ClaudeCode:
         self._started_with: list[str] = []
         self._todo: dict[str, PlanStep] = {}
         self._streamed: set[str] = set()
+        self._commands: dict[str, tuple[str, str]] = {}
         # Keyed by (parent_tool_use_id, block index) so parent and child streams do not collide.
         self._drafts: dict[tuple[str | None, int], list[str]] = {}
         self._child_parents: dict[str, str] = {}
@@ -115,6 +117,7 @@ class ClaudeCode:
             json.dump(self._bridge.config, file)
 
     def _reset_process_state(self) -> None:
+        self._commands.clear()
         self._streamed.clear()
         self._drafts.clear()
         self._child_parents.clear()
@@ -151,6 +154,8 @@ class ClaudeCode:
         mcp_json = str((config_dir / "mcp.json").resolve())
         private = str((get_db_path().parent / "computer").resolve())
         deny_paths = list(dict.fromkeys((key, mcp_token, mcp_json, private)))
+        updates = sorted(map(str, update_paths.roots())) + [p + "*" for p in sorted(update_paths.shelves())]
+        deny_paths += updates
         allow_mcp = [
             f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}",
             *(f"mcp__{SERVER_NAME}__{name}" for name in READ_ONLY_PROXIES),
@@ -164,25 +169,24 @@ class ClaudeCode:
             allow_mcp += [f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS]
         settings: dict[str, Any] = {
             "showThinkingSummaries": True,
+            "fastMode": False,
             "permissions": {
                 "allow": allow_mcp,
                 "deny": [
                     rule
-                    for path in deny_paths
+                    for path in [*deny_paths, *(p + "/**" for p in updates)]
                     for rule in (f"Read(/{path})", f"Edit(/{path})")
                 ],
             },
         }
         if mode == "auto" and policy == "workspace":
-            # Commands run without a question where its sandbox keeps them in the folder,
-            # unless outside text has been read.
-            sandbox: dict[str, Any] = {
+            settings["sandbox"] = {
                 "enabled": True,
-                "filesystem": {"denyRead": deny_paths},
+                "filesystem": {"denyRead": deny_paths, "denyWrite": updates},
+                "autoAllowBashIfSandboxed": (
+                    not self._bridge.apps_on() and not self._turn._runner.tainted_by(session.id)
+                ),
             }
-            if not self._bridge.apps_on() and not self._turn._runner.tainted_by(session.id):
-                sandbox["autoAllowBashIfSandboxed"] = True
-            settings["sandbox"] = sandbox
         # Changes of files come here in every mode, and `may` settles them.
         permission = "plan" if mode == "plan" else "default"
         words = [
@@ -192,6 +196,7 @@ class ClaudeCode:
             "--include-partial-messages",
             "--verbose",
             "--permission-mode", permission,
+            "--setting-sources", "",
             "--append-system-prompt", FOR_AGENTS,
             "--permission-prompt-tool", f"mcp__{SERVER_NAME}__{TOOL_NAME}",
             "--mcp-config", self._config or "",
@@ -257,6 +262,15 @@ class ClaudeCode:
             self._process = await AgentProcess.start(
                 [self._program, *arguments, *resume], cwd=self._turn.folder, env=self._env
             )
+            if isinstance(self._turn, AgentTurn):
+                self._turn.process = self._process
+            await self._process.send({
+                "type": "control_request", "request_id": "initialize",
+                "request": {"subtype": "initialize", "hooks": {
+                    "PreToolUse": [{"matcher": "Bash", "hookCallbackIds": ["folder"]}],
+                }},
+            })
+        self._commands.clear()
         process = self._process
         text = self._bridge.with_apps(text)
         content: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []
@@ -299,8 +313,20 @@ class ClaudeCode:
 
     async def _take(self, message: dict[str, Any]) -> Ending | None:
         kind = message.get("type")
+        if kind == "control_request" and self._process:
+            request = message.get("request") or {}
+            if request.get("subtype") == "hook_callback" and request.get("callback_id") == "folder":
+                self._remember_command(request)
+                await self._process.send({"type": "control_response", "response": {
+                    "subtype": "success", "request_id": message["request_id"], "response": {},
+                }})
+            return None
         raw_parent = message.get("parent_tool_use_id")
         parent_id = str(raw_parent) if raw_parent else None
+        if parent_id is None and kind in ("result", "assistant", "prompt_suggestion"):
+            candidate = message.get("prompt_suggestion") or message.get("suggestion")
+            if isinstance(candidate, str) and isinstance(self._turn, AgentTurn):
+                self._turn.suggest(candidate)
         if kind == "system":
             if parent_id is None:
                 await self._take_system(message)
@@ -640,6 +666,8 @@ class ClaudeCode:
         if name not in ("Edit", "Write"):
             return None
         path = Path(self._turn.folder) / str(given.get("file_path") or "")
+        if update_paths.protected(str(path), self._turn.folder):
+            return None
         now = await read_text(path)
         label = short_path(str(path), self._turn.folder)
         if name == "Write":
@@ -688,6 +716,20 @@ class ClaudeCode:
             return None
         guard, message = hit
         return guard, self._turn.scrub_text(message)
+
+    def _remember_command(self, request: dict[str, Any]) -> None:
+        # Only the control stream knows the shell's folder. The permission arrives over MCP.
+        data = request.get("input")
+        if not isinstance(data, dict) or data.get("hook_event_name") != "PreToolUse" or data.get("tool_name") != "Bash":
+            return
+        step = data.get("tool_use_id") or request.get("tool_use_id")
+        if not isinstance(step, str) or not step or request.get("tool_use_id") not in (None, step):
+            return
+        self._commands.pop(step, None)
+        given, folder = data.get("tool_input"), data.get("cwd")
+        command = given.get("command") if isinstance(given, dict) else None
+        if isinstance(command, str) and isinstance(folder, str) and "\0" not in folder and os.path.isabs(folder):
+            self._commands[step] = command, folder
 
     async def _decide(self, name: str, given: dict[str, Any], id: str) -> dict[str, Any]:
         def no(why: str) -> dict[str, Any]:
@@ -753,6 +795,11 @@ class ClaudeCode:
             and id not in self._provisional
         ):
             return no("The person said no to this step. Ask what they want instead, or go on without it.")
+        if any(update_paths.protected(str(given.get(key) or ""), self._turn.folder)
+               for key in ("path", "file_path", "notebook_path")):
+            await self._note_step(id, name, given, parent_call_id=parent_id)
+            await self._turn.refuse_step(id, UPDATE_PRIVATE)
+            return no(UPDATE_PRIVATE)
         if name in ("Write", "Edit", "MultiEdit"):
             session = await self._turn.session_now()
             if session.agent_mode in ("ask", "plan") or session.sandbox_policy == "read_only":
@@ -772,7 +819,9 @@ class ClaudeCode:
                 return no(message)
         await self._note_step(id, name, given, parent_call_id=parent_id)
         command = str(given.get("command") or "") if name == "Bash" else None
-        if await self._turn.may(id, command=command, why=str(given.get("description") or "")):
+        observed = self._commands.pop(id, None)
+        folder = observed[1] if observed and command == observed[0] else ""
+        if await self._turn.may(id, command=command, why=str(given.get("description") or ""), folder=folder):
             return allowed
         if self._turn.session.agent_mode in ("ask", "plan"):
             return no(_LOOK_ONLY)

@@ -516,6 +516,29 @@ async def test_work_why_subdirectory_workspace_and_committed_hand_edit(tmp_path:
         await why.close()
 
 
+async def test_old_projects_release_history_files_and_keep_their_lines(tmp_path: Path) -> None:
+    why = WorkWhy(store_dir=tmp_path / "history")
+    first = None
+    try:
+        for i in range(8):
+            repo = _make_repo(tmp_path, f"project-{i}")
+            text = f"total = {i}\n"
+            await why.wrote(f"s{i}", f"Count {i}", "edit", "codex", "count.py", "", text, project=repo)
+            if i == 0:
+                first = next(iter(why._origins.values()))._journal.db
+            (repo / "count.py").write_text(text)
+            await why.landed(f"s{i}", _commit(repo, "Count"), project=repo)
+
+        assert first is not None
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            first.execute("SELECT 1")
+        found = await why.why(tmp_path / "project-0", "count.py", 1, "total = 0\n")
+        assert (found.kind, found.session, found.message) == ("step", "s0", "Count 0")
+        assert len(why._origins) <= 4
+    finally:
+        await why.close()
+
+
 async def test_work_why_forget_and_followed_survive_restart_and_multiple_projects(
     tmp_path: Path,
 ) -> None:

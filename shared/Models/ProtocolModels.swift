@@ -469,9 +469,8 @@ enum ConnectionConfigStore {
     // Older versions kept their keys in these places. They open nothing any more, so they only go.
     private static let oldDefaults = [
         "net.oovra.hypergravity.connection.meta", "net.oovra.hypergravity.connection.token",
-        "net.oovra.museremote.connection.meta", "net.oovra.museremote.connection.token",
     ]
-    private static let oldKeychainServices = [keychainService, "net.oovra.museremote"]
+    private static let oldKeychainServices = [keychainService]
     private static let oldKeychainAccount = "bearer_token"
 
     private struct StoredConnectionRecord: Codable {
@@ -850,7 +849,34 @@ struct PlanStep: Codable, Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
+struct TurnWorker: Codable, Identifiable, Hashable, Sendable {
+    let agentID: String
+    let modelID: String
+    let name: String
+    let modelName: String
+    var blocked: String?
+
+    var effort: String?
+    var efforts: [String]?
+
+    var id: String { [agentID, modelID, effort].compactMap { $0 }.joined(separator: "\n") }
+    var title: String { [name, name == modelName ? nil : modelName, effort].compactMap { $0 }.joined(separator: " · ") }
+
+    func refreshed(from workers: [TurnWorker]) -> TurnWorker? {
+        guard var current = workers.first(where: { $0.agentID == agentID && $0.modelID == modelID }),
+              effort.map({ current.efforts?.contains($0) == true }) ?? true else { return nil }
+        current.effort = effort
+        return current
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case agentID = "agent_id", modelID = "model_id", modelName = "model_name"
+        case name, blocked, effort, efforts
+    }
+}
+
 struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
+    var worker: TurnWorker?
     let id: String
     let content: String
     var canChange = false
@@ -866,6 +892,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id
         case content
+        case worker
         case canChange = "can_change"
         case mode
         case imageDataURLs = "image_data_urls"
@@ -894,6 +921,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        worker = c.kindly(.worker)
         canChange = try c.decodeIfPresent(Bool.self, forKey: .canChange) ?? false
         let rawMode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "queue"
         mode = SteerMode(rawValue: rawMode) ?? .queue
@@ -1403,6 +1431,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
     /// The repository its own copy was made from.
     var copyOf: String? = nil
     var modelID: String
+    var fast = false
     var reasoningEffort: ReasoningEffort
     var agentMode: AgentMode
     var sandboxPolicy: SandboxPolicy
@@ -1446,6 +1475,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         case agentID = "agent_id"
         case copyOf = "copy_of"
         case modelID = "model_id"
+        case fast
         case reasoningEffort = "reasoning_effort"
         case agentMode = "agent_mode"
         case sandboxPolicy = "sandbox_policy"
@@ -1558,6 +1588,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         agentID = try c.decodeIfPresent(String.self, forKey: .agentID) ?? Worker.local
         copyOf = try c.decodeIfPresent(String.self, forKey: .copyOf)
         modelID = try c.decodeIfPresent(String.self, forKey: .modelID) ?? ""
+        fast = try c.decodeIfPresent(Bool.self, forKey: .fast) ?? false
         let effortRaw = try c.decodeIfPresent(String.self, forKey: .reasoningEffort)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         reasoningEffort = (effortRaw?.isEmpty == false) ? ReasoningEffort(rawValue: effortRaw!) : .medium
@@ -1649,6 +1680,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
         try c.encode(agentID, forKey: .agentID)
         try c.encodeIfPresent(copyOf, forKey: .copyOf)
         try c.encode(modelID, forKey: .modelID)
+        if fast { try c.encode(fast, forKey: .fast) }
         try c.encode(reasoningEffort, forKey: .reasoningEffort)
         try c.encode(agentMode, forKey: .agentMode)
         try c.encode(sandboxPolicy, forKey: .sandboxPolicy)
@@ -1784,6 +1816,7 @@ struct UpdateSessionRequest: Codable, Sendable {
     var title: String?
     var agentID: String?
     var modelID: String?
+    var fast: Bool? = nil
     var reasoningEffort: ReasoningEffort?
     var agentMode: AgentMode?
     var sandboxPolicy: SandboxPolicy?
@@ -1796,6 +1829,7 @@ struct UpdateSessionRequest: Codable, Sendable {
     var archived: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
+        case fast
         case title
         case agentID = "agent_id"
         case modelID = "model_id"
@@ -1848,6 +1882,7 @@ struct SessionDetail: Codable, Equatable, Sendable {
     let messages: [ChatMessage]
     var forks: [ForkLink]?
     var historyRevision: Int?
+    var delivery: DeliveryAddress?
     var quoteIDs: [String: String]?
     let pendingApprovals: [ApprovalRequest]
     let pendingQuestions: [UserQuestion]
@@ -1871,6 +1906,7 @@ struct SessionDetail: Codable, Equatable, Sendable {
         case messages
         case forks
         case historyRevision = "history_revision"
+        case delivery
         case quoteIDs = "quote_ids"
         case pendingApprovals = "pending_approvals"
         case pendingQuestions = "pending_questions"
@@ -1915,6 +1951,7 @@ struct SessionDetail: Codable, Equatable, Sendable {
         messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
         forks = try c.decodeIfPresent([ForkLink].self, forKey: .forks)
         historyRevision = try c.decodeIfPresent(Int.self, forKey: .historyRevision)
+        delivery = try c.decodeIfPresent(DeliveryAddress.self, forKey: .delivery)
         quoteIDs = try c.decodeIfPresent([String: String].self, forKey: .quoteIDs)
         pendingApprovals = try c.decodeIfPresent([ApprovalRequest].self, forKey: .pendingApprovals) ?? []
         pendingQuestions = try c.decodeIfPresent([UserQuestion].self, forKey: .pendingQuestions) ?? []
@@ -2052,6 +2089,8 @@ enum ClientEventValidationError: Error, Equatable, Sendable {
 }
 
 struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
+    var worker: TurnWorker?
+    var promptSuggestion: String? = nil
     let id: String
     let sessionID: String
     let role: MessageRole
@@ -2092,6 +2131,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         case imageDataURLs = "image_data_urls"
         case toolCalls = "tool_calls"
         case createdAt = "created_at"
+        case worker
+        case promptSuggestion = "prompt_suggestion"
         case thinkingSeconds = "thinking_seconds"
     }
 
@@ -2139,6 +2180,8 @@ struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
         imageDataURLs = try c.decodeIfPresent([String].self, forKey: .imageDataURLs) ?? []
         toolCalls = try c.decodeIfPresent([ToolCallItem].self, forKey: .toolCalls) ?? []
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        worker = c.kindly(.worker)
+        promptSuggestion = c.kindly(.promptSuggestion)
         thinkingSeconds = try c.decodeIfPresent(Double.self, forKey: .thinkingSeconds)
         asked = try? c.decodeIfPresent(Asked.self, forKey: .asked)
         byHand = (c.kindly(all: .byHand) as [String]).filter { !$0.isEmpty }
@@ -2425,8 +2468,8 @@ struct BrowserCommand: Codable, Equatable, Hashable, Sendable {
 }
 
 enum ClientEvent: Encodable, Sendable {
-    case sendMessage(content: String, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?)
-    case steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?)
+    case sendMessage(content: String, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?, worker: TurnWorker? = nil)
+    case steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?, worker: TurnWorker? = nil)
     case cancelSteer(steerID: String)
     case approvalDecision(approvalID: String, decision: ApprovalDecision)
     case questionAnswer(questionID: String, answer: String)
@@ -2471,6 +2514,7 @@ enum ClientEvent: Encodable, Sendable {
         case audio
         case pins
         case mode
+        case worker
         case steerID = "steer_id"
         case approvalID = "approval_id"
         case decision
@@ -2483,8 +2527,9 @@ enum ClientEvent: Encodable, Sendable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case let .sendMessage(content, images, attachments, pins, audio):
+        case let .sendMessage(content, images, attachments, pins, audio, worker):
             try c.encode("send_message", forKey: .type)
+            try c.encodeIfPresent(worker, forKey: .worker)
             try c.encode(content, forKey: .content)
             try c.encode(images, forKey: .images)
             if !attachments.isEmpty {
@@ -2494,8 +2539,9 @@ enum ClientEvent: Encodable, Sendable {
             if let audio {
                 try c.encode(audio, forKey: .audio)
             }
-        case let .steer(content, mode, images, attachments, pins, audio):
+        case let .steer(content, mode, images, attachments, pins, audio, worker):
             try c.encode("steer", forKey: .type)
+            try c.encodeIfPresent(worker, forKey: .worker)
             try c.encode(content, forKey: .content)
             try c.encode(mode, forKey: .mode)
             try c.encode(images, forKey: .images)

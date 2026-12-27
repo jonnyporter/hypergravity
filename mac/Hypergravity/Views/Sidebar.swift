@@ -41,13 +41,20 @@ struct Sidebar: View {
             .background { WindowDragArea() }
 
             HStack {
-                Text(Copy.Screen.labelHypergravity).type(.brand).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
+                Text(Copy.Screen.labelHypergravity)
+                    .type(.brand)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .foregroundStyle(HG.ink)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 NewButton { window.startNew() }
             }
             .padding(.horizontal, 20)
 
             mac.padding(.horizontal, 20).padding(.top, 14)
+            WaitingList(serverID: app.supervisor.running?.serverID ?? app.status?.serverID) { window.show($0) }
+                .padding(.horizontal, 20)
 
             if showsOrderToggle {
                 orderToggle
@@ -114,6 +121,7 @@ struct Sidebar: View {
                 }
             }
 
+            UpdateLine(updates: MacUpdates.shared)
             foot
         }
         .accessibilityElement(children: .contain)
@@ -496,14 +504,22 @@ struct Sidebar: View {
                 }
                 .buttonStyle(.row)
                 .accessibilityLabel(group.title)
+                .accessibilityValue([Copy.Rules.sessionsCount(group.count), isCollapsed ? Copy.Files.isClosed : Copy.Files.isOpen].joined(separator: ", "))
                 .accessibilityHint(isCollapsed ? Copy.Screen.labelShowsSessions : Copy.Screen.labelHidesSessions) // words: draft
                 Button {
                     if app.supportsProjects, let path = projectPath(of: group) { window.showProject(path) }
                 } label: {
-                    MacLabel(group.title, trailing: CountWords.number(group.count))
+                    HStack(spacing: 6) {
+                        if let path = projectPath(of: group) {
+                            ProjectIcon(path: path, name: group.title, client: app.client)
+                        }
+                        MacLabel(group.title, trailing: CountWords.number(group.count))
+                    }
                 }
                 .buttonStyle(.row)
                 .disabled(!app.supportsProjects)
+                .accessibilityLabel(group.title)
+                .accessibilityHint(Copy.Project.openProject)
                 .help(Copy.Project.openProject)
                 .contextMenu {
                     if let path = projectPath(of: group), let project = app.projects.first(where: { $0.path == path }) {
@@ -1250,7 +1266,7 @@ struct SessionRow: View {
 
             }
 
-            if showsActions && !trailingStop && Self.hasControls(actions, problem: rowProblem) {
+            if showsActions && !trailingStop && Self.hasControls(actions, problem: rowProblem, isOpen: isOpen) {
                 SessionActionControls(
                     session: session,
                     liveWork: liveWork,
@@ -1318,8 +1334,11 @@ struct SessionRow: View {
         return !hasPrimary && !hasOther
     }
 
-    static func hasControls(_ actions: ListRowActions, problem: String?) -> Bool {
+    static func hasControls(_ actions: ListRowActions, problem: String?, isOpen: Bool = false) -> Bool {
         if problem != nil { return true }
+        // The open conversation already offers this action above the draft.
+        if isOpen, case let .work(plan) = actions, plan.next?.action == .fixChecks,
+           plan.also.isEmpty, !plan.showsStop { return false }
         switch actions {
         case .approval, .question, .work:
             return true
@@ -1942,6 +1961,7 @@ struct SessionTime: View {
 
 /// A quiet project entry reused by the sidebar and search panel.
 struct SidebarProjectRow: View {
+    @Environment(AppModel.self) private var app
     let project: ProjectRow
     let isOpen: Bool
     var showsPath = false
@@ -1957,6 +1977,7 @@ struct SidebarProjectRow: View {
                         .foregroundStyle(HG.muted)
                         .frame(width: 6)
                 }
+                ProjectIcon(path: project.path, name: project.name, client: app.client)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: project.name)
                         .type(isOpen && !showsPath ? .macRowStrong : .macRow)

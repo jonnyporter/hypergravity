@@ -3,14 +3,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, models, agents, colors, connection, language, keyboard, computer, trackers
+    case general, thisMac, models, agents, colors, connection, language, keyboard, computer, trackers
 
     static var allCases: [Self] {
         pages(for: .shared)
     }
 
     static func pages(for language: AppLanguage) -> [Self] {
-        var pages: [Self] = [.general, .models, .agents, .colors, .connection]
+        var pages: [Self] = [.general, .thisMac, .models, .agents, .colors, .connection]
         if language.available.count > 1 { pages.append(.language) }
         return pages + [.keyboard, .computer, .trackers]
     }
@@ -20,6 +20,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .general: return Copy.Screen.labelGeneral
+        case .thisMac: return Copy.List.thisMac
         case .models: return Copy.Models.settingsName
         case .agents: return Copy.Agents.name
         case .colors: return Copy.Screen.labelColors
@@ -54,6 +55,7 @@ struct SettingsView: View {
             Group {
                 switch page {
                 case .general: GeneralPage()
+                case .thisMac: ThisMacPage()
                 case .models: ModelSettingsView()
                 case .agents: AgentsPage()
                 case .colors: ColorsPage()
@@ -109,12 +111,14 @@ struct PageScroll<Content: View>: View {
 // MARK: - General
 
 private struct GeneralPage: View {
+    @AppStorage(NextPrompt.key) private var suggests = true
     @Environment(AppModel.self) private var app
 
     var body: some View {
         @Bindable var preferences = app.preferences
         PageScroll {
             OpenAtStartRow(hasRule: false)
+            SwitchRow(title: Copy.Screen.nextPrompt, isOn: $suggests)
             SwitchRow(title: MacWords.staysInMenuBar, note: MacWords.staysInMenuBarNote, isOn: $preferences.showsMenuBarItem)
             SwitchRow(
                 title: Copy.Screen.labelKeepMacAwakeWhileWorking,
@@ -125,6 +129,7 @@ private struct GeneralPage: View {
 
             NotificationsSection()
             GlanceSettings()
+            UpdateSettings(updates: MacUpdates.shared)
 
             MacLabel(Copy.Screen.labelQuickQuestion).padding(.top, 24).padding(.bottom, 6)
             SwitchRow(
@@ -396,10 +401,7 @@ private struct AgentsPage: View {
                 Task { await app.loadExternalMCP() }
             }
         }
-        .task(id: app.isConnected) {
-            guard app.isConnected else { return }
-            await app.watchAgents()
-        }
+        .modifier(WatchAgents())
         .sheet(isPresented: Binding(get: { accountSheetMaker != nil }, set: { if !$0 { accountSheetMaker = nil } })) {
             if let maker = accountSheetMaker {
                 AddAccountSheet(
@@ -839,13 +841,17 @@ private struct AgentsPage: View {
             if summary.showsSetup {
                 AgentSetup(
                     agent: agent,
+                    client: app.client,
                     isFilled: false,
                     signIn: { await app.signIn(to: agent.id) },
                     stop: { await app.stopSigningIn(to: agent.id) },
                     lookAgain: { await app.lookForAgents() }
                 )
             }
-            if summary.showsUpdateCopy, let updateCommand = agent.updateCommand {
+            if agent.canCheckUpdate == true, let client = app.client {
+                AgentProgramButton(agent: agent, client: client, updating: true) { await app.lookForAgents() }
+                    .id(agent.version)
+            } else if summary.showsUpdateCopy, let updateCommand = agent.updateCommand {
                 VStack(alignment: .leading, spacing: 6) {
                     if let outOfDateNote = summary.outOfDateNote {
                         Text.marked(outOfDateNote, code: Sized.mono, HG.muted)
@@ -1614,7 +1620,20 @@ private struct KeyboardPage: View {
             (Copy.Screen.labelOpenSessionsTo, Copy.Screen.labelTo),
             (Copy.Screen.labelUndoLastListChange, "⌘Z"), // words: draft
             (Copy.Screen.labelNewLine, "⌥Return"),
+            (Copy.Screen.labelClosePanel, "Esc"),
+            (Copy.Screen.labelChanges + " · " + Copy.Changes.find, "⌘F"),
+            (Copy.Screen.labelChanges + " · " + Copy.Changes.fine, "F"),
+            (Copy.Screen.nextChange, "J / ]"),
+            (Copy.Screen.previousChange, "K / ["),
         ]
+        for binding in keymap.reservedDefaults {
+            guard let key = binding.displayText else { continue }
+            switch binding.command {
+            case "agreed": all.append((Copy.Agreed.label, key))
+            case "whyLine": all.append((Copy.WhyLine.menuItem, key))
+            default: break
+            }
+        }
         if app.preferences.hasQuickQuestion {
             all.append((Copy.Screen.labelQuickQuestion, app.preferences.quickQuestionKey.text))
         }

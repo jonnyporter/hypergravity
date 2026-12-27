@@ -89,6 +89,10 @@ final class ModelTests: XCTestCase {
         stopped.lastRun = LastRun(outcome: .stopped)
         XCTAssertEqual(stopped.mark, .unfinished)
         XCTAssertEqual(SessionLine(stopped).plain, "field-notes, stopped by you")
+        XCTAssertEqual(SessionLine(stopped).stackedReason, "field-notes\nstopped by you")
+        var fresh = session("new")
+        fresh.messageCount = 0
+        XCTAssertEqual(SessionLine(fresh).stackedReason, "field-notes\nnot started")
         var done = session("d")
         done.lastRun = LastRun(outcome: .completed)
         XCTAssertEqual(done.mark, .done)
@@ -310,6 +314,41 @@ final class ModelTests: XCTestCase {
                 models: ineligible
             )
         )
+    }
+
+    func testFirstAnswerRoutes() throws {
+        let codex = AgentInfo(id: "codex", name: "Codex")
+        let signedOut = AgentInfo(id: "claude", name: "Claude Code", state: .signedOut, command: "claude auth login")
+        XCTAssertFalse(signedOut.needsSetupHeading)
+        XCTAssertEqual(signedOut.setupProblem, Copy.PullRequest.notSignedIn(host: signedOut.displayName, command: "claude auth login"))
+        let large = localModel("Large", state: .tooLarge, fits: false)
+        let small = localModel("Small", state: .ready)
+        let cases: [([AgentInfo], [ModelInfo], FirstStartState.Primary)] = [
+            ([], [], .model), ([codex], [], .folder), ([signedOut], [], .agent("claude")), ([], [large], .model)
+        ]
+        for (agents, models, expected) in cases {
+            let app = try makeApp()
+            let window = WindowModel()
+            app.take([], PendingWork(), archivedCount: 0)
+            app.setOverviewForTesting(models: models, agents: agents)
+            XCTAssertEqual(app.firstStartLayout, .fullSetup)
+            func next() -> FirstStartState.Primary {
+                .choose(agents: app.agents, hasWorker: app.suggestedWorker != nil, hasFolder: window.new.folder != nil)
+            }
+            XCTAssertEqual(next(), expected)
+            if expected == .model { app.setOverviewForTesting(models: models + [small], agents: agents) }
+            if expected == .agent("claude") {
+                app.setOverviewForTesting(models: [], agents: [AgentInfo(id: "claude", name: "Claude Code")])
+            }
+            XCTAssertEqual(next(), .folder)
+            window.new.folder = ConversationDisplay.questionFolder
+            window.new.mode = .ask
+            XCTAssertEqual(next(), .start)
+            XCTAssertFalse(window.canSendFromStart(app: app))
+            window.new.text = "How do weekends affect shipping dates?"
+            XCTAssertTrue(window.canSendFromStart(app: app))
+            window.new.text = ""
+        }
     }
 
     func testWindowModelStartEligibilityAndQueuedStartLifecycle() throws {
@@ -2902,6 +2941,10 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(MultiRepoHeaderText.multiRepoCount(in: multi), 3)
         XCTAssertEqual(MultiRepoHeaderText.subtitle(place: "harbor, Codex", isInCopy: true, repoCount: 3), "harbor, Codex, 3 repositories in a copy")
         XCTAssertEqual(MultiRepoHeaderText.subtitle(place: "harbor, Codex", isInCopy: false, repoCount: 3), "harbor, Codex, 3 repositories")
+        XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "", isInCopy: false, repoCount: 1), "")
+        XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: " ", fast: true, isInCopy: false, repoCount: 1), ", " + Copy.Agents.speedFast)
+        XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "", isInCopy: true, repoCount: 1), ", in its own copy")
+        XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "", isInCopy: false, repoCount: 3), ", 3 repositories")
         XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "Codex", isInCopy: true, repoCount: 3), ", Codex, 3 repositories in a copy")
         XCTAssertEqual(MultiRepoHeaderText.suffix(workerName: "Codex", isInCopy: false, repoCount: 1), ", Codex")
     }
@@ -4433,6 +4476,26 @@ final class ModelTests: XCTestCase {
         await filterTask.value
         XCTAssertEqual(app.workersPathFilter, "/work/harbor-api")
         XCTAssertFalse(app.isLoadingWorkers)
+    }
+
+    func testPairingSeesAPhoneThatArrivedWhileHiddenOnlyOnce() {
+        let work = PairingWork()
+        let phone = PairedPhone(id: "p1", name: "iPhone", rights: "look", allowTerminal: false, supportsTerminal: false)
+        work.resume(with: [])
+        work.resume(with: [phone])
+        XCTAssertEqual(work.arrived?.id, phone.id)
+        work.pairAnother()
+        work.resume(with: [phone])
+        XCTAssertNil(work.arrived)
+    }
+
+    func testHiddenMacWaitsForSessionChangesOnlyAfterSubscription() {
+        for working in [true, false] {
+            XCTAssertNil(AppModel.nextRead(visible: false, working: working, watching: true, oldPhones: false))
+            XCTAssertNotNil(AppModel.nextRead(visible: true, working: working, watching: true, oldPhones: false))
+            XCTAssertNotNil(AppModel.nextRead(visible: false, working: working, watching: false, oldPhones: false))
+            XCTAssertNotNil(AppModel.nextRead(visible: false, working: working, watching: true, oldPhones: true))
+        }
     }
 
     func testEventsSocketDoesNotLoopAfter404() async throws {

@@ -1,6 +1,6 @@
 # Glance: widgets, watch, Shortcuts, and links
 
-Contract for the second part of Step 8 in [the plan](README.md). Short plan name: `g8`. Owns the single `hypergravity://` link reader (`shared/Glance/DeepLink.swift`), used by all other plans. Builds on the App Group (`group.net.oovra.hypergravity`), `HypergravityWidgets`, `HypergravityNotify`, `PushKeyStore`, `LiveState`, and `NotificationCopy` from [notifications.md](notifications.md) (`n2`), `later_until`, `pinned`, `archived_at`, and `targetMessageID` from [list.md](list.md) (`l2`), `hypergravity://project` from [project-page.md](project-page.md) (`p2`), `Pacer.Outlook` limits from [limits.md](limits.md) (`l5`), and the external MCP gateway from [workers.md](workers.md) (`w5`).
+Contract for the second part of Step 8 in [the design notes](../contracts.md). Short plan name: `g8`. Owns the single `hypergravity://` link reader (`shared/Glance/DeepLink.swift`), used by all other plans. Builds on the App Group (`group.net.oovra.hypergravity`), `HypergravityWidgets`, `HypergravityNotify`, `PushKeyStore`, `LiveState`, and `NotificationCopy` from [notifications.md](notifications.md) (`n2`), `later_until`, `pinned`, `archived_at`, and `targetMessageID` from [list.md](list.md) (`l2`), `hypergravity://project` from [project-page.md](project-page.md) (`p2`), `Pacer.Outlook` limits from [limits.md](limits.md) (`l5`), and the external MCP gateway from [workers.md](workers.md) (`w5`).
 
 ## 1. What it is for
 
@@ -252,7 +252,7 @@ Short plan name: `g8`. Waves keep files disjoint; view-independent models, redac
 - `i8` (`moving-in.md`): wraps `GlanceCopy.swift` and `Copy.swift`/`words.py` last (`i8-2a..2g`).
 
 **Not certain:**
-- **Bundle ID and App Group alignment**: `ios/project.yml` uses `net.oovra.hypergravity` (`group.net.oovra.hypergravity`) while `mac/project.yml` uses `net.oovra.hypergravity.mac`; align before release and update App Groups and Keychain groups together.
+- **Bundle ID and App Group alignment**: `ios/project.yml` uses `net.oovra.hypergravity` (`group.net.oovra.hypergravity`) while `mac/project.yml` uses `net.oovra.hypergravity.mac`.
 - **Mac signing and sandbox container**: `mac/project.yml` uses ad-hoc signing (`CODE_SIGN_IDENTITY: "-"`) and `ENABLE_APP_SANDBOX: NO`; ad-hoc builds lack provisioning profiles for App Groups, so `HypergravityMacWidgets` must be gated behind a signed team identity and verified alongside sandboxed-widget-to-unsandboxed-app container access.
 - **Widget extension memory budget**: verify `HypergravityWidgets` peak memory stays well under iOS's 30 MB WidgetKit limit once `Noise.swift`, `WidgetConnectionStore`, and `WidgetClient` are linked.
 - **Push freshness and APNs budget**: `is_mac_active()` suppression, Low Power Mode silent-push throttling, and `_APNS_PAYLOAD_BUDGET` dropping `limits`/`top` mean widgets may lag while away from the app; neutral `As of <time>` prevents false unreachable claims.

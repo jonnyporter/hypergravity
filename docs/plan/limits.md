@@ -1,6 +1,6 @@
 # Step 5 contract: limits, handing over, guards, races, and split work
 
-Belongs to [README.md](README.md) (Step 5, ideas 5, 6, 7, and 10 in section 4), [capabilities.md](capabilities.md), [engine.md](engine.md), [agents.md](agents.md), and [voice.md](../voice.md).
+Belongs to [the design notes](../contracts.md) (Step 5, ideas 5, 6, 7, and 10 in section 4), the feature list, [engine.md](engine.md), [agents.md](agents.md), and [voice.md](../voice.md).
 
 ## 1. What it is for
 

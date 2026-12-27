@@ -2784,13 +2784,16 @@ def test_the_room_and_its_proofs_are_kept_and_in_the_code(
 def test_former_relay_address_moves_over_and_own_relay_stays(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from hypergravity_server.config import DEFAULT_WORMHOLE_URL, FORMER_WORMHOLE_URLS
+    import hashlib
+    from hypergravity_server.config import DEFAULT_WORMHOLE_URL
 
     monkeypatch.delenv("HYPERGRAVITY_WORMHOLE_URL", raising=False)
     path = tmp_path / "config.json"
     first = load_or_create_config(path)
 
-    for former in FORMER_WORMHOLE_URLS:
+    former = "https://former.example.org"
+    with monkeypatch.context() as patch:
+        patch.setattr("hypergravity_server.config.FORMER_RELAY_SHA256", hashlib.sha256(former.encode()).hexdigest())
         path.write_text(json.dumps({**json.loads(path.read_text()), "wormhole_url": former}))
         moved = load_or_create_config(path)
         assert moved.wormhole_url == DEFAULT_WORMHOLE_URL

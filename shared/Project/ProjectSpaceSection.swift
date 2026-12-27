@@ -179,8 +179,7 @@ struct ProjectSpaceSection: View {
         let pathText = Text(verbatim: folder.id)
             .type(Sized.mono)
             .foregroundStyle(HG.muted)
-            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-            .truncationMode(.middle)
+            .fixedSize(horizontal: false, vertical: true)
         let sizeText = Text(verbatim: folder.formattedSize)
             .type(Sized.mono)
             .foregroundStyle(HG.ink)
@@ -194,7 +193,7 @@ struct ProjectSpaceSection: View {
                     #else
                     pathText
                     #endif
-                    sizeText
+                    sizeText.frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {

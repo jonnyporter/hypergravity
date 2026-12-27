@@ -213,7 +213,14 @@ struct WidgetLimit: Codable, Equatable, Hashable, Identifiable, Sendable {
     }
 
     var knownPace: Pace? { pace.flatMap(Pace.init(rawValue:)) }
-    var percentLeft: Int { Int((left * 100.0).rounded()) }
+    func paceBesideUsage(now: Date) -> Pace? {
+        guard left > 0, resetsDate.map({ $0 > now }) ?? true else { return nil }
+        return knownPace
+    }
+
+    func usageWords(now: Date = .now) -> String {
+        PlanReading.words(PlanReading.amount(1 - left, resetsAt: resetsAt, now: now.timeIntervalSince1970))
+    }
     var resetsDate: Date? { resetsAt.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
     var seenDate: Date? { seenAt.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
 }

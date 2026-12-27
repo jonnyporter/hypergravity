@@ -227,6 +227,12 @@ struct ComputerScreen: View {
     @ObservedObject var chat: ChatModel
     @ObservedObject var socket: SessionSocket
 
+    @State private var expanded = false
+    @State private var search = ""
+    @State private var apps: [ComputerApp]?
+    @State private var granting = false
+    @State private var loadError: String?
+
     init(chat: ChatModel) { (self.chat, socket) = (chat, chat.socket) }
 
     var body: some View {
@@ -259,6 +265,44 @@ struct ComputerScreen: View {
 
     @ViewBuilder
     private var allowed: some View {
+        DisclosureGroup(Copy.Sure.allowApp, isExpanded: $expanded) {
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    note(Copy.Computer.before)
+                    TextField(Copy.Preview.find, text: $search)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(minHeight: 44)
+                    if let loadError { ProblemText(loadError) }
+                    else if let apps {
+                        let choices = ComputerApp.choices(apps, allowed: socket.computer.allowed)
+                        if choices.isEmpty { note(Copy.Changes.noMatches) }
+                        ForEach(choices) { app in
+                            Menu {
+                                Button(Copy.Computer.untilSession) { grant(app, project: false) }
+                                Button(Copy.Computer.untilProject) { grant(app, project: true) }
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(verbatim: app.name).type(.body)
+                                    Text(verbatim: app.id).type(.small).foregroundStyle(HG.muted)
+                                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            }.disabled(granting)
+                        }
+                    } else { ProgressView() }
+                }
+                .task(id: search) {
+                    apps = nil
+                    loadError = nil
+                    do {
+                        try await Task.sleep(for: .milliseconds(200))
+                        let found = try await chat.client.fetchComputerApps(search: String(search.prefix(200)))
+                        if !Task.isCancelled { apps = found.apps }
+                    } catch {
+                        if !Task.isCancelled { loadError = error.localizedDescription }
+                    }
+                }
+            }
+        }
+        .frame(minHeight: 44)
         if !socket.computer.allowed.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Text(Copy.Computer.given).type(.label).foregroundStyle(HG.muted)
@@ -275,6 +319,15 @@ struct ComputerScreen: View {
                     }
                 }
             }
+        }
+    }
+
+    private func grant(_ app: ComputerApp, project: Bool) {
+        guard !granting else { return }
+        granting = true
+        Task {
+            defer { granting = false }
+            await socket.allowComputer(app, project: project)
         }
     }
 

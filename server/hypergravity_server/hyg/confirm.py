@@ -71,8 +71,18 @@ class Review:
         screen = self.screen
         screen.status(None)
         warning = _text(view.get("warning")) or (texts.SURE_CHANGED if changed else "")
-        if warning and not (changed and prompt):
+        if warning and (view.get("changed_tests") or not (changed and prompt)):
             screen.say(screen.bad(warning), "asked")
+        if changes := view.get("comparison"):
+            if not isinstance(changes, list) or not isinstance(changes[0], dict):
+                raise NotConfirmed(texts.SURE_UNAVAILABLE)
+            first = changes[0]
+            screen.say(screen.dim("  ".join(_text(first.get(k)) for k in ("path", "name"))), "asked")
+            for sign, key in (("-", "before"), ("+", "after")):
+                if line := _text(first.get(key)).strip():
+                    screen.say(f"{sign} {line}", "asked")
+            if len(changes) > 1:
+                screen.say(texts.more_tests(len(changes) - 1), "asked")
         screen.say(screen.bad(title) if view.get("destructive") else screen.bold(title), "asked")
         tasks = view.get("tasks")
         if isinstance(tasks, list) and len(tasks) > 1:
@@ -95,7 +105,7 @@ class Review:
         question, self.question = self.question, ""
         if question:
             screen.say(_text(question), "asked")
-        if self.yes and not changed:
+        if self.yes and not changed and not view.get("changed_tests"):
             return code
         if self.keyboard is None:
             raise NotConfirmed(words.SURE_TERMINAL)
@@ -119,9 +129,23 @@ async def send(
     mac: Mac, request: httpx.Request, prompt: Prompt | None = None, before_send: Callable[[], None] | None = None,
 ) -> httpx.Response:
     request.headers["X-Hypergravity-Sure"] = "1"
+    request.headers["X-Hypergravity-Test-Diff"] = "1"
     body = json.loads(request.content) if request.content else {}
     kind = _kind(request, body)
     review = mac.review or Review(Screen(), None)
+
+    async def ask(view: dict[str, Any], *, changed: bool) -> str | None:
+        try:
+            return await review.ask(view, changed=changed, prompt=prompt)
+        finally:
+            if review.keyboard and isinstance(view, dict) and view.get("changed_tests"):
+                for item in view.get("tasks") or []:
+                    if isinstance(item, dict) and item.get("tests") and re.fullmatch(r"[\w-]+", str(item.get("id", ""))):
+                        try:
+                            await mac.post(f"/api/sessions/{item['id']}/seen", {"tests": item["tests"]})
+                        except HygProblem:
+                            pass
+
     if kind:
         path = request.url.raw_path.decode("ascii")
         proposal: dict[str, Any] = {"method": request.method, "path": path}
@@ -139,7 +163,7 @@ async def send(
                     "warning": words.SURE_OLDER}
             await review.ask(view, changed=False, local=True, prompt=prompt)
         else:
-            if code := await review.ask(view, changed=False, prompt=prompt):
+            if code := await ask(view, changed=False):
                 request.headers[CODE] = code
     if before_send:
         before_send()
@@ -157,7 +181,7 @@ async def send(
         if prompt:
             # A new preview can restart the request. Never reuse --yes after a refusal.
             review.yes = False
-        code = await review.ask(data["sure"], changed=True, prompt=prompt)
+        code = await ask(data["sure"], changed=True)
         if not code:
             raise NotConfirmed(texts.SURE_UNAVAILABLE)
         request.headers[CODE] = code

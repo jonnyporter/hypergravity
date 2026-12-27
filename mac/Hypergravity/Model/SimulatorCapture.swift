@@ -13,6 +13,13 @@ enum SimulatorGeometry {
         return CGPoint(x: x, y: y)
     }
 
+    static func marker(_ point: CGPoint, in bounds: CGSize, image: CGSize) -> CGPoint? {
+        guard image.width > 0, image.height > 0, bounds.width > 0, bounds.height > 0 else { return nil }
+        let scale = min(bounds.width / image.width, bounds.height / image.height)
+        return CGPoint(x: bounds.width / 2 + (point.x - 0.5) * image.width * scale,
+                       y: bounds.height / 2 + (point.y - 0.5) * image.height * scale)
+    }
+
     static func matches(_ title: String?, name: String, runtime: String) -> Bool {
         guard let title, !name.isEmpty else { return false }
         if title == name { return true }

@@ -39,7 +39,7 @@ struct LimitsWidget: Widget {
             LimitsWidgetView(entry: entry)
         }
         .configurationDisplayName("Limits") // words: draft
-        .description("Check remaining plan limits and reset times.") // words: draft
+        .description("Check plan usage and reset times.") // words: draft
         #if os(macOS)
         .supportedFamilies([.systemSmall, .systemMedium])
         #else
@@ -122,7 +122,7 @@ private struct LimitsWidgetView: View {
                         .minimumScaleFactor(0.8)
                 } else {
                     ForEach(snapshot.limits.prefix(didFail ? 1 : 2)) { limit in
-                        Text(verbatim: "\(limit.name) \(GlanceCopy.leftPercent(limit.percentLeft))")
+                        Text(verbatim: "\(limit.name) \(limit.usageWords(now: entry.date))")
                             .type(.monoSmall)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
@@ -182,15 +182,15 @@ private struct LimitsWidgetView: View {
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
                                 Spacer(minLength: 2)
-                                Text(verbatim: GlanceCopy.leftPercent(limit.percentLeft))
+                                Text(verbatim: limit.usageWords(now: entry.date))
                                     .type(.monoSmall)
                                     .foregroundStyle(palette.ink.color)
                                     .monospacedDigit()
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
                             }
-                            if let resetsDate = limit.resetsDate {
-                                Text(verbatim: GlanceCopy.resets(GlanceWidgetDisplay.formatReset(resetsDate, now: entry.date)))
+                            if let resetsDate = limit.resetsDate, resetsDate > entry.date {
+                                Text(verbatim: GlanceCopy.resets(PlanReading.moment(resetsDate.timeIntervalSince1970, now: entry.date)))
                                     .type(.monoSmall)
                                     .foregroundStyle(palette.muted.color)
                                     .lineLimit(1)
@@ -272,21 +272,21 @@ private struct LimitsWidgetView: View {
                                 .foregroundStyle(palette.ink.color)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
-                            Text(verbatim: GlanceCopy.leftPercent(limit.percentLeft))
+                            Text(verbatim: limit.usageWords(now: entry.date))
                                 .type(.monoSmall)
                                 .foregroundStyle(palette.ink.color)
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
-                            if let pace = limit.knownPace, !dynamicTypeSize.isAccessibilitySize {
+                            if let pace = limit.paceBesideUsage(now: entry.date), !dynamicTypeSize.isAccessibilitySize {
                                 Text(verbatim: pace.label)
                                     .type(.monoSmall)
                                     .foregroundStyle(palette.dim.color)
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 4)
-                            if let resetsDate = limit.resetsDate {
-                                Text(verbatim: GlanceCopy.resets(GlanceWidgetDisplay.formatCompactReset(resetsDate, now: entry.date)))
+                            if let resetsDate = limit.resetsDate, resetsDate > entry.date {
+                                Text(verbatim: GlanceCopy.resets(PlanReading.moment(resetsDate.timeIntervalSince1970, now: entry.date)))
                                     .type(.monoSmall)
                                     .foregroundStyle(palette.muted.color)
                                     .lineLimit(1)

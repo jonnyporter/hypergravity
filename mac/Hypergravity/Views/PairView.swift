@@ -16,11 +16,6 @@ struct PairView: View {
         self.close = close
     }
 
-    private struct Turn: Hashable {
-        let round: PairingWork.Round
-        let isConnected: Bool
-    }
-
     var body: some View {
         HStack(spacing: 56) {
             code
@@ -33,17 +28,21 @@ struct PairView: View {
         .frame(width: 880)
         .frame(minHeight: 460)
         .background(alignment: .leading) {
-            // Behind the code only half as bright, so the code stands out.
-            BlackHoleView(state: work.arrived == nil ? .opening : .running, size: 520, framing: .open)
-                .opacity(showsCode ? 0.5 : 1)
-                .offset(x: -30)
+            // Behind the code its disk is darker, so the code stands out. The small body goes
+            // round the code while a device is awaited, and never in front of it.
+            BlackHoleView(
+                state: work.arrived == nil ? .opening : .running, size: 560, framing: .open,
+                touch: .turn, companion: showsCode ? .aroundCard : HoleCompanion(), light: showsCode ? 0.4 : 1, edge: 0.8
+            )
+                .offset(x: -50, y: 7)
                 .accessibilityHidden(true)
         }
         .clipped()
         .ignoresSafeArea()
+        .background { PairingReader(work: work) }
+        .onExitCommand(perform: close)
         .windowLife()
         .macLook()
-        .task(id: Turn(round: work.round, isConnected: app.isConnected)) { await work.keepFresh(app) }
         .onChange(of: app.isConnected) { _, isConnected in if !isConnected { work.lost() } }
         .onChange(of: app.phones) { _, devices in work.look(at: devices) }
         // The code on the screen has done its work, or nobody sees it any longer.
@@ -53,20 +52,12 @@ struct PairView: View {
             Task { await app.forgetPairingCodes() }
         }
         .onDisappear { if !work.isElsewhere { Task { await app.forgetPairingCodes() } } }
-        .task {
-            while !Task.isCancelled {
-                await app.lookForPhones()
-                try? await Task.sleep(for: .seconds(2))
-            }
-        }
     }
 
     private var showsCode: Bool { work.arrived == nil && work.kind == .phone }
 
     private var code: some View {
         ZStack {
-            OrbitRing(size: 340, dotSize: 14, lineWidth: 2, color: HG.ink, period: 14)
-                .accessibilityHidden(true)
             if showsCode {
                 if let link = work.link, let code = QRCode(link) {
                     QRView(code: code)
@@ -209,7 +200,7 @@ struct PairView: View {
                     note: isFar ? Copy.Screen.labelOnTheSameWiFiOrVia : Copy.Screen.labelOnTheSameWiFi
                 )
                 // macOS asks once, with the first device.
-                if app.phones.isEmpty {
+                if work.kind == .phone && app.phones.isEmpty {
                     Text(PermissionHint.macLocalNetwork.text)
                         .type(.macNote)
                         .foregroundStyle(HG.dim)
@@ -259,6 +250,36 @@ struct QRView: View {
                 }
             }
             context.fill(path, with: .color(Color(red: 0.07, green: 0.07, blue: 0.086)), style: FillStyle(antialiased: false))
+        }
+    }
+}
+
+#if HG_TESTING
+extension PairView {
+    init(example: PairingWork, offersLogin: Bool = false) {
+        self.init()
+        _work = State(initialValue: example)
+        _offersLogin = State(initialValue: offersLogin)
+    }
+}
+#endif
+
+private struct PairingReader: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(AppModel.self) private var app
+    let work: PairingWork
+
+    var body: some View {
+        if scenePhase == .active, app.isConnected, work.arrived == nil {
+            Color.clear
+                .task(id: work.round) { await work.keepFresh(app) }
+                .task {
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(2))
+                        guard !Task.isCancelled else { return }
+                        await app.lookForPhones()
+                    }
+                }
         }
     }
 }

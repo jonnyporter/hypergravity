@@ -1,6 +1,6 @@
 # The engine: how Deckel's abilities get into Hypergravity
 
-This is the technical part of the plan. What it is for stands in [README.md](README.md).
+This is the technical part of the plan. What it is for stands in [the design notes](../contracts.md).
 
 ## The parts
 

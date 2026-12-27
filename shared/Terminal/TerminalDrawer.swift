@@ -220,13 +220,19 @@ struct TerminalDrawer: View {
                     dragStartHeight = nil
                 }
         )
+        #if os(macOS)
+        .focusable()
+        .onKeyPress(.upArrow) { adjustHeight(24); return .handled }
+        .onKeyPress(.downArrow) { adjustHeight(-24); return .handled }
+        #endif
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Copy.Terminal.resize)
         .accessibilityValue("\(Int(clampedHeight.rounded())) points")
-        .accessibilityAdjustableAction { direction in
-            let delta: CGFloat = direction == .increment ? 24 : -24
-            height = TerminalDrawerLayout.clampHeight(clampedHeight + delta, windowHeight: windowHeight)
-        }
+        .accessibilityAdjustableAction { adjustHeight($0 == .increment ? 24 : -24) }
+    }
+
+    private func adjustHeight(_ delta: CGFloat) {
+        height = TerminalDrawerLayout.clampHeight(clampedHeight + delta, windowHeight: windowHeight)
     }
 
     // MARK: - Header and tabs

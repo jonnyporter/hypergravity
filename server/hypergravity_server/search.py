@@ -23,7 +23,7 @@ from .files import env
 from .files import text as texts
 from .files.hiding import Values, looks_secret, without_secrets
 from .files.where import LARGEST, files_with_keys
-from .git_run import ask
+from .git_run import GIT_UNAVAILABLE, run
 from .git_work import TOOL_FOLDERS
 from .models import SessionSummary
 
@@ -411,8 +411,16 @@ class SearchIndex:
         cached = self._root_of.get(real)
         if cached is not None and os.path.isdir(cached):
             return cached
-        top = await ask(real, "rev-parse", "--show-toplevel")
-        root = os.path.realpath(top) if top and os.path.isdir(top) else real
+        code, out, _ = await run(["git", "rev-parse", "--show-toplevel"], real)
+        if code == GIT_UNAVAILABLE:
+            # Keep masking the project's keys during a Git update. Ask Git again next time.
+            here = Path(real)
+            for folder in (here, *here.parents):
+                if os.path.lexists(folder / ".git"):
+                    return str(folder)
+            return real
+        top = out.strip()
+        root = os.path.realpath(top) if not code and top and os.path.isdir(top) else real
         self._root_of[real] = root
         return root
 

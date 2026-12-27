@@ -87,6 +87,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         let isOlder: Bool
         /// Only for the entry "default": the name of the model behind it right now.
         let standsFor: String?
+        var fastDescription: String? = nil
         /// True when this model accepts recorded audio input clips.
         let acceptsAudio: Bool
 
@@ -95,6 +96,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             case defaultEffort = "default_effort"
             case isOlder = "is_older"
             case standsFor = "stands_for"
+            case fastDescription = "fast_description"
             case acceptsAudio = "accepts_audio"
         }
 
@@ -121,6 +123,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             id = try c.decode(String.self, forKey: .id)
             name = try c.decode(String.self, forKey: .name)
             efforts = ReasoningEffort.unique(c.kindly(all: .efforts))
+            fastDescription = c.kindly(.fastDescription)
             let rawDefault = (c.kindly(.defaultEffort) as String?)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             defaultEffort = (rawDefault?.isEmpty == false) ? ReasoningEffort(rawValue: rawDefault!) : nil
@@ -144,26 +147,8 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             case resetsAt = "resets_at"
         }
 
-        /// "84 percent of the week used, resets on Monday"
         func words(now: Date = .now, calendar: Calendar = .current) -> String {
-            // "5 hours" stands alone, "Week" and "Limit" do not.
-            let span = name.first?.isNumber == true ? name.lowercased() : "the " + name.lowercased()
-            var words = "\(Int((used * 100).rounded())) percent of \(span) used"
-            guard let resetsAt else { return words }
-            let date = Date(timeIntervalSince1970: resetsAt)
-            guard date > now else { return words }
-            let time = calendar.isDate(date, inSameDayAs: now)
-                ? Copy.Screen.labelAt(date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLanguage.locale)))
-                : Copy.Screen.labelOn3(date.formatted(.dateTime.weekday(.wide).locale(AppLanguage.locale)))
-            words += ", resets \(time)"
-            return words
-        }
-
-        /// "8% of 5 hours left, resets at 4:00 PM"
-        func remainingWords(now: Date = .now, calendar: Calendar = .current) -> String {
-            let left = max(0, min(100, Int(((1.0 - used) * 100.0).rounded())))
-            let reset = resetsAt.flatMap { WorkerFormatting.resetTime($0, now: now, calendar: calendar) }
-            return Copy.Workers.remainingUsage(percent: left, span: name.lowercased(), reset: reset)
+            PlanLimits.line(PlanLimits.span(self, now: now.timeIntervalSince1970), now: now, calendar: calendar)
         }
     }
 
@@ -195,6 +180,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     /// Sanitized endpoint origin and path prefix, without credentials, query, or fragment.
     var baseURL: String?
     var hasKey = false
+    var canCheckUpdate: Bool? = nil
     var updateCommand: String?
     var supportsHelpers = false
     /// Set when this agent belongs to a remote place rather than this Mac.
@@ -213,6 +199,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         case endpointProtocol = "protocol"
         case baseURL = "base_url"
         case hasKey = "has_key"
+        case canCheckUpdate = "can_check_update"
         case updateCommand = "update_command"
         case supportsHelpers = "supports_helpers"
         case placeID = "place_id"
@@ -296,6 +283,7 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         endpointProtocol = (c.kindly(.endpointProtocol) as String?).flatMap(EndpointProtocol.init(rawValue:))
         baseURL = Self.sanitizedBaseURL(c.kindly(.baseURL))
         hasKey = c.kindly(.hasKey) ?? false
+        canCheckUpdate = c.kindly(.canCheckUpdate)
         updateCommand = Self.nonEmpty(c.kindly(.updateCommand))
         supportsHelpers = c.kindly(.supportsHelpers) ?? false
         placeID = Self.nonEmpty(c.kindly(.placeID))
@@ -380,6 +368,17 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
     }
 
     /// Why it cannot be chosen, or `nil` if it can.
+    var setupProblem: String? {
+        if state == .signedOut, detail?.isEmpty != false, case let .copy(command) = help() {
+            return Copy.PullRequest.notSignedIn(host: displayName, command: command)
+        }
+        return problem
+    }
+
+    var needsSetupHeading: Bool {
+        signIn != nil || setupProblem?.localizedCaseInsensitiveContains(name) != true
+    }
+
     var problem: String? {
         switch state {
         case .ready: return nil
@@ -435,6 +434,9 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
             if kind == .api {
                 return hasKey ? Copy.Agents.endpointKeySaved : Copy.Agents.endpointKeyMissing
             }
+            if kind == .builtin, (id == "pi" || id == "muse"), let limit = notes.first {
+                return limit
+            }
             let ready = plan.map { Copy.Agents.ready($0) } ?? Copy.Agents.ready
             return foundIn.map { "\(ready), \(Copy.Agents.inside($0))" } ?? ready
         case .signedOut, .missing, .tooOld, .problem: return nil
@@ -453,6 +455,9 @@ struct AgentInfo: Codable, Identifiable, Equatable, Sendable {
         case "codex": return "Codex"
         case "antigravity": return Copy.Screen.labelAntigravity
         case "opencode": return "OpenCode"
+        case "pi": return "Pi"
+        case "muse": return "Muse Code"
+        case "fx": return "fx"
         case "kiro": return Copy.Screen.labelKiro
         case "copilot": return Copy.Screen.labelGithubCopilot
         case "grok": return Copy.Screen.labelGrokBuild
@@ -934,6 +939,16 @@ struct Restore: Codable, Equatable, Sendable {
 }
 
 extension APIClient {
+    func turnWorkers(_ id: String) async throws -> [TurnWorker] {
+        struct Choices: Decodable {
+            let turnWorkers: [TurnWorker]?
+            enum CodingKeys: String, CodingKey { case turnWorkers = "turn_workers" }
+        }
+        let result: Choices = try await send(method: "GET", path: "/api/agents",
+                                             queryItems: [URLQueryItem(name: "for_message", value: id)], timeout: 10)
+        return result.turnWorkers ?? []
+    }
+
     /// The other agents on the Mac. None from a helper that does not know them.
     ///
     /// - Parameter inView: as long as a list of them can be seen. Only then the Mac looks whether
@@ -943,7 +958,7 @@ extension APIClient {
     }
 
     func fetchAgentsResponse(again: Bool = false, inView: Bool = false) async throws -> AgentsResponse {
-        let query = [("again", again), ("in_view", inView)].filter(\.1).map { URLQueryItem(name: $0.0, value: "true") }
+        let query = [("again", again), ("in_view", inView), ("installable", true)].filter(\.1).map { URLQueryItem(name: $0.0, value: "true") }
         do {
             return try await send(method: "GET", path: "/api/agents", queryItems: query, timeout: 15)
         } catch let error as APIError where error.statusCode == 404 {

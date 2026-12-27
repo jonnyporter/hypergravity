@@ -11,7 +11,7 @@ import asyncio
 import json
 import os
 import time
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +23,7 @@ from ..pacing import Pacer
 from ..db import AgentAccount, AgentAcp, AgentEndpoint, Database
 from .acp import AcpAgent
 from .adapters import ADAPTERS
+from . import updates
 from .checks import (
     AGENT_NAMES,
     AgentInfo,
@@ -126,6 +127,8 @@ class AgentCatalog:
         )
         self._accounts = self._load_accounts()
         now = time.time()
+        self.offers: dict[str, updates.Offer] = {}
+        self.updating: dict[str, Callable[[], bool]] = {}
         self._known = {
             spec.id: self._make_known(spec, now)
             for spec in ADAPTERS.values()
@@ -413,6 +416,18 @@ class AgentCatalog:
         """Whether an agent with this id is known, discovering installed built-ins on demand."""
         return await self._ensure_known(id) is not None
 
+    async def release(self, id: str) -> updates.Offer | None:
+        if id not in updates.SUPPORTED:
+            return None
+        known = await self._checked(id)
+        if not known.place or known.place.app or not known.info.version:
+            return None
+        self.offers.pop(id, None)
+        offer = await updates.check(id, ADAPTERS[id].program, known.place.program, known.info.version, await search_path())
+        if offer and updates.version(offer.latest) > updates.version(offer.current):
+            self.offers[id] = offer
+        return offer
+
     def infos(self) -> list[AgentInfo]:
         """What is known now. Checks again in the background when that is old."""
         for id, known in list(self._known.items()):
@@ -577,6 +592,8 @@ class AgentCatalog:
                     kind=known.info.kind,
                     account_env=known.account_env,
                 )
+                if id in updates.SUPPORTED and not other.app and found.version:
+                    found.can_check_update = True
                 if found.state == "ready":
                     info, place = found, other
                     break
@@ -763,6 +780,13 @@ class AgentCatalog:
 
     # Working
 
+    def fast_description(self, id: str, model: str) -> str | None:
+        info = self._info(id)
+        if not info or (info.parent_id or id) != "codex":
+            return None
+        chosen = model if model not in ("", "default") else info.default_model
+        return next((m.fast_description for m in info.models if m.id == chosen), None)
+
     def efforts_of(self, id: str, model_id: str) -> list[str] | None:
         """Levels of a model of this agent, or `None` when they are not known yet."""
         known = self._known.get(id)
@@ -791,6 +815,9 @@ class AgentCatalog:
         current = self._known.get(id)
         if current is not known or current.place is None:
             raise AgentProblem(words.AGENT_NOT_AVAILABLE)
+        busy = self.updating.get(current.info.parent_id or id)
+        if busy and busy():
+            raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         program, env = current.place.program, self._env_for(current, path)
         if isinstance(turn, AgentTurn):
             env.update(await turn.widget_environment())
@@ -816,6 +843,10 @@ class AgentCatalog:
             return ClaudeCode(program, env, turn, ref, note, efforts_of, note_limit=note_limit)
         if spec is not None and spec.driver_kind == "codex":
             return Codex(program, env, turn, ref, note, efforts_of, note_limit=note_limit)
+        if spec and spec.driver_kind in ("pi", "muse"):
+            from .native import Native
+
+            return Native(program, env, turn, muse=spec.id == "muse")
         acp_args = (
             current.acp_args
             if current.acp_args is not None
@@ -823,6 +854,7 @@ class AgentCatalog:
         )
         acp = AcpAgent(
             [program, *acp_args], name, words.sign_in_first(name), env, turn, ref, efforts_of,
+            supervised=spec is not None and spec.id == "fx",
             apps=(current.info.parent_id or id) == "antigravity",
         )
         if (current.info.parent_id or id) == "antigravity":

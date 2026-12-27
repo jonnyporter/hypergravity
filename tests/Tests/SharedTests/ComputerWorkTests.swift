@@ -2,6 +2,13 @@ import XCTest
 @testable import Shared
 
 final class ComputerWorkTests: XCTestCase {
+    func testAppChoicesExcludeAlreadyAllowedAndInvalidIDs() throws {
+        let allowed = try decode(ComputerAllowed.self, #"{"what":"app.one"}"#)
+        let app = ComputerApp(id: "app.two", name: "Two")
+        XCTAssertEqual(ComputerApp.choices([app, app, .init(id: "APP.ONE", name: "One"),
+                                           .init(id: "../", name: "Bad")], allowed: [allowed]), [app])
+    }
+
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         try JSONDecoder().decode(type, from: Data(json.utf8))
     }

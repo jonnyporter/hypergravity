@@ -172,6 +172,17 @@ struct ProjectModelTests {
         #expect(text.contains("http"))
     }
 
+    @Test func reportKeepsOnlyCheckCodes() throws {
+        let report = try Made.decode(SupportReport.self, [
+            "helper": [2], "python": [3], "macos": [26], "utc": 10,
+            "memory": [], "errors": [], "programs": [],
+            "checks": [["part": "agents", "result": "sign_in", "text": "private"]],
+        ])
+        let text = String(decoding: try report.preview(), as: UTF8.self)
+        #expect(text.contains("sign_in"))
+        #expect(!text.contains("private"))
+    }
+
     @Test func projectSavedViewRoundTrip() throws {
         let snapshot = try Made.decode(ProjectMergeSnapshot.self, [
             "path": "/a", "saved_views": [["scope": "review", "query": "fix"]],

@@ -1,6 +1,6 @@
 # First start: the contract for the first minute
 
-This contract specifies the first minute of Hypergravity on Mac, on iPhone, in `hyg`, and in the helper (`server/hypergravity_server`). It builds on [README.md](README.md), [agents.md](agents.md), [models.md](models.md), and [voice.md](../voice.md).
+This contract specifies the first minute of Hypergravity on Mac, on iPhone, in `hyg`, and in the helper (`server/hypergravity_server`). It builds on [the design notes](../contracts.md), [agents.md](agents.md), [models.md](models.md), and [voice.md](../voice.md).
 
 ## 1. What it is for
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from hypergravity_server import i18n, words
+from hypergravity_server import i18n, plan_limits, words
 from hypergravity_server.hyg import words as cli
 from hypergravity_server.work import Now, work_of
 from test_work import IS_ACTIVE, _texts, record, session
@@ -48,7 +48,7 @@ def test_the_english_catalog_matches_the_source() -> None:
                     continue
                 if literal.value != "Command timed out":
                     assert not re.search(r"[a-zA-Z] [a-zA-Z]", literal.value), (node.name, literal.value)
-    for path in Path(cli.__file__).parent.glob("*.py"):
+    for path in [Path(plan_limits.__file__), *Path(cli.__file__).parent.glob("*.py")]:
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Call) and ast.unparse(node.func) == "i18n.tn":
                 key = ast.literal_eval(node.args[0])

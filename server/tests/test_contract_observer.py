@@ -19,4 +19,5 @@ def test_ignored_fields() -> None:
     assert extras("/api/sessions/{session_id}/do", do="allow", also_ask=[]) == {"also_ask", "misspelled"}
     assert extras("/api/tools/web/secret", key="sample", cleared=True) == {"cleared", "misspelled"}
     assert extras("/api/tools/servers/{id}/secret", env={"A": "sample"}, headers="one") == {"headers", "misspelled"}
-    assert extras("/api/sessions/{session_id}/seen", force=True) == {"unexpected body", "misspelled"}
+    assert extras("/api/sessions/{session_id}/seen", tests=["g1"]) == {"misspelled"}
+    assert extras("/api/sessions/{session_id}/clean-up", force=True) == {"unexpected body", "misspelled"}

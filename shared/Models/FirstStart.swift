@@ -263,7 +263,9 @@ enum SuggestedModelRow: Equatable, Sendable {
         error: Error? = nil,
         device: AgentInfo.Device = .this
     ) -> SuggestedModelRow {
-        if let first = offers.first(where: { $0.fit != .no }) {
+        if let first = offers.first(where: {
+            $0.fit != .no && GetModelRow.defaultVariant(for: $0).fit != .no
+        }) {
             let estimate = DownloadEstimate(offer: first)
             let roomLine = first.roomLine?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let roomLine, !roomLine.isEmpty {
@@ -648,6 +650,18 @@ enum PermissionHint: CaseIterable, Equatable, Hashable, Sendable {
 // MARK: - First start state rules
 
 enum FirstStartState {
+    enum Primary: Equatable {
+        case agent(String), model, folder, start
+
+        static func choose(agents: [AgentInfo], hasWorker: Bool, hasFolder: Bool) -> Self {
+            if hasWorker { return hasFolder ? .start : .folder }
+            if let agent = agents.first(where: { $0.state == .signedOut && $0.help() != nil }) {
+                return .agent(agent.id)
+            }
+            return .model
+        }
+    }
+
     enum Layout: Equatable, Sendable {
         case loading
         case fullSetup

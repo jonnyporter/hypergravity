@@ -342,7 +342,13 @@ def _repo_checks(repo: RepoRecord, rnow: RepoNow, default_rounds: int) -> WorkCh
         if rnow.checks:
             return WorkChecks(state="stopped" if rnow.checks_were_stopped else "old", fix_rounds=rounds)
         return WorkChecks(state="none", fix_rounds=rounds)
-    return _checks(facts, check_now, record=None)
+    result = _checks(facts, check_now, record=None)
+    if repo.guard_tree and repo.guard_tree == facts.tree:
+        result.guard_blocked = sum(f.clear for f in repo.guard_findings)
+        result.guard_warned = len(repo.guard_findings) - result.guard_blocked
+        if result.guard_blocked:
+            result.state = "failed"
+    return result
 
 
 def _repo_clash(repo: RepoRecord, rnow: RepoNow) -> WorkClash:

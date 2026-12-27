@@ -1,6 +1,10 @@
 import Darwin
 import Foundation
 
+protocol BinaryResponse: Decodable {
+    init(bytes: Data)
+}
+
 enum APIError: LocalizedError, Sendable {
     case notConfigured
     case invalidURL(String)
@@ -409,11 +413,17 @@ actor APIClient {
     }
 
     func createSession(_ requestBody: CreateSessionRequest) async throws -> SessionSummary {
-        try await send(method: "POST", path: "/api/sessions", body: requestBody, timeout: 15)
+        // The project may prepare several worktrees before the first message.
+        try await send(method: "POST", path: "/api/sessions", body: requestBody, timeout: 300)
     }
 
     func fetchSessionDetail(id: String) async throws -> SessionDetail {
         try await send(method: "GET", path: "/api/sessions/\(id)", timeout: 15)
+    }
+
+    func deliver(sessionID: String, request: WaitingMessage.Request) async throws -> WaitingMessage.Reply {
+        guard request.serverID == config.serverID else { throw CancellationError() }
+        return try await send(method: "POST", path: "/api/sessions/\(sessionID)/outbox", body: request, timeout: 60)
     }
 
     func branch(sessionID: String, request: BranchRequest) async throws -> BranchRequest.Result {
@@ -578,8 +588,10 @@ actor APIClient {
         if !isSafeRead {
             // Mutations (POST/PATCH/DELETE): verify a single route before sending,
             // and NEVER retry the mutation across routes after transmission (M03).
+            let epoch = networkEpoch
             var route = routes[0]
             if !(await isVerified(route)) { (route, _) = try await probeFastestRoute(timeout: min(timeout, 3.5)) }
+            guard networkEpoch == epoch else { throw APIError.notConfigured }
             return try await execute(
                 method, path, queryItems: queryItems, bodyData: bodyData, on: route, timeout: timeout
             )
@@ -637,6 +649,8 @@ actor APIClient {
             method, path, queryItems: queryItems, bodyData: bodyData, on: route, timeout: timeout
         )
         guard (200...299).contains(status) else { throw failure(status, data) }
+        if let binary = Response.self as? any BinaryResponse.Type,
+           let result = binary.init(bytes: data) as? Response { return result }
         do {
             return try decoder.decode(Response.self, from: data)
         } catch {
@@ -760,6 +774,7 @@ actor APIClient {
         if bodyData != nil { headers["Content-Type"] = "application/json" }
         if method != "GET" && method != "HEAD" {
             headers["X-Hypergravity-Sure"] = "1"
+            headers["X-Hypergravity-Test-Diff"] = "1"
             headers["X-Hypergravity-Code"] = confirmation
         }
 
@@ -1200,15 +1215,20 @@ actor APIClient {
 
     func failure(_ statusCode: Int, _ data: Data) -> APIError {
         if statusCode == 404 { return Self.statusError(statusCode, data) }
-        let message = extractErrorMessage(from: data)
-        if statusCode == 409, let work = (try? decoder.decode(FastAPIErrorBody.self, from: data))?.work {
+        let body = try? decoder.decode(FastAPIErrorBody.self, from: data)
+        let message = errorMessage(body)
+        if statusCode == 409, let work = body?.work {
             return .refused(message, work)
         }
         return .serverError(statusCode: statusCode, message: message)
     }
 
     private func extractErrorMessage(from data: Data) -> String {
-        if let parsed = try? decoder.decode(FastAPIErrorBody.self, from: data) {
+        errorMessage(try? decoder.decode(FastAPIErrorBody.self, from: data))
+    }
+
+    private func errorMessage(_ body: FastAPIErrorBody?) -> String {
+        if let parsed = body {
             if let detail = parsed.detail, !detail.isEmpty { return detail }
             if let error = parsed.error, !error.isEmpty { return error }
             if let message = parsed.message, !message.isEmpty { return message }

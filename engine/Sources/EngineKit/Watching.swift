@@ -26,8 +26,8 @@ extension Engine {
         }
         try Task.checkCancellation()
         let before = watcher
-        watcher = WorktreeWatcher(worktrees: folders, latency: 0.5) { [names] roots in
-            for path in roots.flatMap({ names[$0] ?? [] }).sorted() { self.tell(nil, "changed", path: path) }
+        watcher = WorktreeWatcher(worktrees: folders, latency: 0.5) { [names, weak self] roots in
+            for path in roots.flatMap({ names[$0] ?? [] }).sorted() { self?.tell(nil, "changed", path: path) }
         }
         // What happened in the last moments is still on its way, and the new one does not know about it.
         if let before { Task { try? await Task.sleep(for: .seconds(5)); withExtendedLifetime(before) {} } }

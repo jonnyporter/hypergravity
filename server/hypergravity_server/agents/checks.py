@@ -73,6 +73,7 @@ CLAUDE_OPTIONS = (
     "--permission-mode",
     "--mcp-config",
     "--settings",
+    "--setting-sources",
     "--effort",
     "--disallowedTools",
     "--model",
@@ -144,6 +145,7 @@ class AgentModel(BaseModel):
     is_older: bool = False
     stands_for: str | None = None
     accepts_audio: bool = False
+    fast_description: str | None = None
 
 
 class AgentUsage(BaseModel):
@@ -169,6 +171,7 @@ class AgentInfo(BaseModel):
     # Somebody is signing in right now, or it did not work out.
     sign_in: SignIn | None = None
     version: str | None = None
+    can_check_update: bool = False
     # The app of the maker that it is a part of, such as "ChatGPT".
     found_in: str | None = None
     plan: str | None = None
@@ -301,7 +304,7 @@ async def check(
                 return info
             with (
                 tempfile.TemporaryDirectory(prefix="hypergravity-acp-")
-                if is_acp
+                if is_acp or spec and spec.driver_kind in ("pi", "muse")
                 else nullcontext(None)
             ) as probe_dir:
                 version_limit = _VERSION_OPTIONAL_TIMEOUT if version_optional else 20
@@ -329,6 +332,25 @@ async def check(
                     raise AgentProblem(words.does_not_start(info.name, _reason(problem or said)))
                 if spec is not None and _is_older(info, _OLDEST[spec_id]):
                     _too_old(info, place)
+                elif spec and spec.driver_kind in ("pi", "muse"):
+                    from . import inventory
+
+                    assert probe_dir
+                    models, default = await inventory.models(place.program, run_env, probe_dir, spec.id == "muse")
+                    if not models:
+                        _signed_out(info, place, account_env)
+                        if spec.id == "pi":
+                            info.command = "pi"
+                            info.detail = "Run pi and use /login to sign in."  # words: draft
+                        return info
+                    info.state = "ready"
+                    info.models = [AgentModel(id=k, name=v) for k, v in models.items()]
+                    info.default_model = default if default in models else next(iter(models))
+                    info.notes.append(
+                        "Pi answers text only. Tools and extensions are off. Sign in with /login in pi."  # words: draft
+                        if spec.id == "pi" else
+                        "Muse Code answers text without shell commands or edits. Sign in with muse login."  # words: draft
+                    )
                 elif kind == "acp" or acp_args is not None:
                     await _check_acp(
                         info,
@@ -367,6 +389,8 @@ async def check(
     except (AttributeError, LookupError, TypeError, ValueError):
         info.state = "problem"
         info.detail = words.answers_differently(info.name, info.version or "on your Mac")
+    if info.state == "ready" and spec and spec.driver_kind == "acp" and spec.id != "fx":
+        info.notes.append(words.ACP_SETTINGS)
     if info.state == "ready" and words.EXTERNAL_TAINT_BOUNDARY not in info.notes:
         info.notes.append(words.EXTERNAL_TAINT_BOUNDARY)
     return info
@@ -750,6 +774,11 @@ async def _check_codex(
                 info.models.append(
                     AgentModel(
                         id=model["model"],
+                        fast_description=next((
+                            item["description"].strip() for item in model.get("serviceTiers") or []
+                            if isinstance(item, dict) and item.get("id") == "priority"
+                            and isinstance(item.get("description"), str) and item["description"].strip()
+                        ), None),
                         name=model["displayName"],
                         efforts=levels,
                         default_effort=default_effort,

@@ -11,7 +11,12 @@ struct GuestShareSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(session.title).type(.macBar).foregroundStyle(HG.ink).lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(created == nil ? Copy.Sure.guest : Copy.Places.createdLinkTitle)
+                    .type(.macBar).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
+                Text(verbatim: session.title).type(.macBody).foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(Copy.Places.guestPrivacyNote)
                 .type(.macBody)
                 .foregroundStyle(HG.muted)
@@ -29,7 +34,7 @@ struct GuestShareSheet: View {
                     board.setString(created.url, forType: .string)
                     board.setString("", forType: .init("org.nspasteboard.ConcealedType"))
                 }
-                .buttonStyle(.macQuiet(HG.accentText, .macRow))
+                .buttonStyle(.macPill())
             } else {
                 SegmentRow(label: Copy.Places.share, options: GuestTTL.allCases, selection: $ttl) { $0.label }
             }
@@ -55,8 +60,8 @@ struct GuestShareSheet: View {
                         } catch { problem = error.localizedDescription }
                     }
                 }
-                .buttonStyle(.macPill())
-                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.macPill(isFilled: created == nil))
+                .keyboardShortcut(created == nil ? .defaultAction : nil)
                 .disabled(!app.isConnected)
             }.disabled(busy)
         }

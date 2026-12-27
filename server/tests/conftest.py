@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import faulthandler
 import secrets
+import shutil
 import signal
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 import uvloop
@@ -23,6 +24,24 @@ TestClient.__init__.__defaults__ = (*_USUAL[:-1], ("127.0.0.1", 50000))
 
 # These work with sockets themselves, so they run on the loop that the real helper has.
 _ON_THE_REAL_LOOP = {"test_attacks", "test_before", "test_channel", "test_relay"}
+
+
+class DiskUsage(NamedTuple):
+    total: int
+    used: int
+    free: int
+
+
+@pytest.fixture(autouse=True)
+def roomy_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Tests of a full disk supply their own reading.
+    usage = DiskUsage(512 << 30, 256 << 30, 256 << 30)
+
+    def reading(path: str | Path) -> DiskUsage:
+        Path(path).stat()
+        return usage
+
+    monkeypatch.setattr(shutil, "disk_usage", reading)
 
 
 # One that waits for something that never comes would hold up all the others.

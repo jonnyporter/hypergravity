@@ -309,6 +309,7 @@ private struct ReviewCommands: View {
 }
 
 struct TerminalSetup: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppModel.self) private var app
     @Bindable var terminal: MacTerminal
     let session: SessionSummary
@@ -342,8 +343,8 @@ struct TerminalSetup: View {
                 }.padding(8)
             }
         }
-        .task(id: "\(session.id):\(app.isConnected):\(retrying)") {
-            guard !retrying, app.isConnected, session.isInCopy else { return }
+        .task(id: "\(session.id):\(app.isConnected):\(retrying):\(scenePhase == .active)") {
+            guard scenePhase == .active, !retrying, app.isConnected, session.isInCopy else { return }
             await refresh()
         }
         .sheet(isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } })) {

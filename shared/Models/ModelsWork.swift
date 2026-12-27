@@ -316,6 +316,7 @@ final class ModelsWork {
     @ObservationIgnored private var lastSearchFailed = false
 
     @ObservationIgnored private var hasLoadedDownloads = false
+    @ObservationIgnored private var inBackground = false
     @ObservationIgnored private var watchers = 0
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var pollGeneration: UInt64 = 0
@@ -438,25 +439,7 @@ final class ModelsWork {
     }
 
     private nonisolated static func shouldRetry(_ response: ModelOffersResponse) -> Bool {
-        if let retryable = response.retryable { return retryable }
-        // Older helpers sent only a line for both a failed search and an empty result.
-        let line = response.line
-        guard let raw = line?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return false
-        }
-        let normalized = raw.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
-        if normalized.hasPrefix("no models found")
-            || normalized.hasPrefix("all models for")
-            || normalized.hasPrefix("not enough memory") {
-            return false
-        }
-        return normalized.contains("can't reach")
-            || normalized.contains("internet connection")
-            || normalized.contains("offline")
-            || normalized.contains("isn't responding")
-            || normalized.contains("not responding")
-            || normalized.contains("try again")
-            || normalized.contains("timed out")
+        response.retryable ?? false
     }
 
     var needsSuggestedLoad: Bool {
@@ -1173,8 +1156,15 @@ final class ModelsWork {
         updatePolling()
     }
 
+    func setInBackground(_ value: Bool) {
+        guard inBackground != value else { return }
+        inBackground = value
+        updateLooking()
+        updatePolling()
+    }
+
     private func updateLooking() {
-        guard isLooking else {
+        guard !inBackground, isLooking else {
             lookingGeneration &+= 1
             lookingTask?.cancel()
             lookingTask = nil
@@ -1487,7 +1477,7 @@ final class ModelsWork {
     }
 
     private func updatePolling() {
-        guard watchers > 0, hasUnfinishedDownloads else {
+        guard !inBackground, watchers > 0, hasUnfinishedDownloads else {
             pollGeneration &+= 1
             pollTask?.cancel()
             pollTask = nil
@@ -2098,3 +2088,12 @@ enum ModelSettingsModel {
         return isLMStudioInstalled || runWith == .lmstudio
     }
 }
+
+#if HG_TESTING
+extension ModelsWork {
+    func setOfferForTesting() {
+        suggested = [ModelOffer(repo: "sample/Bay", displayName: "Bay 3B", engine: "mlx", sizeBytes: 2200000000)]
+        hasLoadedSuggested = true
+    }
+}
+#endif

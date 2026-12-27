@@ -363,7 +363,7 @@ struct ChangesPage: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     if let changes = conversation.changes {
                         content(changes, proxy: proxy)
                     } else if let problem = conversation.changesProblem {
@@ -382,7 +382,6 @@ struct ChangesPage: View {
             }
             .focusable()
             .focused($isListFocused)
-            .focusEffectDisabled()
             .onKeyPress(characters: CharacterSet(charactersIn: "]jJ")) { press in
                 guard !isFindFocused, focusedCommentIDs.isEmpty,
                       press.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
@@ -556,6 +555,9 @@ struct ChangesPage: View {
 
         if !changes.files.isEmpty, !changes.guardFindings.isEmpty {
             guardFindingsSummary(buckets: buckets, proxy: proxy)
+                .task(id: changes.guardFindings) {
+                    await app.client?.sawTests(changes.guardFindings.map(\.id), sessionID: session.id)
+                }
         }
         if !changes.files.isEmpty, let readFirst = changes.readFirst, !readFirst.places.isEmpty {
             readFirstPlacesSummary(buckets: buckets, proxy: proxy)
@@ -794,7 +796,7 @@ struct ChangesPage: View {
             || !review.summary.isEmpty
             || !review.notes.isEmpty
         if shouldShow {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Sized.blockGap) {
                 if let problem = conversation.reviewProblem {
                     ProblemLine(text: problem) { conversation.dismissReviewProblem() }
                 }
@@ -837,7 +839,7 @@ struct ChangesPage: View {
                         }
                     }
                     if !buckets.visibleNotes.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: Sized.itemGap) {
                             ForEach(buckets.visibleNotes) { note in
                                 Button {
                                     jump(to: ChangesTarget(path: note.path, line: note.line), proxy: proxy)
@@ -885,22 +887,8 @@ struct ChangesPage: View {
                 Button {
                     jump(to: ChangesTarget(path: finding.path, line: finding.line, side: ChangesScrollAnchor.jumpSide(for: finding)), proxy: proxy)
                 } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: finding.line.map { "\(finding.path):\($0)" } ?? finding.path)
-                            .type(.macMonoSmall)
-                            .foregroundStyle(finding.clear ? HG.bad : HG.muted)
-                            .lineLimit(1)
-                            .truncationMode(.head)
-                        let detail = finding.fact.isEmpty ? finding.name : finding.fact
-                        if !detail.isEmpty {
-                            Text(verbatim: detail)
-                                .type(Sized.note)
-                                .foregroundStyle(finding.clear ? HG.ink : HG.muted)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    TestComparison(finding: finding)
+                        .accessibilityHint(finding.fact)
                 }
                 .buttonStyle(.row)
             }
@@ -1104,8 +1092,14 @@ struct ChangesPage: View {
             anchor = .top
         }
         scrollTask = Task { @MainActor in
-            // Let SwiftUI commit the newly opened file and mount its anchor ID before scrolling.
+            // Bring the file into the lazy stack before looking up a line inside it.
             await Task.yield()
+            guard !Task.isCancelled else { return }
+            let fileID = ChangesScrollAnchor.fileID(target.path)
+            if anchorID != fileID {
+                proxy.scrollTo(fileID, anchor: .top)
+                await Task.yield()
+            }
             guard !Task.isCancelled else { return }
             withAnimation(nil) {
                 proxy.scrollTo(anchorID, anchor: anchor)

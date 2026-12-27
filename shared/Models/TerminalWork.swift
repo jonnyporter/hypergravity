@@ -178,7 +178,7 @@ struct TerminalCreateRequest: Encodable, Equatable, Sendable {
 }
 
 /// Scrubbed scrollback response from `GET /api/terminals/{id}/log`.
-struct TerminalLogResponse: Decodable, Equatable, Sendable {
+struct TerminalLogResponse: BinaryResponse, Equatable, Sendable {
     var dataBase64: String?
     var text: String?
     var isHistory: Bool
@@ -187,6 +187,10 @@ struct TerminalLogResponse: Decodable, Equatable, Sendable {
         case text
         case dataBase64 = "data"
         case isHistory = "is_history"
+    }
+
+    init(bytes: Data) {
+        self.init(dataBase64: bytes.base64EncodedString())
     }
 
     init(dataBase64: String? = nil, text: String? = nil, isHistory: Bool = true) {
@@ -684,7 +688,7 @@ struct SetupStripState: Equatable, Sendable {
 
     var isVisible: Bool {
         guard isSupported, let status else { return false }
-        guard status.state == .running || status.state == .failed else { return false }
+        guard status.state == .running || status.state == .failed || (status.state == .ready && !status.line.isEmpty) else { return false }
         return dismissedKey != status.dismissalKey
     }
 
@@ -697,7 +701,9 @@ struct SetupStripState: Equatable, Sendable {
             return status.line.isEmpty
                 ? Copy.Setup.failed(status.missing.first ?? status.step ?? "setup")
                 : status.line
-        case .idle, .ready, .unknown:
+        case .ready:
+            return status.line
+        case .idle, .unknown:
             return ""
         }
     }
@@ -714,7 +720,7 @@ struct SetupStripState: Equatable, Sendable {
     mutating func update(_ newStatus: SetupStatus?) {
         status = newStatus
         isSupported = true
-        if newStatus == nil || newStatus?.state == .ready || newStatus?.state == .idle {
+        if newStatus == nil || (newStatus?.state == .ready && newStatus?.line == "") || newStatus?.state == .idle {
             dismissedKey = nil
         }
     }

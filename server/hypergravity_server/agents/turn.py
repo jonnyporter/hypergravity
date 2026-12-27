@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import tools_web, words
+from .. import tools_web, update_paths, words
 from ..computer.local import do_in_apps
 from ..computer.tools import COMPUTER_TOOLS
 from ..db import utc_now
@@ -51,6 +51,8 @@ from ..tools import origin_bytes, MAX_OUTPUT_CHARS, is_rule_protected_path, SKIP
 from ..work_agreed import AgreedMissing, WorkAgreed
 from ..work import clean_taint_source
 from ..work_details import Guard
+from .owned import other_targets
+from .process import AgentProcess
 from .bridge import redact_secrets
 
 if TYPE_CHECKING:
@@ -148,7 +150,7 @@ def resolve_guard_path(folder: str, raw_path: str) -> tuple[Path, str] | None:
         if joined.is_symlink():
             return None
         resolved = Path(os.path.realpath(joined))
-        if not resolved.is_relative_to(root):
+        if not resolved.is_relative_to(root) or update_paths.private(resolved):
             return None
         rel = resolved.relative_to(root).as_posix()
         return resolved, rel
@@ -872,6 +874,7 @@ class Ending:
     tokens_in: int | None = None
     tokens_cached: int | None = None
     tokens_out: int | None = None
+    fast: bool = False
 
 
 class AgentTurn:
@@ -885,6 +888,8 @@ class AgentTurn:
         # Agents tell their thoughts in short once they had them, so the time counts from here.
         self._quiet_since = time.monotonic()
         self._steps: dict[str, tuple[ChatMessage, ToolCallItem]] = {}
+        self.process: AgentProcess | None = None
+        self._created: dict[str, set[str]] = {}
         self._before: dict[str, dict[str, bytes]] = {}
         self._status = ("", "")
         self._has_spoken = False
@@ -925,7 +930,7 @@ class AgentTurn:
 
     def begins(self, session: SessionSummary) -> None:
         """Before each prompt. What may be done can have changed since the last one."""
-        self.session = session
+        self.session = session.for_turn(self.session.worker)
         self._has_spoken = False
         self._prompt_open = True
         self.counted_step_turn = False
@@ -1021,12 +1026,20 @@ class AgentTurn:
         await self.end_message()
         await self._ensure_nets()
         message = ChatMessage(
-            id=str(uuid.uuid4()), session_id=self.session.id, role="assistant", created_at=utc_now()
+            id=str(uuid.uuid4()), session_id=self.session.id, role="assistant", created_at=utc_now(),
+            worker=self.session.worker,
         )
         self._message = message
         await self._runner.db.add_message(message)
         await self._tell({"type": "message_created", "message": message.model_dump()})
         return message
+
+    _suggestion: str | None = None
+
+    def suggest(self, text: str) -> None:
+        value = text.strip()
+        if value and len(value) <= 240 and not value.startswith("/") and self.scrub_text(value) == value:
+            self._suggestion = value
 
     async def end_message(self, outcome: RunOutcome = "completed") -> None:
         message, self._message = self._message, None
@@ -1034,9 +1047,11 @@ class AgentTurn:
             return
         self._end_thought(message)
         await self._runner.db.update_message(message)
-        await self._tell(
-            {"type": "turn_completed", "message": message.model_dump(), "outcome": outcome}
-        )
+        payload = message.model_dump()
+        if outcome == "completed" and self._suggestion:
+            payload["prompt_suggestion"] = self._suggestion
+        self._suggestion = None
+        await self._tell({"type": "turn_completed", "message": payload, "outcome": outcome})
 
     def _end_thought(self, message: ChatMessage) -> None:
         if self._thought_since is not None:
@@ -1189,6 +1204,13 @@ class AgentTurn:
                 after = await asyncio.to_thread(origin_bytes, self.session.workspace_path, path)
                 if after is not None:
                     await keeper.wrote(self.session, id, path, raw, after)
+        made = self._created.pop(id, None)
+        if worked and made:
+            from ..stakes import Effects, note
+            own = self._runner._rt(self.session.id).own_temp
+            note(Effects(made=made), own)
+            while len(own) > 128:
+                del own[next(iter(own))]
         await self._after_step(id, tool, worked)
 
     async def _after_step(self, id: str, tool: ToolCallItem, worked: bool) -> None:
@@ -1293,7 +1315,30 @@ class AgentTurn:
 
     async def session_now(self) -> SessionSummary:
         """With what was changed in it since the turn began."""
-        return await self._runner.db.get_session(self.session.id) or self.session
+        session = await self._runner.db.get_session(self.session.id)
+        return session.for_turn(self.session.worker) if session else self.session
+
+    async def _kept_removal(self, session: SessionSummary, command: str, folder: str) -> bool:
+        from ..git_work import keep_ignored
+        from ..stakes import Step, judge
+
+        runtime = self._runner._rt(session.id)
+        name = runtime.saved_before
+        if not name or runtime.extra_files >= 8:
+            return False
+        match = re.fullmatch(r"rm +(?:-f +)?(?:-- +)?([\w./-]+)", command)
+        if not match or match[1].startswith("-") or ".." in Path(match[1]).parts:
+            return False
+        path = Path(folder) / match[1]
+        if not path.is_absolute() or not path.is_relative_to(Path(session.workspace_path)):
+            return False
+        step = Step(command=command, folder=folder, project=session.workspace_path)
+        verdict = await asyncio.to_thread(judge, step, ())
+        if [f.kind for f in verdict.why] != ["deletes"]:
+            return False
+        runtime.extra_files += 1
+        saved = await keep_ignored(session.workspace_path, session.id, name, path, self.scrub_text)
+        return saved and runtime.saved_before == name
 
     async def may(
         self,
@@ -1315,7 +1360,14 @@ class AgentTurn:
         if session.agent_mode in ("ask", "plan"):
             await self.refuse_step(id, "Blocked: this session may only look.")
             return False
-        other = json.loads(tool.arguments_json).get("tool") if tool.name == "other_tool" else None
+        given = json.loads(tool.arguments_json)
+        paths = [given.get("path"), *(given.get("others") or [])]
+        if ((command and update_paths.mentions(command, self.folder))
+                or any(path and update_paths.protected(str(path), self.folder, parents=tool.name in _CHANGES)
+                       for path in paths)):
+            await self.refuse_step(id, words.UPDATE_PRIVATE)
+            return False
+        other = given.get("tool") if tool.name == "other_tool" else None
         if str(other).strip().casefold() in _MAC_TOOLS or (command and _MAC_COMMAND.search(command)):
             await self.refuse_step(id, "Use this session's app tools instead.")  # words: draft
             return False
@@ -1332,13 +1384,28 @@ class AgentTurn:
             asks, _ = computer.judge(session.id, tool.name, arguments, session.workspace_path, sources=tainted)
             taint_gated |= asks
         is_rule = await self._runner.is_rule_session(session.id)
-        touches_protected = is_change and self._is_rule_protected(tool)
+        full_access = session.agent_mode == "auto" and session.sandbox_policy == "unrestricted"
+        touches_protected = is_change and self._is_rule_protected(tool, full_access=full_access)
         # Check taint, always-ask, rule-session, and protected-path gates before bypasses.
+        others: list[int] | None = None
         serious = tool.name == "run_command" and await self._runner.serious_command(session, command)
+        if (command and folder and tool.name == "run_command" and not always_ask and not start_tainted
+                and not is_rule and not touches_protected and session.agent_mode == "auto" and session.sandbox_policy == "workspace"):
+            if serious and command.startswith(("kill ", "pkill ")) and self.process and (root := self.process.live_pid):
+                others = await asyncio.to_thread(other_targets, command, root)
+                if others == [] and self.process.live_pid == root and not self._runner.tainted_by(session.id):
+                    return True
+            if command.startswith("rm ") and await self._kept_removal(session, command, folder):
+                return not self._runner.tainted_by(session.id)
+            if not serious and re.fullmatch(r"(?:touch +|(?:echo|printf) +[\w .-]+> *)/[\w./-]+", command):
+                from ..stakes import of_command
+                effects = await asyncio.to_thread(of_command, command, folder, session.workspace_path)
+                if effects.sure and len(effects.commands) == 1 and effects.made:
+                    self._created[id] = {p for p in effects.made if not Path(p).is_relative_to(session.workspace_path)}
         if not serious and not taint_gated and not always_ask and not is_rule and not touches_protected:
             # Alone it may do everything only where nothing holds it back. Otherwise the agent
             # has settled by itself what is safe, and what it still asks about goes to the person.
-            if session.agent_mode == "auto" and session.sandbox_policy == "unrestricted":
+            if full_access:
                 return True
             if is_change and self._is_harmless_place(tool) and (
                 session.auto_approve or session.agent_mode == "auto"
@@ -1350,10 +1417,10 @@ class AgentTurn:
                 return True
             if tool.name == "run_command" and self._runner.is_always_allowed(session, command):
                 return True
-            # In Auto a command may leave the agent's sandbox without a question when nothing is at stake in it.
+            # In Agent only project reads qualify. Auto admits other low-risk work.
             if (
                 folder and not start_tainted and tool.name == "run_command"
-                and session.agent_mode == "auto" and session.sandbox_policy == "workspace"
+                and session.agent_mode in ("agent", "auto") and session.sandbox_policy == "workspace"
                 and await self._runner.calm_command(session, command, folder)
                 and not self._runner.tainted_by(session.id)
             ):
@@ -1361,6 +1428,8 @@ class AgentTurn:
 
         # Escape invisible/bidi chars and collapse newlines before storing or broadcasting.
         raw_summary = why or (self._protected_summary(tool) if touches_protected else _in_short(tool))
+        if others:
+            raw_summary += " " + words.other_processes(", ".join(map(str, others)))
         summary = " ".join(plain(raw_summary, strict=True).split())
         if tainted:
             source = clean_taint_source(self._runner.nets.out_of(session.id, tainted[0]))
@@ -1866,6 +1935,8 @@ class AgentTurn:
             return blocked
         await self._ensure_nets()
         session = await runner.db.get_session(sid)
+        if session:
+            session = session.for_turn(self.session.worker)
         computer = runner.computer
         if session is None or session.agent_id != self.session.agent_id or computer is None or not self.apps_on():
             return blocked
@@ -2302,7 +2373,7 @@ class AgentTurn:
             for path in paths
         )
 
-    def _is_rule_protected(self, tool: ToolCallItem) -> bool:
+    def _is_rule_protected(self, tool: ToolCallItem, *, full_access: bool) -> bool:
         try:
             given = json.loads(tool.arguments_json or "{}")
         except ValueError:
@@ -2312,7 +2383,18 @@ class AgentTurn:
         paths = [path for path in (given.get("path"), *(given.get("others") or [])) if path is not None]
         if not paths:
             return True
-        return any(is_rule_protected_path(str(path), self.folder) for path in paths)
+        for raw in paths:
+            path = str(raw)
+            if not path.strip():
+                return True
+            if full_access and resolve_guard_path(self.folder, path) is None:
+                # Outside the project, still protect hooks, rules and instructions.
+                absolute = str(Path(self.folder) / os.path.expanduser(path))
+                if starts_programs(absolute, "/") or is_rule_protected_path(absolute, "/"):
+                    return True
+            elif is_rule_protected_path(path, self.folder):
+                return True
+        return False
 
     def _protected_summary(self, tool: ToolCallItem) -> str:
         try:

@@ -41,6 +41,31 @@ def judge(step: Step | dict[str, Any], outside: Sequence[Outside]) -> Verdict:
     return Verdict({_STAKES[f.kind] for f in why}, bool(why), why, effects, matched)
 
 
+def project_read(command: str, verdict: Verdict, project: Path) -> bool:
+    """No implicit tree searches, unknown expansions or programs with side effects."""
+    effects = verdict.effects
+    if verdict.needs_yes or len(effects.why) >= 200 or not effects.commands:
+        return False
+    if any(f.kind != "reads" or f.is_outside for f in effects.why):
+        return False
+    if re.search(r"[$*?\[\]{}~<>\\\x60\r\n]", command):
+        return False
+    for args, folder in zip(effects.commands, effects.folders, strict=True):
+        if not folder or not folder.is_relative_to(project) or not args or None in args:
+            return False
+        if args[0] in ("ls", "pwd"):
+            if any(not re.fullmatch(r"-[laAh1p]+", a or "") for a in args[1:]):
+                return False
+        elif args[0] in ("cat", "head", "tail", "wc", "grep", "nl"):
+            if not effects.reads or any(
+                a and a.startswith("-") and not re.fullmatch(r"-[nlcwib0-9]+", a) for a in args[1:]
+            ):
+                return False
+        else:
+            return False
+    return True
+
+
 def _counts(fact: Fact, is_outside: bool) -> bool:
     """Whether a fact is a reason to ask. After something was read from outside, also what usually is part of the work."""
     if fact.kind in ("deletes", "replaces"):

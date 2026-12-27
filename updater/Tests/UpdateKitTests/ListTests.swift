@@ -102,6 +102,9 @@ final class ListTests: XCTestCase {
         let list = try read(wrap(json))
         let both = try list.signed(by: ["a": key, "offline": spare])
         XCTAssertEqual(try UpdateList.verify(both, keys: ["offline": spare.publicKey.rawRepresentation]).number, 17)
+        let old = ["a": Curve25519.Signing.PrivateKey().publicKey.rawRepresentation,
+                   "offline": spare.publicKey.rawRepresentation]
+        XCTAssertEqual(try UpdateList.verify(both, keys: old).number, 17)
         XCTAssertThrowsError(try list.signed(by: [:]))
         let lines = Array(repeating: "\"a\"", count: 13).joined(separator: ",")
         XCTAssertThrowsError(try read(wrap(json.replacingOccurrences(of: "\"Hello\"", with: lines))))

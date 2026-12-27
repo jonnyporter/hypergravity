@@ -5,6 +5,8 @@ import SwiftUI
 struct MacView: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isInFront) private var inFront
     @State private var tools = MacToolsStore()
     var morningReport: SpeechScript.MorningReport? = nil
 
@@ -29,7 +31,7 @@ struct MacView: View {
             }
         }
         .background {
-            if let work = app.modelsWork {
+            if phase == .active, inFront, let work = app.modelsWork {
                 ModelsWorkWatcher(work: work)
             }
         }
@@ -64,6 +66,20 @@ private struct ModelsWorkWatcher: View {
             .onDisappear {
                 work.leave()
             }
+    }
+}
+
+struct WatchAgents: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isInFront) private var inFront
+    var enabled = true
+
+    func body(content: Content) -> some View {
+        let watching = enabled && phase == .active && inFront && app.isConnected
+        content.task(id: watching) {
+            if watching { await app.watchAgents() }
+        }
     }
 }
 
@@ -222,10 +238,7 @@ private struct MacOverview: View {
         .onChange(of: app.agents.isEmpty) { _, isEmpty in
             if !isEmpty { agentsRouteReturned404 = false }
         }
-        .task(id: app.isConnected) {
-            guard app.isConnected else { return }
-            await app.watchAgents()
-        }
+        .modifier(WatchAgents())
         .task(id: agentsProbeKey) {
             guard app.isConnected,
                   app.hasOverview,
@@ -518,7 +531,7 @@ private struct MacOverview: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(Copy.Workers.checkingStatus)
                     ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
-                        Text(usage.remainingWords())
+                        Text(usage.words())
                             .opacity(0.6)
                     }
                 }
@@ -529,11 +542,11 @@ private struct MacOverview: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if isInTable {
                         EmptyView()
-                    } else if let usageLine = workerEntry?.usageLine() {
+                    } else if let usageLine = workerEntry?.usageLines().first {
                         Text(usageLine)
                     } else {
                         ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
-                            Text(usage.remainingWords())
+                            Text(usage.words())
                         }
                     }
                     if let outlook = workerEntry?.outlook {
@@ -573,9 +586,9 @@ private struct MacOverview: View {
                             }
                         }
                         .buttonStyle(.macQuiet(HG.dim, .macNote, height: 20))
-                        if isExpanded, !isInTable, let extras = workerEntry?.usage.dropFirst(), !extras.isEmpty {
-                            ForEach(Array(extras.enumerated()), id: \.offset) { _, usage in
-                                Text(usage.remainingWords())
+                        if isExpanded, !isInTable, let extras = workerEntry?.usageLines().dropFirst(), !extras.isEmpty {
+                            ForEach(Array(extras.enumerated()), id: \.offset) { _, line in
+                                Text(line)
                             }
                         }
                     }
@@ -609,13 +622,17 @@ private struct MacOverview: View {
             if summary.showsSetup {
                 AgentSetup(
                     agent: agent,
+                    client: app.client,
                     isFilled: false,
                     signIn: { await app.signIn(to: agent.id) },
                     stop: { await app.stopSigningIn(to: agent.id) },
                     lookAgain: { await app.lookForAgents() }
                 )
             }
-            if summary.showsUpdateCopy, let updateCommand = agent.updateCommand {
+            if agent.canCheckUpdate == true, let client = app.client {
+                AgentProgramButton(agent: agent, client: client, updating: true) { await app.lookForAgents() }
+                    .id(agent.version)
+            } else if summary.showsUpdateCopy, let updateCommand = agent.updateCommand {
                 VStack(alignment: .leading, spacing: 6) {
                     if let outOfDateNote = summary.outOfDateNote {
                         Text.marked(outOfDateNote, code: Sized.mono, HG.muted)

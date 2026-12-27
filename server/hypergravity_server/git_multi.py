@@ -288,6 +288,7 @@ async def make_multi_copy(
     fetch_first: bool = False,
     approved_actions: Mapping[str, Mapping[str, str]] | None = None,
     approved_layout: Mapping[str, Mapping[str, str]] | None = None,
+    copy_folders: Mapping[str, Sequence[str]] | None = None,
     on_setup_update: Callable[[str, copy_setup.SetupRun], Awaitable[None] | None] | None = None,
 ) -> MultiCopy:
     """Creates `<copy_root>/<rel_path>` worktrees for writable Git repos and branch-tracked submodules."""
@@ -410,6 +411,7 @@ async def make_multi_copy(
                             session_id=session_id,
                             approved_actions=(approved_actions or {}).get(rid),
                             approved_layout=(approved_layout or {}).get(rid),
+                            copy_folders=(copy_folders or {}).get(rid, ()),
                             on_update=callback,
                         )
                     finally:
@@ -438,6 +440,7 @@ async def make_multi_copy(
                     session_id=session_id,
                     approved_actions=(approved_actions or {}).get(rid),
                     approved_layout=(approved_layout or {}).get(rid),
+                    copy_folders=(copy_folders or {}).get(rid, ()),
                     on_update=callback,
                 )
             if branch_err := pending_branch_errors.pop(rid, None):

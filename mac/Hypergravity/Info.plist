@@ -6,17 +6,6 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>Hypergravity</string>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>$(PRODUCT_BUNDLE_IDENTIFIER).project</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>hypergravity</string>
-			</array>
-		</dict>
-	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -44,6 +33,17 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER).project</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>hypergravity</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSApplicationCategoryType</key>
@@ -61,6 +61,8 @@
 	</array>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Hypergravity accesses your Desktop folder to work on projects and find or load models stored there.</string>
+	<key>NSDockTilePlugIn</key>
+	<string>DockTile.docktileplugin</string>
 	<key>NSDocumentsFolderUsageDescription</key>
 	<string>Hypergravity accesses your Documents folder to work on projects and find or load models stored there.</string>
 	<key>NSDownloadsFolderUsageDescription</key>

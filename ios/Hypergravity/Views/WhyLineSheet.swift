@@ -103,8 +103,7 @@ struct WhyLineSheet: View {
             Text(verbatim: Copy.Main.place(target.file, line: target.line))
                 .type(.monoSmall)
                 .foregroundStyle(HG.muted)
-                .lineLimit(1)
-                .truncationMode(.head)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
                 .accessibilityLabel(Copy.Main.place(target.file, line: target.line))
 
@@ -261,7 +260,7 @@ struct WhyLineSheet: View {
                         Text(verbatim: note)
                             .type(.label)
                             .foregroundStyle(HG.muted)
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

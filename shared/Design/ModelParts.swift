@@ -732,6 +732,7 @@ enum GetModelRow: Equatable, Sendable {
         let activeRepo: String
         let activeVariant: String?
         let details: OfferDetails
+        var alternative: OfferVariantChoice? = nil
     }
 
     struct ModelPresentation: Equatable, Sendable {
@@ -906,7 +907,8 @@ enum GetModelRow: Equatable, Sendable {
 
         let action: OfferAction?
         let isFilled: Bool
-        if effectiveRoomLine != nil {
+        let tooLarge = device == .phone && activeVariant.fit == .no
+        if effectiveRoomLine != nil || tooLarge {
             action = nil
             isFilled = false
         } else if offer.gated {
@@ -929,16 +931,21 @@ enum GetModelRow: Equatable, Sendable {
             pageURL: pageURL
         )
 
+        let alternative = tooLarge ? offer.variants.filter {
+            $0.fit != .no && $0.sizeBytes > 0 &&
+                Self.effectiveRoomLine(for: offer, variant: $0, isDefault: $0.id == defaultVariant.id) == nil
+        }.max { $0.sizeBytes < $1.sizeBytes } : nil
         return .offer(OfferPresentation(
             displayName: offer.displayName,
-            subtitle: subtitle,
+            subtitle: tooLarge ? Copy.Models.fitTooLarge : subtitle,
             sizeText: ModelRowWords.sizeText(bytes: activeVariant.sizeBytes),
             action: action,
             isFilled: isFilled,
             isDisabled: isStarting,
             activeRepo: activeVariant.repo,
             activeVariant: targetVariant,
-            details: details
+            details: details,
+            alternative: details.variants.first { $0.id == alternative?.id }
         ))
     }
 
@@ -1586,23 +1593,20 @@ struct ModelListRow: View {
                             accessibilityFooterItems
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.bottom, 8)
                 }
             } else {
                 HStack(spacing: 14) {
                     openButton(subtitle: subtitle, includesSize: true)
-                    Group {
-                        if offers.isEmpty {
-                            Color.clear.frame(width: 0, height: 1).accessibilityHidden(true)
-                        } else {
-                            HStack(spacing: 14) {
-                                ForEach(offers, id: \.self) { offer in
-                                    offerButton(offer)
-                                }
+                    if !offers.isEmpty {
+                        HStack(spacing: 14) {
+                            ForEach(offers, id: \.self) { offer in
+                                offerButton(offer)
                             }
                         }
+                        .frame(minWidth: actionWidth, alignment: .trailing)
                     }
-                    .frame(minWidth: actionWidth, alignment: .trailing)
                 }
             }
             #else
@@ -1616,6 +1620,7 @@ struct ModelListRow: View {
                         phoneFooterItems
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.bottom, 6)
             }
             #endif

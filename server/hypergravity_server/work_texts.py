@@ -236,7 +236,15 @@ class _DraftTurn:
     def has_change(self, id: str) -> bool:
         return False
 
-    async def may(self, id: str, *, command: str | None = None, why: str = "") -> bool:
+    async def may(
+        self,
+        id: str,
+        *,
+        command: str | None = None,
+        why: str = "",
+        always_ask: bool = False,
+        folder: str = "",
+    ) -> bool:
         return False
 
     async def answer_to(self, id: str, question: str, options: list[str]) -> str:

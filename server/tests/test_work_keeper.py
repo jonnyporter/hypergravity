@@ -19,6 +19,23 @@ from hypergravity_server.projects import Projects
 from hypergravity_server.work_keeper import WorkKeeper
 
 
+async def test_automatic_copy_has_packages_before_first_message(office: Office) -> None:
+    repo = office.repo
+    (repo / ".gitignore").write_text("node_modules/\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "Dependencies")
+    (repo / "node_modules").mkdir()
+    (repo / "node_modules/lib").write_text("available")
+    session = await office.copy()
+    path = Path(session.workspace_path) / "node_modules/lib"
+    assert path.read_text() == "available"
+    status = await office.desk.runner.db.get_copy_setup_run_for_session(session.id)
+    assert status and status.line == words.cloned_folders(["node_modules"])
+    path.write_text("worked on")
+    await office.keeper.created(session)
+    assert path.read_text() == "worked on"
+
+
 async def test_from_the_question_to_the_change(office: Office) -> None:
     session = await office.desk.session("claude")
     # Someone else has work of their own in the same folder.

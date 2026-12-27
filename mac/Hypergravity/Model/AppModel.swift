@@ -239,7 +239,7 @@ final class AppModel {
     /// How a session stood when it was opened. It keeps its place in the list while it is read.
     @ObservationIgnored private var kept: [String: Work] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
-    @ObservationIgnored private var pause: Task<Void, Never>?
+    @ObservationIgnored private var wake: AsyncStream<Void>.Continuation?
     @ObservationIgnored private var overviewAt: ContinuousClock.Instant?
     @ObservationIgnored private var rawApprovals: [ApprovalRequest] = []
     @ObservationIgnored private var deciding: Set<String> = []
@@ -282,6 +282,21 @@ final class AppModel {
     }
 
     #if HG_TESTING
+    func setOffersForTesting() {
+        guard let client else { return }
+        let work = ModelsWork(client)
+        work.take(ModelsResponse(models: models, engines: ["mlx": EngineStatus(there: true)]))
+        work.setOfferForTesting()
+        modelsWork = work
+    }
+
+    func setOverviewForTesting(models: [ModelInfo], agents: [AgentInfo]) {
+        self.models = models
+        self.agents = agents
+        hasOverview = true
+        isConnected = true
+    }
+
     func setClientForTesting(_ client: APIClient?) {
         self.client = client
         projectWorks = [:]
@@ -400,10 +415,19 @@ final class AppModel {
         }
         loop = Task { [weak self] in
             while !Task.isCancelled {
-                guard let seconds = await self?.lookAndPlan() else { return }
-                let pause = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
-                self?.pause = pause
-                await pause.value
+                // Arm before reading. A change during the read must wake the next pass too.
+                let (stream, signal) = AsyncStream<Void>.makeStream()
+                guard self != nil else { return }
+                self?.wake = signal
+                let seconds = await self?.lookAndPlan()
+                let timer = seconds.map { delay in
+                    Task {
+                        try await Task.sleep(for: .seconds(delay))
+                        signal.finish()
+                    }
+                }
+                for await _ in stream {}
+                timer?.cancel()
             }
         }
     }
@@ -411,7 +435,7 @@ final class AppModel {
     func stop() async {
         activityTask?.cancel()
         loop?.cancel()
-        pause?.cancel()
+        wake?.finish()
         undoExpiryTask?.cancel()
         undoExpiryTask = nil
         keepAwake.update(false)
@@ -438,16 +462,22 @@ final class AppModel {
             projectsNextAt = nil
             needsModelSettingsRefresh = true
         }
-        pause?.cancel()
+        wake?.finish()
     }
 
-    private func lookAndPlan() async -> Double {
+    private func lookAndPlan() async -> Double? {
         await look()
         guard supervisor.running != nil, isConnected else { return 0.3 }
-        if loading != nil { return 0.4 }
+        if visibleWindows > 0, loading != nil { return 0.4 }
         let isWorking = sessions.contains { $0.isActive || $0.isWaiting }
-        if visibleWindows > 0 { return isWorking ? 1.5 : 3 }
-        return isWorking ? 3 : 8
+        return Self.nextRead(visible: visibleWindows > 0, working: isWorking,
+                             watching: events?.watchesSessions == true, oldPhones: hadPhonesBefore)
+    }
+
+    static func nextRead(visible: Bool, working: Bool, watching: Bool, oldPhones: Bool) -> Double? {
+        if visible { return working ? 1.5 : 3 }
+        if watching && !oldPhones { return nil }
+        return working ? 3 : 8
     }
 
     // MARK: - Reading
@@ -496,8 +526,10 @@ final class AppModel {
             nextNightCheck = Date().addingTimeInterval(20)
             Task { await refreshNight() }
         }
-        scheduleProjectsRefresh(client, running: running)
-        await lookAtModels(client)
+        if visibleWindows > 0 {
+            scheduleProjectsRefresh(client, running: running)
+            await lookAtModels(client)
+        }
         // Its person stands there with the phone.
         if hadPhonesBefore { await lookForPhones() }
     }
@@ -519,6 +551,10 @@ final class AppModel {
         if let client {
             rulesList = RulesListModel(client: client, device: .mac)
             events = EventsSocket(client: client)
+            events?.onSessionsChanged = { [weak self] in
+                guard let self, self.visibleWindows == 0 else { return }
+                self.refresh()
+            }
             events?.onSessionPurged = { [weak self] in self?.receivePurge($0) }
             nextNightCheck = .distantPast
             supportsWeek = true
@@ -648,6 +684,7 @@ final class AppModel {
         if sameInProject != openSame { sameInProject = openSame }
         let newIDs = Set(new.map(\.id))
         MessageDrafts.shared.reconcile(newIDs, archived: archivedCount, client: client)
+        Outbox.shared.connected(client)
         let previousArchivedCount = self.archivedCount
         let archivedGrew: Bool
         if let newCount = archivedCount {
@@ -701,7 +738,7 @@ final class AppModel {
         }
     }
 
-    private func showSessions() {
+    private func showSessions(workOnly: Bool = false) {
         let activeIDs = Set(confirmed.map(\.id))
         let unarchiving = cachedSessions.values.filter { cached in
             !activeIDs.contains(cached.id)
@@ -712,12 +749,15 @@ final class AppModel {
             .filter { !deleting.contains($0.id) }
             .map { changes[$0.id]?.applied(to: $0) ?? $0 }
         let changed = sessions != shown
-        if changed || !hasSessions { MacSpotlightIndex.update(shown) }
+        // The Mac indexes title, folder and date. A line of progress changes none of them.
+        if !hasSessions || (changed && !workOnly) { MacSpotlightIndex.update(shown) }
         if changed {
+            groupCache.changed(from: sessions, to: shown)
             sessions = shown
-            groupCache.invalidate()
         }
+        #if !HG_JOURNEYS
         syncPreviewStores()
+        #endif
         keepPlaces(shown)
         let sorted = groupCache.groups(order: preferences.listOrder, kept: kept) {
             SessionGroups(shown, kept: kept, order: preferences.listOrder, projects: projects)
@@ -761,7 +801,7 @@ final class AppModel {
             guard confirmed[index].work != work else { return }
             confirmed[index].work = work
             savedCount += 1
-            showSessions()
+            showSessions(workOnly: true)
             if hasSessions { onNotificationSnapshot(confirmed, rawApprovals, questions, false) }
             return
         }
@@ -817,7 +857,7 @@ final class AppModel {
     /// Models, memory and phones change slowly and cost LM Studio a question each time.
     private func lookAtModels(_ client: APIClient) async {
         if loading != nil, !isOldHelper {
-            let new = try? await client.fetchLoading()
+            let new: ModelLoading? = try? await client.fetchLoading()
             if new == nil { overviewAt = nil }
             if new != nil || !isLoadingHere {
                 loading = new
@@ -915,7 +955,7 @@ final class AppModel {
         let phonesSeq = phonesFetchSeq
         async let settings = client.fetchHelperSettings()
         async let phones = client.fetchPhones()
-        async let loading = client.fetchLoading()
+        async let loading: ModelLoading? = client.fetchLoading()
         if let new = try? await settings, new != self.settings { self.settings = new }
         if let new = try? await phones { take(new, startedAt: phonesSeq, generation: phonesGeneration) }
         if let new = try? await loading, (new != nil || !isLoadingHere), new != self.loading {
@@ -2197,6 +2237,15 @@ final class AppModel {
     }
 
     /// Which sessions work on something, for the question before quitting.
+    var usingVoice: Bool {
+        conversations.values.contains {
+            switch $0.voice.state.phase {
+            case .idle, .failed: false
+            default: true
+            }
+        }
+    }
+
     var busySessions: [SessionSummary] { sessions.filter { $0.isActive || $0.isWaiting } }
 
     var newestProjectPath: String? {
@@ -3352,7 +3401,7 @@ extension UpdateSessionRequest {
     init(_ change: SessionChanges) {
         self.init(
             title: change.title, agentID: change.worker?.agentID, modelID: change.worker?.modelID,
-            reasoningEffort: change.effort, agentMode: change.mode,
+            fast: change.fast, reasoningEffort: change.effort, agentMode: change.mode,
             sandboxPolicy: change.sandbox, contextLength: change.context, autoApprove: change.approvesEverything,
             workspacePath: change.folder,
             pinned: change.pinned,

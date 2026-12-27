@@ -679,6 +679,8 @@ class NightRunner:
         guard_synced = bool(tree and record is not None and record.guard_tree == tree)
         if guard_synced:
             blocked = [f for f in active_guard_findings(record) if f.clear]
+            if not blocked and active_guard_findings(record):
+                return _EvalDecision(action="needs_you", pending_kind="tests_bent", pending_text=words.TEST_REVIEW)
             if blocked:
                 paths = list(dict.fromkeys(f.path for f in blocked))
                 return _EvalDecision(
@@ -796,6 +798,8 @@ class NightRunner:
 
         if facts is not None and facts.tree and record is not None and record.guard_tree == facts.tree:
             blocked = [f for f in active_guard_findings(record) if f.clear]
+            if not blocked and active_guard_findings(record):
+                return _EvalDecision(action="needs_you", pending_kind="tests_bent", pending_text=words.TEST_REVIEW)
             if blocked:
                 paths = list(dict.fromkeys(f.path for f in blocked))
                 return _EvalDecision(

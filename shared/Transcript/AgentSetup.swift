@@ -4,6 +4,7 @@ import SwiftUI
 /// in to it is.
 struct AgentSetup: View {
     let agent: AgentInfo
+    var client: APIClient?
     /// Off where several of them stand on one page.
     var isFilled = true
     /// Both say what went wrong, if something did.
@@ -22,7 +23,7 @@ struct AgentSetup: View {
         let signingIn = agent.signIn
         // The code belongs to the device on which someone has asked for it.
         let isHere = signingIn?.on == AgentInfo.Device.this.rawValue
-        let words = refusal ?? agent.signInWords() ?? agent.problem ?? ""
+        let words = refusal ?? agent.signInWords() ?? agent.setupProblem ?? ""
         VStack(alignment: .leading, spacing: 12) {
             Text.marked(words, code: Sized.mono)
                 .type(Sized.text)
@@ -45,7 +46,11 @@ struct AgentSetup: View {
                     plain(signingIn.hasFailed ? Copy.Agents.dismiss : Copy.Agents.cancel, stop)
                 }
             } else {
-                help(words)
+                if let client, agent.kind == .builtin, agent.state == .missing, agent.install != nil {
+                    AgentProgramButton(agent: agent, client: client, isFilled: isFilled, lookAgain: lookAgain)
+                } else {
+                    help(words)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -132,5 +137,114 @@ struct AgentSetup: View {
 
     private static func page(_ link: String?) -> URL? {
         link.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }
+    }
+}
+
+/// Setup has its own terminal because a first installation needs no project.
+struct AgentProgramButton: View {
+    let agent: AgentInfo
+    let client: APIClient
+    var updating = false
+    var isFilled = true
+    let lookAgain: () async -> Void
+    @State private var busy = false
+    @State private var output = ""
+    @State private var latest: String?
+    @State private var manager: String?
+    private struct Release: Decodable {
+        let latest: String?
+        let manager: String?
+        let copy: String?
+    }
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if let manager { Text(verbatim: manager).font(.caption) }
+            if let latest {
+                Text(Copy.Agents.versions(agent.version ?? "", latest)).font(.caption)
+            }
+            Button(updating ? (latest == nil ? Copy.Agents.checkUpdate : Copy.Agents.updateAgent) : Copy.Install.install) {
+                busy = true
+                Task { await run() }
+            }
+            .mainButton(isFilled: isFilled, size: .small)
+            .disabled(busy)
+            if busy { ProgressView() }
+            if !output.isEmpty {
+                ScrollView {
+                    Text(verbatim: output)
+                        .type(Sized.mono)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+                .codeSurface()
+                .accessibilityLabel(Copy.Terminal.title)
+            }
+        }
+    }
+
+    @MainActor private func run() async {
+        defer { busy = false }
+        do {
+            let id = try ProjectPath.segment(agent.id)
+            let tab: TerminalTab
+            if updating {
+                guard latest != nil else {
+                    let release: Release = try await client.send(method: "GET", path: "/api/agents/\(id)/update")
+                    manager = release.manager
+                    if let command = release.copy {
+                        output = Copy.Agents.versions(agent.version ?? "", release.latest ?? "") + "\n" + command
+                    } else {
+                        latest = release.latest
+                        output = latest == nil ? Copy.Agents.noUpdate : ""
+                    }
+                    return
+                }
+                latest = nil
+                tab = try await client.send(
+                    method: "POST", path: "/api/agents/\(id)/update", body: [String: String]()
+                )
+            } else {
+                tab = try await client.send(
+                    method: "POST", path: "/api/agents/\(id)/install", body: [String: String]()
+                )
+            }
+            guard let group = tab.sessionID else { return }
+            while !Task.isCancelled {
+                let current = try await client.fetchTerminals(sessionID: group).first { $0.id == tab.id }
+                let log: TerminalLogResponse = try await client.send(
+                    method: "GET", path: try TerminalPath.terminalLog(tab.id),
+                    queryItems: [URLQueryItem(name: "as_text", value: "true")]
+                )
+                output = log.decodedText
+                if current?.status != .running { break }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            await lookAgain()
+        } catch {
+            output = error.localizedDescription
+        }
+    }
+}
+
+struct SpeedChoice: View {
+    let session: SessionSummary
+    let agents: [AgentInfo]
+    let working: Bool
+    let choose: (Bool) -> Void
+
+    var body: some View {
+        if let agent = agents.first(where: { $0.id == session.agentID }),
+           let model = agent.models.first(where: { $0.id == (session.modelID == "default" ? agent.defaultModel : session.modelID) }),
+           let price = model.fastDescription {
+            Toggle(isOn: Binding(get: { session.fast }, set: choose)) {
+                VStack(alignment: .leading) {
+                    Text(Copy.Agents.speedFast)
+                    Text(verbatim: price).font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .disabled(working)
+        }
     }
 }

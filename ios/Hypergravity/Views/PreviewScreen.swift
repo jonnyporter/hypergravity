@@ -7,6 +7,9 @@ import WebKit
 struct PreviewScreen: View {
     @ObservedObject var chat: ChatModel
     @StateObject private var model: PreviewScreenModel
+    @State private var showsErrors = false
+    @State private var target = CGPoint(x: 0.5, y: 0.5)
+    @State private var askingToBoot: SimulatorInfo?
     @Environment(\.scenePhase) private var scenePhase
 
     init(chat: ChatModel) {
@@ -41,6 +44,23 @@ struct PreviewScreen: View {
             await model.look()
         }
         .onDisappear { model.close() }
+        .confirmationDialog(Copy.Screen.labelBootSimulator, isPresented: Binding(
+            get: { askingToBoot != nil }, set: { if !$0 { askingToBoot = nil } }
+        ), presenting: askingToBoot) { sim in
+            Button(sim.name) { Task { await model.boot(sim) } }
+        }
+        .sheet(isPresented: $showsErrors) {
+            VStack {
+                Button(Copy.List.done) { showsErrors = false }.frame(minHeight: 44)
+                Text(Copy.Preview.consoleTitle).font(.headline)
+                ScrollView {
+                    ForEach(Array(model.console.recent.enumerated()), id: \.offset) { _, error in
+                        Text(verbatim: error).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        Rule()
+                    }
+                }
+            }.padding()
+        }
         .sheet(isPresented: $model.showsProof) { PreviewProofSheet(chat: chat) }
     }
 
@@ -87,6 +107,10 @@ struct PreviewScreen: View {
                             }
                         }
                     }
+                    if model.console.count > 0 {
+                        Button(Copy.Preview.consoleTitle + " (\(model.console.count))") { showsErrors = true }
+                            .foregroundStyle(HG.bad).frame(minHeight: 44)
+                    }
                     Button(Copy.Preview.reload) { model.reload() }
                     Menu(model.size.label) {
                         ForEach([PreviewSize.fit, .phone, .desktop]) { size in
@@ -127,18 +151,24 @@ struct PreviewScreen: View {
 
     @ViewBuilder
     private var simulatorPage: some View {
-        if let udid = model.udid {
-            if (model.simulators?.count ?? 0) > 1 {
+        if let line = model.line { note(line, isProblem: true) }
+        if model.booting { ProgressView() }
+        if let choices = model.simulators, !choices.isEmpty, choices.count > 1 || model.udid == nil {
+            let udid = model.udid
                 Menu(model.simulators?.first { $0.udid == udid }?.name ?? Copy.Preview.simulator) {
                     ForEach(model.simulators ?? []) { sim in
-                        Button(sim.name) { model.choose(sim.udid) }
+                        Button(sim.name) {
+                            if sim.isBooted { model.choose(sim.udid) }
+                            else { askingToBoot = sim }
+                        }
                     }
                 }
                 .type(.label)
                 .foregroundStyle(HG.muted)
                 .frame(minHeight: 44)
-            }
-            if let line = model.line { note(line, isProblem: true) }
+                .disabled(model.booting)
+        }
+        if let udid = model.udid {
             Button(Copy.Preview.point) { model.isPointing.toggle() }
                 .type(.label)
                 .foregroundStyle(model.isPointing ? HG.accentText : HG.muted)
@@ -152,7 +182,18 @@ struct PreviewScreen: View {
                         .frame(width: space.size.width, height: space.size.height)
                         .contentShape(Rectangle())
                         .onTapGesture { point in model.tapped(point, in: space.size) }
-                        .accessibilityLabel(Copy.Preview.simulator)
+                        .accessibilityRepresentation {
+                            VStack {
+                                Slider(value: $target.x, in: 0...1, step: 0.01) { Text(Copy.Preview.across) }
+                                Slider(value: $target.y, in: 0...1, step: 0.01) { Text(Copy.Preview.down) }
+                                Button(model.isPointing ? Copy.Preview.point : Copy.Preview.tapHere) {
+                                    model.activate(target)
+                                }
+                            }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel(Copy.Preview.simulator)
+                        }
+                        .onChange(of: udid) { target = CGPoint(x: 0.5, y: 0.5) }
                 } else {
                     Text(Copy.Preview.looking)
                         .type(.small)
@@ -186,6 +227,8 @@ final class PreviewScreenModel: ObservableObject {
     @Published var isSimulator = false
     @Published var line: String?
     @Published var showsProof = false
+    @Published var console = PhoneConsole()
+    @Published var booting = false
     /// `nil` when the Mac has no simulator to offer.
     @Published var simulators: [SimulatorInfo]?
     @Published var udid: String?
@@ -198,6 +241,7 @@ final class PreviewScreenModel: ObservableObject {
     init(chat: ChatModel) {
         self.chat = chat
         bridge = PreviewBridge(client: chat.client, sessionID: chat.session.id)
+        bridge.onError = { [weak self] in self?.console.record($0) }
         bridge.onPointed = { [weak self] body in self?.pointed(body) }
     }
 
@@ -215,9 +259,26 @@ final class PreviewScreenModel: ObservableObject {
         }
         let found = try? await chat.client.fetchSimulatorsStatus()
         if let found, found.isSupported {
-            let booted = (found.value ?? []).filter { $0.isBooted && ($0.isFree || $0.inUseBySession == chat.session.id) }
-            simulators = booted
+            let choices = (found.value ?? []).filter { $0.available(to: chat.session.id) }
+            simulators = choices
+            let booted = choices.filter(\.isBooted)
             if !booted.contains(where: { $0.udid == udid }) { udid = booted.first?.udid }
+        }
+    }
+
+    func boot(_ sim: SimulatorInfo) async {
+        guard !booting, simulators?.contains(sim) == true else { return }
+        booting = true
+        defer { booting = false }
+        line = nil
+        do {
+            let result = try await chat.client.bootSimulator(.init(udid: sim.udid, confirmSecond: true))
+            await look()
+            let id = result.udid ?? sim.udid
+            if simulators?.contains(where: { $0.udid == id && $0.isBooted }) == true { choose(id) }
+            else { line = result.line ?? Copy.Preview.noBootedSimulator }
+        } catch {
+            if !error.isCancellation { line = error.localizedDescription }
         }
     }
 
@@ -292,14 +353,16 @@ final class PreviewScreenModel: ObservableObject {
         }
         socket.start()
         defer { socket.close() }
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(30))
-        }
+        await waitForCancellation()
     }
 
     func tapped(_ point: CGPoint, in space: CGSize) {
-        guard let udid, let frame,
-              let spot = PreviewPointing.fraction(of: point, picture: frame.size, in: space) else { return }
+        guard let frame, let spot = PreviewPointing.fraction(of: point, picture: frame.size, in: space) else { return }
+        activate(spot)
+    }
+
+    func activate(_ spot: CGPoint) {
+        guard let udid, let frame, (0...1).contains(spot.x), (0...1).contains(spot.y) else { return }
         if isPointing {
             guard chat.pins.count < PreviewPin.maxPerMessage else {
                 line = Copy.Preview.pinLimit
@@ -334,6 +397,21 @@ private struct PreviewPageView: UIViewRepresentable {
         let scripts = configuration.userContentController
         scripts.addUserScript(WKUserScript(source: PreviewSocket.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         scripts.add(model.bridge, name: PreviewSocket.handlerName)
+        scripts.add(model.bridge, name: "hgPageError")
+        scripts.addUserScript(WKUserScript(source: """
+        (() => {
+          const send = message => {
+            try { window.webkit.messageHandlers.hgPageError.postMessage(String(message).slice(0, 1000)); } catch {}
+          };
+          const original = console.error;
+          console.error = function(...args) {
+            try { send(args.map(x => String(x)).join(' ')); } catch {}
+            return original.apply(this, args);
+          };
+          addEventListener('error', e => { if (e.message) send(e.message); });
+          addEventListener('unhandledrejection', e => send(e.reason));
+        })();
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         scripts.addUserScript(WKUserScript(
             source: PreviewPointing.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         scripts.add(model.bridge, contentWorld: .defaultClient, name: PreviewPointing.handlerName)
@@ -372,6 +450,10 @@ private struct PreviewPageView: UIViewRepresentable {
         }
 
         @MainActor
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            model.console = PhoneConsole()
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             model.tellPointing()
         }

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-DriverKind = Literal["claude", "codex", "acp"]
+DriverKind = Literal["claude", "codex", "acp", "pi", "muse"]
 AccountEnvKind = Literal["claude", "codex", "xdg"]
 Version = tuple[int, ...]
 
@@ -77,6 +77,8 @@ ADAPTERS: dict[str, AdapterSpec] = {
     ),
     "opencode": AdapterSpec(
         id="opencode",
+        install_page="https://opencode.ai/docs/",
+        install_command="curl -fsSL https://opencode.ai/v2/install | bash",
         name="OpenCode",
         program="opencode",
         driver_kind="acp",
@@ -87,6 +89,8 @@ ADAPTERS: dict[str, AdapterSpec] = {
     ),
     "kiro": AdapterSpec(
         id="kiro",
+        install_page="https://kiro.dev/docs/getting-started/installation/",
+        install_command="curl -fsSL https://cli.kiro.dev/install | bash",
         name="Kiro",
         program="kiro-cli",
         driver_kind="acp",
@@ -97,6 +101,8 @@ ADAPTERS: dict[str, AdapterSpec] = {
     ),
     "copilot": AdapterSpec(
         id="copilot",
+        install_page="https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+        install_command="npm install -g @github/copilot --registry=https://registry.npmjs.org/",
         name="GitHub Copilot",
         program="copilot",
         driver_kind="acp",
@@ -105,8 +111,32 @@ ADAPTERS: dict[str, AdapterSpec] = {
         update_command="npm update -g @github/copilot",
         account_env="xdg",
     ),
+    "pi": AdapterSpec(
+        id="pi", name="Pi", program="pi", driver_kind="pi", oldest=(0, 84, 3),
+        install_command="npm install -g --ignore-scripts @earendil-works/pi-coding-agent --registry=https://registry.npmjs.org/",
+        install_page="https://pi.dev", update_command="pi update",
+    ),
+    "muse": AdapterSpec(
+        id="muse", name="Muse Code", program="muse", driver_kind="muse",
+        install_command="curl -fsSL https://dev.meta.ai/install.sh | bash",
+        install_page="https://dev.meta.ai/docs/muse-code", sign_in=("login",),
+    ),
+    "fx": AdapterSpec(
+        id="fx",
+        name="fx",
+        program="fx",
+        driver_kind="acp",
+        acp_args=("acp",),
+        oldest=(0, 0, 13),
+        install_command="curl -fsSL https://fx.sh/setup.sh | bash",
+        install_page="https://fx.sh",
+        sign_in=("login",),
+        update_command="fx upgrade",
+    ),
     "grok": AdapterSpec(
         id="grok",
+        install_page="https://grok.com/build",
+        install_command="curl -fsSL https://grok.com/product/build/install.sh | bash",
         name="Grok Build",
         program="grok",
         driver_kind="acp",

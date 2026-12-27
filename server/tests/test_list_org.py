@@ -438,6 +438,23 @@ def test_undo_delete_prechecks_copy_and_preserves_work_record(
     assert copy.exists()
 
 
+@pytest.mark.parametrize("undo", [False, True])
+def test_removed_sessions_need_no_work_at_shutdown(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, undo: bool,
+) -> None:
+    monkeypatch.setattr(main, "UNDO_DELETE_SECONDS", 0.05)
+    state = client.app.state  # type: ignore[attr-defined]
+    sid = client.post("/api/sessions", json={"workspace_path": str(tmp_path)}).json()["id"]
+    assert client.delete(f"/api/sessions/{sid}", params={"undo": undo}).is_success
+    assert client.portal is not None
+    deadline = time.monotonic() + 4
+    while (sid in state.work.records or sid in state.agent._runtimes) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert sid not in state.work.records
+    assert sid not in state.agent._runtimes
+    assert sid not in state.work._steps
+
+
 def test_delayed_purge_removes_copy_snapshots_and_broadcasts_new_kept(
     client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1358,6 +1375,34 @@ async def test_look_now_stops_when_paused_during_turn_or_engine_ask(
         assert asked_count == 1
         assert rec.facts is None
         assert rec.seen is True
+
+
+async def test_empty_later_queue_waits_for_a_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(work_steps, "_LOOK_EVERY", 0.05)
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        db = app.state.db
+        steps = app.state.steps
+        await steps.close()
+        made = await db.create_session(title="Clock", workspace_path=str(tmp_path), agent_id="claude", model_id="default")
+        reads = 0
+        waiting = db.sessions_waiting_later
+
+        async def counted() -> list[tuple[str, str]]:
+            nonlocal reads
+            reads += 1
+            return await waiting()
+
+        monkeypatch.setattr(db, "sessions_waiting_later", counted)
+        await steps.start()
+        await asyncio.sleep(0.2)
+        assert reads == 1
+        past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        await db.update_session(made.id, later_until=past)
+        async with asyncio.timeout(3):
+            while (await db.get_session(made.id)).later_until is not None:
+                await asyncio.sleep(0.02)
+        assert reads >= 2
 
 
 async def test_watch_the_clock_survives_transient_sessions_waiting_later_error(

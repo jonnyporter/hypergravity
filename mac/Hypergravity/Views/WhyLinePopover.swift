@@ -273,8 +273,7 @@ struct WhyLinePopover: View {
             Text(verbatim: target.displayLocation)
                 .type(.macMonoSmall)
                 .foregroundStyle(HG.muted)
-                .lineLimit(1)
-                .truncationMode(.head)
+                .fixedSize(horizontal: false, vertical: true)
                 .help(target.displayLocation)
             Rule()
             content

@@ -3,6 +3,7 @@ import SwiftUI
 /// Nothing is chosen: the black hole, inline first-start setup when needed, starters, and one
 /// message box that starts a session or queues it until a downloading model is ready.
 struct StartView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -45,6 +46,7 @@ struct StartView: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, 24)
             } else if layout == .loading {
+                Text(Copy.FirstStart.loadingWork).type(.macRow).foregroundStyle(HG.muted)
                 GeometryReader { proxy in
                     let size = min(420, max(160, min(proxy.size.height, proxy.size.width)))
                     QuietHole(size: size * 0.6)
@@ -60,7 +62,7 @@ struct StartView: View {
                             whoSection(worker: worker)
                             whereSection(selectedFolder: selectedFolder)
                         }
-                        if !starters.isEmpty {
+                        if let selectedFolder, selectedFolder != ConversationDisplay.questionFolder, !starters.isEmpty {
                             startersSection
                         }
                         if importEntry.showsLink {
@@ -85,7 +87,7 @@ struct StartView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            if let work = app.modelsWork {
+            if scenePhase == .active, let work = app.modelsWork {
                 StartModelsWatcher(work: work) { fresh in
                     advanceQueuedStartIfPossible(downloads: fresh, hasLoadedDownloads: true)
                     syncSelectedDownloadWorker(downloads: fresh, hasLoadedDownloads: true)
@@ -116,10 +118,7 @@ struct StartView: View {
             guard app.isConnected else { return }
             await app.loadSuggestedFolders()
         }
-        .task(id: "\(app.isConnected)|\(layout == .fullSetup)") {
-            guard app.isConnected, layout == .fullSetup else { return }
-            await app.watchAgents()
-        }
+        .modifier(WatchAgents(enabled: layout == .fullSetup))
         .task(id: "\(app.isConnected)|\(layout == .fullSetup)|\(app.modelsWork?.hasLoaded == true)") {
             guard app.isConnected, layout == .fullSetup, app.modelsWork?.hasLoaded == true else { return }
             await app.loadSuggestedModels()
@@ -177,7 +176,7 @@ struct StartView: View {
 
     @ViewBuilder
     private func hole(for layout: FirstStartState.Layout) -> some View {
-        let size: CGFloat = layout == .fullSetup ? 120 : 280
+        let size: CGFloat = layout == .fullSetup ? 54 : 280
         if app.isConnected || app.status != nil {
             BlackHoleView(state: .opening, size: size, framing: .open, touch: .turnAndRipple)
         } else {
@@ -186,6 +185,12 @@ struct StartView: View {
     }
 
     // MARK: - Who
+
+    private var primary: FirstStartState.Primary {
+        .choose(agents: app.agents,
+                hasWorker: (window.new.worker ?? app.suggestedWorker) != nil || window.selectedDownload(in: app) != nil,
+                hasFolder: (window.new.folder ?? app.suggestedFolder) != nil)
+    }
 
     private var canGetModel: Bool {
         !(app.modelsWork?.hasLoaded == true && app.modelsWork?.supportsLocalModels == false)
@@ -219,6 +224,10 @@ struct StartView: View {
             }
             ForEach(readyModels) { model in
                 eligibleModelRow(model, isSelected: worker?.isLocal == true && worker?.modelID == model.id)
+            }
+            ForEach((app.modelsWork?.rows ?? app.models).filter { $0.state == .tooLarge }) { model in
+                MacRowText(title: model.displayName, note: Copy.Models.fitTooLarge).padding(.leading, 26)
+                    .padding(.vertical, 8).overlay(alignment: .top) { Rule() }
             }
             if showsSuggestedModelRow {
                 suggestedModelRow
@@ -275,10 +284,11 @@ struct StartView: View {
                 HStack(alignment: .top, spacing: 12) {
                     ChoiceMark(isOn: false, size: 14).padding(.top, 3)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(agent.name).type(.macRow).foregroundStyle(HG.ink)
+                        if agent.needsSetupHeading { Text(agent.name).type(.macRow).foregroundStyle(HG.ink) }
                         AgentSetup(
                             agent: agent,
-                            isFilled: false,
+                            client: app.client,
+                            isFilled: primary == .agent(agent.id),
                             signIn: { await app.signIn(to: agent.id) },
                             stop: { await app.stopSigningIn(to: agent.id) },
                             lookAgain: { await app.lookForAgents() }
@@ -371,21 +381,14 @@ struct StartView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .top, spacing: 12) {
                             ChoiceMark(isOn: false, size: 14).padding(.top, 3)
-                            if typeSize.isAccessibilitySize {
-                                VStack(alignment: .leading, spacing: 8) {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(alignment: .center, spacing: 12) {
                                     MacRowText(title: name, note: subtitle, noteLines: nil)
                                     suggestedActions(action: action, modelName: name)
                                 }
-                            } else {
-                                ViewThatFits(in: .horizontal) {
-                                    HStack(alignment: .center, spacing: 12) {
-                                        MacRowText(title: name, note: subtitle, noteLines: nil)
-                                        suggestedActions(action: action, modelName: name)
-                                    }
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        MacRowText(title: name, note: subtitle, noteLines: nil)
-                                        suggestedActions(action: action, modelName: name)
-                                    }
+                                VStack(alignment: .leading, spacing: 8) {
+                                    MacRowText(title: name, note: subtitle, noteLines: nil)
+                                    suggestedActions(action: action, modelName: name)
                                 }
                             }
                         }
@@ -430,7 +433,7 @@ struct StartView: View {
             if canGetModel { moreModelsButton }
             if let action {
                 Button(action.title) { performOfferAction(action) }
-                    .buttonStyle(.macPill(isFilled: false))
+                    .buttonStyle(.macPill(isFilled: primary == .model))
                     .disabled(isStartingOffer(action))
                     .fixedSize()
                     .accessibilityLabel(Copy.Phrase.modelAction("\(action.title)", "\(modelName)"))
@@ -503,6 +506,10 @@ struct StartView: View {
                 .frame(minHeight: 42)
                 .overlay(alignment: .top) { Rule() }
             }
+            if !app.isLookingForFolders && folders.isEmpty {
+                Text(Copy.FirstStart.noRecentFolders).type(.macNote).foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
+            }
             ForEach(folders) { entry in
                 MacChoiceRow(
                     title: entry.name,
@@ -512,12 +519,26 @@ struct StartView: View {
                     window.new.folder = entry.path
                 }
             }
+            let ask = {
+                window.new.folder = ConversationDisplay.questionFolder
+                window.new.ownCopy = false
+                window.new.mode = .ask
+            }
+            if primary == .folder {
+                HStack {
+                    Button(Copy.Screen.withoutProject, action: ask).buttonStyle(.macPill())
+                    Text(Copy.Screen.emptyFolder).type(.macNote).foregroundStyle(HG.muted)
+                }.padding(.vertical, 8)
+            } else {
+                MacChoiceRow(title: Copy.Screen.withoutProject, note: Copy.Screen.emptyFolder,
+                             isOn: selectedFolder == ConversationDisplay.questionFolder, action: ask)
+            }
             MacChoiceRow(
                 title: Copy.FirstStart.chooseFolder,
                 note: PermissionHint.macFolders.text,
                 isOn: false
             ) {
-                FolderPanel.choose(from: selectedFolder) { chosen in
+                FolderPanel.choose(from: selectedFolder == ConversationDisplay.questionFolder ? nil : selectedFolder) { chosen in
                     window.new.folder = chosen
                 }
             }
@@ -661,7 +682,7 @@ struct StartView: View {
                             Button(Copy.Night.queueForTonight) { window.queueTonight(app) }
                         }
                     }
-                    .buttonStyle(.macPill())
+                    .buttonStyle(.macPill(isFilled: primary == .start))
                     .disabled(!canSend)
             }
         }

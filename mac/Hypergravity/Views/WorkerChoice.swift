@@ -109,7 +109,7 @@ private struct WorkerList: View {
                 groupedPicker(picker)
             }
         }
-        .task { await app.watchAgents() }
+        .modifier(WatchAgents())
         .onChange(of: picker.usesSegments) { _, usesSegments in
             if !usesSegments {
                 highlightedID = picker.visibleEntries.first?.id
@@ -205,7 +205,6 @@ private struct WorkerList: View {
                 .disabled(isWorking && place != worker?.agentID)
             }
             .focusable()
-            .focusEffectDisabled()
             .focused($drilledFocused)
             .onAppear { drilledFocused = true }
             .onKeyPress(.escape) {
@@ -299,7 +298,6 @@ private struct WorkerList: View {
             }
         }
         .focusable(!picker.showsSearch)
-        .focusEffectDisabled()
         .focused($listFocused)
         .onAppear {
             highlightedID = PickerNavigation.initialHighlight(
@@ -551,6 +549,7 @@ private struct AgentModels: View {
             } else if agent.state != .ready {
                 AgentSetup(
                     agent: agent,
+                    client: app.client,
                     signIn: { await app.signIn(to: agent.id) },
                     stop: { await app.stopSigningIn(to: agent.id) },
                     lookAgain: { await app.lookForAgents() }
@@ -669,11 +668,11 @@ private struct AgentModels: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(AgentInfo.note(agent.displayName)).padding(.bottom, agent.usage.isEmpty ? 0 : 6)
             if app.workersSupported {
-                if let usageLine = workerEntry?.usageLine() {
+                if let usageLine = workerEntry?.usageLines().first {
                     Text(usageLine).foregroundStyle(HG.ink)
                 } else {
                     ForEach(Array(agent.usage.enumerated()), id: \.offset) { _, usage in
-                        Text(usage.remainingWords()).foregroundStyle(HG.ink)
+                        Text(usage.words()).foregroundStyle(HG.ink)
                     }
                 }
                 if let outlook = workerEntry?.outlook {

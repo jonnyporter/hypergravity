@@ -32,6 +32,17 @@ struct RulePauseAllResponse: Decodable, Equatable, Sendable {
     }
 }
 
+private struct CreatedRuleSuggestion: Decodable {
+    let suggestion: RuleSuggestion
+
+    init(from decoder: Decoder) throws {
+        enum Key: CodingKey { case suggestion }
+        let fields = try decoder.container(keyedBy: Key.self)
+        suggestion = try fields.decodeIfPresent(RuleSuggestion.self, forKey: .suggestion)
+            ?? RuleSuggestion(from: decoder)
+    }
+}
+
 /// Body for `POST /api/rules/suggestions`.
 struct RuleSuggestionCreateRequest: Encodable, Equatable, Sendable {
     var source: RuleSuggestionSource
@@ -534,7 +545,10 @@ extension RulesHelper where Self: RulesSender {
     }
 
     func createRuleSuggestion(_ request: RuleSuggestionCreateRequest) async throws -> RuleSuggestion {
-        try await send(method: "POST", path: RulesPath.suggestions, queryItems: [], body: request, timeout: 20)
+        let result: CreatedRuleSuggestion = try await send(
+            method: "POST", path: RulesPath.suggestions, queryItems: [], body: request, timeout: 20
+        )
+        return result.suggestion
     }
 
     func acceptRuleSuggestion(id: String, _ request: RuleSuggestionAcceptRequest) async throws -> RuleSuggestionActionResponse {

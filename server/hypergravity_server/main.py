@@ -9,6 +9,7 @@ import os
 import shutil
 import socket
 import sqlite3
+import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -36,7 +37,7 @@ from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
-from . import __version__, branch_store, branches, disk_space, words
+from . import __version__, branch_store, branches, disk_space, update_activity, words
 from . import i18n
 from .actions_api import register_actions_routes
 from .agent import (
@@ -107,6 +108,7 @@ from .local_api import register_local_routes, register_overview_routes, require_
 from .keys_api import register_keys_routes
 from .model_memory import ModelMemory
 from .models import (
+    WorkerChoice,
     NEW_SESSION_TITLE,
     ApprovalDecisionRequest,
     CreateSessionRequest,
@@ -177,7 +179,7 @@ from .host_keys import keys as host_keys
 from .project_api import register_project_routes
 from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
-from . import change_ranges, git_multi, git_work, work_multi_api
+from . import change_ranges, doctor, git_multi, git_run, git_work, storage, work_multi_api
 from .work import RepoRecord
 from .work_review import changes_for
 from .work_steps import WorkSteps
@@ -339,7 +341,7 @@ async def _purge_session(
         )
         if defer_guest_revokes is not None:
             defer_guest_revokes.extend(dropped)
-    agent.nets.forget(session_id)
+    agent.forget(session_id)
     await app.state.lmstudio.forget(session_id)
     if broadcast and ((kept and kept != pre_kept) or (note and note != pre_note)):
         event: dict[str, Any] = {"type": "session_purged", "session_id": session_id}
@@ -418,6 +420,7 @@ class _EventSubscriber:
         self.ws = ws
         self.on_dead = on_dead
         self.is_remote = is_remote
+        self.watches_sessions = False
         self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=maxsize)
         self.closed = False
         self._task = asyncio.create_task(self._pump(), name="hg-ws-events")
@@ -459,6 +462,7 @@ class EventHub:
 
     def __init__(self) -> None:
         self._subscribers: dict[WebSocket, _EventSubscriber] = {}
+        self._notice: asyncio.TimerHandle | None = None
         self.known_projects: Callable[[], Awaitable[set[str]]] | None = None
 
     def connect(self, ws: WebSocket, *, is_remote: bool = False) -> None:
@@ -471,6 +475,24 @@ class EventHub:
         sub = self._subscribers.pop(ws, None)
         if sub is not None:
             sub.stop()
+
+    def watch_sessions(self, ws: WebSocket) -> None:
+        sub = self._subscribers.get(ws)
+        if sub and not sub.is_remote:
+            sub.watches_sessions = True
+            # Also catches changes between the last read and the subscription.
+            sub.enqueue({"type": "sessions_changed"})
+
+    def changed(self) -> None:
+        if self._notice is None and any(sub.watches_sessions for sub in self._subscribers.values()):
+            self._notice = asyncio.get_running_loop().call_later(1, self._notify)
+
+    def _notify(self) -> None:
+        self._notice = None
+        for sub in tuple(self._subscribers.values()):
+            if sub.watches_sessions and not sub.enqueue({"type": "sessions_changed"}):
+                self.disconnect(sub.ws)
+                asyncio.create_task(sub.ws.close(code=1013))
 
     async def send_pong(self, ws: WebSocket) -> None:
         sub = self._subscribers.get(ws)
@@ -538,6 +560,9 @@ class EventHub:
         await self.broadcast({"type": "night_updated", "shift": public_shift(shift)})
 
     def close_all(self) -> None:
+        if self._notice:
+            self._notice.cancel()
+            self._notice = None
         for sub in list(self._subscribers.values()):
             sub.stop()
         self._subscribers.clear()
@@ -667,6 +692,12 @@ async def dispatch_ws_client_event(
                 await send_json({"type": "error", "message": str(exc)})
                 return
         extra: dict[str, Any] = {}
+        if payload.get("worker") is not None:
+            try:
+                extra["worker"] = WorkerChoice.model_validate(payload["worker"])
+            except ValidationError:
+                await send_json({"type": "error", "message": words.NOT_OFFERED})
+                return
         if raw_pins:
             extra["pins"] = raw_pins
         if raw_attachments:
@@ -716,6 +747,12 @@ async def dispatch_ws_client_event(
                 await send_json({"type": "error", "message": str(exc)})
                 return
         extra = {}
+        if payload.get("worker") is not None:
+            try:
+                extra["worker"] = WorkerChoice.model_validate(payload["worker"])
+            except ValidationError:
+                await send_json({"type": "error", "message": words.NOT_OFFERED})
+                return
         if raw_pins:
             extra["pins"] = raw_pins
         if raw_attachments:
@@ -1015,6 +1052,7 @@ def create_app(
     network: socket.socket | None = None,
     callers: Callers | None = None,
     mac_app_secret: str | None = None,
+    update_committed: threading.Event | None = None,
     simulators: SimulatorService | None = None,
 ) -> FastAPI:
     """The helper. What serves it over HTTP must listen on 127.0.0.1 alone. Phones come in through
@@ -1053,6 +1091,7 @@ def create_app(
         steps = WorkSteps(agent, work, lambda agent_id: default_model_of(agent_id, app))
         await steps.start()
         events = EventHub()
+        database.on_change = events.changed
         prior_work_for = work.work_for
         prior_tell = work.tell
         races = Races(
@@ -1072,6 +1111,7 @@ def create_app(
         def _tell_with_race(session_id: str) -> None:
             prior_tell(session_id)
             races.hear_work(session_id)
+            events.changed()
 
         work.work_for = _work_for_with_race  # type: ignore[method-assign]
         work.tell = _tell_with_race  # type: ignore[method-assign]
@@ -1213,6 +1253,7 @@ def create_app(
         app.state.night_store = night_store
         app.state.night_probe = night_probe
         app.state.night_runner = night_runner
+        app.state.agent.night_tracks = night_runner.tracks
         app.state.night_lock = asyncio.Lock()
         app.state.night_task = None
         recovery_task = asyncio.create_task(
@@ -1417,6 +1458,7 @@ def create_app(
             await agent.shutdown()
             await computer.close()
             await races.close()
+            database.on_change = None
             events.close_all()
             await asked.close()
             await work.close()
@@ -1425,6 +1467,8 @@ def create_app(
             await mdns.close()
 
     app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan, openapi_url=None)
+    if update_committed is not None:
+        app.add_middleware(update_activity.Trial, committed=update_committed)
     app.add_middleware(ReaderLanguage)
 
     @app.exception_handler(HTTPException)
@@ -1552,6 +1596,10 @@ def create_app(
             cfg, lan_url=lan_url, tailscale_url=tailscale_url, relay_url=request.app.state.relay.url
         )
 
+    @app.get("/api/updates/activity", dependencies=mac_guards)
+    async def update_status(request: Request) -> dict[str, object]:
+        return await update_activity.activity(request.app.state)
+
     @app.get("/api/pairing", dependencies=mac_guards)
     async def get_pairing(request: Request) -> dict[str, str | None]:
         return await _places(request)
@@ -1577,10 +1625,44 @@ def create_app(
         devices.forget_invitations()
         return {"status": "forgotten"}
 
+    @app.get("/api/doctor", dependencies=mac_guards)
+    async def check_mac(request: Request, response: Response) -> list[doctor.Line]:
+        response.headers["Cache-Control"] = "no-store"
+        return await doctor.inspect(request.app.state)
+
+    @app.post("/api/doctor", dependencies=mac_guards)
+    async def repair_mac(request: Request, response: Response, body: doctor.Repair) -> list[doctor.Line]:
+        response.headers["Cache-Control"] = "no-store"
+        if body.action == "processes":
+            if not body.confirm or not hasattr(request.state, "receipt"):
+                raise HTTPException(409, words.SURE_CHANGED)
+            await doctor.stop(request.state.leftovers)
+        return await doctor.inspect(request.app.state, refresh=body.action == "safe")
+
+    @app.get("/api/storage", dependencies=mac_guards)
+    async def measure_storage(request: Request, response: Response) -> storage.Storage:
+        response.headers["Cache-Control"] = "no-store"
+        state = request.app.state
+        return await storage.measure(state.db, state.work.projects, state.lmstudio)
+
+    @app.post("/api/storage", dependencies=mac_guards)
+    async def reduce_storage(request: Request, body: storage.MakeRoom) -> dict[str, bool]:
+        state = request.app.state
+        if body.kind != "conversations" and not hasattr(request.state, "receipt"):
+            raise HTTPException(409, words.SURE_CHANGED)
+        try:
+            await storage.make_room(body, state.db, state.work.projects, state.lmstudio)
+        except (sqlite3.Error, OSError, git_run.GitProblem):
+            raise HTTPException(409, "Couldn’t finish making space. Try again when the Mac is quiet.") from None  # words: draft
+        return {"done": True}
+
     @app.get("/api/diagnostics", dependencies=all_guards)
     async def support_report(request: Request, response: Response) -> SupportReport:
         response.headers["Cache-Control"] = "no-store"
-        return await request.app.state.diagnostics.report(request.app.state.work.projects)
+        state = request.app.state
+        report = await state.diagnostics.report(state.work.projects)
+        report.checks = [doctor.Finding(part=row.part, result=row.result) for row in await doctor.inspect(state)]
+        return report
 
     @app.get("/api/status", dependencies=look_guards)
     async def get_status(request: Request) -> dict[str, Any]:
@@ -1736,6 +1818,11 @@ def create_app(
         database: Database = request.app.state.db
 
         session_id = str(uuid.uuid4())
+        if body.fast:
+            catalog = request.app.state.agent.agents
+            await catalog.settled()
+            if not catalog.fast_description(body.agent_id, body.model_id or "default"):
+                raise HTTPException(409, words.NOT_OFFERED)
         # A non-directory identifier keeps old helpers from silently using the default project.
         standalone = body.workspace_path == "hypergravity://question"
         workspace = body.workspace_path or cfg.default_workspace
@@ -1800,6 +1887,7 @@ def create_app(
                 agent_id=body.agent_id,
                 model_id=body.model_id or await default_model_of(body.agent_id, request.app),
                 reasoning_effort=body.reasoning_effort,
+                fast=body.fast,
                 agent_mode=body.agent_mode,
                 sandbox_policy=body.sandbox_policy,
                 context_length=body.context_length,
@@ -1834,7 +1922,7 @@ def create_app(
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
         session = _as_it_is_now(session, request)
-        history = await branch_store.details(database, session_id)
+        history = await branch_store.details(database, session_id, request.app.state.config.server_id)
         messages = await database.list_messages(session_id)
         pending_approvals = await database.list_pending_approvals(session_id)
         pending_questions = await database.list_pending_questions(session_id)
@@ -1907,6 +1995,13 @@ def create_app(
                     "model_id",
                     await default_model_of(updates["agent_id"], request.app),
                 )
+            if updates.get("fast"):
+                if agent.is_running(session_id) or await agent.is_rule_session(session_id) or agent.night_tracks(session_id):
+                    raise HTTPException(409, words.NOT_OFFERED)
+                if not agent.agents.fast_description(
+                    updates.get("agent_id", existing.agent_id), updates.get("model_id", existing.model_id)
+                ):
+                    raise HTTPException(409, words.NOT_OFFERED)
             workspace_changed = False
             if "workspace_path" in updates:
                 ws_path = Path(updates["workspace_path"]).expanduser()
@@ -2038,7 +2133,7 @@ def create_app(
             await request.app.state.guests.on_session_deleted(
                 session_id, proof_hashes=guest_proof_hashes
             )
-            agent.nets.forget(session_id)
+            agent.forget(session_id)
             await request.app.state.lmstudio.forget(session_id)
             await request.app.state.terminal_sockets.close_session(session_id)
             await request.app.state.terminals.close_session(session_id, remove_logs=True)
@@ -2321,6 +2416,8 @@ def create_app(
                 payload = await websocket.receive_json()
                 if isinstance(payload, dict) and payload.get("type") == "ping":
                     await events.send_pong(websocket)
+                    if payload.get("watch_sessions") is True:
+                        events.watch_sessions(websocket)
         except (WebSocketDisconnect, WebSocketDisconnected, asyncio.CancelledError):
             pass
         finally:

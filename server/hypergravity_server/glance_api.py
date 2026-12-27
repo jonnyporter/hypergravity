@@ -17,6 +17,7 @@ from . import words
 from .agent import AgentRunner
 from .clients import is_this_mac
 from .db import Database
+from .delivery import Delivery, WorkerMessage
 from .glance import (
     MAX_WIDGET_BYTES,
     MAX_WIDGET_SLOTS,
@@ -69,6 +70,7 @@ def _ensure_send_observer(broadcaster: Any) -> None:
 
 
 class SendMessageRequest(BaseModel):
+    worker_message: WorkerMessage | None = None
     content: str = ""
     images: list[str] = Field(default_factory=list)
 
@@ -181,6 +183,56 @@ def register_glance_routes(app: FastAPI, require_auth: Guard) -> None:
             return _error(404, "Widget not found.")  # words: draft
         return _ok({"deleted": True, "slot": slot_id})
 
+    @app.post("/api/sessions/{session_id}/outbox", dependencies=all_guards)
+    async def deliver(session_id: str, body: Delivery, request: Request) -> JSONResponse:
+        state = request.app.state
+        if body.server_id != state.config.server_id:
+            return _ok({"state": "wrong"})
+        async with state.work.step_lock(session_id):
+            async with state.db._connect() as conn:
+                result = await body.status(conn, session_id)
+            if result["state"] != "ready":
+                return _ok(result)
+            agent: AgentRunner = state.agent
+            session = await state.db.get_session(session_id)
+            if not session:
+                return _ok({"state": "gone"})
+            if state.work.move_lock_reason(session_id):
+                return _ok({"state": "changed"})
+            if (agent.is_running(session_id) or agent._rt(session_id).stopping_run_id or agent.get_queued_steers(session_id)
+                    or session.has_pending_approval or session.has_pending_question or state.work.live(session_id).pending_send):
+                return _ok({"state": "busy"})
+            content = body.content
+            images: list[str] = []
+            if picture := body.picture_message:
+                if content is not None or not all(
+                    image.startswith(("data:image/jpeg;base64,", "data:image/png;base64,")) for image in picture.images
+                ):
+                    return _ok({"state": "blocked"})
+                content, images = picture.caption, picture.images
+            if directed := body.worker_message:
+                if content is not None or not all(
+                    image.startswith(("data:image/jpeg;base64,", "data:image/png;base64,")) for image in directed.images
+                ):
+                    return _ok({"state": "blocked"})
+                content, images = directed.content, directed.images
+            if content is None:
+                return _ok(result)
+            if not content.strip() and not images:
+                return _ok({"state": "blocked"})
+            await agent.handle_user_message(
+                session_id, content, images, delivery=body, worker=directed.worker if directed else None
+            )
+            async with state.db._connect() as conn:
+                result = await body.status(conn, session_id)
+            if result["state"] != "ready":
+                return _ok(result)
+            if directed:
+                current = await agent.turn_worker(session_id, directed.worker)
+                if not current or current.blocked:
+                    return _ok({"state": "blocked", "blocked": current.blocked if current else words.NOT_OFFERED})
+            return _ok({"state": "blocked"})
+
     @app.post("/api/sessions/{session_id}/messages", dependencies=all_guards)
     async def send_session_message(
         session_id: str,
@@ -194,6 +246,11 @@ def register_glance_routes(app: FastAPI, require_auth: Guard) -> None:
         if session is None:
             return _error(404, "Session not found")
 
+        directed = body.worker_message
+        if directed:
+            if body.content or body.images:
+                return _error(400, words.NOT_OFFERED)
+            body.content, body.images = directed.content, directed.images
         cleaned_images = [img for img in body.images if isinstance(img, str) and img]
         if not body.content.strip() and not cleaned_images:
             return _error(400, "Message can’t be empty.")
@@ -215,7 +272,7 @@ def register_glance_routes(app: FastAPI, require_auth: Guard) -> None:
         content = body.content if body.content.strip() else ""
         token = _SEND_OBSERVER.set(ctx)
         try:
-            await agent.handle_user_message(session_id, content, cleaned_images)
+            await agent.handle_user_message(session_id, content, cleaned_images, worker=directed.worker if directed else None)
         finally:
             # Mark inactive before resetting so spawned `_run_loop` tasks with a copied context cannot mutate ctx.
             ctx["active"] = False

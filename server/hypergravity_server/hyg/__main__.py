@@ -14,7 +14,6 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import cast
 
-from .. import __version__
 from .. import i18n, words as texts
 from . import commands as c
 from . import computer, tools
@@ -57,6 +56,8 @@ hyg, Hypergravity in Terminal
   hyg ask --no-project "why?"     ask in an empty folder
   hyg quiet on|off               remember whether to hide routine steps
   hyg retitle [SESSION]           name the session from recent messages
+  hyg snip [NAME] [--save TEXT]  list, read or save text
+                       /snip NAME adds it to the next message
   hyg side "why this change?"     ask without adding to the session
   hyg ask "why is it slow?"       ask a question without changing files
   hyg plan "split the importer"   make a plan without changing files
@@ -72,6 +73,7 @@ Session options
       --mode MODE      ask, plan, agent (asks first), or auto (can still ask)
       --copy           work in a separate copy on a new Git branch
       --edits          edit files without asking, still ask before commands
+      --speed fast     request Fast for this session, standard to turn off
       --effort LEVEL   how long to think, such as low, medium, or high
   -C, --folder PATH    run in another folder
   -d, --detach         start in the background and return immediately
@@ -88,6 +90,8 @@ Sessions
 {link_help}
 {computer_help}
   hyg watch              follow a running session
+  hyg watch --all --json  stream session events without conversation text
+                         --since NUMBER, --project FOLDER, --kind KIND
   hyg stop               stop the current run
 
 Changes
@@ -141,9 +145,12 @@ Places
 {night}
 
 This Mac
+  hyg doctor           check this Mac, --fix to repair what can be repaired
   hyg report           preview diagnostics, --save FILE to save after review
   hyg status           model, memory, relay, and running sessions
+{updates}
   hyg agents           list available agents, sign-in NAME to sign in
+                       install NAME, check NAME or update NAME
   hyg limits           used this week and reset time of every plan
   hyg mcp              connect external agents over MCP, --skill for guide
   hyg models           list models on this Mac
@@ -168,6 +175,7 @@ like a command, run: hyg run "stop the timer when the page closes".
             "  hyg fork [SESSION]   list messages and forks, --at ID to fork after one\n"  # words: draft
             "  hyg rewind [SESSION] --before ID to go back, --files to restore edits too"  # words: draft
         ),
+        updates=hyg_words.HELP_UPDATES,
         computer_help=i18n.t("hyg.help.computer", computer.HELP),
         finished=_finished_help(), load_context=i18n.t("hyg.help.context", _LOAD_CONTEXT_HELP), files=hyg_words.HELP_WITH_FILES,
         tools=i18n.t("hyg.help.tools", tools.HELP_WITH_TOOLS), widgets=hyg_words.HELP_WITH_WIDGETS, preview=hyg_words.HELP_PREVIEW,
@@ -228,6 +236,7 @@ def _session_choices(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--copy", action="store_true")
     parser.add_argument("--edits", action="store_true")
     parser.add_argument("--effort")
+    parser.add_argument("--speed", choices=["fast", "standard"])
     parser.add_argument("-d", "--detach", action="store_true")
     parser.add_argument("--thoughts", action="store_true")
     parser.add_argument("--json", action="store_true")
@@ -270,7 +279,7 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
         return made
 
     from . import actions, decisions, docs, files, imports, keys, link, mcp, move, night, places
-    from . import preview, proof, rules, setup, share, space, terminal, week, widget, work, workers
+    from . import doctor, preview, proof, rules, setup, share, space, terminal, week, widget, work, workers
     from . import limits
 
     for mode in _STARTS[1:]:
@@ -291,10 +300,17 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     add("archive", c.archive, on_session=True).add_argument("--undo", action="store_true")
     computer.add_parser(add("computer", computer.computer, on_session=True))
     watch = add("watch", c.watch, on_session=True)
+    watch.add_argument("--all", action="store_true")
+    watch.add_argument("--since", type=int)
+    watch.add_argument("--kind")
+    watch.add_argument("--project")
     watch.add_argument("--thoughts", action="store_true")
     watch.add_argument("--json", action="store_true")
     add("quiet", c.quiet).add_argument("setting", choices=["on", "off"])
     add("retitle", c.retitle, on_session=True)
+    snip = add("snip", c.snip)
+    snip.add_argument("name", nargs="?")
+    snip.add_argument("--save")
     side = add("side", c.side)
     side.add_argument("question", nargs="+")
     side.add_argument("-s", "--session", nargs=1, default=[])
@@ -384,6 +400,9 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     ignored = project.add_mutually_exclusive_group()
     ignored.add_argument("--keep-ignored", action="append", metavar="PATH")
     ignored.add_argument("--no-ignored", action="store_true")
+    folders = project.add_mutually_exclusive_group()
+    folders.add_argument("--copy-folder", action="append", metavar="PATH")
+    folders.add_argument("--no-copy-folders", action="store_true")
     project.add_argument("--undo", action="store_true")
     running = add("running", work.running)
     running.add_argument("--stop", type=int, metavar="PORT")
@@ -470,6 +489,7 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     terminal.add_parser(add)
     actions.add_parser(add)
     setup.add_parser(add)
+    add("doctor", doctor.doctor).add_argument("--fix", action="store_true")
     space.add_parser(add)
     report = add("report", work.report)
     report.add_argument("--save")
@@ -549,7 +569,7 @@ def _read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
 async def _do(args: argparse.Namespace, command: c.Command, screen: Screen) -> int:
     keyboard = Keyboard.find() if screen.err.isatty() else None
     try:
-        from . import widget
+        from . import doctor, widget
 
         key = os.environ.get("HYPERGRAVITY_WIDGET_TOKEN")
         if key and command is widget.widget:
@@ -557,6 +577,8 @@ async def _do(args: argparse.Namespace, command: c.Command, screen: Screen) -> i
             if args.what[:1] != ["set"] or not re.fullmatch(r"[0-9]{1,5}", port) or not 0 < int(port) <= 65535:
                 raise HygProblem(texts.WIDGET_BAD_FORM)
             client = Mac(f"http://127.0.0.1:{port}", key)
+        elif command is doctor.doctor:
+            client = await Mac.reach(start=args.fix, say=screen.status)
         else:
             client = await Mac.reach(say=screen.status)
         async with client as mac:
@@ -677,13 +699,16 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
     quotes: list[str] = []
     refs: list[tuple[str, str]] = []
     selected: list[str] = []
+    workers: dict[int, dict[str, str]] = {}
+    worker: dict[str, str] | None = None
 
     async def reference(desk: c.Desk) -> int:
         from .references import choices
 
         refs.clear()
-        if session and rest:
-            refs.extend(await choices(desk, session, rest[0], list(parsers or {})))
+        workers.clear()
+        if rest and (session or rest[0].startswith("@")):
+            refs.extend(await choices(desk, session or "", rest[0], list(parsers or {}), workers))
         for index, (label, value) in enumerate(refs, start=1):
             screen.say(f"{index}  {label}  {value}")
         if not refs:
@@ -703,10 +728,12 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         return c.FAILED
 
     async def turn(desk: c.Desk) -> int:
-        nonlocal session
+        nonlocal session, worker
         if session is None:
             session = (await c.begin(desk))["id"]
-        return await c.follow(desk, {"id": session}, desk.args.text)
+        result = await c.follow(desk, {"id": session}, desk.args.text, worker=worker)
+        worker = None
+        return result
 
     while True:
         sys.stderr.write("\n")
@@ -729,15 +756,30 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
             return c.DONE
         if name == "help":
             screen.say(_help())
+        elif name == "snip" and rest and not rest[0].startswith("-") and len(rest[0].split()) == 1:
+            async def insert(desk: c.Desk) -> int:
+                items = await desk.mac.get("/api/snippets")
+                if rest[0] not in items:
+                    raise HygProblem(texts.NOT_OFFERED)
+                selected.append(items[rest[0]])
+                screen.say(c.plain(items[rest[0]], strict=True))
+                return c.DONE
+            _start(first, insert, screen)
         elif name == "ref":
             if rest and rest[0].isascii() and rest[0].isdigit() and len(rest[0]) < 6 and 0 < int(rest[0]) <= len(refs):
-                value = refs[int(rest[0]) - 1][1]
-                screen.say(value)
-                selected.append(value)
+                index = int(rest[0]) - 1
+                label, value = refs[index]
+                if chosen := workers.get(index):
+                    screen.say(f"{label} · {value}")
+                    worker = {key: chosen[key] for key in ("agent_id", "model_id", "effort") if key in chosen}
+                else:
+                    screen.say(value)
+                    selected.append(value)
             else:
                 _start(first, reference, screen)
         elif name == "unref":
             selected.clear()
+            worker = None
             refs.clear()
         elif name == "quote":
             _start(first, quote, screen)
@@ -746,6 +788,7 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         elif name == "new":
             quotes.clear()
             selected.clear()
+            worker = None
             refs.clear()
             session = None
             if readline:
@@ -800,8 +843,15 @@ def _main(argv: list[str]) -> int:
             print(_help(), end="")
         return c.DONE
     if argv and argv[0] in ("version", "--version", "-V"):
-        print(f"hyg {__version__}")
+        from . import updates
+        print(updates.version())
         return c.DONE
+    if argv and argv[0] == "update":
+        if len(argv) != 1:
+            screen.say("Run hyg update without options in Terminal.")  # words: draft
+            return 2
+        from . import updates
+        return asyncio.run(updates.ask(screen))
     try:
         name, args, command = read(argv)
         if name in (*_STARTS, "go") and not (name == "go" and getattr(args, "clean", False)):

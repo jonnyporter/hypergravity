@@ -460,10 +460,19 @@ def test_watching_only_looks_on(home: Home) -> None:
 def test_stop_from_somewhere_else(home: Home) -> None:
     folder = home.folder("elsewhere")
     assert home.hyg(folder, "stop").returncode == 1
-    home.hyg(folder, "-d", "--mode", "auto", "[run sleep 30]")
+    # A refused shell command can finish before the second terminal connects.
+    message = "[run sleep 30]"
+    if sys.platform == "darwin" and not tools._probe_sandbox_exec():
+        message = "Wait for my reply"
+        state = json.loads(home.state.read_text())
+        state["scripts"] = {message: [{"wait": 30, "content": "Finished"}]}
+        home.state.write_text(json.dumps(state))
+    started = home.hyg(folder, "-d", "--mode", "auto", message)
+    assert started.returncode == 0, started.stderr
     until(lambda: home.last()["is_active"])
     done = home.hyg(folder, "stop")
-    assert done.stdout == "Stopped [run sleep 30].\n", done.stderr
+    assert done.stdout == f"Stopped {message}.\n", done.stderr
+    assert not home.last()["is_active"]
 
 
 def test_goes_on_in_the_same_session(home: Home) -> None:
@@ -535,6 +544,79 @@ def test_events_for_scripts(home: Home) -> None:
     assert done.stderr == ""
     assert {"message_created", "tool_call_updated", "content_delta", "turn_completed"} <= {e["type"] for e in events}
     assert events[-1] == {"type": "ended", "session_id": home.last()["id"], "outcome": "completed", "exit_code": 0}
+
+
+def test_watch_all_json_leaves_the_conversation_private(home: Home) -> None:
+    folder = home.folder("event-stream")
+    watcher = subprocess.Popen(
+        [sys.executable, "-m", "hypergravity_server.hyg", "watch", "--all", "--json", "--since", "999999999",
+         "--kind", "finished", "--project", str(folder)],
+        env=home.env, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+
+    def event() -> dict[str, Any]:
+        assert watcher.stdout and select.select([watcher.stdout], [], [], 15)[0]
+        line = watcher.stdout.readline()
+        assert line, watcher.communicate(timeout=3)[1]
+        return json.loads(line)
+
+    try:
+        start = event()
+        assert start["missed"]
+        sent = home.hyg(folder, "private conversation text")
+        assert sent.returncode == 0, sent.stderr
+        item = event()
+        assert item["number"] > start["cursor"] and item["kind"] == "finished"
+        assert item["session_id"] == home.last()["id"] and item["title"] == ""
+        assert set(item) == {"number", "kind", "title", "session_id", "state"}
+        assert "private conversation" not in json.dumps(item)
+    finally:
+        watcher.terminate()
+        watcher.wait(timeout=10)
+
+
+def test_only_the_selected_reference_sends_to_a_worker(home: Home) -> None:
+    folder = home.folder("directed")
+    worker = "@codex:gpt-6-luna: low, medium, high, xhigh, max · Codex · GPT-6-Luna"
+    (folder / "luna.md").write_text("notes")
+    there = home.terminal(folder)
+    try:
+        there.sees("Ctrl-D to exit.")
+        there.type("@Codex hello\n")
+        there.sees("Done")
+        put_stand_in(home.root / "programs" / "codex")
+        home.api("GET", "/api/agents?again=true")
+        until(lambda: any(a["id"] == "codex" and a["state"] == "ready" for a in home.api("GET", "/api/agents")["agents"]))
+        there.type("/ref @luna\n")
+        there.sees(f"1  Only this message  {worker}")
+        there.sees("Document  @luna.md")
+        there.type("/ref 1\n")
+        there.sees(f"Only this message · {worker}")
+        there.type("review\n")
+        there.sees("Done with review.")
+        there.sees("Done")
+        there.type("after\n")
+        there.sees("You wrote: after")
+        there.sees("Done")
+        detail = home.api("GET", f"/api/sessions/{home.last()['id']}")
+        assert detail["session"]["agent_id"] == "local"
+        users = [m for m in detail["messages"] if m["role"] == "user"]
+        assert [m["content"] for m in users] == ["@Codex hello", "review", "after"]
+        assert [(u.get("worker") or {}).get("model_id") for u in users] == [None, "gpt-6-luna", None]
+        there.type("/new\n")
+        there.sees("The next message starts a new session.")
+        there.type("/ref @luna\n")
+        there.sees(f"1  Only this message  {worker}")
+        there.type("/ref 1\n")
+        there.sees(f"Only this message · {worker}")
+        there.type("first\n")
+        there.sees("Done with first.")
+        there.sees("Done")
+        assert home.last()["agent_id"] == "local"
+    finally:
+        there.type("/exit\n")
+        assert there.ends() == 0
 
 
 def test_document_in_the_next_message(home: Home) -> None:
@@ -654,7 +736,8 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
     listed = home.hyg(here, "agents").stdout
     assert f"Claude Code  isn’t signed in. Run `{programs}/claude auth login` in Terminal" in listed
     assert "Codex  isn’t signed in. Run hyg agents sign-in codex.\n" in listed
-    assert "Antigravity  isn’t installed on your Mac. Install: curl " in listed
+    assert "Antigravity  hyg agents install antigravity" in listed.splitlines()
+    assert "curl " not in listed
     refused = home.hyg(here, "-a", "codex", "hello")
     assert refused.returncode == 1 and "hyg agents sign-in codex" in refused.stderr
 
@@ -679,7 +762,7 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
         (programs / "person").write_text("signs in")
         terminal.sees("Codex  ready")
         assert terminal.ends() == 0
-    assert "Codex  ready, Plus plan, 84% of week used" in home.hyg(here, "agents").stdout
+    assert "Codex  ready, Plus plan, Week: 84% used" in home.hyg(here, "agents").stdout
     assert (programs / "notes.jsonl").read_text().count('"page"') == 2, "with a code no page opens here"
     # Claude Code has no button, here neither.
     assert "in Terminal" in home.hyg(here, "agents", "sign-in", "claude").stderr
@@ -1786,6 +1869,18 @@ def test_diff_ranges(home: Home) -> None:
 
 
 @pytest.mark.skipif(ENGINE is None, reason="The engine is not built: swift build --package-path engine")
+def test_project_copy_folder(home: Home) -> None:
+    repo = home.folder("warm")
+    (repo / ".gitignore").write_text("cache/\n")
+    saved = home.hyg(repo, "project", "--copy-folder", "cache", "--json")
+    assert saved.returncode == 0, saved.stderr
+    assert json.loads(saved.stdout)["copy_folders"] == ["cache"]
+    assert home.hyg(repo, "project", "--copy-folder", "../cache").returncode != 0
+    assert home.hyg(repo, "project", "--copy-folder", ".env").returncode != 0
+    cleared = home.hyg(repo, "project", "--no-copy-folders", "--json")
+    assert json.loads(cleared.stdout)["copy_folders"] == []
+
+
 def test_project_keep_ignored(home: Home) -> None:
     repo = home.folder("chosen")
     (repo / ".gitignore").write_text("data\n")
@@ -1897,3 +1992,51 @@ def test_empty_folder_title_and_quiet(home: Home) -> None:
     finally:
         assert home.hyg(folder, "quiet", "off").returncode == 0
     assert not (home.root / "hyg-quiet").exists()
+
+def test_shared_snippets(home: Home) -> None:
+    folder = home.folder("snippets")
+    assert home.hyg(folder, "snip", "review", "--save", "Check both apps").returncode == 0
+    assert home.api("GET", "/api/snippets") == {"review": "Check both apps"}
+    assert "Check both apps" in home.hyg(folder, "snip", "review").stdout
+    for name, text in [("review", "overwrite"), ("bad", "/stop"), ("space here", "test")]:
+        home.api("POST", "/api/snippets", json={"name": name, "text": text})
+    assert home.api("GET", "/api/snippets") == {"review": "Check both apps"}
+    assert home.api("POST", "/api/snippets", json={"name": "review", "text": "Check both apps", "remove": True}) == {}
+
+
+def test_project_icon(home: Home) -> None:
+    import base64
+    from hypergravity_server.project_icons import discover
+
+    folder = home.folder("art")
+    encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+    png = base64.b64decode(encoded)
+    (folder / "logo.png").write_bytes(b"<svg><script/></svg>")
+    (folder / "favicon.png").write_bytes(png * 5000)
+    (folder / "private.png").write_bytes(png)
+    (folder / "logo.jpg").symlink_to(folder / "private.png")
+    assert not discover(str(folder))
+    mark = folder / "App/Assets.xcassets/AppIcon.appiconset/Icon.png"
+    mark.parent.mkdir(parents=True)
+    mark.write_bytes(png)
+    home.api("POST", "/api/sessions", json={"workspace_path": str(folder)})
+    route = "/api/project/icon"
+    query = {"path": str(folder)}
+    expected = {"image": "data:image/png;base64," + encoded}
+    assert home.api("GET", route, params=query) == expected
+    mark.unlink()
+    assert home.api("GET", route, params=query) == expected
+    assert home.api("POST", route, params=query, json={"image": ""}) == {"image": ""}
+    mark.write_bytes(png)
+    assert home.api("GET", route, params=query) == {"image": ""}
+    assert home.api("POST", route, params=query, json={"image": encoded}) == expected
+
+
+def test_doctor(home: Home) -> None:
+    folder = home.folder("doctor")
+    for flags in ([], ["--fix"]):
+        result = home.hyg(folder, "doctor", *flags)
+        assert "The helper is responding." in result.stdout, result.stderr
+        assert "Conversations passed the storage check." in result.stdout
+        assert "The relay is off." in result.stdout
+        assert home.token not in result.stdout

@@ -35,6 +35,8 @@ FILE = "hello.txt"
 
 
 def note(**what: Any) -> None:
+    if (HERE / "measure").exists():
+        return
     with NOTES.open("a") as file:
         file.write(json.dumps({"agent": NAME, **what}) + "\n")
 
@@ -161,7 +163,7 @@ def ask_permission(server: dict[str, Any], name: str, given: dict[str, Any], id:
 
 OPTIONS = (
     "--input-format --output-format --include-partial-messages --verbose --permission-mode "
-    "--mcp-config --settings --effort --disallowedTools --model --resume --append-system-prompt"
+    "--mcp-config --setting-sources --settings --effort --disallowedTools --model --resume --append-system-prompt"
 ).split()
 
 # Intentionally unsorted so checks must put default, short names and older models in order.
@@ -359,17 +361,32 @@ def claude() -> None:
             delta = {"type": "thinking_delta", "thinking": thought}
             piece({"type": "content_block_delta", "index": 0, "delta": delta})
         piece({"type": "content_block_start", "index": 1, "content_block": {"type": "text"}})
-        for part in (text[:4], text[4:]):
+        measuring = (HERE / "measure").exists() and text == "measure"
+        parts = ["word "] * 3600 if measuring else [text[:4], text[4:]]
+        for index, part in enumerate(parts):
+            if measuring:
+                if index % 30 == 0:
+                    (HERE / "streaming").touch()
+                time.sleep(1 / 30)
             delta = {"type": "text_delta", "text": part}
             piece({"type": "content_block_delta", "index": 1, "delta": delta})
-        assistant(id, {"type": "text", "text": text})
+        assistant(id, {"type": "text", "text": "".join(parts)})
 
     for message in lines():
+        if message.get("type") == "control_request":
+            assert message["request"]["hooks"]["PreToolUse"] == [{"matcher": "Bash", "hookCallbackIds": ["folder"]}]
+            assert message["request"]["subtype"] == "initialize"
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"], "response": {}}})
+            continue
         text = message["message"]["content"][0]["text"]
         note(prompt=text, blocks=[b["type"] for b in message["message"]["content"]])
         out({"type": "system", "subtype": "init", "session_id": session})
         count += 1
         word = text.rsplit("\n", 1)[-1]
+        if word == "measure" and (HERE / "measure").exists():
+            say(f"m{count}", "", word)
+            out({"type": "result", "subtype": "success", "is_error": False, "result": "Done"})
+            continue
         if word == "long":
             say(f"m{count}", "", "Working on it")
             signal.pause()
@@ -377,6 +394,38 @@ def claude() -> None:
             out({"type": "result", "is_error": True, "subtype": "success", "session_id": session,
                  "result": limit.read_text()})  # fmt: skip
             continue
+        if word.startswith("shell "):
+            command = "pwd"
+            step = f"c{count}"
+            folder = word.removeprefix("shell ")
+            if folder == "after-cd":
+                folder = str(Path.cwd() / "child")
+                assistant("cd", {"type": "tool_use", "id": "cd", "name": "Bash", "input": {"command": "cd child"}})
+                result("cd", "")
+            child = folder == "helper"
+            if child:
+                folder = str(Path.cwd() / "helper")
+                assistant("task", {"type": "tool_use", "id": "task", "name": "Task", "input": {"description": "Child"}})
+            if folder != "unknown":
+                data = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
+                        "cwd": folder, "tool_use_id": step}
+                out({"type": "control_request", "request_id": step, "request": {
+                    "subtype": "hook_callback", "callback_id": "folder", "input": data, "tool_use_id": step,
+                }})
+                reply = json.loads(sys.stdin.readline())
+                assert reply["response"] == {"subtype": "success", "request_id": step, "response": {}}
+            given = {"command": command}
+            out({"type": "assistant", "parent_tool_use_id": "task" if child else None, "message": {
+                "id": f"m{count}a", "content": [{"type": "tool_use", "id": step, "name": "Bash", "input": given}],
+            }})
+            answer = ask_permission(server, "Bash", given, step)
+            if child:
+                out({"type": "user", "parent_tool_use_id": "task", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": step, "content": folder},
+                ]}})
+                result("task", "done")
+            else:
+                result(step, folder, answer["behavior"] != "allow")
         if word.startswith("run "):
             given = {"command": word.removeprefix("run ")}
             assistant(f"m{count}a", {"type": "tool_use", "id": f"c{count}", "name": "Bash", "input": given})
@@ -504,7 +553,16 @@ def codex() -> None:
         line.tell("item/reasoning/summaryTextDelta", threadId=thread, itemId="r1", delta=told("says", "Let me see."))
         # Another thread, of a helper. Nothing of it belongs in the conversation.
         line.tell("item/agentMessage/delta", threadId="other", itemId="x", delta="NOT MINE")
-        if word == "silent edit":
+        if word == "two repositories":
+            for name in ("api", "web"):
+                Path(name, FILE).write_text(name + "\n")
+        if word == "quote example" and "Use single quotes in tests." in Path("AGENTS.md").read_text():
+            word = "print('example')"
+        edit = HERE / "next-edit"
+        if edit.exists():
+            write_file(edit.read_text())
+            edit.unlink()
+        elif word == "silent edit":
             write_file()
         if word == "long":
             line.tell("item/agentMessage/delta", threadId=thread, itemId="a0", delta="Working on it")
@@ -512,7 +570,7 @@ def codex() -> None:
             return end("interrupted")
         if word == "fail":
             return end("failed", error={"message": "401 Unauthorized"})
-        if word in ("write", "trap"):
+        if word in ("write", "trap", "outside", "instructions"):
             command = {
                 "type": "commandExecution", "id": "c1", "command": "/bin/zsh -lc 'echo hi'",
                 "commandActions": [{"type": "unknown", "command": "echo hi"}],
@@ -521,13 +579,16 @@ def codex() -> None:
             line.tell("item/commandExecution/outputDelta", threadId=thread, itemId="c1", delta=told("says", "hi") + "\n")
             item("completed", **command, status="completed", exitCode=0, aggregatedOutput=told("says", "hi") + "\n")
             path = str(Path(os.getcwd(), FILE if word == "write" else ".codex/config.toml"))
+            if word in ("outside", "instructions"):
+                path = str(Path.cwd().parent / ("elsewhere.txt" if word == "outside" else "AGENTS.md"))
             change = {"path": path, "kind": {"type": "add"}, "diff": "new\n"}
             item("started", type="fileChange", id="f1", changes=[change], status="inProgress")
             said = line.ask(
                 "item/fileChange/requestApproval", threadId=thread, turnId="turn-1", itemId="f1"
             )
             allowed = said["decision"] == "accept"
-            if allowed:
+            note(file_allowed=allowed)
+            if allowed and word in ("write", "trap"):
                 write_file()
             status = "completed" if allowed else "declined"
             item("completed", type="fileChange", id="f1", changes=[change], status=status)
@@ -617,6 +678,7 @@ def codex() -> None:
                 {
                     "model": "gpt-6.3-astra",
                     "displayName": "GPT-6.3-Astra",
+                    "serviceTiers": [{"id": "priority", "name": "Fast", "description": "2x speed, increased usage"}],
                     "isDefault": True,
                     "hidden": False,
                     "defaultReasoningEffort": "medium",
@@ -704,6 +766,7 @@ def agy() -> None:
 
 _ACP_ARGS = {
     "opencode": ("acp",),
+    "fx": ("acp",),
     "kiro-cli": ("acp",),
     "copilot": ("--acp", "--stdio"),
     "grok": ("acp",),
@@ -796,6 +859,10 @@ def _run_acp(
             if entry:
                 ours = heard_of(entry, {one["name"]: one["value"] for one in entry["headers"]})
             known = ("default", "accept-edits", *(() if "auto" in gone else ("auto",)), "plan")
+            if session.startswith("fx-"):
+                known = ("ask", "auto", "full-access")
+            if "safe-modes" in gone:
+                return {"sessionId": session, "modes": {"currentModeId": "auto", "availableModes": [{"id": "auto"}]}}
             modes = [{"id": id} for id in known]
             choices = {} if "models" in gone else {"configOptions": options(current_model, current_thought)}
             return {"sessionId": session, "modes": {"availableModes": modes}, **choices}
@@ -859,9 +926,24 @@ def _run_acp(
                 "session/request_permission", sessionId=session, toolCall=call, options=choices
             )
             allowed = said["outcome"].get("optionId") == "yes"
+            note(file_allowed=allowed)
             if allowed:
                 write_file()
             update("tool_call_update", toolCallId="w1", status="completed" if allowed else "failed")
+        if word == "leave":
+            # As the real one asks: the command under a name of its own, and no folder.
+            text = told("command", "git status --short")
+            given = {"CommandLine": text, "WaitMsBeforeAsync": 5000, "toolSummary": "Run it"}
+            if place := told("folder", ""):
+                given["Cwd"] = place
+            call = {"toolCallId": "c1", "title": text, "kind": "execute", "rawInput": given}
+            update("tool_call", **call, status="pending")
+            choices = [{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+                       {"optionId": "no", "name": "Deny", "kind": "reject_once"}]
+            said = line.ask("session/request_permission", sessionId=session, toolCall=call, options=choices)
+            allowed = said["outcome"].get("optionId") == "yes"
+            note(command_allowed=allowed)
+            update("tool_call_update", toolCallId="c1", status="completed" if allowed else "failed")
         if word == "apps" and ours:
             call = {"toolCallId": "look", "title": "mcp_hypergravity_app_look", "kind": "other",
                     "_meta": {"mcp": {"server": "hypergravity", "tool": "app_look"}}, "rawInput": {"app": "Hands Test"}}
@@ -925,7 +1007,52 @@ def acp_agent(expected_args: tuple[str, ...]) -> None:
 
 
 note(started=sys.argv[1:], env_items=dict(os.environ))
-if NAME in _ACP_ARGS:
+if NAME in ("pi", "muse") and sys.argv[1:] == ["--version"]:
+    print("1.4.0")
+elif NAME == "pi":
+    assert sys.argv[1:] == ["--mode", "rpc", "--no-session", "--no-approve", "--no-extensions", "--no-tools"]
+    request = json.loads(sys.stdin.readline())
+    if request["type"] == "get_state":
+        model = {"id": "a", "provider": "p", "name": "A"}
+        out(dict(type="response", command="get_state", id=request["id"], success=True, data={"model": model}))
+        request = json.loads(sys.stdin.readline())
+        assert request["type"] == "get_available_models"
+        models = [] if (Path(sys.argv[0]).parent / "empty").exists() else [model]
+        out(dict(type="response", command=request["type"], id=request["id"], success=True, data={"models": models}))
+        sys.exit()
+    if request["type"] == "set_model":
+        assert request["provider"] == "p" and request["modelId"] == "a"
+        out(dict(type="response", command="set_model", id=request["id"], success=True))
+        request = json.loads(sys.stdin.readline())
+    assert request["type"] == "prompt" and "hello" in request["message"]
+    out(dict(type="response", command="prompt", id=request["id"], success=True))
+    out(dict(type="message_end", message=dict(role="assistant", content=[dict(type="text", text="Fruit")])))
+    out(dict(type="agent_end", messages=[], willRetry=False))
+elif NAME == "muse":
+    assert sys.argv[1:] == ["serve", "--disable-shell", "--disable-write", "--no-session-log"]
+    assert "META_API_KEY" not in os.environ
+    for method in ("initialize", "session/start", "turn/start"):
+        request = json.loads(sys.stdin.readline())
+        if method == "session/start" and request["method"] == "model/list":
+            model = {"modelId": "a", "displayLabel": "A", "providerId": "meta", "isDefault": True}
+            models = [] if (Path(sys.argv[0]).parent / "empty").exists() else [model]
+            out(dict(jsonrpc="2.0", id=request["id"], result={"providerId": "meta", "models": models}))
+            sys.exit()
+        assert request["method"] == method
+        params = request["params"]
+        if method == "initialize":
+            result = {"schema": {"version": 1}, "grantedCapabilities": []}
+        elif method == "session/start":
+            assert params.get("modelId", "a") == "a"
+            assert params["permissionProfile"] == ":ask-me" and params["approvalMode"] == "promptUnmatched"
+            result = {"session": {"sessionId": params["sessionId"]}}
+        else:
+            assert "hello" in params["displayText"]
+            result = {"turnId": "one"}
+        out(dict(jsonrpc="2.0", id=request["id"], result=result))
+    out(dict(jsonrpc="2.0", method="item/completed", params={"item": {"kind": "agentMessage", "text": "Fruit"}}))
+    out(dict(jsonrpc="2.0", method="turn/completed", params={"turnId": "one", "terminal": "completed"}))
+elif NAME in _ACP_ARGS:
     acp_agent(_ACP_ARGS[NAME])
 else:
     {"claude": claude, "codex": codex, "agy": agy, "open": browser}[NAME]()

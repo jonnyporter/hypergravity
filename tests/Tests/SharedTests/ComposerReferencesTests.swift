@@ -35,3 +35,44 @@ import Testing
     #expect(SideQuestion.command("/sideways") == nil)
     #expect(SideQuestion.command("ask /side") == nil)
 }
+
+@Test func snippetPreservesExactText() throws {
+    let item = ComposerReference(kind: "Snippet", title: "Review", text: "a\nb", isSnippet: true)
+    let query = try #require(ReferenceQuery("/rev"))
+    #expect(query.matching([item]) == [item])
+    #expect(query.inserting(item, into: "/rev") == "a\nb")
+    #expect(query.inserting(item, into: "other") == "other")
+}
+
+@Test func nextMessage() throws {
+    var answer = ChatMessage(id: "a", sessionID: "s", role: .assistant, content: "Ready")
+    let plan = [PlanStep(title: "Check the build")]
+    #expect(NextPrompt.make(message: answer, work: nil, plan: [], busy: false) == nil)
+    #expect(NextPrompt.make(message: answer, work: nil, plan: plan, busy: false)?.hasSuffix("Check the build") == true)
+    let failed = try Made.work("needs_you", "checks_failed", "Failed", [
+        "checks": ["state": "failed", "name": "ShippingTests"]])
+    #expect(NextPrompt.make(message: answer, work: failed, plan: plan, busy: false)?.hasSuffix("ShippingTests") == true)
+    let ready = try Made.work("ready", "checked", "Passed", ["next": ["do": "commit", "title": "Commit"]])
+    #expect(NextPrompt.make(message: answer, work: ready, plan: [], busy: false) == Copy.Screen.commitPrompt)
+    let question = ChatMessage(id: "b", sessionID: "s", role: .assistant, content: "Which timezone?")
+    #expect(NextPrompt.make(message: question, work: nil, plan: [], busy: false)?.hasSuffix("Which timezone?") == true)
+    answer.promptSuggestion = "Run tests"
+    #expect(NextPrompt.make(message: answer, work: nil, plan: plan, busy: false) == "Run tests")
+    #expect(NextPrompt.make(message: answer, work: nil, plan: plan, busy: true) == nil)
+}
+
+@Test func effortFollowsTheSelectedModelForOneMessage() throws {
+    let luna = TurnWorker(agentID: "codex", modelID: "luna", name: "Codex", modelName: "Luna", efforts: ["low", "high"])
+    let one = TurnWorker(agentID: "codex", modelID: "one", name: "Codex", modelName: "One")
+    let draft = "Review @codex:lu:h"
+    let query = try #require(ReferenceQuery(draft))
+    let rows = ComposerReference.agents([luna, one], query: query)
+    #expect(rows.count == 1)
+    let row = try #require(rows.first)
+    let selected = try #require(row.worker)
+    #expect(selected.token == "@codex:luna:high")
+    #expect(selected.refreshed(from: [luna]) == selected)
+    #expect(selected.refreshed(from: [one]) == nil)
+    #expect(query.inserting(row, into: draft) == "Review ")
+    #expect(one.effort == nil)
+}

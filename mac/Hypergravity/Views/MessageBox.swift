@@ -13,6 +13,8 @@ struct MessageBox<Choices: View, Actions: View>: View {
     /// Only some models can look at pictures.
     var seesPictures = true
     var recall: ((Bool, Bool) -> Bool)? = nil
+    var suggestion: String? = nil
+    var dismissSuggestion: (() -> Void)? = nil
     var focusRequest = 0
     /// Nil until the caller connects structured message attachments (d6-4b / d6-2c).
     var attachments: Binding<[MessageAttachment]>? = nil
@@ -75,6 +77,12 @@ struct MessageBox<Choices: View, Actions: View>: View {
                 text: PastedDraft.field($text),
                 height: $height,
                 label: prompt,
+                hintKey: { tab in
+                    guard let suggestion, text.isEmpty else { return false }
+                    dismissSuggestion?()
+                    if tab { text = suggestion }
+                    return tab
+                },
                 recall: recall,
                 focusRequest: focusRequest,
                 onSend: {
@@ -89,7 +97,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
             .frame(height: height)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
-                    Text(prompt)
+                    Text(suggestion ?? prompt).lineLimit(1)
                         .type(.macBody)
                         .foregroundStyle(HG.dim)
                         .allowsHitTesting(false)

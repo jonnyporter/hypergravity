@@ -17,7 +17,7 @@ import stat
 import struct
 import tempfile
 import unicodedata
-from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,7 +30,7 @@ from .agents.programs import find_program, search_path
 from .config import get_db_path
 from .files import env as env_rules
 from .files.hiding import COULD_HOLD_KEYS, brings_keys, looks_secret, without_secrets
-from .git_run import GitProblem, in_words
+from .git_run import GIT_UNAVAILABLE, GitProblem, in_words
 from .git_run import ask as _ask
 from .git_run import do as _do
 from .git_run import end as _end_process
@@ -1834,8 +1834,11 @@ async def make_copy(
 ) -> str:
     """A second working folder of the same repository, on a branch of its own. The place inside
     it that matches `folder` comes back. It is the same place each time for a session."""
-    root = await _ask(folder, "rev-parse", "--show-toplevel")
-    if root is None:
+    code, out, err = await _run(["git", "rev-parse", "--show-toplevel"], folder)
+    if code == GIT_UNAVAILABLE:
+        raise GitProblem(in_words(err))
+    root = out.strip()
+    if code or not root:
         raise GitProblem("Creating a copy requires a Git project.")
     if base_commit is not None:
         wanted = base_commit.strip()
@@ -2265,6 +2268,52 @@ async def _going_back(folder: str) -> AsyncIterator[None]:
         if not is_possible:
             raise GitProblem("That file state is no longer available.")
         yield
+
+
+async def keep_ignored(folder: str, sid: str, name: str, path: Path, scrub: Callable[[str], str]) -> bool:
+    """Extend this message's private checkpoint before removing a small ignored text file."""
+    root = Path(folder).resolve()
+    if not path.is_relative_to(root) or looks_secret(str(path.relative_to(root))):
+        return False
+    relative = str(path.relative_to(root))
+    if not re.fullmatch(r"[\w./ -]+", relative) or ".git" in path.parts:
+        return False
+    try:
+        if path.resolve() != path:
+            return False
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
+            return False
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+            data = source.read(65537)
+        text = data.decode()
+        if len(data) != info.st_size or "\0" in text or _has_secret_in_text(text) or scrub(text) != text:
+            return False
+        ref = f"{_SNAPSHOTS}/{sid}/{name}"
+        async with _going_back(folder):
+            if not await _ask(folder, "check-ignore", "--", relative):
+                return False
+            old = await _do(folder, "rev-parse", "--verify", ref)
+            prefix = await _do(folder, "rev-parse", "--show-prefix")
+            full = prefix + relative
+            if await _do(folder, "ls-tree", old, "--", relative):
+                return False
+            blob = await _do(folder, "hash-object", "-w", "--stdin", given=text)
+            with tempfile.TemporaryDirectory() as scratch:
+                env = {"GIT_INDEX_FILE": str(Path(scratch) / "index"),
+                       "GIT_AUTHOR_NAME": "Hypergravity", "GIT_AUTHOR_EMAIL": "hypergravity@localhost",
+                       "GIT_COMMITTER_NAME": "Hypergravity", "GIT_COMMITTER_EMAIL": "hypergravity@localhost"}
+                await _do(folder, "read-tree", old, env=env)
+                mode = "100755" if info.st_mode & 0o111 else "100644"
+                await _do(folder, "update-index", "--add", "--cacheinfo", mode, blob, full, env=env)
+                tree = await _do(folder, "write-tree", env=env)
+                message = await _do(folder, "log", "-1", "--format=%B", old)
+                new = await _do(folder, "commit-tree", tree, "-F", "-", given=message, env=env)
+                await _do(folder, "update-ref", ref, new, old)
+            now = path.lstat()
+            return (now.st_ino, now.st_ctime_ns) == (info.st_ino, info.st_ctime_ns)
+    except (ValueError, OSError, GitProblem, TimeoutError, RuntimeError):
+        return False
 
 
 async def _disk_changes(folder: str, tree: str, env: dict[str, str]) -> set[str]:

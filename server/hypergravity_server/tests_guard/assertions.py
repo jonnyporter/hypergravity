@@ -29,6 +29,7 @@ _OPS = {
     "size": "tohavelength tohavecount havelength hassize havecount",
     "visible": "tobevisible",
     "attached": "tobeattached tobeinthedocument",
+    "not_raises": "nothrow",
     "raises": "throws throwserror raises rejects tothrow tothrowerror raiseerror",
     "matches": "match matches tomatch",
     "lt": "lessthan tobelessthan",

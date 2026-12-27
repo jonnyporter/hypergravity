@@ -4,19 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 import re
 from collections.abc import Callable
 from typing import Any
 
-from .. import __version__
+from .. import __version__, update_paths, words
 from ..computer.tools import COMPUTER_TOOLS
 from ..efforts import nearest
 from ..files.rules import FOR_AGENTS
 from ..models import PlanStep, SessionSummary
 from ..outcomes import record_ending
 from ..tools import _make_unified_diff
-from ..words import clean_error, program_failed
+from ..words import UPDATE_PRIVATE, clean_error, program_failed
 from ..work_details import Guard, limit_of
 from .bridge import (
     APP_INPUTS,
@@ -45,7 +44,6 @@ from .turn import (
 )
 
 NEEDS_SIGN_IN = -32000
-logger = logging.getLogger(__name__)
 # How soon a change of the mode counts while it works, in seconds.
 FOLLOW_EVERY = 1.0
 _UNKNOWN_SESSION = -32002
@@ -105,8 +103,9 @@ class AcpAgent:
         turn: AgentTurn,
         ref: str | None,
         efforts_of: Callable[[str], list[str] | None] | None = None,
-        *, apps: bool = False,
+        *, apps: bool = False, supervised: bool = False,
     ) -> None:
+        self._supervised = supervised
         self._argv = argv
         self._name = name
         self._sign_in = sign_in
@@ -132,7 +131,6 @@ class AcpAgent:
         self._set: dict[str, str] = {}
         self._steps: dict[str, dict[str, Any]] = {}
         self._speaks = False
-        self._warned_taint_mode = False
         # Outer wrapper IDs for gated proxy tools; PermissionBridge owns their step and taint.
         self._proxy_steps: set[str] = set()
 
@@ -140,6 +138,8 @@ class AcpAgent:
         self._peer = await start_acp(
             self._argv, self._name, self._env, self._turn.folder, self._answer, self._notice
         )
+        if isinstance(self._turn, AgentTurn):
+            self._turn.process = self._peer.process
         if self._takes_http_mcp():
             try:
                 await self._bridge.start()
@@ -156,7 +156,6 @@ class AcpAgent:
             self._options = {}
             self._has_options = False
             self._default_model = None
-            self._warned_taint_mode = False
             self._proxy_steps.clear()
             await peer.close()
 
@@ -220,32 +219,30 @@ class AcpAgent:
             return "default"
         if session.agent_mode != "auto":
             return "default"
-        # Its own Auto keeps commands in its sandbox, and asks only before what can't be taken back. Without it
-        # the person would be asked before every command, even one that only lists files. Older versions don't have it.
-        return "auto" if "auto" in self._modes else "accept-edits"
+        # Native Auto may judge commands outside the sandbox on its own.
+        return "accept-edits" if "accept-edits" in self._modes else "default"
 
     async def _settle_mode(self, session: SessionSummary) -> None:
         await self._turn._runner._wait_pending_taint(session.id)
+        if self._supervised:
+            # fx Auto delegates to its own reviewer. Only our rules may answer.
+            if "ask" not in self._modes:
+                raise AgentProblem("fx cannot ask before commands and edits.")  # words: draft
+            if self._set.get("mode") != "ask":
+                await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": "ask"})
+                self._set["mode"] = "ask"
+            return
         mode = self._mode(session)
+        if mode not in self._modes:
+            if "ask" in self._modes:
+                mode = "ask"
+            elif "default" in self._modes:
+                mode = "default"
+            elif self._set.get("mode") in {"auto", "full-access", "yolo", "always-proceed", "assisted", "accept-edits"}:
+                raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         if mode in self._modes and self._set.get("mode") != mode:
             await self._ask("session/set_mode", {"sessionId": self._session_id, "modeId": mode})
             self._set["mode"] = mode
-            if mode not in ("auto", "accept-edits"):
-                self._warned_taint_mode = False
-        elif (
-            self._turn._runner.tainted_by(session.id)
-            and mode not in self._modes
-            and self._set.get("mode") in ("auto", "accept-edits")
-            and not self._warned_taint_mode
-        ):
-            self._warned_taint_mode = True
-            logger.warning(
-                "%s offers no non-auto mode after outside text was read.", self._name
-            )
-            await self._turn.status(
-                "thinking",
-                f"{self._name} has no safer mode after reading outside text",  # words: draft
-            )
 
     async def _follow_mode(self) -> None:
         """The person can change the mode while it works. That has to count at once: in Auto it no longer asks."""
@@ -264,6 +261,16 @@ class AcpAgent:
                 self._session_id = str(opened["sessionId"])
             modes = (opened or {}).get("modes") or {}
             self._modes = {str(m.get("id")) for m in modes.get("availableModes") or []}
+            if not self._supervised and modes.get("currentModeId") in {
+                "auto", "full-access", "yolo", "always-proceed", "assisted", "accept-edits",
+            }:
+                self._set["mode"] = str(modes["currentModeId"])
+            if self._supervised and modes.get("currentModeId") == "ask" and "ask" in self._modes:
+                # Even the reported default needs a write to take effect in fx.
+                await self._ask("session/set_config_option", {
+                    "sessionId": self._session_id, "configId": "mode", "value": "ask",
+                })
+                self._set["mode"] = "ask"
             raw_options = (opened or {}).get("configOptions")
             self._has_options = isinstance(raw_options, list)
             self._options = options_map(raw_options) if self._has_options else {}
@@ -449,6 +456,18 @@ class AcpAgent:
             )
             await self._turn.status("thinking", "Thinking")
         return name
+
+    def _place_of(self, raw: dict[str, Any], command: str | None) -> str:
+        """The folder a command runs in, "" when that is not known or the command is only the title of the step."""
+        said = next((str(raw[k]) for k in ("command", "CommandLine", "cmd") if raw.get(k)), None)
+        if not command or said != command:
+            return ""
+        if place := raw.get("cwd"):
+            return str(Path(self._turn.folder) / str(place))
+        # Antigravity starts every command in the folder of the session. A newer one that can name another is not trusted blindly.
+        if "CommandLine" in raw and not any(re.search("cwd|dir|folder|path", k, re.I) for k in raw):
+            return self._turn.folder
+        return ""
 
     def _in_our_words(self, step: dict[str, Any]) -> tuple[str, dict[str, Any], str | None]:
         given = step.get("rawInput") if isinstance(step.get("rawInput"), dict) else {}
@@ -656,6 +675,14 @@ class AcpAgent:
     async def _answer(self, method: str, params: dict[str, Any]) -> Any:
         if method != "session/request_permission":
             raise RpcError(-32601, "Not supported")
+        def choose(allowed: bool) -> dict[str, Any]:
+            # Only ever for this one step. What holds for longer is kept by Hypergravity.
+            kinds = ("allow_once",) if allowed else ("reject_once", "reject_always")
+            for option in params.get("options") or []:
+                if option.get("kind") in kinds:
+                    return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
+            return {"outcome": {"outcome": "cancelled"}}
+
         step = params.get("toolCall") or {}
         id = str(step.get("toolCallId") or "")
         name = await self._take_step(step)
@@ -696,32 +723,36 @@ class AcpAgent:
                     else "Blocked: this session may not change files."
                 )
                 await self._turn.refuse_step(id, reason)
-                for option in params.get("options") or []:
-                    if option.get("kind") in ("reject_once", "reject_always"):
-                        return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
-                return {"outcome": {"outcome": "cancelled"}}
+                return choose(False)
+            raw = step_data.get("rawInput")
+            if not isinstance(raw, dict):
+                raw = {}
+            paths = [str(item["path"]) for group in ("locations", "content") for item in step_data.get(group) or []
+                     if isinstance(item, dict) and item.get("path")]
+            paths += [v for k, v in raw.items() if isinstance(v, str)
+                      and (k.casefold().endswith("path") or k.casefold() in ("source", "destination", "from", "to"))]
+            given = self._in_our_words(step_data)[1]
+            command = str(given.get("command") or "") if name == "run_command" else None
+            place = self._place_of(raw, command)
+            if (any(update_paths.protected(path, self._turn.folder, parents=is_change) for path in paths)
+                    or (command and update_paths.mentions(command, place or self._turn.folder))):
+                await self._turn.refuse_step(id, UPDATE_PRIVATE)
+                return choose(False)
             if hit := await self._check_pre_write(step_data):
                 guard, message = hit
                 await self._turn.refuse_step(id, message)
                 await self._turn.trip_guard(guard)
-                for option in params.get("options") or []:
-                    if option.get("kind") in ("reject_once", "reject_always"):
-                        return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
-                return {"outcome": {"outcome": "cancelled"}}
-            given = self._in_our_words(self._steps[id])[1]
-            command = str(given.get("command") or "") if name == "run_command" else None
+                return choose(False)
+            outside = is_change and session.sandbox_policy != "unrestricted" and any(
+                resolve_guard_path(self._turn.folder, p) is None for p in paths
+            )
             try:
-                allowed = await self._turn.may(id, command=command, why="")
+                allowed = await self._turn.may(id, command=command, why="", folder=place, always_ask=outside)
             except asyncio.CancelledError:
                 if (task := asyncio.current_task()) is not None and task.cancelling():
                     raise
                 return {"outcome": {"outcome": "cancelled"}}
-        # Only ever for this one step. What holds for longer is kept by Hypergravity.
-        kinds = ("allow_once",) if allowed else ("reject_once", "reject_always")
-        for option in params.get("options") or []:
-            if option.get("kind") in kinds:
-                return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
-        return {"outcome": {"outcome": "cancelled"}}
+        return choose(allowed)
 
 
 def _with_others(path: str, others: list[str]) -> dict[str, Any]:

@@ -23,6 +23,7 @@ import termios
 import threading
 import time
 import uuid
+import weakref
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -436,6 +437,8 @@ class TerminalSession:
         rows: int,
         log_path: Path,
         shell_path: str,
+        setup_command: str | None = None,
+        setup_path: str | None = None,
         tracker: _SecretTracker,
         loop: asyncio.AbstractEventLoop,
         max_log_bytes: int = MAX_LOG_BYTES,
@@ -474,6 +477,9 @@ class TerminalSession:
         self._io_closed = False
         self._exit_sent = False
 
+        self._setup_folder = tempfile.TemporaryDirectory(prefix="setup-") if setup_command else None
+        if self._setup_folder:
+            self.cwd = cwd = self._setup_folder.name
         wake_r, wake_w = os.pipe()
         os.set_blocking(wake_r, False)
         os.set_blocking(wake_w, False)
@@ -484,9 +490,14 @@ class TerminalSession:
             master_fd, slave_fd = pty.openpty()
             _set_winsize(slave_fd, rows, cols)
             env = terminal_env(cwd, project_root)
+            args = ["-l"]
+            if setup_command:
+                args = ["-o", "pipefail", "-c", setup_command]
+                env = {k: env[k] for k in ("HOME", "USER", "LANG", "TERM", "TMPDIR") if k in env}
+                env["PATH"] = setup_path or os.defpath
             # Spawn a minimal trampoline without `preexec_fn` so the parent stays on `posix_spawn`.
             proc = subprocess.Popen(
-                [sys.executable, "-S", "-c", _PTY_TRAMPOLINE, shell_path, "-l"],
+                [sys.executable, "-S", "-c", _PTY_TRAMPOLINE, shell_path, *args],
                 cwd=cwd,
                 env=env,
                 stdin=slave_fd,
@@ -817,6 +828,9 @@ class TerminalSession:
     def _finish_status(self) -> None:
         self.status = "exited"
         self.exit_code = self._proc.returncode
+        if self._setup_folder:
+            with suppress(OSError):
+                self._setup_folder.cleanup()
         self.updated_at = utc_now()
         if not self._exit_sent:
             self._exit_sent = True
@@ -910,7 +924,7 @@ class TerminalManager:
         self._secret_refresh_seconds = secret_refresh_seconds
         self._sessions: dict[str, TerminalSession] = {}
         self._global_gen = 0
-        self._session_gens: dict[str, int] = {}
+        self._opening: weakref.WeakValueDictionary[str, asyncio.Event] = weakref.WeakValueDictionary()
 
     def _session_dir(self, session_id: str) -> Path:
         safe_session = validate_id(session_id, "session_id")
@@ -937,6 +951,9 @@ class TerminalManager:
         data = _skip_utf8_continuation(scrubbed.encode()[-self._max_log_bytes:])
         _write_ring_log_atomic(path, data)
         return self._history_info(session_id, tid, path)
+
+    def has_command(self) -> bool:
+        return any(item.status == "running" and len(item._target_pgids()) > 1 for item in self._sessions.values())
 
     def _active_count(self, session_id: str) -> int:
         return sum(1 for item in self._sessions.values() if item.session_id == session_id and item.status == "running")
@@ -973,6 +990,8 @@ class TerminalManager:
         rows: int = DEFAULT_ROWS,
         terminal_id: str | None = None,
         shell: str | None = None,
+        setup_command: str | None = None,
+        setup_path: str | None = None,
     ) -> TerminalSession:
         safe_session = validate_id(session_id, "session_id")
         safe_tid = validate_id(terminal_id, "terminal_id") if terminal_id is not None else uuid.uuid4().hex
@@ -989,12 +1008,12 @@ class TerminalManager:
         roots = [cwd_str] if root_str is None else [cwd_str, root_str]
 
         global_gen = self._global_gen
-        session_gen = self._session_gens.get(safe_session, 0)
+        closed = self._opening.setdefault(safe_session, asyncio.Event())
         tracker = _SecretTracker(roots, refresh_seconds=self._secret_refresh_seconds)
         await tracker.refresh(force=True)
 
         # Recheck after awaiting so concurrent closes or spawns cannot resurrect or pass the cap.
-        if self._global_gen != global_gen or self._session_gens.get(safe_session, 0) != session_gen:
+        if self._global_gen != global_gen or closed.is_set():
             raise TerminalError("Session was closed while opening terminal.")
         if safe_tid in self._sessions:
             raise ValueError(f"Terminal already exists: {safe_tid}")
@@ -1019,6 +1038,8 @@ class TerminalManager:
             rows=clamped_rows,
             log_path=log_path,
             shell_path=shell_path,
+            setup_command=setup_command,
+            setup_path=setup_path,
             tracker=tracker,
             loop=asyncio.get_running_loop(),
             max_log_bytes=self._max_log_bytes,
@@ -1147,8 +1168,8 @@ class TerminalManager:
         session = self._sessions.get(safe_tid)
         if session is not None:
             await session.close(remove_log=not keep_log)
-            if not keep_log:
-                self._sessions.pop(safe_tid, None)
+            if self._sessions.get(safe_tid) is session:
+                self._sessions.pop(safe_tid)
             return True
         found = self._find_persisted_log(safe_tid)
         if found is None:
@@ -1159,12 +1180,14 @@ class TerminalManager:
 
     async def close_session(self, session_id: str, remove_logs: bool = True) -> None:
         safe_session = validate_id(session_id, "session_id")
-        self._session_gens[safe_session] = self._session_gens.get(safe_session, 0) + 1
+        if closed := self._opening.pop(safe_session, None):
+            closed.set()
         targets = [item for item in list(self._sessions.values()) if item.session_id == safe_session]
         await asyncio.gather(*(item.close(remove_log=remove_logs) for item in targets))
+        for item in targets:
+            if self._sessions.get(item.id) is item:
+                self._sessions.pop(item.id)
         if remove_logs:
-            for item in targets:
-                self._sessions.pop(item.id, None)
             session_dir = self._session_dir(safe_session)
             if session_dir.exists() and not session_dir.is_symlink():
                 shutil.rmtree(session_dir, ignore_errors=True)

@@ -17,6 +17,7 @@ import subprocess
 import time
 import unicodedata
 import uuid
+import weakref
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
@@ -25,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from . import copy_setup, git_run, git_solve, git_work, i18n, words
+from . import copy_packages, copy_setup, git_run, git_solve, git_work, i18n, plan_limits, words
 from .work_cleaner import WorkCleaner
 from .work_why import WorkWhy
 from .agents import LOCAL_AGENT
@@ -76,6 +77,7 @@ from .project_config import read_t3_config
 from .projects import AllowedTool, ChosenCheck, Project, Projects
 from .terminal import TerminalManager
 from .week_report import WeekStore
+from .work_events import WorkEvents, transitions
 from .work import (
     GOES_TO_ITS_END,
     MAX_TAINT_SOURCES,
@@ -229,12 +231,14 @@ class Live:
     saving: asyncio.Lock = field(default_factory=asyncio.Lock)
     told: Work | None = None
     is_telling: bool = False
+    finished: int = 0
     last_work_state: str | None = None
     last_work_event: str | None = None
     # Active run duration tracking (excluding approval/question waits) for `run_spans`.
     run_started_at: str | None = None
     run_started_mono: float | None = None
     run_agent_id: str | None = None
+    run_directed: bool = False
     run_project: str | None = None
     run_waited_seconds: float = 0.0
     run_wait_started_mono: float | None = None
@@ -245,6 +249,7 @@ class WorkKeeper:
     def __init__(self, agent: AgentRunner, engine: Engine, projects: Projects) -> None:
         self._agent = agent
         self._db = agent.db
+        self.feed = WorkEvents(agent.db)
         self._engine = engine
         self._chosen = projects
         self._records: dict[str, WorkRecord] = {}
@@ -272,7 +277,7 @@ class WorkKeeper:
         self.terminals: TerminalManager | None = None
         self._settle_locks: dict[str, asyncio.Lock] = {}
         self._setup_tasks: dict[str, set[asyncio.Task[None]]] = {}
-        self._cancelled_setup: set[str] = set()
+        self._setup_stops: weakref.WeakValueDictionary[str, asyncio.Event] = weakref.WeakValueDictionary()
         from .work_agreed import WorkAgreed
 
         self.agreed = WorkAgreed(agent, projects, self)
@@ -280,7 +285,7 @@ class WorkKeeper:
         self.checkpoints = WorkCheckpoints(agent, engine, self)
         self.clashes = WorkClashes(agent, engine, self)
         self.origins = WorkWhy(self._db, nets=agent.nets)
-        self._steps: dict[str, asyncio.Lock] = {}
+        self._steps: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
         self.cleaner = WorkCleaner(agent, projects, self, lock_for=self.step_lock)
         self._hook_folders: dict[str, tuple[str, str]] = {}
         self.lander = WorkLander(agent, projects, self)
@@ -944,6 +949,13 @@ class WorkKeeper:
             self.tell(session_id)
         if self.notifications is not None:
             await self.notifications.on_session_seen(session_id)
+
+    async def saw_tests(self, sid: str, ids: list[str]) -> None:
+        record = self.record_of(sid)
+        if record and ids and ids != record.seen_tests and ids == [f.id for f in active_guard_findings(record)]:
+            record.seen_tests = ids
+            await self.save(sid)
+            self.tell(sid)
 
     async def look(
         self, session_id: str, *, run_guard: bool = False, update_read_first: bool = True
@@ -1742,20 +1754,22 @@ class WorkKeeper:
                 continue
             active_usage = [u for u in info.usage if u.resets_at is None or u.resets_at > now]
             seen_names = {u.name for u in active_usage}
-            left_values = [1 - u.used for u in active_usage]
+            windows = [(u.name, 1 - u.used) for u in active_usage]
             if pacer is not None:
                 for reading in pacer.readings(info.id, now):
                     if reading["name"] not in seen_names:
-                        left_values.append(1 - float(reading["used"]))
-            if left_values:
-                left: float | None = min(left_values)
+                        windows.append((reading["name"], 1 - float(reading["used"])))
+            if windows:
+                left: float | None = min(value for _, value in windows)
             elif outlook is not None:
                 left = outlook.left
             else:
                 left = None
             if left is not None and left <= 0.02:
                 continue
-            candidates[info.id] = (info.name, left)
+            # Choose by the tightest window, but show the one in the plan table.
+            main = max(windows, key=lambda pair: plan_limits.rank(pair[0]), default=("", left))
+            candidates[info.id] = (info.name, main[1])
             sort_key = (rank.get(info.id, len(fallback_order)), -(left if left is not None else 0.5), info.id)
             plans_with_key.append((sort_key, info.id))
 
@@ -1796,6 +1810,10 @@ class WorkKeeper:
     # The beginning and the end
 
     async def start(self) -> None:
+        # Creating tables as the first turn ends can interrupt an FTS5 search.
+        await self._agent.outcomes.ensure_table()
+        if store := self._week_store_for():
+            await store.ensure_tables()
         self._records = {id: WorkRecord.model_validate_json(data) for id, data in (await self._db.load_work()).items()}
         async with self._db._connect() as conn:
             await self._db._configure_conn(conn, synchronous="FULL")
@@ -1854,6 +1872,16 @@ class WorkKeeper:
         """A copy belongs to the branch that it was made from."""
         live = self.live(session.id)
         project = await project_of(session.copy_of or session.workspace_path)
+        if session.copy_of and session.is_in_copy and session.id not in self._records:
+            # Automatic sessions such as races do not run project scripts.
+            if await self._db.get_copy_setup_run_for_session(session.id) is None:
+                root = await git_run.ask(session.workspace_path, "rev-parse", "--show-toplevel")
+                if root and Path(root).parent == git_work.copies_folder().resolve():
+                    names = await copy_packages.prepare(project, root, self._chosen.of(project).copy_folders)
+                    if names:
+                        await self._db.save_copy_setup_run(
+                            session_id=session.id, copy_path=root, state="ready", line=words.cloned_folders(names),
+                        )
         if target is None and session.copy_of and session.is_in_copy:
             target = await current_branch(session.copy_of)
         async with live.noting:
@@ -1932,7 +1960,8 @@ class WorkKeeper:
         self.browser_commands.detach(session_id)
         self.lander.drop(session_id)
         self.checker.drop(session_id)
-        self._cancelled_setup.add(session_id)
+        if stop := self._setup_stops.pop(session_id, None):
+            stop.set()
         for task in list(self._setup_tasks.pop(session_id, ())):
             task.cancel()
         record = self._records.pop(session_id, None)
@@ -2008,6 +2037,7 @@ class WorkKeeper:
                 live.run_started_at = utc_now()
                 live.run_started_mono = time.monotonic()
                 live.run_agent_id = session.agent_id
+                live.run_directed = session.worker is not None
                 live.run_project = record.project or self.project_of(session)
                 live.run_waited_seconds = 0.0
                 live.run_wait_started_mono = None
@@ -2592,6 +2622,9 @@ class WorkKeeper:
             self._clear_run_timing(live)
             return
         run = LastRun(**told)
+        if run.outcome == "completed" and self.feed.listening():
+            live.finished += 1
+            self.tell(session_id)
         if start and record.can_go_back:
             task = self.in_background(self._after_turn(session_id, live.run_number, *start))
             live.commands.add(task)
@@ -2636,7 +2669,12 @@ class WorkKeeper:
                 return
             if run_number is not None and run_number != live.run_number:
                 return
-            limit = self._limit(session, run)
+            worker_id = (span_data or {}).get("agent_id")
+            other = bool(worker_id and worker_id != session.agent_id)
+            limit = self._limit(session.model_copy(update={"agent_id": worker_id}) if other else session, run)
+            if limit and (span_data or {}).get("directed"):
+                self._record_limit_attempt(session_id, limit)
+                limit = None
             record.limit = limit
             if limit is not None:
                 self._record_limit_attempt(session_id, limit)
@@ -2700,6 +2738,7 @@ class WorkKeeper:
         allow_missing: bool = False,
     ) -> copy_setup.SetupRun:
         """Runs copy setup hooks after `make_copy` and persists progress."""
+        stop = self._setup_stops.setdefault(session_id, asyncio.Event())
         project = await project_of(project_root)
         resolved_copy = (
             await git_run.ask(copy_path, "rev-parse", "--show-toplevel")
@@ -2710,7 +2749,7 @@ class WorkKeeper:
         chosen = self._chosen.of(project)
 
         async def on_update(run: copy_setup.SetupRun) -> None:
-            if session_id in self._cancelled_setup or session_id in self._paused:
+            if stop.is_set() or session_id in self._paused:
                 return
             if not allow_missing and await self._db.get_session(session_id) is None:
                 return
@@ -2757,13 +2796,15 @@ class WorkKeeper:
             session_id=session_id,
             approved_actions=chosen.approved_actions,
             approved_layout=chosen.approved_layout,
+            copy_folders=chosen.copy_folders,
             on_update=on_update,
             on_background=on_background,
         )
 
     async def cancel_setup(self, session_id: str, copy_path: str | None = None) -> None:
         """Cancels in-flight setup tasks for `session_id` and removes its persisted setup rows."""
-        self._cancelled_setup.add(session_id)
+        if stop := self._setup_stops.pop(session_id, None):
+            stop.set()
         tasks = list(self._setup_tasks.pop(session_id, ()))
         for task in tasks:
             task.cancel()
@@ -2920,6 +2961,7 @@ class WorkKeeper:
         live.run_started_at = None
         live.run_started_mono = None
         live.run_agent_id = None
+        live.run_directed = False
         live.run_project = None
         live.run_waited_seconds = 0.0
         live.run_wait_started_mono = None
@@ -2936,6 +2978,7 @@ class WorkKeeper:
         ended_at = run.ended_at or utc_now()
         run_started_mono = live.run_started_mono
         agent_id = live.run_agent_id
+        directed = live.run_directed
         project = live.run_project or record.project or ""
         folder = live.folder or record.folder or ""
         self._clear_run_timing(live)
@@ -2956,6 +2999,7 @@ class WorkKeeper:
             "project": project,
             "folder": folder,
             "agent_id": agent_id,
+            "directed": directed,
             "started_at": started_at,
             "ended_at": ended_at,
             "wait_seconds": max(0.0, elapsed - waited),
@@ -3061,6 +3105,10 @@ class WorkKeeper:
             self.live(sid).is_looking = self.live(sid).is_stale = False
             return
 
+        scrub = await self.requests._project_scrubber(
+            sid, record.project, *(p for r in record.repos for p in (r.folder, r.path))
+        )
+
         async def refresh(repo: RepoRecord) -> None:
             try:
                 facts = await self.repo_facts(repo)
@@ -3071,6 +3119,17 @@ class WorkKeeper:
                     else:
                         live.blocked_checks.pop(repo.id, None)
                 repo.facts = facts
+                if (scrub and facts.tree and facts.target_tip and not facts.is_in_main
+                        and (facts.files or facts.open_files)):
+                    repo.guard_findings = await self.lander.branch_findings(
+                        repo.folder, facts.target_tip, facts.tree, scrub=scrub
+                    )
+                    for item in repo.guard_findings:
+                        item.path = f"{scrub(repo.rel_path)}/{item.path}"
+                        item.id = f"{repo.id}:{item.id}:{facts.tree}"
+                    repo.guard_tree = facts.tree
+                else:
+                    repo.guard_findings, repo.guard_tree = [], None
             except (EngineProblem, GitProblem):
                 repo.facts = None
 
@@ -3507,13 +3566,14 @@ class WorkKeeper:
             self.in_background(self._look_if_main_moved(folder, others))
 
     def _should_track(self) -> bool:
-        return self.notifications is not None and self.notifications.should_track()
+        return self.feed.listening() or (self.notifications is not None and self.notifications.should_track())
 
     def _is_night_tracked(self, session_id: str) -> bool:
         return self.night is not None and bool(self.night.tracks(session_id))
 
     def _is_stale(self, session_id: str) -> None:
         self.live(session_id).is_stale = True
+        self.feed.idle_change()
         if (
             self._agent.broadcaster.has_listeners(session_id)
             or self._should_track()
@@ -3581,6 +3641,7 @@ class WorkKeeper:
         if session_id in self._paused:
             return
         live = self.live(session_id)
+        self.feed.idle_change()
         if live.is_telling or (
             session_id not in self._later_sessions
             and not self._agent.broadcaster.has_listeners(session_id)
@@ -3622,6 +3683,15 @@ class WorkKeeper:
                 self._later_sessions.discard(session_id)
             live.last_work_state = work.state
             live.last_work_event = work.event_id
+            finished, live.finished = live.finished, 0
+            if self.feed.listening():
+                kinds = transitions(live.told, work)
+                if finished or kinds:
+                    self.in_background(self.feed.publish(
+                        session, self.project_of(session), work.state, ["finished"] * finished + kinds
+                    ))
+            else:
+                self.feed.idle_change()
             if live.told is None or work.model_copy(update={"order": 0}) != live.told.model_copy(update={"order": 0}):
                 live.told = work
                 if self._agent.broadcaster.has_listeners(session_id):

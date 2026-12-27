@@ -65,8 +65,10 @@ enum BlackHoleFraming: Sendable {
 
     /// Half of the view's shorter side, in Schwarzschild radii.
     fileprivate var extent: Double { self == .open ? 10.5 : 7.15 }
-    /// Where the picture starts to fade; above 1 it does not.
-    fileprivate var fadeStart: Double { self == .open ? 0.70 : 2 }
+    /// Where the picture starts to fade when it has ended at `edge`; above 1 it does not.
+    fileprivate func fadeStart(_ edge: Double) -> Double { self == .open ? edge - 0.3 : 2 }
+    /// How bright the stars behind it are.
+    fileprivate var stars: Double { self == .open ? 0.6 : 0.25 }
 }
 
 /// What a finger, or the pointer, does to it.
@@ -153,9 +155,11 @@ private struct PullForNews: ViewModifier {
 
 /// The one look, the same for every black hole in the app.
 private enum BlackHoleLook {
-    static let exposure = 2.1
-    /// How strongly the disk breaks up into filaments, 0...1.
-    static let turbulence = 0.9
+    static let exposure = 1.7
+    /// How strongly the disk breaks up into filaments.
+    static let turbulence = 1.35
+    /// The light that spreads around the disk, as in every eye and every lens.
+    static let glare = 0.03
     /// Camera height above the disk plane, in radians.
     static let elevation = 0.08
     static let roll = -0.16
@@ -163,27 +167,12 @@ private enum BlackHoleLook {
 
 // MARK: - Render Quality
 
-/// Cost is roughly pixels x steps x octaves, so small ones integrate far fewer steps.
+/// Cost is roughly pixels x layers. A small one shows no difference between three and five.
 private struct BlackHoleQuality {
-    let maxSteps: Double
-    let stepScale: Double
-    let octaves: Double
+    let layers: Double
 
     init(size: CGFloat, isHot: Bool) {
-        switch size {
-        case ..<72:
-            maxSteps = isHot ? 30 : 44
-            stepScale = isHot ? 0.24 : 0.18
-            octaves = isHot ? 1 : 2
-        case ..<180:
-            maxSteps = isHot ? 44 : 72
-            stepScale = isHot ? 0.19 : 0.135
-            octaves = isHot ? 2 : 3
-        default:
-            maxSteps = isHot ? 60 : 110
-            stepScale = isHot ? 0.16 : 0.10
-            octaves = isHot ? 2 : 4
-        }
+        layers = isHot || size < 180 ? 3 : 5
     }
 }
 
@@ -197,41 +186,57 @@ private final class BlackHoleDynamics {
         var camera: SIMD4<Float>
         var plasma: SIMD4<Float>
         var effects: SIMD4<Float>
+        var body = SIMD4<Float>.zero, orbit = SIMD4<Float>.zero
+        /// So much of the small body's way stays lit, in radians.
+        var lit = 0.0
     }
 
-    /// Must match `kAdvectionCycle` in BlackHoleShader.metal.
-    private static let advectionCycle = 60.0
-    /// The shader reseeds its noise over 64 cycles, so phase can wrap here without a jump.
-    private static let phasePeriod = advectionCycle * 64
-    /// Fixed plasma phase used for still frames.
-    private static let stillPhase = 412.0
-
-    static let shockwaveDuration = 1.6
+    /// The wave has left the view by then.
+    static let shockwaveDuration = 0.9
 
     private var speed: Double?
     private var brightness = 1.0
     private var kelvin = Palette.warmest
-    private var phase = Double.random(in: 0..<phasePeriod)
+    private var phase = Double.random(in: 0..<BlackHoleWorld.phasePeriod)
     private var clock = 0.0
     /// What a finger or a refresh adds to the speed. It comes quickly and dies away slowly.
     private var push = 0.0
+    /// The small body, and how far it is on its way round, 0..<1. It starts where a still
+    /// picture shows it.
+    private var companion: HoleCompanion?
+    private var turn = HoleCompanion.stillTurn
     private var orbit = SIMD2<Double>.zero
     private var orbitVelocity = SIMD2<Double>.zero
     private var lastDate: Date?
 
-    func still(state: BlackHoleState, kelvin: Double, orbit: SIMD2<Double>, framing: BlackHoleFraming) -> Frame {
-        speed = state.speed
-        brightness = state.brightness
+    /// `seconds` turn the disk on by as much as it would have moved in them. A hole that has come
+    /// to rest stays as it was in its last moment.
+    func still(
+        state: BlackHoleState, kelvin: Double, orbit: SIMD2<Double>, framing: BlackHoleFraming,
+        companion: HoleCompanion? = nil, light: Double = 1, speed: Double? = nil, after seconds: Double = 0,
+        staysInPlace: Bool = false
+    ) -> Frame {
+        let speed = speed ?? state.speed
+        self.speed = speed
+        brightness = state.brightness * light
         self.kelvin = kelvin
+        self.companion = companion
+        if !staysInPlace {
+            turn = (HoleCompanion.stillTurn + seconds / HoleCompanion.period).truncatingRemainder(dividingBy: 1)
+            phase = (BlackHoleWorld.stillPhase + seconds * speed).truncatingRemainder(dividingBy: BlackHoleWorld.phasePeriod)
+        }
         self.orbit = orbit
         orbitVelocity = .zero
         lastDate = nil
-        return frame(phase: Self.stillPhase, time: 0, shockAge: -1, framing: framing)
+        return frame(phase: phase, time: seconds, shockAge: -1, framing: framing)
     }
 
     func advance(
         to date: Date,
         state: BlackHoleState,
+        speed wanted: Double,
+        companion wantedCompanion: HoleCompanion?,
+        light: Double,
         kelvin targetKelvin: Double,
         orbitTarget: SIMD2<Double>,
         isDragging: Bool,
@@ -244,21 +249,29 @@ private final class BlackHoleDynamics {
         let dt = min(max(lastDate.map { date.timeIntervalSince($0) } ?? 0, 0), 0.2)
 
         if lastDate == nil, speed == nil {
-            speed = state.speed
-            brightness = state.brightness
+            speed = wanted
+            brightness = state.brightness * light
             kelvin = targetKelvin
         }
         lastDate = date
         let ease = 1 - exp(-3.2 * dt)
-        var current = speed ?? state.speed
-        current += ((isStopping ? 0 : state.speed) - current) * (isStopping ? 1 - exp(-1.1 * dt) : ease)
+        var current = speed ?? wanted
+        current += ((isStopping ? 0 : wanted) - current) * (isStopping ? 1 - exp(-1.1 * dt) : ease)
         speed = current
-        brightness += (state.brightness - brightness) * ease
+        brightness += (state.brightness * light - brightness) * ease
+        let pace = isStopping && wanted > 0 ? min(current / wanted, 1) : 1
+        turn = (turn + pace * dt / HoleCompanion.period).truncatingRemainder(dividingBy: 1)
+        // Its orbit settles into the new plane where it has another one now.
+        if let now = companion, let wanted = wantedCompanion {
+            companion = now.moved(towards: wanted, by: 1 - exp(-2.4 * dt))
+        } else {
+            companion = wantedCompanion
+        }
         kelvin += (targetKelvin - kelvin) * (1 - exp(-9 * dt))
 
         push += (targetPush - push) * (1 - exp(-(targetPush > push ? 9 : 1.5) * dt))
 
-        phase = (phase + dt * (current + push)).truncatingRemainder(dividingBy: Self.phasePeriod)
+        phase = (phase + dt * (current + push)).truncatingRemainder(dividingBy: BlackHoleWorld.phasePeriod)
         clock = (clock + dt).truncatingRemainder(dividingBy: 3600)
         stepOrbit(toward: orbitTarget, isDragging: isDragging, dt: dt)
 
@@ -288,9 +301,10 @@ private final class BlackHoleDynamics {
     private func frame(phase: Double, time: Double, shockAge: Double, framing: BlackHoleFraming) -> Frame {
         // A very slow drift keeps the view from feeling pinned in place.
         let sway = time == 0 ? 0 : 0.012 * sin(time * 2 * .pi / 24)
-        return Frame(
+        let elevation = BlackHoleLook.elevation + orbit.y + sway
+        var frame = Frame(
             camera: SIMD4(
-                Float(BlackHoleLook.elevation + orbit.y + sway),
+                Float(elevation),
                 Float(orbit.x),
                 Float(BlackHoleLook.roll + orbit.x * 0.10),
                 Float(framing.extent)
@@ -301,8 +315,15 @@ private final class BlackHoleDynamics {
                 Float(BlackHoleLook.exposure * brightness),
                 Float(BlackHoleLook.turbulence)
             ),
-            effects: SIMD4(Float(time), Float(shockAge), 0, Float(framing.fadeStart))
+            effects: SIMD4(Float(BlackHoleLook.glare), Float(shockAge), Float(framing.stars), 0)
         )
+        if let companion {
+            let to = companion.directions(turn: companion.done ?? turn, elevation: elevation, azimuth: orbit.x)
+            frame.lit = 2 * .pi * (companion.done ?? 0)
+            frame.body = SIMD4(SIMD3<Float>(to.body), Float(companion.distance))
+            frame.orbit = SIMD4(SIMD3<Float>(to.axis), Float(companion.radius))
+        }
+        return frame
     }
 }
 
@@ -314,6 +335,13 @@ struct BlackHoleView: View {
     var size: CGFloat = 180
     var framing: BlackHoleFraming = .open
     var touch: BlackHoleTouch = .none
+    /// A small body circles it where something is being waited for.
+    var companion: HoleCompanion?
+    /// How bright the disk is, where something stands in front of it. The small body keeps its light.
+    var light = 1.0
+    /// Where a free standing disk has faded out, as a part of half the view. Less where words
+    /// stand beside it. The small body goes round out there all the same.
+    var edge = 1.0
     /// Stops the ray tracing while a sheet lies over it.
     var isCovered = false
     /// For a hole that also leads somewhere.
@@ -324,6 +352,11 @@ struct BlackHoleView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.screenPull) private var pull
     @Environment(\.isInFront) private var isInFront
+    @Environment(\.self) private var surroundings
+    /// Set where a picture is wanted without a window: the same time gives the same picture.
+    @Environment(\.depthTime) private var depthTime
+    /// How fast the disk turns, where something was measured. Otherwise the state says it.
+    @Environment(\.diskSpeed) private var diskSpeed
 
     private enum Rest { case awake, stopping, asleep }
 
@@ -356,7 +389,7 @@ struct BlackHoleView: View {
     private var pace: BlackHolePace {
         .fitting(.init(
             size: size, isSeen: isSeen, isInFront: isInFront, isWorking: state.isWorking,
-            isTouched: isTouched || isLively, isAsleep: rest == .asleep,
+            isTouched: isTouched || isLively, isAsleep: rest == .asleep, isCircled: companion != nil,
             reducesMotion: reduceMotion, savesPower: savesPower, isHot: isHot
         ))
     }
@@ -367,16 +400,38 @@ struct BlackHoleView: View {
         return SIMD2(-1.1 * tanh(Double(drag.width) / 150), 0.85 * tanh(Double(drag.height) / 150))
     }
 
+    #if HG_TESTING
+    // Offscreen hosts never become visible. Render the same resting frame in the test bundle.
+    static var bookPicture: ((Shader, CGFloat) -> Image)?
+    static var bookLibrary: ShaderLibrary?
+    #endif
+
     var body: some View {
         let quality = BlackHoleQuality(size: size, isHot: isHot)
         let kelvin = HG.holeKelvin
         let tempo = pace
         Group {
-            if size < BlackHolePace.smallest {
+            if let depthTime {
+                let seconds = depthTime.timeIntervalSinceReferenceDate
+                picture(dynamics.still(state: state, kelvin: kelvin, orbit: .zero, framing: framing, companion: companion, light: light, speed: diskSpeed, after: seconds), quality)
+            } else if !isSeen {
+                #if HG_TESTING
+                if let render = Self.bookPicture {
+                    let frame = dynamics.still(state: state, kelvin: kelvin, orbit: .zero, framing: framing, companion: companion, light: light)
+                    render(shader(for: frame, quality: quality), size)
+                } else {
+                    Color.clear
+                }
+                #else
+                Color.clear
+                #endif
+            } else if size < BlackHolePace.smallest {
                 // One picture, always the same.
-                picture(dynamics.still(state: .idle, kelvin: kelvin, orbit: .zero, framing: framing), quality)
+                picture(dynamics.still(state: .idle, kelvin: kelvin, orbit: .zero, framing: framing, companion: companion, light: light), quality)
+            } else if tempo == .still {
+                picture(dynamics.still(state: state, kelvin: kelvin, orbit: .zero, framing: framing, companion: companion, light: light, staysInPlace: rest == .asleep), quality)
             } else {
-                TimelineView(.animation(minimumInterval: tempo.interval, paused: tempo == .still)) { timeline in
+                TimelineView(.animation(minimumInterval: tempo.minimumInterval)) { timeline in
                     picture(frame(at: timeline.date, kelvin: kelvin), quality)
                 }
             }
@@ -420,7 +475,8 @@ struct BlackHoleView: View {
         }
         .task(id: Stir(state: state, isTouched: isTouched, isPointed: isPointed, isSeen: isSeen, isInFront: isInFront)) {
             if rest != .awake { rest = .awake }
-            guard isSeen, !isTouched, !state.isWorking, size >= BlackHolePace.smallest else { return }
+            guard isSeen, isInFront, !isTouched, !state.isWorking, companion?.rests != false,
+                  size >= BlackHolePace.smallest else { return }
             do {
                 try await Task.sleep(for: .seconds(BlackHolePace.restsAfter))
                 rest = .stopping
@@ -446,13 +502,13 @@ struct BlackHoleView: View {
     }
 
     private func frame(at date: Date, kelvin: Double) -> BlackHoleDynamics.Frame {
-        if reduceMotion {
-            return dynamics.still(state: state, kelvin: kelvin, orbit: orbitTarget(drag), framing: framing)
-        }
         let drag = drag ?? pull?.drag
         return dynamics.advance(
             to: date,
             state: state,
+            speed: diskSpeed ?? state.speed,
+            companion: companion,
+            light: light,
             kelvin: kelvin,
             orbitTarget: orbitTarget(drag),
             isDragging: drag != nil,
@@ -470,13 +526,32 @@ struct BlackHoleView: View {
     }
 
     private func shader(for frame: BlackHoleDynamics.Frame, quality: BlackHoleQuality) -> Shader {
-        ShaderLibrary.hypergravityBlackHole(
+        var effects = frame.effects
+        effects.w = Float(framing.fadeStart(edge))
+        #if HG_TESTING
+        let library = Self.bookLibrary ?? Depth.library
+        #else
+        let library = ShaderLibrary.default
+        #endif
+        return library.hypergravityBlackHole(
             .boundingRect,
             .vector(frame.camera),
             .vector(frame.plasma),
-            .vector(frame.effects),
-            .float4(quality.maxSteps, quality.stepScale, quality.octaves, displayScale)
+            .vector(effects),
+            .float4(quality.layers, edge, frame.lit, Double(displayScale)),
+            .vector(frame.body),
+            .vector(frame.orbit),
+            .vector(ember),
+            .data(DiskGas.table)
         )
+    }
+
+    /// The small body has the colour of the app's dot.
+    private var ember: SIMD4<Float> {
+        guard let companion else { return .zero }
+        let dot = HG.dot.resolve(in: surroundings)
+        let light = HoleCompanion.light(of: SIMD3(Double(dot.red), Double(dot.green), Double(dot.blue)))
+        return SIMD4(SIMD3<Float>(light), Float(companion.line))
     }
 }
 

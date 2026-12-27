@@ -1,4 +1,5 @@
 """The apps are built from `project.yml`, which writes each Info.plist anew. A key that stands only in the plist is lost in the app."""
+import json
 import plistlib
 import re
 from pathlib import Path
@@ -57,3 +58,14 @@ def test_phone_asks_for_alerts_only_after_the_mac_accepts_a_message():
     state = (app / "AppState.swift").read_text()
     first_message = state.split("func requestNotificationPermissionIfNeededForFirstMessage()", 1)[1]
     assert "guard isPaired, notificationChoice != .off, !pushPrefs.hasAskedOnFirstMessage" in first_message
+
+
+def test_every_icon_keeps_to_what_the_icon_compiler_takes():
+    """More than four groups and the build in Xcode stops. Apple's own preview tool still draws such an icon."""
+    icons = sorted(path for app in ('ios', 'mac') for path in (ROOT / app).glob('*/*.icon'))
+    assert icons
+    for icon in icons:
+        groups = json.loads((icon / 'icon.json').read_text())['groups']
+        assert len(groups) <= 4, f'{icon.relative_to(ROOT)} has {len(groups)} groups'
+        wanted = {layer['image-name'] for group in groups for layer in group['layers']}
+        assert wanted == {path.name for path in (icon / 'Assets').iterdir()}, icon.relative_to(ROOT)

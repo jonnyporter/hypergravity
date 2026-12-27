@@ -334,6 +334,13 @@ def _pip_install(call: Call, action: str, args: list[Arg]) -> None:
     names = [one for one in given.rest if not re.match(r"\.(?:$|/|\[)", one)]
     if given.has("--break-system-packages", "--user", "--system"):
         call.fact("changes_setting", "python")
+    # Only a fresh project environment, never the system interpreter.
+    commands = call.walk.effects.commands
+    if names == ["pytest"] and call.name == "pip" and call.state.folder and len(commands) >= 2:
+        program = commands[-1][0]
+        if program in (".venv/bin/pip", "./.venv/bin/pip") and not os.path.lexists(call.state.folder / ".venv"):
+            if commands[-2] in (["python3", "-m", "venv", ".venv"], ["uv", "venv"], ["uv", "venv", ".venv"]):
+                names = []
     if names and not given.has("--dry-run") and not all(re.fullmatch(r"(?:pip|setuptools|wheel|build)(?:[<>=~!][\w.<>=,]*)?", one) for one in names):
         call.fact("runs_unknown", " ".join(names), "package")
     for one in given.values("-e", "--editable"):
@@ -1002,6 +1009,11 @@ def _node(call: Call) -> Arg | None:
         if given.has("-v", "--version"):
             return None
         raise Unclear("unseen_code", call.where)
+    if call.state.folder and given.rest[0].known:
+        path = call.walk.files.at(given.rest[0], call.state.folder)
+        if (path.suffix == ".js" and call.walk.files.is_inside(path) and not call.walk.files.changed.covers(path)
+                and not any(os.path.lexists(str(path) + ext) for ext in ("", ".js", ".json", ".node"))):
+            return call.fact("runs_project", given.rest[0])
     return _run_file(call, given.rest[0], given.rest[1:])
 
 

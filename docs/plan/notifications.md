@@ -307,6 +307,6 @@ Waves 1 and 2 maximize parallelism by touching disjoint files. Every decision st
 
 **Not certain:**
 - iOS may throttle `content-available: 1` silent pushes under Low Power Mode or after long idle periods, delaying remote dismissal or title updates on the Live Activity; `apns-collapse-id`, NSE `dismiss_ids` sweeping via `userInfo["event_id"]`, counts-only `liveactivity` updates, and foreground reconciliation cover the gap.
-- `ios/project.yml` currently uses bundle ID `net.oovra.hypergravity` while `mac/project.yml` uses `net.oovra.hypergravity.mac`; if the iOS bundle ID moves to `net.oovra.hypergravity` before release, the App Group, Keychain group, extension IDs, and `relay/wrangler.jsonc` `APNS_BUNDLE_ID` must move together.
+- Keep the phone App Group, shared Keychain, extension IDs and APNS_BUNDLE_ID in sync when changing the app ID.
 - Remote Live Activity start (`live_activity_start_token`) requires iOS 17.2+; on iOS 17.0-17.1, a Live Activity starts once the person opens the iPhone app while work is active.
 - Cloudflare Workers HTTP/2 connection reuse to APNs under burst load needs a real-device check once the owner stores the `.p8` key.

@@ -602,7 +602,16 @@ struct StepList: View {
     @State private var showsAll = false
     @ScaledMetric(relativeTo: .subheadline) private var markWidth: CGFloat = 14
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 34
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var stepHeight: CGFloat {
+        #if os(iOS)
+        max(44, rowHeight)
+        #else
+        typeSize.isAccessibilitySize ? max(44, rowHeight) : rowHeight
+        #endif
+    }
 
     var body: some View {
         let hidden = ConversationDisplay.folded(steps, quiet: quiet, expanded: showsAll, visible: visibleCount)
@@ -623,7 +632,7 @@ struct StepList: View {
                     isOpen: openIDs.contains(step.id),
                     isSubAgentsOpen: openSubAgentIDs.contains(step.id),
                     markWidth: markWidth,
-                    minHeight: rowHeight,
+                    minHeight: stepHeight,
                     onToggle: {
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
                             if openIDs.remove(step.id) == nil { openIDs.insert(step.id) }
@@ -698,6 +707,11 @@ struct StepRow: View {
         opensSubAgentsFromRow ? toggleSubAgents : onToggle
     }
 
+    private var foldState: String {
+        guard step.hasDetails else { return "" }
+        return (opensSubAgentsFromRow ? isSubAgentsOpen : isOpen) ? Copy.Files.isOpen : Copy.Files.isClosed
+    }
+
     private var rowHint: String {
         guard step.hasDetails else { return "" }
         if opensSubAgentsFromRow {
@@ -721,6 +735,7 @@ struct StepRow: View {
                     Button(action: rowToggle) { Color.clear }
                         .buttonStyle(.row)
                         .disabled(!step.hasDetails)
+                        .accessibilityValue(foldState)
                         .accessibilityLabel(opensSubAgentsFromRow
                             ? (isSubAgentsOpen ? Copy.Screen.labelHideOtherAgentSteps : Copy.Screen.labelShowOtherAgentSteps) // words: draft
                             : (isOpen ? Copy.Transcript.labelHideDetails : Copy.Transcript.labelShowDetails))
@@ -739,6 +754,7 @@ struct StepRow: View {
                 .buttonStyle(.row)
                 .disabled(!step.hasDetails)
                 .accessibilityElement(children: .combine)
+                .accessibilityValue(foldState)
                 .accessibilityHint(rowHint)
             }
 
@@ -996,6 +1012,7 @@ private struct SubAgentsBlock: View {
                     .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
             }
             .buttonStyle(.row)
+            .accessibilityValue(isOpen ? Copy.Files.isOpen : Copy.Files.isClosed)
             .accessibilityHint(isOpen ? Copy.Screen.labelHidesOtherAgentSteps : Copy.Screen.labelShowsOtherAgentSteps) // words: draft
 
             if isOpen {

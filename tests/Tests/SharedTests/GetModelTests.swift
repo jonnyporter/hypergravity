@@ -438,6 +438,14 @@ struct GetModelTests {
             return
         }
         #expect(!bf16Row.isFilled)
+        guard case let .offer(phone) = GetModelRow.make(offer: gguf, selectedVariantID: bf16ID, device: .phone) else {
+            Issue.record("expected phone offer")
+            return
+        }
+        #expect(phone.action == nil)
+        #expect(phone.subtitle == Copy.Models.fitTooLarge)
+        #expect(phone.alternative?.id == q8ID)
+        #expect(phone.alternative?.note == Copy.Models.fitTight)
         #expect(bf16Row.subtitle == "Too large for your Mac’s memory")
 
         // MLX variants each have their own repo: choosing 8-bit switches both download repo and page URL.
@@ -1030,6 +1038,11 @@ struct GetModelTests {
         await work.loadSuggested()
         #expect(!work.needsOffersRetry)
         #expect(!work.needsSuggestedLoad)
+        await helper.setSearchHandler { _ in ModelOffersResponse(line: "Try again") }
+        work.search("legacy")
+        work.searchNow()
+        await work.settled()
+        #expect(!work.needsOffersRetry)
         await helper.setSearchHandler { _ in ModelOffersResponse(line: "Keine Verbindung", retryable: true) }
         work.search("test")
         work.searchNow()
@@ -1093,7 +1106,7 @@ struct GetModelTests {
 
         // Site trouble notice IS retryable on return.
         await helper.setSearchHandler { _ in
-            ModelOffersResponse(models: [], line: "huggingface.co isn’t responding as expected. Try again later.")
+            ModelOffersResponse(models: [], line: "huggingface.co isn’t responding as expected. Try again later.", retryable: true)
         }
         work.search("gemma")
         work.searchNow()
@@ -1186,7 +1199,7 @@ struct GetModelTests {
 
         let offlineMessage = "Can’t reach huggingface.co. Check your internet connection."
         await helper.setSearchHandler { _ in
-            ModelOffersResponse(models: [], line: offlineMessage)
+            ModelOffersResponse(models: [], line: offlineMessage, retryable: true)
         }
 
         let work = ModelsWork(helper, searchDelay: .milliseconds(20))

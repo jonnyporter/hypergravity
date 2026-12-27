@@ -26,6 +26,7 @@ struct MacQuietStyle: ButtonStyle {
     }
 
     private struct Drawing: View {
+        @Environment(\.dynamicTypeSize) private var typeSize
         let style: MacQuietStyle
         let configuration: Configuration
         @Environment(\.isEnabled) private var isEnabled
@@ -35,7 +36,8 @@ struct MacQuietStyle: ButtonStyle {
             configuration.label
                 .type(style.style)
                 .foregroundStyle(isOver && isEnabled ? HG.ink : style.color)
-                .frame(minHeight: style.height)
+                .frame(minWidth: typeSize.isAccessibilitySize ? 44 : nil,
+                       minHeight: typeSize.isAccessibilitySize ? max(44, style.height) : style.height)
                 .contentShape(Rectangle())
                 .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
                 .onHover { isOver = $0 }
@@ -61,6 +63,7 @@ struct MacPillStyle: ButtonStyle {
     }
 
     private struct Drawing: View {
+        @Environment(\.dynamicTypeSize) private var typeSize
         let style: MacPillStyle
         let configuration: Configuration
         @Environment(\.isEnabled) private var isEnabled
@@ -68,10 +71,11 @@ struct MacPillStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .type(.macRowStrong)
-                .lineLimit(2)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .foregroundStyle(style.removes ? HG.background : style.isFilled ? (isEnabled ? HG.onAccent : HG.muted) : HG.ink)
                 .padding(.horizontal, 16)
-                .frame(minHeight: style.height)
+                .frame(minWidth: typeSize.isAccessibilitySize ? 44 : nil,
+                       minHeight: typeSize.isAccessibilitySize ? max(44, style.height) : style.height)
                 .background {
                     if style.removes {
                         Capsule(style: .circular).fill(HG.bad)

@@ -23,7 +23,7 @@ struct WorkPage<Content: View, Foot: View>: View {
             // Without buttons a page that does not scroll keeps its distance to the edge.
             FootSpace(bottom: max(bottomSpace, 12), empty: scrolls ? 0 : max(bottomSpace, Sized.side)) {
                 foot
-                    .padding(.horizontal, Sized.side)
+                    .pageMargins()
                     .frame(maxWidth: Sized.column)
             }
             .ruledOff(goesOn)
@@ -103,7 +103,7 @@ struct WorkHead: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Sized.side)
+        .pageMargins()
         .padding(.top, Sized.top)
     }
 }
@@ -117,6 +117,7 @@ struct WorkLine: View {
     var trailing: String?
     var isStrong = false
     var hasRule = true
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Where the words begin behind a mark.
     static let indent: CGFloat = 25
@@ -135,11 +136,14 @@ struct WorkLine: View {
                         .type(isNoteCode ? Sized.mono : Sized.note)
                         .foregroundStyle(HG.muted)
                 }
+                if typeSize.isAccessibilitySize, let trailing, !trailing.isEmpty {
+                    Text(trailing).type(Sized.note).foregroundStyle(HG.muted)
+                }
             }
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let trailing {
+            if !typeSize.isAccessibilitySize, let trailing {
                 Text(trailing).type(Sized.note).foregroundStyle(HG.muted).fixedSize()
             }
         }

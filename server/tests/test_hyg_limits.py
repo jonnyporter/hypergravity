@@ -49,3 +49,19 @@ def test_the_table_fits_78_columns() -> None:
     lines = limits.table(found, NOW, False)
     assert all(len(text) <= 78 for _, text in lines)
     assert lines[1][0] == "full" and "Used up" in lines[1][1]
+
+
+def test_long_labels_still_identify_the_used_up_account() -> None:
+    first, second = "a" * 40 + "1", "a" * 40 + "2"
+    found = limits.rows(
+        [
+            agent("claude", usage("Week", 1, NOW + 3600), label=first),
+            agent("second", usage("Week", 0.2), name="Claude", kind="account", parent_id="claude", label=second),
+        ],
+        [],
+        NOW,
+    )
+    lines = limits.table(found, NOW, True)
+    assert all(len(text) <= 78 for _, text in lines)
+    assert first in "".join(text for kind, text in lines if kind == "full")
+    assert second in "".join(text for kind, text in lines if kind == "row")

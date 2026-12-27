@@ -118,6 +118,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
         add(to: bar, Copy.Screen.labelHypergravity, [
             item(Copy.Screen.labelAboutHypergravity, #selector(about)),
+            item(Copy.Updates.menu, #selector(checkUpdates)),
             .separator(),
             item(Copy.Screen.labelSettings2, #selector(settings), ","),
             command(.pair),
@@ -327,6 +328,11 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     @objc private func about() { desk.openAbout() }
     @objc private func welcome() { desk.openWelcome() }
+    @objc private func checkUpdates() {
+        desk.openSettings(.general)
+        MacUpdates.shared.check(manual: true)
+    }
+
     @objc private func settings() { desk.openSettings() }
     @objc private func mainWindow() { desk.openMain() }
 

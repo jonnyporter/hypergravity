@@ -61,7 +61,6 @@ final class CodeTextView: UITextView, FilePageView, UITextViewDelegate {
         addGestureRecognizer(historyPress)
         beOnlyText()
         isEditable = false
-        contentInsetAdjustmentBehavior = .never
         alwaysBounceVertical = true
         keyboardDismissMode = .interactive
         isFindInteractionEnabled = true
@@ -148,12 +147,14 @@ final class CodeTextView: UITextView, FilePageView, UITextViewDelegate {
         }
     }
 
+    private var viewport: CGRect { bounds.inset(by: adjustedContentInset) }
+
     private func isInSight(_ letter: Int) -> Bool {
         let line = lineRect(at: letter).offsetBy(dx: 0, dy: textContainerInset.top)
-        return line.minY >= bounds.minY && line.maxY <= bounds.maxY
+        return line.minY >= viewport.minY && line.maxY <= viewport.maxY
     }
 
-    private var firstInSight: Int { visibleLines().first { $0.y >= bounds.minY }.map { file.lines.starts[$0.line] } ?? top.letter }
+    private var firstInSight: Int { visibleLines().first { $0.y >= viewport.minY }.map { file.lines.starts[$0.line] } ?? top.letter }
 
     // MARK: Where one is
 
@@ -167,7 +168,7 @@ final class CodeTextView: UITextView, FilePageView, UITextViewDelegate {
 
     var top: PagePlace {
         get {
-            let y = contentOffset.y - textContainerInset.top
+            let y = viewport.minY - textContainerInset.top
             guard y > 0, file.length > 0 else { return PagePlace(letter: 0, offset: -y) }
             let glyph = layout.glyphIndex(for: CGPoint(x: 0, y: y), in: textContainer)
             let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
@@ -179,7 +180,10 @@ final class CodeTextView: UITextView, FilePageView, UITextViewDelegate {
     private func scroll(to y: CGFloat) {
         layout.ensureLayout(for: textContainer)
         let height = layout.usedRect(for: textContainer).height + textContainerInset.top + textContainerInset.bottom
-        contentOffset = CGPoint(x: 0, y: min(max(y, 0), max(0, height - bounds.height)))
+        contentOffset = CGPoint(
+            x: -adjustedContentInset.left,
+            y: PagePlace.scrollOffset(y, content: height, visible: viewport.height, inset: adjustedContentInset.top)
+        )
     }
 
     private lazy var historyPress = UILongPressGestureRecognizer(target: self, action: #selector(history(_:)))
@@ -208,18 +212,18 @@ final class CodeTextView: UITextView, FilePageView, UITextViewDelegate {
     /// The lines one sees, each with the place of its upper edge in this view.
     fileprivate func visibleLines() -> [(line: Int, y: CGFloat)] {
         guard file.length > 0 else { return [(0, textContainerInset.top)] }
-        let seen = CGRect(x: 0, y: bounds.minY - textContainerInset.top, width: textContainer.size.width, height: bounds.height)
+        let seen = CGRect(x: 0, y: viewport.minY - textContainerInset.top, width: textContainer.size.width, height: viewport.height)
         let glyphs = layout.glyphRange(forBoundingRect: seen, in: textContainer)
         let letters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         return file.lines.lines(in: letters).compactMap { line in
             let y = lineRect(at: file.lines.starts[line]).minY + textContainerInset.top
-            return y < bounds.maxY ? (line, y) : nil
+            return y < viewport.maxY ? (line, y) : nil
         }
     }
 
     func show(_ range: NSRange, isNew: Bool) {
         let start = min(range.location, file.length)
-        if !isInSight(start) { scroll(to: lineRect(at: start).minY + textContainerInset.top - (bounds.height / 3).rounded()) }
+        if !isInSight(start) { scroll(to: lineRect(at: start).minY + textContainerInset.top - (viewport.height / 3).rounded()) }
         guard isNew else { return }
         selection = NSRange(location: start, length: 0)
         flash(NSRange(location: start, length: min(range.length, file.length - start)))
@@ -266,8 +270,8 @@ final class CodeTextView: UITextView, FilePageView, UITextViewDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let width = gutter.wantedWidth, isNarrower = size.width > 0 && size.width != bounds.width, isLower = bounds.height < size.height
-        size = bounds.size
+        let width = gutter.wantedWidth, isNarrower = size.width > 0 && size.width != viewport.width, isLower = viewport.height < size.height
+        size = viewport.size
         if abs(textContainerInset.left - width) > 0.5 || textContainerInset.bottom != 32 {
             textContainerInset = UIEdgeInsets(top: 10, left: width, bottom: 32, right: 8)
             if let lastTop { top = lastTop }
@@ -275,16 +279,16 @@ final class CodeTextView: UITextView, FilePageView, UITextViewDelegate {
             // The phone was turned, and lines go on at other places.
             top = lastTop
         }
-        gutter.frame = CGRect(x: 0, y: bounds.minY, width: width, height: bounds.height)
+        gutter.frame = CGRect(x: viewport.minX, y: bounds.minY, width: width, height: bounds.height)
         bringSubviewToFront(gutter)
         gutter.setNeedsDisplay()
         guard window != nil, bounds.height > 0 else { return }
         arrive()
         // The keyboard came up.
-        if isLower, isFirstResponder, !isInSight(selection.location) { scrollRangeToVisible(selection) }
+        if isLower || isNarrower, isFirstResponder, !isInSight(selection.location) { scrollRangeToVisible(selection) }
     }
 
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { if size.width == bounds.width { lastTop = top } }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { if size.width == viewport.width { lastTop = top } }
 
     // MARK: Typing
 

@@ -91,7 +91,8 @@ struct SessionSearchScreen: View {
     }
 
     private var searchBar: some View {
-        HStack(spacing: 10) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
             TextField("", text: $query, prompt: Text(placeholder).foregroundStyle(HG.dim))
                 .textFieldStyle(.plain)
                 .type(.body)
@@ -101,6 +102,7 @@ struct SessionSearchScreen: View {
                 .textInputAutocapitalization(.never)
                 .submitLabel(.search)
                 .focused($isTyping)
+                .frame(minHeight: 44)
                 .accessibilityLabel(placeholder)
                 .onSubmit {
                     guard let first = hits.first else { return }

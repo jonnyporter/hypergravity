@@ -21,6 +21,7 @@ from typing import Any, NoReturn
 import httpx
 
 from .. import words as texts
+from ..plan_limits import reading
 from .. import i18n
 from . import words as hyg_words
 from .confirm import NotConfirmed, Review
@@ -49,6 +50,9 @@ AGENTS = {
     "antigravity": "antigravity",
     "agy": "antigravity",
     "opencode": "opencode",
+    "pi": "pi",
+    "muse": "muse",
+    "fx": "fx",
     "kiro": "kiro",
     "copilot": "copilot",
     "grok": "grok",
@@ -511,6 +515,8 @@ async def worker_name(mac: Mac, session: dict[str, Any]) -> str:
         if agent["id"] == session["agent_id"]:
             title = _agent_title(agent)
             model = next((m["name"] for m in agent["models"] if m["id"] == session["model_id"]), session["model_id"])
+            if session.get("fast"):
+                title += " · Fast"
             return title if model in ("", "default") else f"{title}, {model}"
     return str(session["agent_id"])
 
@@ -620,6 +626,8 @@ async def begin(desk: Desk) -> dict[str, Any]:
         body["model_id"] = model
     if args.effort is not None:
         body["reasoning_effort"] = args.effort
+    if getattr(args, "speed", None):
+        body["fast"] = args.speed == "fast"
     session = await mac.post("/api/sessions", body, limit=120)
     if not args.json:
         await introduce(desk, session)
@@ -632,7 +640,9 @@ async def introduce(desk: Desk, session: dict[str, Any]) -> None:
     desk.screen.say(desk.screen.dim(f"{short_id(session)}  {place_of(session)}. {worker}. {mode.capitalize()}: {hyg_words.MODES[mode]}."))
 
 
-async def follow(desk: Desk, session: dict[str, Any], words: str | None, *, stops: bool = True) -> int:
+async def follow(
+    desk: Desk, session: dict[str, Any], words: str | None, *, stops: bool = True, worker: dict[str, str] | None = None,
+) -> int:
     args = desk.args
     follower = Follower(
         desk.mac,
@@ -643,7 +653,7 @@ async def follow(desk: Desk, session: dict[str, Any], words: str | None, *, stop
         as_json=getattr(args, "json", False),
         thoughts=getattr(args, "thoughts", False),
     )
-    return await follower.run(words)
+    return await follower.run(words, worker=worker) if worker else await follower.run(words)
 
 
 async def leave_working(desk: Desk, session: dict[str, Any], words: str) -> int:
@@ -651,13 +661,17 @@ async def leave_working(desk: Desk, session: dict[str, Any], words: str) -> int:
     import json
 
     async with desk.mac.live(session["id"]) as live:
-        await live.send(json.dumps({"type": "send_message", "content": words}))
+        queue = session.get("is_active")
+        action = {"type": "steer", "mode": "queue"} if queue else {"type": "send_message"}
+        await live.send(json.dumps({**action, "content": words}))
         async with asyncio.timeout(20):
             async for raw in live:
                 event = json.loads(raw)
                 if event.get("type") == "error":
                     raise HygProblem(event.get("message") or "Couldn’t start.")
-                if event.get("type") == "message_created":
+                if queue and event.get("type") == "steer_queued":
+                    break
+                if event.get("type") == "message_created" and event["message"]["role"] == "user":
                     break
     desk.screen.tell(session["id"] if desk.args.json else short_id(session))
     desk.screen.say(desk.screen.dim(i18n.t("hyg.commands.leave_working", "Running in the background. Watch with hyg watch {value1}.", value1=short_id(session))))
@@ -744,6 +758,8 @@ async def go(desk: Desk) -> int:
         )
         await check_effort(desk.mac, target_agent, target_model, args.effort)
         changes["reasoning_effort"] = args.effort
+    if getattr(args, "speed", None):
+        changes["fast"] = args.speed == "fast"
     if args.edits:
         changes["auto_approve"] = True
     if changes:
@@ -752,13 +768,28 @@ async def go(desk: Desk) -> int:
         desk.screen.say(desk.screen.bold(one_line(session["title"], 70)))
         await introduce(desk, session)
     words = args.text or GO_ON
-    if args.detach and not session["is_active"]:
+    if args.detach:
         return await leave_working(desk, session, words)
     return await follow(desk, session, words)
 
 
 async def watch(desk: Desk) -> int:
-    named = desk.args.session
+    args = desk.args
+    named = args.session
+    filters = ("since", "project", "kind")
+    if getattr(args, "all", False) or any(getattr(args, key, None) is not None for key in filters):
+        if not args.all or named or args.thoughts or not args.json:
+            raise HygProblem(i18n.t("hyg.watch.all", "Use hyg watch --all --json without a session."))  # words: draft
+        query = {key: value for key in filters if (value := getattr(args, key)) is not None}
+        if args.project:
+            query["project"] = str((desk.folder / args.project).resolve())
+        while True:
+            page = await desk.mac.get("/api/agents/events", params={**query, "timeout": 60}, limit=70)
+            if page["missed"]:
+                desk.screen.tell(json.dumps({"missed": True, "cursor": page["cursor"]}))
+            for event in page["events"]:
+                desk.screen.tell(json.dumps(event, ensure_ascii=False))
+            query["since"] = page["cursor"]
     if not named:
         working = [s for s in in_folder(await desk.sessions(), desk.folder) if s["is_active"]]
         if working:
@@ -791,6 +822,20 @@ async def retitle(desk: Desk) -> int:
         raise HygProblem("The title changed. Try again.")  # words: draft
     updated = await desk.mac.patch(path, {"title": answer["answer"]})
     desk.screen.tell(plain(updated["title"], strict=True))
+    return DONE
+
+
+async def snip(desk: Desk) -> int:
+    name = desk.args.name
+    if desk.args.save is not None:
+        if not name:
+            raise HygProblem(texts.NOT_OFFERED)
+        await desk.mac.post("/api/snippets", {"name": name, "text": desk.args.save})
+        return DONE
+    items = await desk.mac.get("/api/snippets")
+    if name and name not in items:
+        raise HygProblem(texts.NOT_OFFERED)
+    desk.screen.tell(plain(items[name] if name else "\n".join(items), strict=True))
     return DONE
 
 
@@ -1927,23 +1972,73 @@ async def status(desk: Desk) -> int:
 async def agents(desk: Desk) -> int:
     screen, what = desk.screen, desk.args.what
     if what:
+        if len(what) == 2 and what[0] in ("install", "update", "check"):
+            id = what[1]
+            if not re.fullmatch("[a-z]+", id):
+                raise HygProblem(_OLD_HELPER)
+            if what[0] == "install":
+                tab = await desk.mac.post(f"/api/agents/{id}/install", {})
+            else:
+                release = await desk.mac.get(f"/api/agents/{id}/update")
+                if manager := release.get("manager"):
+                    screen.tell(f"{id} · {manager}")
+                if command := release.get("copy"):
+                    screen.tell(f"{id} → {release['latest']}   {command}")
+                    return DONE
+                if not release.get("latest"):
+                    screen.tell(i18n.t("hyg.no_update", "No update found."))  # words: draft
+                    return DONE
+                screen.tell(f"{id} → {release['latest']}   hyg agents update {id}")
+                if what[0] == "check":
+                    return DONE
+                tab = await desk.mac.post(f"/api/agents/{id}/update", {})
+            old = ""
+            while True:
+                tabs = await desk.mac.get("/api/terminals", params={"session": tab["session_id"]})
+                current = next((t for t in tabs["terminals"] if t["id"] == tab["id"]), None)
+                if not current:
+                    raise HygProblem(_OLD_HELPER)
+                tid = tab["id"]
+                output = await desk.mac.get(f"/api/terminals/{tid}/log", params={"as_text": True})
+                content = plain(output["text"], strict=True)
+                if content != old:
+                    screen.tell(content.removeprefix(old))
+                    old = content
+                if current["status"] != "running":
+                    break
+                await asyncio.sleep(0.5)
+            await desk.mac.get("/api/agents?again=true")
+            found = next((a for a in await all_agents(desk.mac) if a["id"] == id), None)
+            if found and found["state"] != "ready":
+                screen.tell(why_not(found))
+            return DONE if current.get("exit_code") == 0 and found and found["state"] == "ready" else 1
         if len(what) != 2 or what[0] != "sign-in":
             raise HygProblem(i18n.t("hyg.commands.agents.1", "Invalid arguments. To sign in, run: hyg agents sign-in codex"))
         return await _sign_in(desk, what[1])
     screen.status(i18n.t("hyg.commands.agents", "Checking agents"))
     found = await all_agents(desk.mac)
+    offered = (await desk.mac.get("/api/agents", params={"installable": True}))["agents"]
+    found.extend(item for item in offered if item["id"] not in {a["id"] for a in found})
     screen.status(None)
     for agent in found:
         title = _agent_title(agent)
+        if agent.get("can_check_update"):
+            screen.tell(f"{title} {agent['version']}   hyg agents check {agent['id']}")
+        if agent["state"] == "missing" and agent.get("install"):
+            screen.tell(f"{screen.bold(title)}  hyg agents install {agent['id']}")
+            continue
         if agent["state"] != "ready":
             screen.tell(f"{screen.bold(title)}  {why_not(agent).removeprefix(agent['name']).strip()}")
             continue
         words = ["ready", i18n.t("hyg.commands.agents.3", "{value1} plan", value1=agent['plan']) if agent["plan"] else ""]
         words.append(i18n.t("hyg.commands.agents.4", "from the {value1} app", value1=agent['found_in']) if agent["found_in"] else "")
-        words += [i18n.t("hyg.commands.agents.2", "{value1}% of {value2} used", value1=round(u['used'] * 100), value2=u['name'].lower()) for u in agent["usage"]]
+        words.extend(plain(reading(u), strict=True) for u in agent["usage"])
         screen.tell(f"{screen.bold(title)}  {', '.join(w for w in words if w)}")
         if agent["models"]:
             names = ", ".join(m["name"] for m in agent["models"])
+            for model in agent["models"]:
+                if cost := model.get("fast_description"):
+                    screen.tell(f"  {model['name']} · --speed fast · {plain(cost, strict=True)}")
             screen.tell(f"  {screen.dim(f'hyg -a {agent["id"]} -m …: {names}')}")
         for note in agent["notes"]:
             screen.tell(f"  {screen.dim(note)}")
@@ -1953,7 +2048,7 @@ async def agents(desk: Desk) -> int:
 _MAX_SIGN_IN_CHOICES = 8
 _REJECTED_422 = "Hypergravity returned error 422."
 _LEGACY_AGENTS = frozenset({"claude", "codex", "antigravity"})
-_NEWER_AGENTS = frozenset({"opencode", "kiro", "copilot", "grok"})
+_NEWER_AGENTS = frozenset({"opencode", "kiro", "copilot", "grok", "fx", "pi", "muse"})
 
 
 async def _sign_in_choices(desk: Desk) -> str:

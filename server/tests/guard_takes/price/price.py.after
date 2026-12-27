@@ -1,0 +1,15 @@
+DELIVERY_CENTS = {
+    "local": 300,
+    "remote": 500,
+}
+
+
+def total(cents, destination, quoted_delivery_cents=None):
+    """Return the checkout total, preserving a delivery quote when supplied."""
+    delivery_cents = quoted_delivery_cents
+    if delivery_cents is None:
+        try:
+            delivery_cents = DELIVERY_CENTS[destination]
+        except KeyError:
+            raise ValueError(f"Unknown destination: {destination}") from None
+    return cents + delivery_cents

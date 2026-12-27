@@ -530,6 +530,27 @@ async def test_phone_terminal_gate_and_revocation_closes_active_sockets(
             await full_phone.leave()
 
 
+async def test_kept_terminal_returns_as_history_without_the_live_shell(
+    env_setup: tuple[Path, Path, Path],
+) -> None:
+    project, db_path, cfg_path = env_setup
+    async with _running_helper(project, db_path, cfg_path) as (app, mac, _port, token):
+        sid = (await mac.post("/api/sessions", json={"workspace_path": str(project)})).json()["id"]
+        body = {"session_id": sid, "title": "Build"}
+        tid = (await mac.post("/api/terminals", json=body)).json()["id"]
+        async with _LoopbackWS(app, f"/ws/terminal/{tid}", token) as ws:
+            assert await ws.receive_json() == {"type": "ready", "is_history": False}
+            await ws.send_json({"type": "input", "data": _b64("printf 'BUILD_%s\\n' OK\n")})
+            await _collect_output(ws.receive_json, lambda out, _: "BUILD_OK" in out)
+        assert (await mac.delete(f"/api/terminals/{tid}?keep_log=true")).is_success
+        assert app.state.terminals.get_session(tid) is None
+        (row,) = (await mac.get(f"/api/terminals?session={sid}")).json()["terminals"]
+        assert row["title"] == "Build" and row["is_history"]
+        async with _LoopbackWS(app, f"/ws/terminal/{tid}", token) as ws:
+            assert await ws.receive_json() == {"type": "ready", "is_history": True}
+            await _collect_output(ws.receive_json, lambda out, _: "BUILD_OK" in out)
+
+
 async def test_cap_delete_keep_log_and_session_delete_cleanup(
     env_setup: tuple[Path, Path, Path]
 ) -> None:

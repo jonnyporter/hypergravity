@@ -45,7 +45,61 @@ final class SessionSocket: ObservableObject {
 
     @Published var messages: [ChatMessage] = []
     @Published private(set) var forks: [ForkLink]?
+    @Published private(set) var delivery: DeliveryAddress?
+    private var conversationTitle = ""
     private var historyClock: UInt64 = 0
+
+    var waiting: [WaitingMessage] {
+        Outbox.shared.waiting(on: delivery?.serverID, in: sessionID)
+    }
+
+    /// Return nil when this message belongs on the live connection.
+    func keepIfOffline(_ text: String, images: [String], hasExtras: Bool, interrupt: Bool = false) async -> Bool? {
+        let box = Outbox.shared
+        let worker = turnWorker
+        let generation = MessageDrafts.shared.generation
+        // The first draft can arrive while the socket is opening, before we know the delivery stamp.
+        if !hasHistory, delivery == nil, let opening = connectTask {
+            await opening.value
+            guard !Task.isCancelled, generation == MessageDrafts.shared.generation, worker == turnWorker else {
+                return false
+            }
+        }
+        let online = connectionState.isConnected && hasActiveTransport && connectionError == nil
+        guard !online || box.messages.contains(where: { $0.sessionID == sessionID }) else { return nil }
+        guard !hasExtras, !interrupt else {
+            lastError = Copy.Screen.extrasOnline
+            return false
+        }
+        guard let serverID = await apiClient.currentConfig().serverID, !serverID.isEmpty,
+              generation == MessageDrafts.shared.generation,
+              let target = delivery ?? (hasHistory ? nil : DeliveryAddress(serverID: serverID, stamp: "")),
+              target.serverID == serverID else {
+            lastError = Copy.Screen.outboxUpdate
+            return false
+        }
+        if online, box.waiting(on: serverID, in: sessionID).isEmpty { return nil }
+        if delivery == nil { delivery = target }
+        // A streaming answer may have changed while keeping the same message ID.
+        let address = agentState.isActive && waiting.isEmpty ? DeliveryAddress(serverID: serverID, stamp: "") : target
+        guard worker == turnWorker, worker?.blocked == nil,
+              box.enqueue(text, images: images, in: sessionID, title: conversationTitle, address: address,
+                          lastID: messages.last?.id, worker: turnWorker) else {
+            lastError = Copy.Screen.outboxRefused
+            return false
+        }
+        lastError = nil
+        if connectionState.isConnected { Outbox.shared.connected(apiClient) }
+        return true
+    }
+
+    func confirm(_ row: WaitingMessage) {
+        guard row.sessionID == sessionID, connectionState.isConnected, let delivery else { return }
+        if Outbox.shared.approve(row, address: delivery, lastID: messages.last?.id) {
+            Outbox.shared.connected(apiClient)
+        }
+    }
+
     @Published private(set) var changingHistory = false
     private(set) var historyRevision = 0
     private var quoteIDs: [String: String] = [:]
@@ -90,6 +144,7 @@ final class SessionSocket: ObservableObject {
     @Published private(set) var modelSpeed: ModelSpeed?
     /// Only the newest fragment. It may be a command or private file content.
     @Published private(set) var toolDraft: ToolDraft?
+    @Published var turnWorker: TurnWorker?
     /// Something the agent or an action reported. Stays until it is dismissed or superseded.
     @Published var lastError: String?
     /// What to show of it. What the run's own line says already is not said twice.
@@ -337,6 +392,11 @@ final class SessionSocket: ObservableObject {
 
     func handleBackground() {
         backgroundedAt = Date()
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        awaitingPongSince = nil
     }
 
     func handleForegroundResume() async {
@@ -371,6 +431,7 @@ final class SessionSocket: ObservableObject {
             connectTask = task
             await task.value
         } else {
+            if heartbeatTask == nil { startHeartbeat(generation: connectionGeneration) }
             await refreshHistoryNow()
         }
     }
@@ -436,6 +497,12 @@ final class SessionSocket: ObservableObject {
 
     func setComputer(isOn: Bool) async {
         await computer { try await $0.setComputer(sessionID: self.sessionID, isOn: isOn) }
+    }
+
+    func allowComputer(_ app: ComputerApp, project: Bool) async {
+        await computer {
+            try await $0.allowComputer(sessionID: self.sessionID, app: app.id, until: project ? "project" : "session")
+        }
     }
 
     func forbidComputer(_ what: String) async {
@@ -757,6 +824,9 @@ final class SessionSocket: ObservableObject {
         guard change != .stale else { return false }
         historyRevision = detail.historyRevision ?? 0
         if forks != detail.forks { forks = detail.forks }
+        if delivery != detail.delivery { delivery = detail.delivery }
+        conversationTitle = detail.session.title
+        if isAttached { Outbox.shared.connected(apiClient) }
         quoteIDs = detail.quoteIDs ?? [:]
         let fetched = detail.messages
 
@@ -1225,6 +1295,7 @@ final class SessionSocket: ObservableObject {
     }
 
     private func startHeartbeat(generation: Int) {
+        guard backgroundedAt == nil else { return }
         heartbeatTask?.cancel()
         heartbeatTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -1299,6 +1370,7 @@ final class SessionSocket: ObservableObject {
     }
 
     private func scheduleReconnect(generation: Int) {
+        guard backgroundedAt == nil else { return }
         guard shouldStayConnected, generation == connectionGeneration else { return }
         reconnectTask?.cancel()
         reconnectAttempt += 1
@@ -1392,7 +1464,7 @@ final class SessionSocket: ObservableObject {
     ) throws -> Data {
         let embeddedAudio: AudioPayload?
         switch event {
-        case let .sendMessage(_, _, _, _, audio), let .steer(_, _, _, _, _, audio):
+        case let .sendMessage(_, _, _, _, audio, _), let .steer(_, _, _, _, _, audio, _):
             embeddedAudio = audio
         default:
             embeddedAudio = nil
@@ -1425,7 +1497,8 @@ final class SessionSocket: ObservableObject {
         images: [String],
         attachments: [MessageAttachment] = [],
         pins: [PreviewPin] = [],
-        audio: AudioPayload? = nil
+        audio: AudioPayload? = nil,
+        worker: TurnWorker? = nil
     ) -> ClientEvent? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let capped = MessageAttachment.capped(attachments)
@@ -1433,7 +1506,7 @@ final class SessionSocket: ObservableObject {
               !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty || !pins.isEmpty || audio != nil else {
             return nil
         }
-        return .sendMessage(content: trimmed, images: images, attachments: capped, pins: pins, audio: audio)
+        return .sendMessage(content: trimmed, images: images, attachments: capped, pins: pins, audio: audio, worker: worker)
     }
 
     nonisolated static func outgoingSteerEvent(
@@ -1442,7 +1515,8 @@ final class SessionSocket: ObservableObject {
         images: [String] = [],
         attachments: [MessageAttachment] = [],
         pins: [PreviewPin] = [],
-        audio: AudioPayload? = nil
+        audio: AudioPayload? = nil,
+        worker: TurnWorker? = nil
     ) -> ClientEvent? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let capped = MessageAttachment.capped(attachments)
@@ -1450,7 +1524,20 @@ final class SessionSocket: ObservableObject {
               !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty || !pins.isEmpty || audio != nil else {
             return nil
         }
-        return .steer(content: trimmed, mode: mode, images: images, attachments: capped, pins: pins, audio: audio)
+        return .steer(content: trimmed, mode: mode, images: images, attachments: capped, pins: pins, audio: audio, worker: worker)
+    }
+
+    /// Check again before clearing any draft, including after a reconnect to an older helper.
+    func checkWorker(_ worker: TurnWorker?) async -> Bool {
+        guard let worker else { return turnWorker == nil }
+        let current = try? worker.refreshed(from: await apiClient.turnWorkers(sessionID))
+        guard turnWorker == worker else { return false }
+        if let current {
+            turnWorker = current
+            return current.blocked == nil
+        }
+        turnWorker?.blocked = Copy.Screen.workerGone
+        return false
     }
 
     @discardableResult
@@ -1459,7 +1546,8 @@ final class SessionSocket: ObservableObject {
         images: [String],
         attachments: [MessageAttachment] = [],
         pins: [PreviewPin] = [],
-        audio: AudioPayload? = nil
+        audio: AudioPayload? = nil,
+        worker: TurnWorker? = nil
     ) async -> Bool {
         guard pins.count <= PreviewPin.maxPerMessage else {
             lastError = Copy.Preview.pinLimit
@@ -1470,7 +1558,8 @@ final class SessionSocket: ObservableObject {
             images: images,
             attachments: attachments,
             pins: pins,
-            audio: audio
+            audio: audio,
+            worker: worker
         ) else {
             return false
         }
@@ -1517,7 +1606,8 @@ final class SessionSocket: ObservableObject {
         images: [String] = [],
         attachments: [MessageAttachment] = [],
         pins: [PreviewPin] = [],
-        audio: AudioPayload? = nil
+        audio: AudioPayload? = nil,
+        worker: TurnWorker? = nil
     ) async -> Bool {
         guard pins.count <= PreviewPin.maxPerMessage else {
             lastError = Copy.Preview.pinLimit
@@ -1529,7 +1619,8 @@ final class SessionSocket: ObservableObject {
             images: images,
             attachments: attachments,
             pins: pins,
-            audio: audio
+            audio: audio,
+            worker: worker
         ) else {
             return false
         }
@@ -1897,26 +1988,29 @@ final class SessionSocket: ObservableObject {
 
         switch event {
         case let .modelReading(reading):
-            modelReading = reading
+            if modelReading != reading { modelReading = reading }
 
         case let .modelSpeed(speed):
-            modelSpeed = speed
+            if modelSpeed != speed { modelSpeed = speed }
 
         case let .toolDraft(draft):
-            modelReading = nil
-            toolDraft = draft
+            if modelReading != nil { modelReading = nil }
+            if toolDraft != draft { toolDraft = draft }
 
         case let .status(state, detail, startedAt, run):
-            flushPendingDeltas()
-            if state != .thinking { modelReading = nil }
-            if state != .streaming { toolDraft = nil }
+            // Repeated streaming status must not split one batch into individual tokens.
+            if state != .streaming || agentState != .streaming { flushPendingDeltas() }
+            if state != .thinking, modelReading != nil { modelReading = nil }
+            if state != .streaming, toolDraft != nil { toolDraft = nil }
             stateClock += 1
-            lastRun = state.isActive ? nil : (run ?? lastRun)
-            agentState = state
-            statusDetail = (detail?.isEmpty == true) ? nil : detail
+            let ended = state.isActive ? nil : (run ?? lastRun)
+            if lastRun != ended { lastRun = ended }
+            if agentState != state { agentState = state }
+            let line = detail?.isEmpty == true ? nil : detail
+            if statusDetail != line { statusDetail = line }
             if state.isActive {
                 if let raw = startedAt, let parsed = TimestampFormatter.parse(raw) {
-                    activityStartedAt = parsed
+                    if activityStartedAt != parsed { activityStartedAt = parsed }
                 } else if activityStartedAt == nil {
                     activityStartedAt = Date()
                 }
@@ -2222,6 +2316,8 @@ final class SessionSocket: ObservableObject {
 
         case .pong:
             awaitingPongSince = nil
+            // A dropped receipt need not break the live conversation.
+            if isAttached { Outbox.shared.connected(apiClient) }
             if language.acceptPong(event) {
                 Task { [weak self] in await self?.sendLanguage() }
             }
@@ -2387,7 +2483,16 @@ final class EventsSocket: ObservableObject {
 
     static let eventsPath = "/ws/events"
 
-    @Published private(set) var mode: Mode = .disconnected
+    private(set) var watchesSessions = false
+    var onSessionsChanged: (() -> Void)?
+    @Published private(set) var mode: Mode = .disconnected {
+        didSet {
+            if mode != .socket && watchesSessions {
+                watchesSessions = false
+                onSessionsChanged?()
+            }
+        }
+    }
     @Published private(set) var groups: [GroupSummary] = []
     @Published private(set) var races: [String: RaceComparison] = [:]
     @Published private(set) var isUnsupported = false
@@ -2461,6 +2566,7 @@ final class EventsSocket: ObservableObject {
     }
 
     func clearCallbacks() {
+        onSessionsChanged = nil
         onNightChange = nil
         onGroupUpdated = nil
         onRaceUpdated = nil
@@ -2509,6 +2615,9 @@ final class EventsSocket: ObservableObject {
     func handleEventData(_ data: Data) {
         guard let event = try? decoder.decode(GlobalEvent.self, from: data) else { return }
         switch event {
+        case .sessionsChanged:
+            watchesSessions = true
+            onSessionsChanged?()
         case let .groupUpdated(update):
             let merged: GroupSummary
             if let idx = groups.firstIndex(where: { $0.id == update.id }) {
@@ -2626,10 +2735,8 @@ final class EventsSocket: ObservableObject {
                 webSocketTask = task
                 task.resume()
                 do {
-                    let ping = try encoder.encode(ClientEvent.ping)
-                    if let text = String(data: ping, encoding: .utf8) {
-                        try await task.send(.string(text))
-                    }
+                    let ping = onSessionsChanged == nil ? #"{"type":"ping"}"# : #"{"type":"ping","watch_sessions":true}"#
+                    try await task.send(.string(ping))
                     guard shouldRun, current == generation, webSocketTask === task else {
                         task.cancel(with: .goingAway, reason: nil)
                         return

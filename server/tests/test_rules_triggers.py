@@ -180,6 +180,34 @@ def _clear_global_webhook_secrets() -> None:
 # ------------------------------------------------------------------ schedule loop
 
 
+async def test_empty_clock_sleeps_until_the_first_rule(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, store, runner, project, _, _ = await _setup(tmp_path)
+    triggers = RulesTriggers(store, runner, poll_seconds=0.05)
+    tick = AsyncMock(wraps=triggers.tick)
+    monkeypatch.setattr(triggers, "tick", tick)
+    asleep = asyncio.Event()
+    wait = store.rule_added.wait
+
+    async def sleeping() -> bool:
+        asleep.set()
+        return await wait()
+
+    monkeypatch.setattr(store.rule_added, "wait", sleeping)
+    await triggers.start()
+    try:
+        await asyncio.wait_for(asleep.wait(), 2)
+        await asyncio.sleep(0.12)
+        assert tick.await_count == 1
+        spec = _make_spec("first", RuleWhen(kind="schedule", days=("mon",), time="08:00", zone="UTC", missed_policy="once"))
+        await _enable_rule(store, project, spec)
+        async with asyncio.timeout(3):
+            while not (await store.get_rule_state("first"))["next_due_at"]:
+                await asyncio.sleep(0.02)
+        assert tick.await_count >= 2
+    finally:
+        await triggers.close()
+
+
 async def test_schedule_loop_fires_once_and_handles_missed_sleep_policies(tmp_path: Path) -> None:
     assert POLL_SECONDS == 30.0
     _, store, runner, project, _, calls = await _setup(tmp_path)

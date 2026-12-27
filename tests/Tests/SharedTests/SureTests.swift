@@ -47,6 +47,35 @@ private final class QuestionTransport: URLProtocol {
 @Suite(.serialized)
 @MainActor
 struct SureTests {
+    @Test func testComparisonSpeaksBothAnswers() throws {
+        let data = Data(#"""
+        {"required":true,"code":"c","title":"Merge?","action":"Merge","warning":"Changed",
+         "facts":[],"undo":"Undo","reversible":true,"destructive":false,
+         "comparison":[{"path":"gate.py","name":"entry","before":"reject","after":"accept","after_line":8}]}
+        """#.utf8)
+        let decoded = try Sure.decode(data)
+        let value = try #require(decoded)
+        #expect(value.comparison?.first?.line == 8)
+        #expect(value.spoken.contains("Before reject. After accept"))
+        #expect(!value.acceptsReturn)
+    }
+
+    @Test func consequencePrecedesNamesButNeverReplacesAWarning() {
+        var question = Sure(title: "Restore?", action: "Restore",
+                            facts: ["Harbor", "Weekend", "Replaces edits in 14 files."],
+                            undo: "Cannot undo", reversible: false, destructive: true, warning: "Conflict")
+        #expect(question.consequence == "Replaces edits in 14 files.")
+        #expect(question.context == ["Harbor", "Weekend"])
+        #expect(question.spoken.hasPrefix("Restore?. Conflict. Replaces edits in 14 files."))
+        question.tasks = [.init(id: "1", title: "Weekend", project: "Harbor", files: 14)]
+        #expect(question.consequence == nil)
+        #expect(question.context == ["Replaces edits in 14 files."])
+        question.tasks = []
+        question.facts = []
+        #expect(question.consequence == nil)
+        #expect(question.context.isEmpty)
+    }
+
     private func client(_ review: @escaping SurePrompt.Present) -> APIClient {
         QuestionTransport.clear()
         let session = URLSessionConfiguration.ephemeral

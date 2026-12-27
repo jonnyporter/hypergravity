@@ -149,6 +149,7 @@ struct VoiceMicControl: View {
                     }
                 } label: {
                     Chevron(direction: .down, width: 7, lineWidth: 1.3)
+                        .accessibilityLabel(Copy.Speaking.micMode)
                         .foregroundStyle(HG.dim)
                         .frame(width: 18, height: 24)
                         .contentShape(Rectangle())
@@ -158,7 +159,8 @@ struct VoiceMicControl: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help(canRecordAudio ? Copy.Speaking.modeRecordAudio : Copy.Speaking.audioUnsupported)
-                .accessibilityLabel(Copy.Speaking.dictate)
+                .accessibilityLabel(Copy.Speaking.micMode)
+                .accessibilityValue(voice.state.mode == .dictate ? Copy.Speaking.modeDictate : Copy.Speaking.modeRecordAudio)
             }
         }
         .fixedSize()

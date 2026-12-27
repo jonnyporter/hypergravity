@@ -25,6 +25,7 @@ from hypergravity_server.files import env
 from hypergravity_server.git_run import GitProblem
 from hypergravity_server.glance import safe_caller_by, save_widget
 from hypergravity_server.glance_api import register_glance_routes
+from hypergravity_server.hyg.mcp import SKILL_TEXT
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ApprovalRequest
 from hypergravity_server.notifications import PushRegistrationRequest, _pack_glance_fields
@@ -238,7 +239,8 @@ async def test_glance_filters_later_archived_and_scrubs_top(
         # Seed pacing readings on catalog agents.
         now = time.time()
         pacer = agent.agents.pacer
-        pacer.saw("claude", [{"name": "Week", "used": 0.92, "resets_at": now + 6 * 86400}], now - 10)
+        pacer.saw("claude", [{"name": "5 hours", "used": 0.999, "resets_at": now + 120},
+                             {"name": "Week", "used": 0.92, "resets_at": now + 6 * 86400}], now - 10)
         pacer.saw("codex", [{"name": "Week", "used": 0.20, "resets_at": now + 3 * 86400}], now - 5)
 
         resp = await mac.get("/api/glance")
@@ -267,6 +269,10 @@ async def test_glance_filters_later_archived_and_scrubs_top(
         assert limits[1]["left"] == pytest.approx(0.80, abs=0.001)
         assert limits[1]["pace"] == "plenty"
         assert isinstance(limits[0]["resets_at"], int)
+        expired = glance_mod.collect_limits(agent.agents, now=now + 8 * 86400)
+        assert {row["agent_id"]: row["resets_at"] for row in expired} == {
+            "claude": int(now + 6 * 86400), "codex": int(now + 3 * 86400),
+        }
         assert isinstance(limits[0]["seen_at"], int)
 
         f_top.cancel()
@@ -733,7 +739,7 @@ async def test_send_message_post_route(tmp_path: Path, monkeypatch: pytest.Monke
         assert git_resp.json()["detail"] == "Copy is busy."
 
 
-async def test_external_mcp_update_widget_sixth_tool(
+async def test_external_mcp_update_widget_and_tool_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _init_repo(tmp_path / "repo")
@@ -756,11 +762,17 @@ async def test_external_mcp_update_widget_sixth_tool(
     ):
         app.state.work.external_mcp._callers_factory = lambda _port: None
         await client.post("/api/sessions", json={"workspace_path": str(repo)})
-        port = (await client.patch("/api/agents/mcp", json={"enabled": True})).json()["port"]
+        enabled = (await client.patch("/api/agents/mcp", json={"enabled": True})).json()
+        port = enabled["port"]
         mcp_token = mcp_token_path().read_text(encoding="utf-8").strip()
 
-        assert len(EXTERNAL_MCP_TOOLS) == 6
-        assert EXTERNAL_MCP_TOOLS[5] == "update_widget"
+        assert EXTERNAL_MCP_TOOLS == (
+            "check_clash", "run_checks", "make_checkpoint", "ask_person",
+            "bring_in", "update_widget", "wait_events",
+        )
+        assert enabled["tools"] == list(EXTERNAL_MCP_TOOLS)
+        for tool in EXTERNAL_MCP_TOOLS:
+            assert f"- `{tool}(" in SKILL_TEXT
         code, raw = await _raw_mcp(
             port, token=mcp_token, payload={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
         )

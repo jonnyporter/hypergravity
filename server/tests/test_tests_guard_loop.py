@@ -168,6 +168,12 @@ def test_tests_bent_order_and_work_overrides() -> None:
     assert warn_only.checks is not None and warn_only.checks.state == "passed"
     assert warn_only.checks.guard_blocked == 0 and warn_only.checks.guard_warned == 1
 
+    assert warn_only.line == words.TEST_CHANGED.rstrip(".")
+    seen = record.model_copy(update={"guard_findings": [warn_finding], "seen_tests": ["w1"]})
+    assert work_of(_session(), seen, Now(checks=[check])).line != words.TEST_CHANGED.rstrip(".")
+    seen.guard_findings = [_finding(False, id="w2")]
+    assert work_of(_session(), seen, Now(checks=[check])).line == words.TEST_CHANGED.rstrip(".")
+
     # Test active_guard_findings directly.
     assert active_guard_findings(record) == [clear_finding, warn_finding]
     assert active_guard_findings(record.model_copy(update={"guard_tree": "old-tree"})) == []
@@ -1213,3 +1219,34 @@ def test_guard_headline_names_the_finding(kind: str, fact: str) -> None:
         guard_findings=[_finding(kind=kind), _finding(clear=False)],
     )
     assert work_of(_session(), record, Now()).line == f"Stopped: {fact} in auth.test.py"
+
+
+async def test_automatic_merge_waits_even_after_the_notice_has_been_read(office: Office) -> None:
+    name = "test_price.py"
+    initial = "def test_price():\n    assert price(1) == 1500\n"
+    (office.repo / name).write_text(initial)
+    git(office.repo, "add", name)
+    git(office.repo, "commit", "-qm", "Check the price")
+    session = await office.copy()
+    await office.desk.says(session, "hello")
+    await office.step(
+        session, "edit_file", '{"path":"test_price.py"}',
+        lambda: (Path(session.workspace_path) / name).write_text(initial.replace("1500", "1300")),
+    )
+    await office.until(session, lambda w: w.next is not None and w.next.do == "land")
+    keeper = office.keeper
+    facts = await keeper.look(session.id, run_guard=True)
+    assert facts
+    ids = [item.id for item in active_guard_findings(keeper.record_of(session.id))]
+    assert ids and "expects" in (await office.work(session)).line
+    await keeper.saw_tests(session.id, ids)
+    assert "expects" not in (await office.work(session)).line
+    await office.do(session, "land")
+    stopped = await office.until(session, lambda w: w.landing is None and w.why == "not_landed", 20)
+    assert "test" in stopped.line.lower()
+    assert (office.repo / name).read_text() == initial
+    facts = await keeper.look(session.id, run_guard=True)
+    assert facts
+    await keeper.lander.start(session, None, confirmed=(facts.tip, facts.tree, facts.target, facts.target_tip, *ids))
+    await office.until(session, lambda w: w.landing is None and w.why == "in_main", 20)
+    assert "1300" in (office.repo / name).read_text()

@@ -417,30 +417,10 @@ enum GlanceWidgetDisplay {
         GlanceSnapshot.defaultTimeString(date)
     }
 
-    static func formatReset(_ date: Date, now: Date = Date()) -> String {
-        if Calendar.current.isDate(date, inSameDayAs: now) || date.timeIntervalSince(now) < 18 * 3600 {
-            return formatTime(date)
-        }
-        let formatter = DateFormatter()
-        formatter.locale = AppLanguage.locale
-        formatter.dateFormat = "EEEE"
-        return formatter.string(from: date)
-    }
-
-    static func formatCompactReset(_ date: Date, now: Date = Date()) -> String {
-        if Calendar.current.isDate(date, inSameDayAs: now) || date.timeIntervalSince(now) < 18 * 3600 {
-            return formatTime(date)
-        }
-        let formatter = DateFormatter()
-        formatter.locale = AppLanguage.locale
-        formatter.dateFormat = "EEE"
-        return formatter.string(from: date)
-    }
-
     static func compactLimitLine(_ limit: WidgetLimit, now: Date = Date()) -> String {
-        let base = "\(limit.name) \(limit.percentLeft)%"
-        guard let resetsDate = limit.resetsDate else { return base }
-        return "\(base) (\(formatCompactReset(resetsDate, now: now)))"
+        let base = "\(limit.name) \(limit.usageWords(now: now))"
+        guard let resetsDate = limit.resetsDate, resetsDate > now else { return base }
+        return "\(base) (\(PlanReading.moment(resetsDate.timeIntervalSince1970, now: now)))"
     }
 }
 

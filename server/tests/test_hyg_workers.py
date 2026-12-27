@@ -478,7 +478,7 @@ def test_workers_output_json_and_handover_switch() -> None:
     assert code == 0 and err == ""
     assert calls[0] == ("GET", "/api/workers", {"days": "7", "path": "/work/harbor-api"}, None)
     assert "Claude Code" in out and "Max" in out
-    assert "8% of 5 hours left" in out
+    assert "5 hours: 92% used" in out
     assert "Running ahead of pace" in out
     assert "In harbor-api, 12 of 14 reached main, 14 min median, 2 rounds, 1 undone" in out
     assert "Room for long work" in out
@@ -505,6 +505,13 @@ def test_workers_output_json_and_handover_switch() -> None:
     pjcode, pjout, _ = _run_cli(handler, ["workers", "--hand-over", "off", "--json"])
     assert pjcode == 0
     assert json.loads(pjout)["hand_over_auto"] is False
+
+
+def test_outlook_does_not_invent_a_fresh_week_after_reset() -> None:
+    outlook = {"seen_at": 1, "left": 1, "resets_at": _future_ts(4)}
+    assert workers._usage_parts({"outlook": outlook}) == ["Week: limit reset, not checked yet"]
+    outlook["used_up_until"] = _future_ts(2)
+    assert workers._usage_parts({"outlook": outlook})[0].startswith("Week: Used up, resets ")
 
 
 def test_workers_missing_fields_escaping_and_errors() -> None:

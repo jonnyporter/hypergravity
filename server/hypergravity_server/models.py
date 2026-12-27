@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 from pydantic import (
+    StrictBool,
     AfterValidator,
     BaseModel,
     Field,
@@ -169,7 +170,21 @@ class AudioClip(BaseModel):
     size_bytes: int = Field(default=0, ge=0)
 
 
+class WorkerChoice(BaseModel):
+    effort: ReasoningEffort | None = None
+    agent_id: AgentID
+    model_id: str = Field(min_length=1, max_length=512)
+
+
+class TurnWorker(WorkerChoice):
+    efforts: list[ReasoningEffort] = Field(default_factory=list)
+    name: str
+    model_name: str
+    blocked: str | None = None
+
+
 class QueuedSteer(BaseModel):
+    worker: TurnWorker | None = None
     can_change: bool = True
     id: str
     content: str
@@ -304,6 +319,7 @@ class PreviewPin(BaseModel):
 
 
 class ChatMessage(BaseModel):
+    worker: TurnWorker | None = None
     id: str
     session_id: str
     role: MessageRole
@@ -718,6 +734,16 @@ class SessionMove(BaseModel):
 
 
 class SessionSummary(BaseModel):
+    worker: TurnWorker | None = Field(default=None, exclude=True)
+
+    def for_turn(self, worker: TurnWorker | None) -> SessionSummary:
+        if worker is None:
+            return self
+        return self.model_copy(update={
+            "reasoning_effort": worker.effort or self.reasoning_effort,
+            "agent_id": worker.agent_id, "model_id": worker.model_id, "worker": worker, "fast": False,
+        })
+
     id: str
     title: str
     title_key: str | None = Field(default=None, exclude=True)
@@ -742,6 +768,7 @@ class SessionSummary(BaseModel):
     # For another agent, the name that agent has for its model, or "default".
     model_id: str
     reasoning_effort: ReasoningEffort = "medium"
+    fast: StrictBool = False
     agent_mode: AgentMode = "agent"
     sandbox_policy: SandboxPolicy = "workspace"
     context_length: int = 32768
@@ -804,6 +831,7 @@ class CreateSessionRequest(BaseModel):
     own_copy: bool = False
     model_id: str | None = None
     reasoning_effort: ReasoningEffort = "medium"
+    fast: StrictBool = False
     agent_mode: AgentMode = "agent"
     sandbox_policy: SandboxPolicy = "workspace"
     context_length: ContextLength = 0
@@ -874,6 +902,7 @@ class UpdateSessionRequest(BaseModel):
     agent_id: AgentID | None = None
     model_id: str | None = None
     reasoning_effort: ReasoningEffort | None = None
+    fast: StrictBool | None = None
     agent_mode: AgentMode | None = None
     sandbox_policy: SandboxPolicy | None = None
     context_length: ContextLength | None = None

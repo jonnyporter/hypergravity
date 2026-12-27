@@ -8,6 +8,7 @@ struct ConnectionScreen: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var milliseconds: Int?
+    @AppStorage(NextPrompt.key) private var suggests = true
     @State private var showsWidgets = false
     @State private var showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
 
@@ -57,6 +58,7 @@ struct ConnectionScreen: View {
                     link(Copy.Screen.labelAddressAndKeys, address, to: .byHand)
                     link(NotificationCopy.title, notificationsNote, to: .notifications)
                     link(Copy.PhoneLocal.screenTitle, phoneLocalNote, to: .phoneEndpoints)
+                    Toggle(Copy.Screen.nextPrompt, isOn: $suggests).toggleStyle(.switch)
                     Button { showsWidgets = true } label: {
                         LinkRowLabel(title: GlanceCopy.privacyHeading, note: widgetsNote)
                     }
@@ -95,7 +97,9 @@ struct ConnectionScreen: View {
             }
         }
         .screen()
-        .task(id: "\(route.rawValue) \(appState.isConnected) \(appState.networkGeneration)") { await measure() }
+        .task(id: "\(route.rawValue) \(appState.isConnected) \(appState.networkGeneration) \(scenePhase == .active)") {
+            if scenePhase == .active { await measure() }
+        }
         .task { await appState.loadPhoneLocalIfNeeded() }
         .task {
             showTitlesLocked = GlanceSnapshotStore().showTitlesLocked

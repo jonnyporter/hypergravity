@@ -18,6 +18,7 @@ from hypergravity_server.agents.acp import AcpAgent
 from hypergravity_server.agents.bridge import SERVER_NAME
 from hypergravity_server.agents.claude_code import ClaudeCode
 from hypergravity_server.agents.codex import Codex
+from hypergravity_server.agents.process import AgentProblem
 from hypergravity_server.agents.programs import surroundings
 from hypergravity_server.agents.turn import AgentTurn
 from hypergravity_server.mcp_secrets import SecretValues
@@ -669,7 +670,7 @@ async def _check_claude_restart(rig: Rig) -> None:
         assert "--resume" in tainted_args
         tainted_settings = json.loads(tainted_args[tainted_args.index("--settings") + 1])
         assert tainted_settings["sandbox"]["enabled"] is True
-        assert "autoAllowBashIfSandboxed" not in tainted_settings["sandbox"]
+        assert tainted_settings["sandbox"]["autoAllowBashIfSandboxed"] is False
         assert tainted_settings["sandbox"]["filesystem"]["denyRead"]
 
         await rig.keeper.reset_care(session.id)
@@ -681,6 +682,22 @@ async def _check_claude_restart(rig: Rig) -> None:
         if task is not None:
             await _cancel_task(task)
         await claude.close()
+
+
+async def test_codex_honours_always_here_for_just_this_command(rig: Rig) -> None:
+    session = await rig.session(agent_id="codex", agent_mode="agent")
+    await rig.projects.change(rig.keeper.project_of(session), always_allowed=["echo ok"])
+    command = rig.desk.notes_file.parent / "command"
+    command.write_text("echo ok")
+    assert await rig.desk.says(session, "leave") == "completed"
+    assert rig.desk.notes("answer")[-1] == {"decision": "accept"}
+    assert rig.desk.event("approval_required") is None
+    command.write_text("echo other")
+    await rig.desk.runner.handle_user_message(session.id, "leave")
+    asked = (await rig.desk.until(lambda: rig.desk.event("approval_required")))["approval"]
+    await rig.desk.runner.resolve_approval(asked["id"], "reject")
+    assert await rig.desk.done(session) == "completed"
+    assert rig.desk.notes("answer")[-1] == {"decision": "decline"}
 
 
 async def test_codex_restarts_with_untrusted_policy_and_gates_elicitation(rig: Rig) -> None:
@@ -864,7 +881,7 @@ async def _check_acp_drops_auto_mode(
     await rig.desk.runner.handle_user_message(session.id, "long")
     await rig.desk.until(rig.desk.words("Working on it"), "first words")
     await rig.keeper.taint(session.id, "docs.rs")
-    await rig.desk.until(lambda: rig.desk.notes("mode") == ["auto", "default"], "mode downgrade on taint")
+    await rig.desk.until(lambda: rig.desk.notes("mode") == ["accept-edits", "default"], "mode downgrade on taint")
     await rig.desk.runner.stop(session.id)
     assert await rig.desk.done(session) == "stopped"
 
@@ -1219,23 +1236,18 @@ async def test_acp_leaves_auto_when_default_mode_is_absent(rig: Rig) -> None:
         acp._modes = {"auto", "accept-edits", "plan"}
         acp._set["mode"] = "auto"
         await acp._settle_mode(session)
-        assert calls == []
+        assert calls == [("session/set_mode", {"sessionId": "agy-1", "modeId": "accept-edits"})]
+        calls.clear()
         await rig.keeper.taint(session.id, "docs.rs")
         await acp._settle_mode(session)
         assert calls == [("session/set_mode", {"sessionId": "agy-1", "modeId": "plan"})]
         assert acp._set["mode"] == "plan"
 
-        # Emits a single status note when neither default nor plan is advertised.
+        # A saved mode that can approve edits must not survive a failed downgrade.
         calls.clear()
-        rig.desk.seen.events.clear()
         acp._modes = {"auto", "accept-edits"}
-        acp._set["mode"] = "auto"
-        await acp._settle_mode(session)
-        await acp._settle_mode(session)
+        for mode in ("auto", "accept-edits"):
+            acp._set["mode"] = mode
+            with pytest.raises(AgentProblem):
+                await acp._settle_mode(session)
         assert calls == []
-        notes = [
-            e
-            for e in rig.desk.seen.events
-            if e["type"] == "status" and "no safer mode" in e["detail"]
-        ]
-        assert len(notes) == 1

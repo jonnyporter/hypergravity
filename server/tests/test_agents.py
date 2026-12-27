@@ -163,6 +163,26 @@ async def test_says_when_a_program_is_missing(desk: Desk, tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize("agent", EVERYONE)
+async def test_updates_do_not_wrap_external_agents(desk: Desk, agent: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server import update_paths
+
+    (Path.home() / ".hypergravity/updates").mkdir(parents=True, exist_ok=True)
+    assert update_paths.required()
+    launch = asyncio.create_subprocess_exec
+    programs = []
+
+    async def start(program: str, *args: str, **kwargs: Any) -> asyncio.subprocess.Process:
+        programs.append(Path(program).name)
+        return await launch(program, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+    session = await desk.session(agent, agent_mode="auto", sandbox_policy="unrestricted")
+    assert await desk.says(session, "hello") == "completed"
+    assert ("agy" if agent == "antigravity" else agent) in programs
+    assert "sandbox-exec" not in programs
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
 async def test_answers_and_goes_on(desk: Desk, agent: str) -> None:
     session = await desk.session(agent)
     assert await desk.says(session, "hello") == "completed"
@@ -247,10 +267,101 @@ async def test_a_command_of_codex_leaves_its_sandbox_in_auto(desk: Desk, command
     assert desk.notes("answer")[-1] == {"decision": "decline" if asks else "accept"}
 
 
-async def test_antigravity_works_in_its_own_auto(desk: Desk) -> None:
+@pytest.mark.parametrize("command,asks", [
+    ("cat fruit.py", False), ("head fruit.py | wc -l", False), ("ls -la", False),
+    ("cat .env", True), ("cat ../other", True), ("cat fruit.py > copy", True),
+    ("cat fruit.py && touch new", True), ("npm ci", True),
+])
+async def test_agent_only_skips_questions_for_project_reads(desk: Desk, command: str, asks: bool) -> None:
+    (desk.notes_file.parent / "command").write_text(command)
+    session = await desk.session("codex", agent_mode="agent", sandbox_policy="workspace")
+    await desk.runner.handle_user_message(session.id, "leave")
+    if asks:
+        asked = (await desk.until(lambda: desk.event("approval_required"), "a question"))["approval"]
+        await desk.runner.resolve_approval(asked["id"], "reject")
+    assert await desk.done(session) == "completed"
+    assert desk.notes("answer")[-1] == {"decision": "decline" if asks else "accept"}
+
+
+@pytest.mark.parametrize(
+    ("mode", "command", "place", "asks"),
+    [
+        ("auto", "python3 fruit.py", "", False),
+        ("auto", "npm test", "", False),
+        ("auto", "git push", "", True),
+        ("auto", "rm -rf ../other", "", True),
+        ("auto", "python3 fruit.py", "/", True),
+        ("agent", "cat fruit.py", "", False),
+        ("agent", "python3 fruit.py", "", True),
+    ],
+)
+async def test_antigravity_asks_only_where_something_is_at_stake(
+    desk: Desk, mode: str, command: str, place: str, asks: bool
+) -> None:
+    (desk.folder / "fruit.py").write_text("print(1)\n")
+    said = desk.notes_file.parent
+    (said / "command").write_text(command)
+    if place:
+        (said / "folder").write_text(place)
+    session = await desk.session("antigravity", agent_mode=mode, sandbox_policy="workspace")
+    await desk.runner.handle_user_message(session.id, "leave")
+    if asks:
+        asked = (await desk.until(lambda: desk.event("approval_required"), "a question"))["approval"]
+        assert asked["command"] == command
+        await desk.runner.resolve_approval(asked["id"], "reject")
+    assert await desk.done(session) == "completed"
+    assert (desk.event("approval_required") is not None) is asks
+    assert desk.notes("command_allowed") == [not asks]
+
+
+@pytest.mark.parametrize("agent", ["pi", "muse"])
+async def test_text_agent_keeps_its_limits_in_auto(desk: Desk, agent: str) -> None:
+    put_stand_in(desk.notes_file.parent / agent)
+    session = await desk.session(agent, agent_mode="auto")
+    assert await desk.says(session, "hello") == "completed"
+    assert [m.content for m in await desk.messages(session) if m.role == "assistant"] == ["Fruit"]
+
+
+@pytest.mark.parametrize("agent,model", [("pi", "p/a"), ("muse", "a")])
+async def test_native_model_inventory_and_choice(desk: Desk, agent: str, model: str) -> None:
+    put_stand_in(desk.notes_file.parent / agent)
+    info = next(a for a in await desk.runner.agents.settled() if a.id == agent)
+    assert info.state == "ready" and info.default_model == model
+    assert [(m.id, m.name) for m in info.models] == [(model, "A")]
+    session = await desk.session(agent, model_id=model)
+    assert await desk.says(session, "hello") == "completed"
+
+
+@pytest.mark.parametrize("agent", ["pi", "muse"])
+async def test_empty_native_inventory_needs_sign_in(desk: Desk, agent: str) -> None:
+    put_stand_in(desk.notes_file.parent / agent)
+    (desk.notes_file.parent / "empty").touch()
+    info = next(a for a in await desk.runner.agents.settled() if a.id == agent)
+    assert info.state == "signed_out"
+    assert info.command and agent in info.command
+
+
+async def test_claude_ignores_saved_permission_and_fast_defaults(desk: Desk) -> None:
+    session = await desk.session("claude")
+    assert await desk.says(session, "hello") == "completed"
+    args = desk.notes("args")[0]
+    assert args[args.index("--setting-sources") + 1] == ""
+    assert args[args.index("--permission-mode") + 1] == "default"
+    assert json.loads(args[args.index("--settings") + 1])["fastMode"] is False
+
+
+async def test_auto_keeps_command_review_out_of_antigravity(desk: Desk) -> None:
     session = await desk.session("antigravity", agent_mode="auto")
     assert await desk.says(session, "again") == "completed"
-    assert desk.notes("mode") == ["auto"]
+    assert desk.notes("mode") == ["accept-edits"]
+    assert "auto" not in desk.notes("mode")
+
+
+async def test_refuse_an_acp_session_stuck_in_saved_auto(desk: Desk) -> None:
+    (desk.notes_file.parent / "gone").write_text("safe-modes")
+    session = await desk.session("antigravity")
+    assert await desk.says(session, "again") != "completed"
+    assert "session/prompt" not in desk.notes("method")
 
 
 async def test_an_antigravity_without_auto_still_changes_files_alone(desk: Desk) -> None:
@@ -268,7 +379,7 @@ async def test_a_change_of_the_mode_counts_while_antigravity_works(
     await desk.runner.handle_user_message(session.id, "long")
     await desk.until(desk.words("Working on it"), "the first words")
     await desk.runner.db.update_session(session.id, agent_mode="agent")
-    await desk.until(lambda: desk.notes("mode") == ["auto", "default"], "the other mode")
+    await desk.until(lambda: desk.notes("mode") == ["accept-edits", "default"], "the other mode")
     await desk.runner.stop(session.id)
     assert await desk.done(session) == "stopped"
 
@@ -287,6 +398,42 @@ async def test_asks_about_traps_even_in_auto(desk: Desk, agent: str) -> None:
         assert given["path"] in (".git/hooks/post-commit", ".codex/config.toml")
     await desk.runner.resolve_approval(asked["id"], "reject")
     assert await desk.done(session) == "completed"
+
+
+async def test_codex_auto_full_access_allows_a_command(desk: Desk) -> None:
+    session = await desk.session("codex", agent_mode="auto", sandbox_policy="unrestricted")
+    (desk.notes_file.parent / "command").write_text("echo ok")
+    assert await desk.says(session, "leave") == "completed"
+    assert desk.event("approval_required") is None
+    assert desk.notes("answer")[-1] == {"decision": "accept"}
+    sent = [p for p in desk.notes("params") if p]
+    assert any(p.get("sandbox") == "danger-full-access" for p in sent)
+    assert any(p.get("sandboxPolicy") == {"type": "dangerFullAccess"} for p in sent)
+
+
+async def test_codex_workspace_keeps_temporary_folders(desk: Desk) -> None:
+    session = await desk.session("codex", agent_mode="auto", sandbox_policy="workspace")
+    assert await desk.says(session, "hello") == "completed"
+    policy = next(p["sandboxPolicy"] for p in desk.notes("params") if p and "sandboxPolicy" in p)
+    assert policy == {"type": "workspaceWrite", "writableRoots": [session.workspace_path]}
+
+
+@pytest.mark.parametrize(("agent", "prompt"), [("codex", "outside"), ("antigravity", "trap")])
+async def test_auto_full_access_allows_an_outside_file(desk: Desk, agent: str, prompt: str) -> None:
+    session = await desk.session(agent, agent_mode="auto", sandbox_policy="unrestricted")
+    assert await desk.says(session, prompt) == "completed"
+    assert desk.event("approval_required") is None
+    assert desk.notes("file_allowed") == [True]
+
+
+@pytest.mark.parametrize(("policy", "prompt"), [("workspace", "outside"), ("unrestricted", "instructions")])
+async def test_codex_still_asks_before_protected_changes(desk: Desk, policy: str, prompt: str) -> None:
+    session = await desk.session("codex", agent_mode="auto", sandbox_policy=policy)
+    await desk.runner.handle_user_message(session.id, prompt)
+    asked = (await desk.until(lambda: desk.event("approval_required")))["approval"]
+    await desk.runner.resolve_approval(asked["id"], "reject")
+    assert await desk.done(session) == "completed"
+    assert desk.notes("file_allowed") == [False]
 
 
 async def test_codex_can_be_over_before_it_says_so(desk: Desk) -> None:
@@ -849,3 +996,111 @@ async def test_failed_secret_scan_stops_handover_before_storage(desk: Desk, monk
     assert not desk.runner.is_running(session.id)
     assert not desk.notes("prompt")
     assert desk.event("message_created") is None
+
+
+async def test_claude_suggestion():
+    from hypergravity_server.agents.claude_code import ClaudeCode, AgentTurn
+
+    driver = object.__new__(ClaudeCode)
+    turn = object.__new__(AgentTurn)
+    turn.scrub_text = lambda text: text.replace("private", "[hidden]")
+    driver._turn = turn
+    for text in ("private", "/send", "x" * 241):
+        await driver._take({"type": "prompt_suggestion", "suggestion": text})
+        assert turn._suggestion is None
+    await driver._take({"type": "prompt_suggestion", "suggestion": "Check it"})
+    assert turn._suggestion == "Check it"
+
+
+@pytest.mark.parametrize("mode", ["agent", "auto"])
+async def test_shell_folder_comes_from_the_step(desk: Desk, mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = await desk.session("claude", agent_mode=mode, sandbox_policy="workspace")
+    sub = desk.folder / "child"
+    sub.mkdir()
+    seen = []
+    judge = desk.runner.calm_command
+
+    async def watch(session: SessionSummary, command: str, folder: str) -> bool:
+        seen.append((command, folder))
+        return await judge(session, command, folder)
+
+    monkeypatch.setattr(desk.runner, "calm_command", watch)
+    helper = desk.folder / "helper"
+    helper.mkdir()
+    for folder in (desk.folder, "after-cd", "helper"):
+        assert await desk.says(session, f"shell {folder}") == "completed"
+    assert seen == [("pwd", str(desk.folder)), ("pwd", str(sub)), ("pwd", str(helper))]
+    assert any("--resume" in args for args in desk.notes("args"))
+    assert desk.event("approval_required") is None
+    await desk.runner.handle_user_message(session.id, "shell unknown")
+    asked = await desk.until(lambda: desk.event("approval_required"))
+    await desk.runner.resolve_approval(asked["approval"]["id"], "reject")
+    await desk.done(session)
+    assert len(seen) == 3
+
+
+async def test_restore_reaches_the_ignored_file_saved_before_removal(desk: Desk) -> None:
+    from hypergravity_server.stakes import Step, judge
+
+    folder = desk.folder
+    (folder / ".gitignore").write_text("*.tmp\n")
+    for args in (["init", "-q"], ["add", ".gitignore"],
+                 ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "First"]):
+        assert await (await asyncio.create_subprocess_exec("git", *args, cwd=folder)).wait() == 0
+    path = folder / "notes.tmp"
+    path.write_text("shopping list")
+    session = await desk.session("claude", agent_mode="auto", sandbox_policy="workspace")
+    turn = AgentTurn(desk.runner, session, "run")
+    await desk.runner._note_files(session, "first", begins_run=True)
+    command = "rm -f notes.tmp"
+    assert judge(Step(command=command, folder=folder), []).needs_yes
+    await turn.step("c", "run_command", {"command": command})
+    assert await asyncio.wait_for(turn.may("c", command=command, folder=str(folder)), 5)
+    path.unlink()
+    await git_work.go_back(str(folder), session.id, "first")
+    assert path.read_text() == "shopping list"
+    for name, data in ((".env.tmp", "a"), ("big.tmp", "z" * 65537), ("note.tmp", "password=SuperSecret42")):
+        (folder / name).write_text(data)
+        assert not await turn._kept_removal(session, f"rm -f {name}", str(folder))
+
+
+async def test_only_this_sessions_unchanged_temporary_file(desk: Desk) -> None:
+    session = await desk.session("claude", agent_mode="auto", sandbox_policy="workspace")
+    other = await desk.session("claude", agent_mode="auto", sandbox_policy="workspace")
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch).resolve() / "own.txt"
+        command, remove = f"touch {path}", f"rm -f {path}"
+        folder = str(desk.folder)
+        turn = AgentTurn(desk.runner, session, "run")
+        await turn.step("write", "run_command", {"command": command})
+        assert await asyncio.wait_for(turn.may("write", command=command, folder=folder), 5)
+        path.touch()
+        await turn.end_step("write")
+        assert await desk.runner.calm_command(session, remove, folder)
+        assert not await desk.runner.calm_command(other, remove, folder)
+        path.write_text("mine now")
+        assert not await desk.runner.calm_command(session, remove, folder)
+
+
+def test_stop_only_our_children(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server.agents import owned
+
+    parents = {20: 10, 21: 20, 33: 1}
+    matches = [20, 21]
+
+    def processes(*args: str) -> list[int]:
+        if args[0] == "/usr/bin/pgrep":
+            assert args[1:] == ("-f", "node server.js")
+            return matches
+        return [parents[int(args[2])]]
+
+    monkeypatch.setattr(owned, "_ids", processes)
+    stop = 'pkill -f "node server.js"'
+    assert owned.other_targets(stop, 10) == []
+    matches.append(33)
+    assert owned.other_targets(stop, 10) == [33]
+    assert owned.other_targets("kill 21", 10) == []
+    assert owned.other_targets("kill 10", 10) == [10]
+    assert owned.other_targets("kill 33", 10) == [33]
+    for command in ("kill -1", "kill 0", "kill 21 33", "kill 21; rm x", 'pkill -f ".*"', 'pkill -f "$name"'):
+        assert owned.other_targets(command, 10) is None

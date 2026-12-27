@@ -59,7 +59,7 @@ private struct ProjectScreenBody: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ProjectBar(title: work.picture?.name ?? PathWords.name(path)) {
+            ProjectBar(title: work.picture?.name ?? PathWords.name(path), path: path) {
                 if work.capabilities.projects, !work.isFolderMissing, offlineIssue == nil {
                     Button(Copy.Project.newSession) {
                         let draft = NewSessionDraft()
@@ -325,6 +325,7 @@ private struct ProjectScreenBody: View {
 }
 
 private struct ProjectHostSections: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var work: ProjectWork
     let client: APIClient
     let connected: Bool
@@ -368,7 +369,8 @@ private struct ProjectHostSections: View {
         .task(id: connected) {
             if connected { await model.loadAll() }
         }
-        .task(id: connected && !model.queueItems.isEmpty) {
+        .task(id: scenePhase == .active && connected && !model.queueItems.isEmpty) {
+            guard scenePhase == .active else { return }
             while connected && !model.queueItems.isEmpty && !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 await model.loadMerge()
@@ -700,7 +702,9 @@ struct OfflineProjectBanner: View {
 }
 
 private struct ProjectBar<Trailing: View>: View {
+    @EnvironmentObject private var appState: AppState
     let title: String
+    var path: String? = nil
     @ViewBuilder var trailing: Trailing
 
     @EnvironmentObject private var navigator: Navigator
@@ -710,6 +714,7 @@ private struct ProjectBar<Trailing: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 BackButton { navigator.back() }
+                if let path { ProjectIcon(path: path, name: title, client: appState.apiClient, editable: true) }
                 Text(verbatim: title)
                     .type(.bar)
                     .foregroundStyle(HG.ink)

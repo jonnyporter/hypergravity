@@ -8,6 +8,7 @@ struct MessageField: NSViewRepresentable {
     @Binding var height: CGFloat
     var maxHeight: CGFloat = 220
     let label: String
+    var hintKey: ((Bool) -> Bool)? = nil
     var recall: ((Bool, Bool) -> Bool)? = nil
     var focusRequest = 0
     let onSend: () -> Void
@@ -34,6 +35,9 @@ struct MessageField: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.isVerticallyResizable = true
         view.autoresizingMask = [.width]
+        view.hintKey = { [weak coordinator = context.coordinator] tab in
+            coordinator?.parent.hintKey?(tab) ?? false
+        }
         view.recall = { [weak coordinator = context.coordinator] older, atStart in
             coordinator?.parent.recall?(older, atStart) ?? false
         }
@@ -103,6 +107,7 @@ struct MessageField: NSViewRepresentable {
 }
 
 private final class MessageTextView: NSTextView {
+    var hintKey: ((Bool) -> Bool)?
     var recall: ((Bool, Bool) -> Bool)?
     var onSend: () -> Void = {}
     var onPictures: ([Data]) -> Void = { _ in }
@@ -113,6 +118,8 @@ private final class MessageTextView: NSTextView {
     override func updateDragTypeRegistration() { unregisterDraggedTypes() }
 
     override func keyDown(with event: NSEvent) {
+        let tab = event.keyCode == 48 && event.modifierFlags.isDisjoint(with: [.command, .option, .shift, .control])
+        if string.isEmpty, !hasMarkedText(), hintKey?(tab) == true { return }
         if (event.keyCode == 126 || event.keyCode == 125), !hasMarkedText(),
            event.modifierFlags.isDisjoint(with: [.shift, .option, .control, .command]),
            selectedRange().length == 0, recall?(event.keyCode == 126, selectedRange().location == 0) == true {

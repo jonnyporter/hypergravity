@@ -772,9 +772,9 @@ def test_plan_shift_sequential_deduction_window_reset_routing_and_time_cap() -> 
     assert plan.waits_count == 0
     assert plan.not_touched == list(words.NIGHT_NOT_TOUCHED)
     assert plan.items[0].assigned_agent == "codex"
-    assert plan.items[0].reason == "Fits, 79% left"
+    assert plan.items[0].reason == "Fits, 21% used"
     assert plan.items[1].remaining_share == pytest.approx(0.78)
-    assert plan.items[1].reason == "Fits, 78% left"
+    assert plan.items[1].reason == "Fits, 22% used"
     assert pacer.readings("codex", now_ts) == before_readings
 
     # 2. Active 5-hour window extending past morning DOES constrain (0.05/task default).
@@ -821,7 +821,7 @@ def test_plan_shift_sequential_deduction_window_reset_routing_and_time_cap() -> 
         tz=LOCAL_TZ,
     )
     assert [it.fit for it in no_local_plan.items] == ["fits", "fits", "waits"]
-    assert no_local_plan.items[2].reason == "Codex limit resets at 7:10 AM"
+    assert no_local_plan.items[2].reason == "Codex limit resets today at 7:10 AM"
 
     hard_tasks = [
         {"id": f"nt-h{i}", "project": "/work/a", "title": f"Hard {i}", "prompt": f"H{i}", "is_hard": True}
@@ -837,7 +837,7 @@ def test_plan_shift_sequential_deduction_window_reset_routing_and_time_cap() -> 
         tz=LOCAL_TZ,
     )
     assert [it.fit for it in hard_plan.items] == ["fits", "fits", "waits"]
-    assert hard_plan.items[2].reason == "Codex limit resets at 7:10 AM"
+    assert hard_plan.items[2].reason == "Codex limit resets today at 7:10 AM"
 
     # 3. Behind-pace plan switches routine tasks to local via Pacer.advise ("saving").
     saving_pacer = Pacer(file=None)
@@ -945,7 +945,7 @@ def test_plan_shift_sequential_deduction_window_reset_routing_and_time_cap() -> 
         },
     )
     assert mixed_plan.items[0].fit == "waits"
-    assert mixed_plan.items[0].reason == "Codex limit resets at 7:10 AM"
+    assert mixed_plan.items[0].reason == "Codex limit resets today at 7:10 AM"
     assert mixed_plan.items[1].fit == "fits"
     assert mixed_plan.items[1].assigned_agent == "codex"
     assert mixed_plan.items[1].remaining_share == pytest.approx(0.03)
@@ -963,7 +963,7 @@ def test_plan_shift_sequential_deduction_window_reset_routing_and_time_cap() -> 
     )
     assert hard_skip_plan.items[0].fit == "waits"
     assert hard_skip_plan.items[0].assigned_agent is None
-    assert hard_skip_plan.items[0].reason == "Codex limit resets at 7:10 AM"
+    assert hard_skip_plan.items[0].reason == "Codex limit resets today at 7:10 AM"
 
     # 7. Explicit preferred_agent stays pinned and waits when exhausted.
     pinned_pacer = Pacer(file=None)
@@ -1097,7 +1097,7 @@ def test_night_plan_words_follow_voice_rules() -> None:
         words.NIGHT_FIT_UNKNOWN,
         words.NIGHT_WAIT_LIMIT,
         words.NIGHT_WAIT_NO_AGENT,
-        words.night_fit_left(71),
+        words.night_fit_used("29% used"),
         words.night_wait_reset("Codex", "Monday at 9:00 AM"),
         words.night_wait_reset("Codex", None),
         words.night_wait_time("7:00 AM"),

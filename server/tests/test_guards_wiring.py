@@ -224,6 +224,10 @@ def run_claude():
     cfg = json.loads(Path(args[args.index("--mcp-config") + 1]).read_text())
     server = cfg["mcpServers"]["hypergravity"]
     for msg in lines():
+        if msg.get("type") == "control_request":
+            assert msg["request"]["subtype"] == "initialize"
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"], "response": {}}})
+            continue
         text = msg["message"]["content"][0]["text"]
         word = text.rsplit("\\n", 1)[-1].strip()
         out({"type": "system", "subtype": "init", "session_id": "claude-g1"})

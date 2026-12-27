@@ -120,6 +120,7 @@ struct ProjectsScreen: View {
 }
 
 private struct ProjectListRow: View {
+    @EnvironmentObject private var appState: AppState
     let project: ProjectRow
     let hasRule: Bool
     let onOpen: () -> Void
@@ -132,6 +133,7 @@ private struct ProjectListRow: View {
 
         Button(action: onOpen) {
             HStack(spacing: 14) {
+                ProjectIcon(path: project.path, name: project.name, client: appState.apiClient)
                 VStack(alignment: .leading, spacing: 2) {
                     RowText(title: project.name, note: note, isStrong: true)
                     if typeSize.isAccessibilitySize, !time.isEmpty {

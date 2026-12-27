@@ -592,6 +592,7 @@ final class ProjectMergeModel: ObservableObject {
 /// Mac merge queue, pull requests, issues, auto-trash countdowns, and Mac-only project rules.
 /// Mount inside `ProjectView` with `.id(path)` and coordinate `isQuiet` with `ProjectPageView`.
 struct ProjectMergeView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window: WindowModel?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -675,7 +676,8 @@ struct ProjectMergeView: View {
             model.syncLostLines(from: projectPicture?.pieces ?? [])
             await model.load()
         }
-        .task(id: !effectiveReadOnly && !model.queueItems.isEmpty) {
+        .task(id: scenePhase == .active && !effectiveReadOnly && !model.queueItems.isEmpty) {
+            guard scenePhase == .active else { return }
             while !effectiveReadOnly && !model.queueItems.isEmpty && !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 await model.refreshSnapshot()

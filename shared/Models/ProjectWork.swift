@@ -47,6 +47,7 @@ final class ProjectWork: ObservableObject {
     @Published private(set) var programNotices: [String: String] = [:]
     @Published private(set) var isSavingChecksByItself = false
     @Published private(set) var isSavingChecks = false
+    @Published private(set) var isSavingFolders = false
     @Published private(set) var isSavingLandsBy = false
     @Published private(set) var removingAllowedCommands: Set<String> = []
 
@@ -430,6 +431,26 @@ final class ProjectWork: ObservableObject {
             if !error.isCancellation {
                 problem = error.localizedDescription
             }
+        }
+    }
+
+    func chooseFolders(_ names: [String]) async -> Bool {
+        guard !isSavingFolders else { return false }
+        isSavingFolders = true
+        defer { isSavingFolders = false }
+        do {
+            var change = ProjectChange()
+            change.copyFolders = names
+            let updated = try await client.changeProject(change, path: path)
+            loadGeneration += 1
+            isLoading = false
+            picture = applyingPendingPreferences(to: updated)
+            problem = nil
+            lastRefreshedAt = Date()
+            return updated.copyFolders == names
+        } catch {
+            if !error.isCancellation { problem = error.localizedDescription }
+            return false
         }
     }
 

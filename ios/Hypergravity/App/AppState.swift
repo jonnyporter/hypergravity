@@ -20,7 +20,10 @@ final class AppState: ObservableObject {
     @Published private(set) var modelRunWith: ModelSettings.RunWith?
     @Published private(set) var hasLoadedModels = false
     @Published private(set) var isLookingForModels = false
-    @Published private(set) var modelsWork: ModelsWork?
+    @Published private(set) var modelsWork: ModelsWork? {
+        didSet { modelsWork?.setInBackground(wasInBackground) }
+    }
+    private let progressReaders = ProgressReaders()
     @Published private var loadedContexts = LoadedContextTracker()
     /// Agents reported by the Mac, whether they can work or not.
     @Published private(set) var agents: [AgentInfo] = []
@@ -42,7 +45,7 @@ final class AppState: ObservableObject {
     @Published private(set) var isLoadingGuests = false
     @Published private(set) var guestsProblem: String?
     @Published var sessions: [SessionSummary] = [] {
-        didSet { groupCache.invalidate() }
+        didSet { groupCache.changed(from: oldValue, to: sessions) }
     }
     private let groupCache = SessionGroups.Cache()
     var sessionGroups: SessionGroups {
@@ -89,7 +92,9 @@ final class AppState: ObservableObject {
     /// The model on its way into memory, until its screen is closed.
     @Published private(set) var load: ModelLoad?
     /// When the Mac last answered.
-    @Published private(set) var lastHeardAt: Date?
+    // Shown when a connection fails. A successful poll need not redraw every screen.
+    private(set) var lastHeardAt: Date?
+    private var savedHeardAt: Date?
     /// Why the Mac can't be reached. Kept apart from `lastError`, which is for things that
     /// went wrong while the connection itself was fine.
     @Published private(set) var connectionIssue: ConnectionIssue?
@@ -287,7 +292,7 @@ final class AppState: ObservableObject {
         let previous = network
         network = snapshot
         // The first report describes the network the app launched on; nothing has changed yet.
-        guard let previous, previous != snapshot else { return }
+        guard !wasInBackground, let previous, previous != snapshot else { return }
         reconnect()
     }
 
@@ -300,6 +305,8 @@ final class AppState: ObservableObject {
         }
         #endif
         wasInBackground = true
+        progressReaders.paused = true
+        modelsWork?.setInBackground(true)
         isAppActive = false
         presenceLoopTask?.cancel()
         presenceLoopTask = nil
@@ -328,6 +335,8 @@ final class AppState: ObservableObject {
         startPresenceLoop()
         if wasInBackground {
             wasInBackground = false
+            progressReaders.paused = false
+            modelsWork?.setInBackground(false)
             reconnect()
         } else {
             reportPresence(active: true, sessionID: activeSessionID, force: true)
@@ -384,7 +393,8 @@ final class AppState: ObservableObject {
     private func connectionSucceeded() {
         let now = Date()
         // Written to disk once a minute at most, since the home screen asks every few seconds.
-        if lastHeardAt.map({ now.timeIntervalSince($0) > 60 }) ?? true {
+        if savedHeardAt.map({ now.timeIntervalSince($0) > 60 }) ?? true {
+            savedHeardAt = now
             defaults.set(now, forKey: Key.lastHeard)
         }
         lastHeardAt = now
@@ -797,6 +807,7 @@ final class AppState: ObservableObject {
         observeModelsWork(work)
         if let previous = self.connectionConfig, previous.serverID != updated.serverID || previous.token != updated.token {
             MessageDrafts.shared.erase()
+            Outbox.shared.forget(serverID: previous.serverID)
         }
         self.connectionConfig = updated
         self.macBefore = nil
@@ -912,6 +923,7 @@ final class AppState: ObservableObject {
 
     private func disconnectAndUnpair() {
         MessageDrafts.shared.erase()
+        Outbox.shared.forget(serverID: connectionConfig?.serverID)
         pairingGeneration += 1
         refreshTask?.cancel()
         refreshTask = nil
@@ -1031,6 +1043,7 @@ final class AppState: ObservableObject {
         resetPhoneLocalCopyState()
         forgetLoad()
         lastHeardAt = nil
+        savedHeardAt = nil
         defaults.removeObject(forKey: Key.lastHeard)
         defaults.removeObject(forKey: Key.pairedAt)
         isConnected = false
@@ -2229,6 +2242,7 @@ final class AppState: ObservableObject {
     private func watchLoading(_ client: APIClient) async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(700))
+            await progressReaders.wait()
             guard !Task.isCancelled, load?.phase == .running else { return }
             do {
                 let current: APIClient.Loading.Model? = try await client.fetchLoading()
@@ -2424,6 +2438,7 @@ final class AppState: ObservableObject {
                 modelLoadWatchTask = Task { [weak self, weak work] in
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .milliseconds(700))
+                        await self?.progressReaders.wait()
                         guard !Task.isCancelled,
                               let self, let work,
                               self.pairingGeneration == expectedGeneration,
@@ -2624,6 +2639,7 @@ final class AppState: ObservableObject {
         id: String,
         title: String? = nil,
         worker: Worker? = nil,
+        fast: Bool? = nil,
         reasoningEffort: ReasoningEffort? = nil,
         agentMode: AgentMode? = nil,
         sandboxPolicy: SandboxPolicy? = nil,
@@ -2651,7 +2667,7 @@ final class AppState: ObservableObject {
             title: title,
             agentID: worker?.agentID,
             modelID: worker?.modelID,
-            reasoningEffort: reasoningEffort,
+            fast: fast, reasoningEffort: reasoningEffort,
             agentMode: agentMode,
             sandboxPolicy: sandboxPolicy,
             contextLength: contextLength,
@@ -3161,6 +3177,7 @@ final class AppState: ObservableObject {
         let new = reply.sessions
         let newIDs = Set(new.map(\.id))
         MessageDrafts.shared.reconcile(newIDs, archived: reply.archivedCount, client: apiClient)
+        if deviceRights == .all { Outbox.shared.connected(apiClient) }
         for session in confirmedSessions where !newIDs.contains(session.id) {
             if let pending = pendingOrgChanges[session.id]?.applied(to: session), pending.isArchived {
                 cachedSessions[session.id] = pending
@@ -3997,7 +4014,7 @@ enum AgentsFetchResult: Equatable, Sendable {
 extension APIClient {
     /// Distinguishes an older helper (404) from an empty agent list or a transport error.
     func fetchAgentsExact(again: Bool = false, inView: Bool = false) async throws -> AgentsFetchResult {
-        let query = [("again", again), ("in_view", inView)]
+        let query = [("again", again), ("in_view", inView), ("installable", true)]
             .filter(\.1)
             .map { URLQueryItem(name: $0.0, value: "true") }
         do {

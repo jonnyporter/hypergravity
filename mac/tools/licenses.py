@@ -35,6 +35,10 @@ def of_packages(folder: Path, missing: list[str]) -> list[str]:
             if LICENSE_FILE.match(file.name) and ".dist-info" in str(file) and file.locate().is_file()
         ]
         body = "\n\n".join(paragraphs(file.locate().read_text(encoding="utf-8", errors="replace")) for file in files)
+        # The pinned tokenizers wheel has only an Apache classifier.
+        # The complete Apache text is supplied by cryptography in the helper.
+        if not body and name == "tokenizers" and package.version == "0.23.3":
+            body = "Hugging Face tokenizers. Apache License 2.0, reproduced under cryptography."
         if not body:
             missing.append(name)
             kind = package.metadata.get("License-Expression") or package.metadata.get("License") or "not stated"
@@ -63,9 +67,10 @@ def main() -> None:
         texts += [noted(file) for file in sorted(notes.glob("*.txt"))]
         known = set(texts)
         texts += [text for text in of_packages(engine, missing) if text not in known]
-    print("\n\n".join(texts))
     if missing:
-        print(f"No license text inside: {', '.join(missing)}", file=sys.stderr)
+        raise SystemExit(f"No license text inside: {', '.join(missing)}")
+    print("\n\n".join(texts))
 
 
-main()
+if __name__ == "__main__":
+    main()

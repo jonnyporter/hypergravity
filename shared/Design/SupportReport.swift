@@ -22,6 +22,14 @@ struct SupportReport: Codable, Sendable {
         let used_gib, total_gib: Double
     }
 
+    struct Finding: Codable {
+        enum Part: String, Codable { case helper, database, git, agents, phone, relay, models, disk, copies, processes }
+        enum Result: String, Codable { case fine, unavailable, sign_in, low, left, checking, off, unused }
+        let part: Part
+        let result: Result
+    }
+
+    let checks: [Finding]?
     let helper, python, macos: [Int]
     let utc: Int
     let errors: [Failure]

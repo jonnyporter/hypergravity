@@ -3,6 +3,7 @@ import SwiftUI
 /// Who works in an open session, how long it thinks and how much it can keep in mind. Every
 /// choice counts from the next step on.
 struct ChatModelsScreen: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var chat: ChatModel
 
     @EnvironmentObject private var appState: AppState
@@ -16,6 +17,9 @@ struct ChatModelsScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if let problem = chat.socket.lastError {
                         NoticeLine(text: problem, isProblem: true) { chat.socket.lastError = nil }
+                    }
+                    SpeedChoice(session: chat.session, agents: appState.agents, working: chat.isWorking) {
+                        chat.choose(SessionChanges(fast: $0))
                     }
                     WorkerPicker(
                         worker: chat.session.worker, isWorking: chat.isWorking,
@@ -35,7 +39,7 @@ struct ChatModelsScreen: View {
         }
         .screen()
         .task { await appState.refreshModelsAndStatus() }
-        .task { await appState.watchAgents() }
+        .task(id: scenePhase) { if scenePhase == .active { await appState.watchAgents() } }
         .sheet(item: $asked) { model in
             ModelSheet(appState: appState, model: model, context: chat.session.contextLength, isForSession: true) { choice in
                 if choice == .load, !model.loaded {
@@ -52,6 +56,7 @@ struct ChatModelsScreen: View {
 
 /// A model on its way into memory for this session.
 struct ChatLoadingScreen: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var chat: ChatModel
 
     @EnvironmentObject private var appState: AppState
@@ -92,8 +97,8 @@ struct ChatLoadingScreen: View {
         .onChange(of: chat.wantedModel?.id) { _, id in
             if id == nil, chat.loadProblem == nil { leave() }
         }
-        .task {
-            // Only newer helpers can stop a load, and only once it runs.
+        .task(id: scenePhase == .active && navigator.path.last == .chatLoading(chat)) {
+            guard scenePhase == .active, navigator.path.last == .chatLoading(chat) else { return }
             while !Task.isCancelled, !canStop {
                 do {
                     canStop = try await chat.client.fetchLoading() != nil

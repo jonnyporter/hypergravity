@@ -918,8 +918,8 @@ def test_suggest_rule_tool_31_bridge_and_external_mcp() -> None:
     assert _valid_proxy_args(SUGGEST_RULE_TOOL_NAME, {"sentence": f"Use {SECRET_ASSIGN}"}) is False
     assert _valid_proxy_args(SUGGEST_RULE_TOOL_NAME, {"sentence": "Valid.", "target": "bad"}) is False
 
-    # g8-2 owns external_mcp.py and its 6 tools stay untouched.
-    assert len(EXTERNAL_MCP_TOOLS) == 6
+    assert SUGGEST_RULE_TOOL_NAME not in EXTERNAL_MCP_TOOLS
+    assert len(EXTERNAL_MCP_TOOLS) == 7
 
 
 def test_record_agent_suggestion_saves_and_rejects_secrets(tmp_path: Path) -> None:

@@ -388,7 +388,7 @@ class Outcomes:
         self._db = db
         self._ready_for: str | None = None
 
-    async def _ensure_table(self) -> None:
+    async def ensure_table(self) -> None:
         target = str(self._db.db_path)
         if self._ready_for == target:
             return
@@ -398,6 +398,8 @@ class Outcomes:
                 await conn.executescript(_SCHEMA_SQL)
                 async with conn.execute("PRAGMA table_info(session_outcomes)") as cur:
                     columns = {row[1] for row in await cur.fetchall()}
+                if "fast" not in columns:
+                    await conn.execute("ALTER TABLE session_outcomes ADD COLUMN fast INTEGER NOT NULL DEFAULT 0")
                 for column in ("five_hour_share", "weekly_share"):
                     if column not in columns:
                         await conn.execute(f"ALTER TABLE session_outcomes ADD COLUMN {column} REAL")
@@ -415,6 +417,7 @@ class Outcomes:
         project_path: str,
         agent_id: str,
         model_id: str | None,
+        fast: bool = False,
         outcome: str = "completed",
         detail: str | None = None,
         tokens_in: int | None = None,
@@ -423,7 +426,7 @@ class Outcomes:
         extra_folders: Sequence[str] = (),
     ) -> None:
         """Accumulate usage counts for a run, scrubbing text against fresh project `Values`."""
-        await self._ensure_table()
+        await self.ensure_table()
         canonical_project = _canonical_project(project_path)
         raw_model = (model_id or "").strip()
         values = await load_project_values(canonical_project, *extra_folders)
@@ -485,7 +488,7 @@ class Outcomes:
                             if raw_model and raw_model not in _DEFAULT_MODEL_IDS
                             else effective_model
                         )
-                        usd = estimate_cost_usd(agent_id, rate_model, new_in, new_cached, new_out)
+                        usd = None if existing["fast"] else estimate_cost_usd(agent_id, rate_model, new_in, new_cached, new_out)
                         is_finalized = existing["duration_seconds"] is not None
                         next_outcome = str(existing["outcome"]) if is_finalized else outcome
                         next_detail = (
@@ -520,6 +523,8 @@ class Outcomes:
                                 run_id,
                             ),
                         )
+                    if fast:
+                        await conn.execute("UPDATE session_outcomes SET fast=1, estimated_usd=NULL WHERE run_id=?", (run_id,))
                     await conn.execute("COMMIT")
                 except Exception:
                     await conn.execute("ROLLBACK")
@@ -547,7 +552,7 @@ class Outcomes:
         extra_folders: Sequence[str] = (),
     ) -> None:
         """Finalize a run's outcome, duration, and cost in `session_outcomes`."""
-        await self._ensure_table()
+        await self.ensure_table()
         canonical_project = _canonical_project(project_path)
         raw_model = (model_id or "").strip()
         add_in = _clean_opt_int(tokens_in)
@@ -643,7 +648,7 @@ class Outcomes:
                                 if raw_model and raw_model not in _DEFAULT_MODEL_IDS
                                 else effective_model
                             )
-                            usd = estimate_cost_usd(agent_id, rate_model, new_in, new_cached, new_out)
+                            usd = None if existing["fast"] else estimate_cost_usd(agent_id, rate_model, new_in, new_cached, new_out)
                         created = started_at or str(existing["created_at"])
                         next_duration = duration if duration is not None else existing["duration_seconds"]
                         await conn.execute(
@@ -685,7 +690,7 @@ class Outcomes:
 
     async def record_landed(self, session_id: str) -> int:
         """Mark unlanded runs for `session_id` as having reached the target branch."""
-        await self._ensure_table()
+        await self.ensure_table()
 
         async def _op() -> int:
             async with self._db._connect() as conn:
@@ -704,7 +709,7 @@ class Outcomes:
 
     async def undo_last_revert(self, session_id: str) -> bool:
         """Delete the most recent revert row for `session_id` after undoing a restore."""
-        await self._ensure_table()
+        await self.ensure_table()
 
         async def _op() -> bool:
             async with self._db._connect() as conn:
@@ -737,7 +742,7 @@ class Outcomes:
         extra_folders: Sequence[str] = (),
     ) -> str:
         """Record a user revert triggered by `go_back`."""
-        await self._ensure_table()
+        await self.ensure_table()
         canonical_project = _canonical_project(project_path)
         values = await load_project_values(canonical_project, *extra_folders)
         clean_model = scrub_with_values(values, (model_id or "").strip()) or ""
@@ -780,7 +785,7 @@ class Outcomes:
         days: int | None = None,
     ) -> AgentRecord:
         """Aggregate landed, median duration, median rounds, and revert stats for one agent."""
-        await self._ensure_table()
+        await self.ensure_table()
         where, params = _where_clause(agent_id=agent_id, project_path=project_path, days=days)
         async with self._db._connect() as conn:
             conn.row_factory = aiosqlite.Row
@@ -844,7 +849,7 @@ class Outcomes:
         days: int | None = 7,
     ) -> AgentCost:
         """Aggregate token counts and API-equivalent cost estimate for one agent."""
-        await self._ensure_table()
+        await self.ensure_table()
         where, params = _where_clause(
             agent_id=agent_id, project_path=project_path, days=days, runs_only=True
         )
@@ -853,7 +858,7 @@ class Outcomes:
             await self._db._configure_conn(conn)
             async with conn.execute(
                 f"""
-                SELECT model_id, tokens_in, tokens_cached, tokens_out, estimated_usd, created_at
+                SELECT model_id, fast, tokens_in, tokens_cached, tokens_out, estimated_usd, created_at
                 FROM session_outcomes {where}
                 ORDER BY created_at ASC
                 """,
@@ -870,7 +875,7 @@ class Outcomes:
             if all(row[key] is None for key in ("tokens_in", "tokens_cached", "tokens_out")):
                 continue
             date = str(row["created_at"])[:10]
-            name = str(row["model_id"] or "")
+            name = str(row["model_id"] or "") + (" (Fast)" if row["fast"] else "")
             if date not in days_by_date:
                 days_by_date[date] = DailyCost(day=date, estimated_usd=0.0)
             daily = days_by_date[date]
@@ -898,7 +903,7 @@ class Outcomes:
 
     async def session_cost(self, session_id: str) -> dict[str, Any]:
         """Return token totals, estimated USD, and elapsed seconds for one session."""
-        await self._ensure_table()
+        await self.ensure_table()
         async with self._db._connect() as conn:
             conn.row_factory = aiosqlite.Row
             await self._db._configure_conn(conn)
@@ -956,7 +961,7 @@ class Outcomes:
         offset: int = 0,
     ) -> OutcomeRuns:
         """List session summaries behind record and cost numbers, flagging deleted sessions."""
-        await self._ensure_table()
+        await self.ensure_table()
         page_limit = max(1, min(200, int(limit)))
         page_offset = max(0, int(offset))
         where, params = _where_clause(agent_id=agent_id, project_path=project_path, days=days)
@@ -1099,6 +1104,7 @@ async def _record_ending_inner(
                 agent_id=session.agent_id,
                 model_id=model_id or session.model_id,
                 outcome=ending.outcome,
+                fast=ending.fast,
                 detail=ending.detail,
                 tokens_in=ending.tokens_in,
                 tokens_cached=ending.tokens_cached,

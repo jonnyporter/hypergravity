@@ -109,8 +109,19 @@ struct QuietButtonStyle: ButtonStyle {
 
 /// A whole row that can be tapped.
 struct RowButtonStyle: ButtonStyle {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var minimum: CGFloat? {
+        #if os(iOS)
+        return 44
+        #else
+        return typeSize.isAccessibilitySize ? 44 : nil
+        #endif
+    }
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .frame(minWidth: minimum, minHeight: minimum)
             .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.6 : 1)
     }

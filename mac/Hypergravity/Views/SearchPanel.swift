@@ -123,7 +123,7 @@ struct SearchPanel: View {
                     resultsList(projects: projects, sessions: sessions, commands: commands, activeID: activeID)
                 }
             }
-            .frame(width: 560)
+            .frame(maxWidth: 560)
             .background { RoundedRectangle(cornerRadius: Space.cardRadius).fill(HG.background) }
             .overlay { RoundedRectangle(cornerRadius: Space.cardRadius).strokeBorder(HG.dim, lineWidth: 1) }
             .clipShape(RoundedRectangle(cornerRadius: Space.cardRadius))

@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 
 /// What became of the work in the main branch: what merging will do, how far it is, and
 /// afterwards whether every line arrived.
@@ -96,7 +97,13 @@ struct MainView: View {
     private var lost: some View {
         if let lost = main.piece?.lost, !lost.isEmpty {
             VStack(alignment: .leading, spacing: 20) {
-                ForEach(lost) { LostLines(lost: $0) }
+                ForEach(lost) { entry in
+                    LostLines(lost: entry)
+                    if let target = work.main?.branch, !work.isMultiRepo {
+                        MissingLineChoice(main: main, entry: entry, folder: path, target: target, session: sessionID)
+                            .id(entry.id + (entry.by?.id ?? "") + target)
+                    }
+                }
             }
             .padding(.top, 24)
         } else if main.piece != nil {
@@ -220,5 +227,122 @@ struct LostLines: View {
             .padding(.horizontal, Sized.side)
             .padding(.top, 8)
         }
+    }
+}
+
+extension WorkPiece.Lost {
+    func proposedFile(_ text: String) -> String? {
+        guard more == 0, !lines.isEmpty, let line, line > 0,
+              !text.contains("\r\n"), !lines.contains(where: { $0.contains("\n") }) else { return nil }
+        var rows = text.components(separatedBy: "\n")
+        let index = line - 1
+        guard index < rows.count else { return nil }
+        let matches = rows.dropFirst(index).starts(with: lines)
+        if isBack {
+            guard matches else { return nil }
+            rows.removeSubrange(index..<(index + lines.count))
+        } else {
+            guard !matches else { return nil }
+            rows.insert(contentsOf: lines, at: index)
+        }
+        return rows.joined(separator: "\n")
+    }
+}
+
+private struct MissingLineChoice: View {
+    let main: MainWork
+    let entry: WorkPiece.Lost
+    let folder: String
+    let target: String
+    let session: String
+    @State private var review = false
+    @State private var omit = false
+    @State private var opened: OpenedFile?
+    @State private var proposed: String?
+    @State private var busy = false
+    @State private var failed = false
+    @State private var saved = false
+    @State private var omitted = false
+
+    private var key: String {
+        let parts = [folder, session, target, entry.id, entry.by?.id ?? "", String(entry.isBack), String(entry.more)] + entry.lines
+        return "omitted." + Data(SHA256.hash(data: Data(parts.joined(separator: "\0").utf8))).base64EncodedString()
+    }
+    private var file: FileKey { FileKey(place: .project(folder), path: entry.path) }
+
+    var body: some View {
+        Flow(spacing: 16) {
+            if saved { Text(Copy.Main.savedLines) }
+            else {
+                Button(Copy.Main.returnLines) { begin(false) }
+                if omitted { Text(Copy.Main.omittedHere) }
+                else { Button(Copy.Main.omitLines) { begin(true) } }
+            }
+        }
+        .buttonStyle(.quiet())
+        .padding(.horizontal, Sized.side)
+        .onAppear { omitted = UserDefaults.standard.bool(forKey: key) }
+        .sheet(isPresented: $review) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(verbatim: target + " / " + entry.path).font(.headline)
+                Text(omit ? Copy.Main.reviewOmission : Copy.Main.reviewReturn)
+                ScrollView {
+                    LostLines(lost: entry)
+                    if let proposed {
+                        Text(verbatim: proposed).font(.body.monospaced()).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                if failed { Text(Copy.Main.reviewUnavailable).foregroundStyle(HG.bad) }
+                if busy { ProgressView() }
+                Flow(spacing: 16) {
+                    Button(Copy.Checks.cancel) { review = false }
+                    Button(omit ? Copy.Main.omitLines : Copy.Agents.save) {
+                        if omit {
+                            UserDefaults.standard.set(true, forKey: key)
+                            omitted = true
+                            review = false
+                        } else { Task { await save() } }
+                    }.disabled(!omit && (proposed == nil || failed))
+                }
+                .buttonStyle(.quiet())
+                .disabled(busy)
+            }
+            .padding()
+            .frame(minWidth: 280, idealWidth: 520, minHeight: 320, idealHeight: 520)
+            .interactiveDismissDisabled(busy)
+            .task {
+                guard !omit else { return }
+                busy = true
+                defer { busy = false }
+                guard let result = try? await main.files.open(file, asText: false),
+                      result.branch == target, result.kind == .text, result.canWrite,
+                      let text = result.text, let change = entry.proposedFile(text) else {
+                    failed = true
+                    return
+                }
+                opened = result
+                proposed = change
+            }
+        }
+    }
+
+    private func begin(_ leavingOut: Bool) {
+        omit = leavingOut
+        failed = false
+        opened = nil
+        proposed = nil
+        review = true
+    }
+
+    private func save() async {
+        guard !busy, let opened, let proposed else { return }
+        busy = true
+        defer { busy = false }
+        guard let answer = try? await main.files.save(file, proposed, basedOn: opened.version, base: nil),
+              case .saved = answer else { failed = true; return }
+        UserDefaults.standard.removeObject(forKey: key)
+        saved = true
+        review = false
     }
 }

@@ -438,6 +438,7 @@ struct ToolsScreen: View {
 
 private struct ToolServerRow: View {
     let server: ToolServer
+    @Environment(\.dynamicTypeSize) private var sizeCategory
     let titleLineLimit: Int
     let hasRule: Bool
     let isRetrying: Bool
@@ -458,7 +459,7 @@ private struct ToolServerRow: View {
                         Text(server.name)
                             .type(.row)
                             .foregroundStyle(HG.ink)
-                            .lineLimit(titleLineLimit)
+                            .lineLimit(sizeCategory.isAccessibilitySize ? nil : titleLineLimit)
                             .truncationMode(.tail)
                         Text(server.displayLine)
                             .type(.label)
@@ -499,6 +500,7 @@ private struct ToolServerRow: View {
 
 private struct ToolSkillRow: View {
     let skill: ToolSkill
+    @Environment(\.dynamicTypeSize) private var sizeCategory
     let titleLineLimit: Int
     let hasRule: Bool
     let onOpen: () -> Void
@@ -510,7 +512,7 @@ private struct ToolSkillRow: View {
                     Text(skill.name)
                         .type(.row)
                         .foregroundStyle(skill.isMuted ? HG.muted : HG.ink)
-                        .lineLimit(titleLineLimit)
+                        .lineLimit(sizeCategory.isAccessibilitySize ? nil : titleLineLimit)
                         .truncationMode(.tail)
                     Text(skill.rowNote)
                         .type(.label)

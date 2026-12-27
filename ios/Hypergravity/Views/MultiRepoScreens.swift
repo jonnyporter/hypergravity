@@ -1189,6 +1189,8 @@ struct MultiRepoChangesContent: View {
         if !repo.hasRemote { parts.append(Copy.Multi.localOnlyLabel) }
         if let checks = repo.checks {
             switch checks.state {
+            case .passed where checks.guardWarned > 0:
+                parts.append(Copy.Changes.guardFindings)
             case .passed:
                 parts.append(checks.passed > 0 ? Copy.Fact.passed(checks.passed) : Copy.Fact.checksPassed)
             case .failed:
@@ -1578,6 +1580,7 @@ struct MultiRepoChecksContent: View {
 
     private func checksSummary(_ checks: Work.Checks) -> String {
         switch checks.state {
+        case .passed where checks.guardWarned > 0: return Copy.Changes.guardFindings
         case .passed: return checks.passed > 0 ? Copy.Fact.passed(checks.passed) : Copy.Fact.checksPassed
         case .failed: return checks.failed > 0 ? Copy.Fact.failed(checks.failed) : Copy.Fact.checksFailed
         case .running: return Copy.Checks.runningSome

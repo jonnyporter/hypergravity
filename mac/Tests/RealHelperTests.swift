@@ -1,7 +1,7 @@
 import XCTest
 
 /// The supervisor with the real helper from server/, on a port, settings and database of its
-/// own. Needs server/.venv, which `uv sync` makes.
+/// own. Uses HYPERGRAVITY_PYTHON or server/.venv.
 @MainActor
 final class RealHelperTests: XCTestCase {
     private var folder: URL!
@@ -14,11 +14,13 @@ final class RealHelperTests: XCTestCase {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "server")
 
+    private nonisolated static let python = ProcessInfo.processInfo.environment["HYPERGRAVITY_PYTHON"]
+        .map { URL(fileURLWithPath: $0) } ?? server.appending(path: ".venv/bin/python")
+
     private var asked: SurePrompt.Present?
 
     override func setUp() async throws {
-        let python = Self.server.appending(path: ".venv/bin/python")
-        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: python.path), "server/.venv is missing")
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: Self.python.path), "server/.venv is missing")
         folder = FileManager.default.temporaryDirectory.appending(path: "hg-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         files = HelperFiles(
@@ -51,12 +53,14 @@ final class RealHelperTests: XCTestCase {
         let files = files!
         let host = host
         return BundledHelper(
-            executable: Self.server.appending(path: ".venv/bin/python"),
+            executable: Self.python,
             arguments: ["-B", "-m", "hypergravity_server.cli"],
             files: files,
             environment: {
                 [
-                    "HOME": folder.path,
+                    "HOME": folder.path, "TMPDIR": folder.path, "SHELL": "/bin/false",
+                    "HYPERGRAVITY_AGENTS_IN": folder.appending(path: "programs").path,
+                    "HYPERGRAVITY_KEYCHAIN": "memory", "HYPERGRAVITY_ENGINE": "none",
                     "PATH": "/usr/bin:/bin",
                     "PYTHONPATH": Self.server.path,
                     "HYPERGRAVITY_CONFIG": files.settings.path,
@@ -231,7 +235,13 @@ final class RealHelperTests: XCTestCase {
         try await wait(for: "a code for the next one") { work.link != nil }
         work.look(at: app.phones)
         XCTAssertNil(work.arrived)
+        let covered = try XCTUnwrap(work.link)
         third.cancel()
+        try await comeIn(covered, at: here)
+        let resumed = Task { await work.keepFresh(app) }
+        defer { resumed.cancel() }
+        try await wait(for: "the phone that paired while hidden") { work.arrived != nil }
+        XCTAssertEqual(work.arrived?.rights, "look")
 
         // Another Mac begins with looking and has a link to take along.
         work.pair(.mac)

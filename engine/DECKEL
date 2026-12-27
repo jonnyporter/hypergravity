@@ -5,6 +5,7 @@ Changes of ours that Deckel does not have yet. Take them over there, then take
 the package from there again with engine/bring-deckel.sh, and empty this list.
 
 Platform
+  GateRunner/GateRunnerService.swift   use the helper’s private TMPDIR for checks and their cleanup
   DeckelModel/GitScratch.swift         use the helper's private TMPDIR for Git scratch trees and indexes
   CheckpointKit/CheckpointService.swift, LandedWork/LandedWorkService.swift and GitWorkspace/GitWorkspaceService.swift honor TMPDIR
   Package.swift                        macOS 14, since Hypergravity runs there

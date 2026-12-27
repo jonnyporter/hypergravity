@@ -78,6 +78,21 @@ struct PaletteTests {
         #expect(palette.kelvin == 5600)
     }
 
+    @Test func keepsCustomColorsAndExplainsLowContrast() {
+        var settings = ColorSettings()
+        #expect(!settings.adjustsCustomContrast)
+        settings.accent = .own
+        settings.ownAccent = RGB(0xffffff)
+        #expect(!settings.adjustsCustomContrast)
+        settings.ownAccent = Palette().background
+        #expect(settings.adjustsCustomContrast)
+        #expect(settings.ownAccent == Palette().background)
+        settings.accent = .indigo
+        settings.changedLines = .own
+        settings.ownRemoved = Palette().code
+        #expect(settings.adjustsCustomContrast)
+    }
+
     @Test func everyChoiceCanBeRead() {
         for settings in allSettings() {
             let p = Palette(settings)
@@ -90,6 +105,14 @@ struct PaletteTests {
             #expect(p.onAccent.contrast(with: p.accent) >= 4.5, "\(settings)")
             #expect(p.ink.contrast(with: p.accentSoft) >= 4.5, "\(settings)")
             #expect(p.accent.contrast(with: p.background) >= 3, "\(settings)")
+            for ground in [p.background, p.raised, p.code] {
+                #expect(p.dot.contrast(with: ground) >= 3, "Activity mark, \(settings)")
+                #expect(p.accent.contrast(with: ground) >= 3, "Selection, \(settings)")
+                #expect(p.accentText.contrast(with: ground) >= 4.5, "Link, \(settings)")
+            }
+            for ground in [p.badSoft, p.accentSoft] {
+                #expect(p.muted.contrast(with: ground) >= 4.5, "Secondary text, \(settings)")
+            }
             for line in [p.added, p.removed] {
                 #expect(p.ink.contrast(with: line.back) >= 4.5, "\(settings)")
                 #expect(p.muted.contrast(with: line.back) >= 4.5, "\(settings)")

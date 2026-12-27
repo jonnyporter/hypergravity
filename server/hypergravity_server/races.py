@@ -37,6 +37,8 @@ from .models import (
     title_for,
 )
 
+from .work import active_guard_findings
+
 if TYPE_CHECKING:
     from .agent import AgentRunner
     from .work_keeper import WorkKeeper
@@ -917,7 +919,9 @@ class Races:
             outcomes[entry.session_id] = outcome
             if entry_changed:
                 changed = True
-        rec_id, why = _recommend(race.entries, outcomes=outcomes)
+        eligible = [entry for entry in race.entries
+                    if not active_guard_findings(self._keeper.record_of(entry.session_id))]
+        rec_id, why = _recommend(eligible, outcomes=outcomes)
         if why is not None:
             values = await _project_values(race.project)
             why = _scrub(why, values)
@@ -967,6 +971,8 @@ class Races:
             else:
                 entry.checks_passed = None
                 entry.checks_failed = None
+            if active_guard_findings(self._keeper.record_of(entry.session_id)) and not entry.checks_failed:
+                entry.checks_passed = entry.checks_failed = None
             if facts is not None and facts.is_repo and (facts.files or facts.added or facts.removed):
                 entry.added = facts.added
                 entry.removed = facts.removed

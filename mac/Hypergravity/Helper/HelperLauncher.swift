@@ -13,10 +13,11 @@ protocol RunningHelper: AnyObject, Sendable {
     /// Returns when the process has ended.
     func waitForExit() async -> Int32
     func stop() async
+    func commitUpdate() throws
 }
 
 protocol HelperLaunching: Sendable {
-    func launch(port: Int, savePort: Bool) async throws -> any RunningHelper
+    func launch(port: Int, savePort: Bool, trial: Bool) async throws -> any RunningHelper
 }
 
 enum HelperLaunchError: LocalizedError {
@@ -39,7 +40,7 @@ struct BundledHelper: HelperLaunching {
         return BundledHelper(executable: folder.appending(path: "helper/bin/hypergravity-helper"), files: files)
     }
 
-    func launch(port: Int, savePort: Bool) async throws -> any RunningHelper {
+    func launch(port: Int, savePort: Bool, trial: Bool) async throws -> any RunningHelper {
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw HelperLaunchError.missing
         }
@@ -47,7 +48,7 @@ struct BundledHelper: HelperLaunching {
         process.executableURL = executable
         process.arguments = arguments + ["--app-owned", "--port", String(port)] + (savePort ? ["--save-port"] : [])
         process.environment = await environment()
-        process.environment?["HYPERGRAVITY_APP_PIPE"] = "1"
+        process.environment?["HYPERGRAVITY_APP_PIPE"] = trial ? "trial" : "1"
         process.currentDirectoryURL = HelperFiles.homeFolder()
         let log = HelperLog.open(files.log)
         process.standardOutput = log ?? FileHandle.nullDevice
@@ -71,7 +72,7 @@ final class HelperProcess: RunningHelper, @unchecked Sendable {
     init(_ process: Process, appSecret: String? = nil) throws {
         self.process = process
         self.appSecret = appSecret
-        // The only payload on the owner pipe. Older helpers discard it and watch for EOF.
+        // Only a trial receives another byte after this line.
         if let appSecret { try input.fileHandleForWriting.write(contentsOf: Data((appSecret + "\n").utf8)) }
         process.standardInput = input
         let exit = exit
@@ -81,6 +82,12 @@ final class HelperProcess: RunningHelper, @unchecked Sendable {
     }
 
     func waitForExit() async -> Int32 { await exit.value() }
+
+    func commitUpdate() throws {
+        let pipe = input.fileHandleForWriting
+        guard fcntl(pipe.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        try pipe.write(contentsOf: Data([1]))
+    }
 
     /// Asks first. A helper that does not stop within a few seconds is ended together with
     /// everything it started.

@@ -1,6 +1,6 @@
 # Web, tools, and skills
 
-This contract specifies the second part of Step 5 in [README.md](README.md): web reading and search for models on this Mac, shared MCP servers, and shared skills inside This Mac. It aligns with [capabilities.md](capabilities.md), [engine.md](engine.md), [files-contract.md](files-contract.md), [models.md](models.md), [agents.md](agents.md), and [voice.md](../voice.md).
+This contract specifies the second part of Step 5 in [the design notes](../contracts.md): web reading and search for models on this Mac, shared MCP servers, and shared skills inside This Mac. It aligns with the feature list, [engine.md](engine.md), [files-contract.md](files-contract.md), [models.md](models.md), [agents.md](agents.md), and [voice.md](../voice.md).
 
 ## 1. What it is for
 
@@ -141,7 +141,7 @@ Nothing starts, removes, authenticates, or sends data without explicit person ac
 | Reset care (clear taint) | Click `Reset care` on session notice, confirm | Calls `POST /api/sessions/{id}/reset-care` | Keeps taint active, shows error |
 | Keyboard (Mac) | `⌘F` search; `↑`/`↓` select; `Return` open detail; `Space` toggle switch; `Esc` close detail/sheet (never approves) | Same as click | Same as click |
 
-**Tap-count check against [README.md](README.md):** `See what needs me` stays 0 taps, `Know whether it works` stays 0 taps, `Say yes or no` stays 1 tap (including web and MCP approvals, tainted re-asks, and clean `Always here`), `Stop it` stays 1 tap. Web, server, and skill management live under `This Mac` (2 taps from sidebar).
+**Tap-count check against [the design notes](../contracts.md):** `See what needs me` stays 0 taps, `Know whether it works` stays 0 taps, `Say yes or no` stays 1 tap (including web and MCP approvals, tainted re-asks, and clean `Always here`), `Stop it` stays 1 tap. Web, server, and skill management live under `This Mac` (2 taps from sidebar).
 
 ## 5. Data
 

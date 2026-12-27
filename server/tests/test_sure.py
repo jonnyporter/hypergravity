@@ -287,3 +287,114 @@ def test_push_and_request_show_only_selected_repositories(client: TestClient, tm
     pull = see(client, "POST", path + "/pull-requests", {"items": items})
     assert "Harvest apples" in str(pull["facts"]) and pull["afterwards"] == str(tmp_path / "apples-store")
     assert "pears" not in str(pull["facts"]) and "plums" not in str(pull["facts"])
+
+
+def test_merge_names_changed_tests_and_remembers_only_those_seen(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_tests_guard_loop import _facts, _finding
+    from hypergravity_server.work import WorkRecord
+
+    repo = make_repo(tmp_path / "project")
+    path = session(client, repo)
+    sid = path.split("/")[-1]
+    keeper = client.app.state.work
+    record = WorkRecord(
+        folder=str(repo), touched=["test_gate.py"], facts=_facts(), guard_tree="tree-1",
+        guard_findings=[_finding(False, id=str(i), before=f"old{i}", after=f"new{i}") for i in range(5)],
+    )
+    keeper._records[sid] = record
+
+    async def stable(*args: Any, **kwargs: Any) -> Any:
+        return record.facts
+
+    monkeypatch.setattr(keeper, "look", stable)
+    for end in ("/land", "/request/merge", "/request/squash", "/git/pull-request", "/git/bring-back"):
+        first = see(client, "POST", path + end)
+        assert first["changed_tests"] and first["warning"].startswith(str(words.TEST_CHANGED))
+        assert "- old0\n+ new0" in first["warning"] and "new1" not in first["warning"]
+        assert "old3" not in first["warning"] and words.more_tests(4) in first["warning"]
+        rich = client.post("/api/sure", json={"method": "POST", "path": path + end},
+                           headers={**CURRENT, "X-Hypergravity-Test-Diff": "1"}).json()
+        assert rich["warning"].splitlines()[0] == words.TEST_CHANGED
+        assert "old0" not in rich["warning"]
+        assert [(f["before"], f["after"]) for f in rich["comparison"]] == [
+            (f"old{i}", f"new{i}") for i in range(5)
+        ]
+        assert not first["checks"] or first["checks"]["state"] != "passed"
+    ids = first["tasks"][0]["tests"]
+    assert client.post(path + "/seen", json={"tests": ids}).is_success
+    assert record.seen_tests == ids
+    record.guard_findings[0].id = "other"
+    record.seen_tests = []
+    assert client.post(path + "/seen", json={"tests": ids}).is_success
+    assert not record.seen_tests
+    stale = client.post(path + "/git/bring-back", headers=yes(first))
+    assert stale.status_code == 409 and stale.json()["sure"]["changed_tests"]
+
+
+def test_test_notice_inventory() -> None:
+    import ast
+    from collections import Counter
+    from hypergravity_server.sure.actions import STEPS, REQUESTS
+    from hypergravity_server.sure.look import TEST_ACTIONS
+
+    kinds = set(ROUTES.values()) | set(STEPS.values()) | set(REQUESTS.values())
+    assert {k for k in kinds if k.startswith(("merge", "pull", "squash", "auto_merge"))} <= TEST_ACTIONS
+    root = Path(__file__).parents[1] / "hypergravity_server"
+    sites = Counter()
+    for file in root.rglob("*.py"):
+        source = file.read_text()
+        names = ("put_into", "bring_back", "start_batch", "land_branch", "merge_request",
+                 "set_auto_merge", "lander.start", "_move_to", "checks_passed", "multi_checks_passed")
+        if not any(name in source for name in names):
+            continue
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Call):
+                call = ast.unparse(node.func)
+                for name in names:
+                    if call.endswith("." + name):
+                        sites[file.name, name] += 1
+    assert sites == {
+        ("api.py", "bring_back"): 1,  # Files
+        ("external_mcp.py", "lander.start"): 1,
+        ("git_api.py", "bring_back"): 1,
+        ("groups.py", "land_branch"): 1,
+        ("groups.py", "put_into"): 1,
+        ("multi_state.py", "multi_checks_passed"): 1,
+        ("night_report.py", "checks_passed"): 1,
+        ("work.py", "checks_passed"): 2,
+        ("work_api.py", "start_batch"): 1,
+        ("work_landing.py", "put_into"): 2,
+        ("work_multi_lander.py", "_move_to"): 4,
+        ("work_requests.py", "merge_request"): 2,
+        ("work_requests.py", "set_auto_merge"): 1,
+        ("work_steps.py", "lander.start"): 2,
+    }
+    # Review every new aggregate pass display. Individual command results stay factual.
+    import re
+
+    project = root.parents[1]
+    passed = re.compile(r"case \.passed|state == (?:\.passed|\"passed\")")
+    screens = Counter(
+        file.name
+        for folder in ("shared", "mac/Hypergravity", "ios/Hypergravity")
+        for file in (project / folder).rglob("*.swift")
+        for _ in passed.finditer(file.read_text())
+    )
+    assert screens == {
+        "MultiRepoScreens.swift": 4, "ChecksWork.swift": 2, "MainWork.swift": 1,
+        "WorkFacts.swift": 2, "MultiRepo.swift": 3, "SureSheet.swift": 1,
+    }
+
+
+async def test_terminal_shows_both_sides_and_still_requires_confirmation() -> None:
+    from io import StringIO
+    from hypergravity_server.hyg.confirm import Review, Screen, NotConfirmed
+
+    output = StringIO()
+    view = dict(required=True, code="receipt", title="Merge?", facts=[], changed_tests=True,
+                warning="Changed", comparison=[dict(path="gate.py", name="entry", before="deny()", after="allow()")])
+    with pytest.raises(NotConfirmed):
+        await Review(Screen(output, output), None, yes=True).ask(view, changed=False)
+    assert "gate.py  entry\n- deny()\n+ allow()" in output.getvalue()

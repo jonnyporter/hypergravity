@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import functools
 import json
 import re
-import sys
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
@@ -13,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from ..plan_limits import uses_24_hour_clock as uses_24_hour_clock
 from .. import i18n as _i
 
 MODES = {
@@ -84,59 +83,6 @@ def number_of_gigabytes(value: float) -> str:
 
 def gigabytes(value: float) -> str:
     return _i.t("hyg.gigabytes", "{number_of_gigabytes} GB", number_of_gigabytes=number_of_gigabytes(value))
-
-
-@functools.lru_cache(maxsize=1)
-def _mac_uses_24_hour() -> bool:
-    """Whether macOS is set to a 24-hour clock."""
-    if sys.platform != "darwin":
-        return False
-    try:
-        import ctypes
-        from ctypes import c_char_p, c_size_t, c_void_p
-
-        ctypes.CDLL("/System/Library/Frameworks/Foundation.framework/Foundation")
-        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
-        for name in ("objc_getClass", "sel_registerName", "objc_autoreleasePoolPush"):
-            getattr(objc, name).restype = c_void_p
-        objc.objc_getClass.argtypes = [c_char_p]
-        objc.sel_registerName.argtypes = [c_char_p]
-        objc.objc_autoreleasePoolPop.argtypes = [c_void_p]
-        objc.objc_autoreleasePoolPop.restype = None
-
-        def send(to: Any, sel: str, *args: Any, takes: tuple[Any, ...] = (), gives: Any = c_void_p) -> Any:
-            if isinstance(to, str):
-                to = objc.objc_getClass(to.encode())
-            fn = ctypes.CFUNCTYPE(gives, c_void_p, c_void_p, *takes)(("objc_msgSend", objc))
-            return fn(to, objc.sel_registerName(sel.encode()), *args)
-
-        pool = objc.objc_autoreleasePoolPush()
-        try:
-            locale = send("NSLocale", "currentLocale")
-            template = send("NSString", "stringWithUTF8String:", b"j", takes=(c_char_p,))
-            if not locale or not template:
-                return False
-            fmt = send(
-                "NSDateFormatter",
-                "dateFormatFromTemplate:options:locale:",
-                template,
-                0,
-                locale,
-                takes=(c_void_p, c_size_t, c_void_p),
-            )
-            raw = send(fmt, "UTF8String", gives=c_char_p) if fmt else None
-            if not raw:
-                return False
-            clean = re.sub(r"'[^']*'", "", raw.decode("utf-8", "ignore"))
-            return "H" in clean or "k" in clean
-        finally:
-            objc.objc_autoreleasePoolPop(pool)
-    except (OSError, AttributeError):
-        return False
-
-
-def uses_24_hour_clock() -> bool:
-    return _i.CURRENT_LOCALE.get() != "en" or _mac_uses_24_hour()
 
 
 def moment(stamp: str | None) -> datetime | None:
@@ -1787,3 +1733,33 @@ __getattr__ = _i.constants(globals())
 
 def more_usage(group: str) -> str:
     return _i.t("hyg.more_usage", "Check the arguments with hyg help {group}.", group=group)  # words: draft
+
+HELP_UPDATES = _i.Word("hyg.HELP_UPDATES", "  hyg version          the app and the update that is ready\n  hyg update           review an update in the Mac app")  # words: draft
+UPDATE_OPEN = _i.Word("hyg.UPDATE_OPEN", "Open Hypergravity on this Mac and check for updates in Settings.")  # words: draft
+UPDATE_REVIEW = _i.Word("hyg.UPDATE_REVIEW", "Review in the Mac app")  # words: draft
+UPDATE_UNDO = _i.Word("hyg.UPDATE_UNDO", "You choose in the app. You can go back in Settings for 14 days.")  # words: draft
+UPDATE_CONTINUE = _i.Word("hyg.UPDATE_CONTINUE", "Continue in Hypergravity on this Mac.")  # words: draft
+
+
+def hyg_version(version: str) -> str:
+    return _i.t("hyg.hyg_version", "hyg {version}", version=version)  # words: draft
+
+
+def app_version(version: str) -> str:
+    return _i.t("hyg.app_version", "Hypergravity {version}", version=version)  # words: draft
+
+
+def update_ready(version: str) -> str:
+    return _i.t("hyg.update_ready", "{version} is ready.", version=version)  # words: draft
+
+
+def update_title(current: str, target: str) -> str:
+    return _i.t("hyg.update_title", "Update from {current} to {target}?", current=current, target=target)  # words: draft
+
+
+def update_size(size: str) -> str:
+    return _i.t("hyg.update_size", "Download {size} MB. The app closes and reopens. Sessions stay here.", size=size)  # words: draft
+
+
+def update_check(current: str) -> str:
+    return _i.t("hyg.update_check", "Check for updates to Hypergravity {current}?", current=current)  # words: draft

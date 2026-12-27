@@ -363,8 +363,10 @@ def _kill(call: Call) -> None:
     args = call.args[1:] if call.args and re.fullmatch(r"-(?:[A-Za-z]\w*|\d+)", call.args[0]) and call.args[0].known else call.args
     if call.args[:1] and call.args[0] in ("-l", "-0"):
         return
+    if not args:
+        call.fact("stops", "?")
     for arg in args:
-        if not (arg.known and re.fullmatch(r"%\d+", arg) or arg.made):
+        if not (arg.known and re.fullmatch(r"%[1-9]\d{0,3}", arg) and int(arg[1:]) <= call.state.jobs or arg.made):
             call.fact("stops", arg or "?")
             return
 
@@ -615,6 +617,11 @@ def _link(call: Call) -> None:
 def _remove(call: Call) -> None:
     given = call.split("-rRfivdIPWx --recursive --force --verbose --dir --interactive? --one-file-system")
     for one in given.rest:
+        files = call.walk.files
+        if given.has("-r", "-R", "--recursive") and one.known:
+            path = files.at(one, call.state.folder)
+            if files.is_inside(path) and path.is_dir() and not files._is_made(path) and path not in files.made:
+                call.fact("deletes", one)
         call.walk.files.delete(one, call.state.folder, call.where)
 
 

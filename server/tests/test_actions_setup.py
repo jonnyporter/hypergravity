@@ -125,6 +125,33 @@ def _kill_pid(pid: int) -> None:
         os.kill(pid, signal.SIGKILL)
 
 
+async def test_session_reports_only_prepared_folders(env_setup: tuple[Path, Path, Path]) -> None:
+    project, db_path, cfg_path = env_setup
+    (project / ".gitignore").write_text("node_modules/\nobjects/\n")
+    _git(project, "commit", "-qam", "Ignore local packages")
+    for name in ("node_modules", "objects", "untracked"):
+        (project / name).mkdir()
+        (project / name / "item").write_text("installed")
+    (project / "untracked/link").symlink_to(project)
+    async with _running_helper(project, db_path, cfg_path) as (_, mac, _port):
+        params = {"path": str(project)}
+        for forbidden in ("untracked", "untracked/link", "../objects", "node_modules/.env"):
+            response = await mac.patch("/api/project", params=params, json={"copy_folders": [forbidden]})
+            assert response.is_error
+        changed = await mac.patch("/api/project", params=params, json={"copy_folders": ["objects"]})
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["copy_folders"] == ["objects"]
+        made = await mac.post("/api/sessions", json={"workspace_path": str(project), "own_copy": True})
+        assert made.status_code == 200, made.text
+        folder = Path(made.json()["workspace_path"])
+        assert (folder / "objects/item").read_text() == "installed"
+        assert (folder / "node_modules/item").read_text() == "installed"
+        assert not (folder / "untracked").exists()
+        status = (await mac.get(f"/api/sessions/{made.json()['id']}/setup")).json()
+        assert status["state"] == "ready"
+        assert status["line"] == words.cloned_folders(["node_modules", "objects"])
+
+
 def test_action_space_and_setup_route_scopes() -> None:
     app = FastAPI(openapi_url=None)
 

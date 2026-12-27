@@ -1016,6 +1016,7 @@ final class TrackersSettingsModel {
 // MARK: - Views
 
 struct TrackersSettingsView: View {
+    @Environment(\.scenePhase) private var scenePhase
     private struct LinkPRSheetTarget: Identifiable {
         let id = UUID()
         let issueKey: String
@@ -1067,8 +1068,8 @@ struct TrackersSettingsView: View {
             guard app.isConnected, !app.isOldHelper, !model.hostsUnsupported else { return }
             Task { await model.syncProjects(projects) }
         }
-        .task(id: "\(app.connectionGeneration)|\(model.hasWaitingSignIn)|\(app.isConnected)") {
-            guard app.isConnected, !app.isOldHelper, model.hasWaitingSignIn else { return }
+        .task(id: "\(app.connectionGeneration)|\(model.hasWaitingSignIn)|\(app.isConnected)|\(scenePhase == .active)") {
+            guard scenePhase == .active, app.isConnected, !app.isOldHelper, model.hasWaitingSignIn else { return }
             await model.pollWaitingHosts()
         }
         .sheet(item: $tokenSheetAdapter) { adapter in

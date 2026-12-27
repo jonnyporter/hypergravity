@@ -44,14 +44,14 @@ struct MainWindow: View {
                     SidePanel(conversation: conversation, socket: conversation.socket, steps: conversation.steps, session: session, covers: space.sideCovers, width: space.side, widest: space.widestSide) { choose($0) }
                         .frame(width: space.side)
                         .overlay(alignment: .leading) {
-                            if !space.sideCovers { SideHandle(width: Binding(get: { sideWidth }, set: choose), current: space.side) }
+                            if !space.sideCovers { SideHandle(width: Binding(get: { sideWidth }, set: choose), current: space.side, maximum: space.widestSide) }
                         }
                 } else if let (work, side) = activeProjectSide {
                     ProjectSidePanel(work: work, side: side, covers: space.sideCovers)
                         .id(ObjectIdentifier(work))
                         .frame(width: space.side)
                         .overlay(alignment: .leading) {
-                            if !space.sideCovers { SideHandle(width: Binding(get: { sideWidth }, set: choose), current: space.side) }
+                            if !space.sideCovers { SideHandle(width: Binding(get: { sideWidth }, set: choose), current: space.side, maximum: space.widestSide) }
                         }
                 }
             }
@@ -77,8 +77,12 @@ struct MainWindow: View {
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { drop($0) }
         .onExitCommand {
-            guard !window.isSearching, !window.isImporting, window.finding == nil, window.ask == nil,
-                  let path = window.projectPath,
+            guard !window.isSearching, !window.isImporting, window.finding == nil, window.ask == nil else { return }
+            if window.sessionID != nil, window.hasSide {
+                window.closeSide()
+                return
+            }
+            guard let path = window.projectPath,
                   let side = window.projectSide,
                   let work = app.projectWork(for: path) else {
                 return
@@ -91,6 +95,7 @@ struct MainWindow: View {
                     .padding().background(HG.background)
             }
         }
+        .background { if !window.isSingle { RulesWatcher() } }
         .windowLife()
         .macLook()
         .opensFiles(window.door)
@@ -100,9 +105,6 @@ struct MainWindow: View {
                 .accessibilityHidden(true)
         }
         .environment(window)
-        .task(id: app.isConnected ? app.connectionGeneration : -1) {
-            if app.isConnected && !window.isSingle { await app.watchRules() }
-        }
 
         .environment(KeymapStore.shared)
         // A session that was deleted, here or on the phone. Cached archived sessions stay open across refreshes.
@@ -177,11 +179,13 @@ struct MainWindow: View {
 private struct SideHandle: View {
     @Binding var width: Double
     let current: CGFloat
+    let maximum: CGFloat
+    @FocusState private var focused: Bool
     @State private var start: CGFloat?
 
     var body: some View {
-        HG.rule
-            .frame(width: 1)
+        (focused ? HG.accent : HG.rule)
+            .frame(width: focused ? 3 : 1)
             .frame(width: 9)
             .contentShape(Rectangle())
             .onHover { $0 ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
@@ -195,7 +199,18 @@ private struct SideHandle: View {
                     .onEnded { _ in start = nil }
             )
             .offset(x: -4)
-            .accessibilityHidden(true)
+            .focusable()
+            .focused($focused)
+            .onKeyPress(.leftArrow) { adjust(24); return .handled }
+            .onKeyPress(.rightArrow) { adjust(-24); return .handled }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Copy.Screen.labelSidePanel)
+            .accessibilityValue("\(Int(current.rounded())) points")
+            .accessibilityAdjustableAction { adjust($0 == .increment ? 24 : -24) }
+    }
+
+    private func adjust(_ delta: CGFloat) {
+        width = min(maximum, max(WindowSpace.smallestSide, current + delta))
     }
 }
 
@@ -326,5 +341,17 @@ private struct WindowResponderObserver: NSViewRepresentable {
                 }
             }
         }
+    }
+}
+
+private struct RulesWatcher: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Color.clear
+            .task(id: scenePhase == .active && app.isConnected ? app.connectionGeneration : -1) {
+                if scenePhase == .active && app.isConnected { await app.watchRules() }
+            }
     }
 }

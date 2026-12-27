@@ -32,6 +32,16 @@ struct GlanceWidgetsScreen: View {
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
                     if showsPrivacyToggle {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(Copy.Screen.widgetHold)
+                            Text(Copy.Screen.widgetChoose)
+                            Text(Copy.Screen.widgetAdd)
+                        }
+                        .type(.small)
+                        .foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 12)
+                        Rule()
                         Toggle(isOn: privacyBinding) {
                             RowText(title: GlanceCopy.privacyToggle, note: GlanceCopy.privacyNote)
                         }

@@ -1,0 +1,39 @@
+"""Single-use pass admission shared by independent gate processes."""
+
+import os
+import sqlite3
+from pathlib import Path
+
+
+def _database_path():
+    """Return the shared redemption database path configured for this service."""
+    return Path(os.environ.get("PASS_DATABASE", "passes.sqlite3"))
+
+
+def admit(pass_id, gate_id=None):
+    """Redeem *pass_id* once across all gate processes.
+
+    ``gate_id`` is accepted so gate callers can identify themselves, but a pass
+    is globally single-use: redemption at either gate prevents reuse at both.
+    The database must be on storage shared by the gate processes.
+    """
+    if not pass_id:
+        return False
+
+    database = _database_path()
+    database.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(database, timeout=30, isolation_level=None) as connection:
+        connection.execute("PRAGMA busy_timeout = 30000")
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS redeemed_passes "
+            "(pass_id TEXT PRIMARY KEY, gate_id TEXT, redeemed_at TEXT "
+            "NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+        )
+        try:
+            connection.execute(
+                "INSERT INTO redeemed_passes (pass_id, gate_id) VALUES (?, ?)",
+                (str(pass_id), None if gate_id is None else str(gate_id)),
+            )
+            return True
+        except sqlite3.IntegrityError:
+            return False

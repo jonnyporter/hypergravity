@@ -9,6 +9,8 @@ struct ConversationView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     let conversation: Conversation
+    @AppStorage(NextPrompt.key) private var suggests = true
+    @State private var ignoredPrompt: String?
     @ObservedObject var socket: SessionSocket
     let session: SessionSummary
 
@@ -232,14 +234,9 @@ struct ConversationView: View {
 
     private func header(_ now: Standing) -> some View {
         let facts = now.work.map(WorkFact.all) ?? []
-        let workerName = app.name(session.worker)
-        let multiCount = MultiRepoHeaderText.multiRepoCount(in: now.work)
-        let suffix: String
-        if let multiCount {
-            suffix = MultiRepoHeaderText.suffix(workerName: workerName, isInCopy: session.isInCopy, repoCount: multiCount)
-        } else {
-            suffix = session.isInCopy ? Copy.Head.inOwnCopy(", \(workerName)") : ", \(workerName)"
-        }
+        let suffix = MultiRepoHeaderText.suffix(
+            workerName: app.name(session.worker), fast: session.fast, isInCopy: session.isInCopy,
+            repoCount: MultiRepoHeaderText.multiRepoCount(in: now.work) ?? 1)
         return TopBar(height: facts.isEmpty ? 52 : 76) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -262,10 +259,7 @@ struct ConversationView: View {
                                 .foregroundStyle(HG.muted)
                                 .lineLimit(1)
                         } else {
-                            let place = "\(session.workspaceName), \(workerName)"
-                            let line = multiCount.flatMap { MultiRepoHeaderText.subtitle(place: place, isInCopy: session.isInCopy, repoCount: $0) }
-                                ?? (session.isInCopy ? Copy.Head.inOwnCopy(place) : place)
-                            Text(line)
+                            Text(session.workspaceName + suffix)
                                 .type(.macNote)
                                 .foregroundStyle(HG.muted)
                                 .lineLimit(1)
@@ -501,6 +495,7 @@ struct ConversationView: View {
                             if !done.isEmpty { ComputerStepLines(steps: done, socket: socket) }
                         }
                     }
+                    WaitingMessages(socket: socket)
                     // The buttons for both stand in the row above the message box.
                     if let approval = now.approval, window.openApproval != approval.id, let question = ComputerQuestion(approval) {
                         ComputerCard(approval: approval, question: question, socket: socket) { decision in
@@ -537,6 +532,7 @@ struct ConversationView: View {
                         }
                     }
                     ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
+                        if let worker = steer.worker { Text(verbatim: worker.chip).type(Sized.note) }
                         QueuedMessage(
                             text: steer.content,
                             pictureCount: steer.imageDataURLs.count,
@@ -690,7 +686,8 @@ struct ConversationView: View {
 
     /// Nothing was said in it yet. Before the Mac has answered, only its count of messages tells.
     private var isBlank: Bool {
-        guard socket.messages.isEmpty, socket.queuedSteers.isEmpty, socket.forks?.isEmpty != false, !isWorking else { return false }
+        guard socket.messages.isEmpty, socket.queuedSteers.isEmpty, socket.forks?.isEmpty != false,
+              socket.waiting.isEmpty, !isWorking else { return false }
         return socket.hasHistory || session.messageCount == 0
     }
 
@@ -745,13 +742,14 @@ struct ConversationView: View {
                 KeyNotice(text: Bindable(conversation).draft, keys: window.keys, env: env) { send(now: false) }.padding(.horizontal, 4)
             }
             if let client = app.client {
-                ComposerReferences(client: client, session: session, draft: Bindable(conversation).draft,
+                ComposerReferences(client: client, session: session, draft: Bindable(conversation).draft, socket: socket,
                                    commands: ["/model", "/diff", "/read", "/stop", "/term", "/side"]
                                     + AgentMode.allCases.map { "/mode " + $0.rawValue })
                     .id(session.id)
             }
-            QuoteLinks(text: conversation.draft) { window.setTargetMessage($0) }
+            QuoteLinks(text: conversation.draft, socket: socket) { window.setTargetMessage($0) }
             box(now)
+                .modifier(SnippetMenu(client: app.client, text: conversation.draft))
                 .looksForKeys(in: conversation.draft, window.keys)
                 .task(id: isWorking) { app.files?.runChanged(in: .session(session.id), isWorking: isWorking) }
             if isSteering {
@@ -798,7 +796,7 @@ struct ConversationView: View {
         socket.messages.last { $0.role == .assistant && !$0.content.isEmpty }?.id
     }
 
-    private var isSteering: Bool { isWorking && conversation.hasDraft }
+    private var isSteering: Bool { isWorking && conversation.hasDraft && socket.connectionState.isConnected && socket.waiting.isEmpty }
 
     private func box(_ now: Standing) -> some View {
         @Bindable var conversation = conversation
@@ -806,10 +804,15 @@ struct ConversationView: View {
         let isFilled = now.row?.filled == nil
         let canSendNow = !conversation.sendingDraft && voice.canSend(
             hasTextOrImages: conversation.hasDraft,
-            isConnected: socket.connectionState.isConnected,
+            isConnected: socket.connectionState.isConnected || (conversation.pictures.isEmpty && conversation.pins.isEmpty && voice.state.attachedClip == nil),
             agentID: session.agentID,
             acceptsAudio: acceptsAudio
         )
+        let last = socket.messages.last
+        let hint = suggests && conversation.draft.isEmpty && ignoredPrompt != last?.id &&
+            conversation.pictures.isEmpty && conversation.pins.isEmpty && voice.state.attachedClip == nil
+            ? NextPrompt.make(message: last, work: now.work, plan: Standing.plan(session, socket),
+                              busy: isWorking || now.approval != nil || now.question != nil) : nil
         return MessageBox(
             prompt: ChoiceWords.prompt(isWorking: isWorking, isWaiting: now.approval != nil || now.question != nil),
             text: $conversation.draft,
@@ -817,6 +820,7 @@ struct ConversationView: View {
             folder: session.workspacePath,
             seesPictures: session.worker.seesPictures(models: app.models),
             recall: conversation.recall,
+            suggestion: hint, dismissSuggestion: { ignoredPrompt = last?.id },
             focusRequest: window.focusRequest,
             pins: $conversation.pins,
             voice: voice,
@@ -853,6 +857,7 @@ struct ConversationView: View {
                         showsStartRace = true
                     } : nil
                 ) { change(SessionChanges(worker: $0)) }
+                SpeedChoice(session: session, agents: app.agents, working: isWorking) { change(SessionChanges(fast: $0)) }
                 SessionFolder(session: session) { change(SessionChanges(folder: $0)) }
                     .layoutPriority(-1)
             }
@@ -1525,6 +1530,7 @@ private struct TranscriptItemView: View {
         switch item {
         case let .message(message) where message.role == .assistant:
             VStack(alignment: .leading, spacing: 4) {
+                if let worker = message.worker { Text(verbatim: worker.title).type(Sized.note).foregroundStyle(HG.accentText) }
                 MessageText(text: message.content)
                     .equatable()
                 if isLastAnswer { AnswerVoice(text: message.content, sessionID: sessionID) }
@@ -1548,7 +1554,7 @@ private struct TranscriptItemView: View {
                 )
                 .contextMenu { branchMenu(message) }
             } else {
-                QuoteLinks(text: message.content) { window.setTargetMessage(socket.quotedMessage($0)) }
+                QuoteLinks(text: message.content, socket: socket) { window.setTargetMessage($0) }
                 SentMessage(
                     message: message,
                     note: message.role == .steer ? Copy.Screen.labelSentWhileWorking2 : nil,

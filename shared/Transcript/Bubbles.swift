@@ -216,6 +216,7 @@ struct SentMessage: View {
             }
         } else {
             VStack(alignment: .trailing, spacing: 6) {
+                if let worker = message.worker { Text(verbatim: worker.chip).type(Sized.note).foregroundStyle(HG.muted) }
                 if !message.pins.isEmpty {
                     PinLines(pins: message.pins, alignment: .trailing)
                         .padding(.leading, 20)

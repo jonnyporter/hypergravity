@@ -18,7 +18,7 @@ const LIVE_TOKEN = "f0e1d2c3".repeat(16);
 const COLLAPSE_ID = "0123456789abcdef";
 const SAMPLE_BOX = "AQIDBAUGBwgJCgsMDQ4PEA";
 const DEFAULT_BUNDLE = "net.oovra.hypergravity";
-const CUSTOM_BUNDLE = "net.oovra.hypergravity";
+const CUSTOM_BUNDLE = "org.example.phone";
 
 interface CapturedApnsCall {
   method: string;

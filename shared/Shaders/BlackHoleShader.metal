@@ -2,209 +2,311 @@
 //  BlackHoleShader.metal
 //  Hypergravity
 //
-//  A Schwarzschild black hole, ray traced per pixel. Lengths are in units of the
-//  Schwarzschild radius (r_s = 1), so:
+//  A Schwarzschild black hole with a disk of glowing gas, traced for every pixel. Lengths are
+//  in Schwarzschild radii (r_s = 1), so:
 //
-//      event horizon    r = 1
-//      photon sphere    r = 1.5
-//      ISCO             r = 3
-//      shadow edge      b = 3*sqrt(3)/2 = 2.598   (critical impact parameter)
+//      event horizon          r = 1
+//      photon sphere          r = 1.5
+//      innermost stable orbit r = 3
+//      edge of the shadow     b = 3 sqrt(3) / 2 = 2.598   (critical impact parameter)
 //
-//  Light paths come from integrating   x'' = -1.5 * h^2 * x / r^5   with h = |x cross v|.
-//  Substituting u = 1/r turns that into the Binet equation u'' + u = 1.5 * u^2, which is
-//  the exact null geodesic equation of the Schwarzschild metric. The arch over the top of
-//  the shadow, the thin image underneath it and the higher-order images all fall out of
-//  that one line. None of them are drawn separately.
+//  A ray stays in one plane through the hole. With u = 1/r and the angle around the hole as its
+//  clock it obeys u'' = 1.5 u^2 - u, which is exact in this metric. The angles at which that
+//  plane meets the disk are known beforehand, so the ray goes there in a few long steps. What
+//  one sees of the disk in front, over the top and from below, the thin ring, the bent sky and
+//  the small body that circles the hole all follow from that one line. None is drawn separately.
+//
+//  Gas on a circular orbit is seen shifted by g = sqrt(1 - 1.5/r) / (1 - W l), W its angular
+//  speed and l the angular momentum of the ray about the axis of the disk. A glowing body of
+//  temperature T then looks like one of temperature g T, in colour and in brightness.
+//  tests/Tests/SharedTests/BlackHoleLightTests.swift proves the numbers in this file.
 //
 
 #include <metal_stdlib>
 #include <SwiftUI/SwiftUI_Metal.h>
+#include "Light.h"
 
 using namespace metal;
 
 namespace hg {
 
-constant float kTau = 6.28318530718;
 constant float kCriticalImpact = 2.59807621135;
-
-/// Camera distance from the hole, and the radius inside which rays are integrated.
-constant float kCameraDistance = 26.0;
-constant float kFieldRadius = 16.0;
-
-/// Accretion disk extent. Material thins out quickly inside the ISCO.
-constant float kDiskInner = 2.55;
 constant float kISCO = 3.0;
-constant float kDiskOuter = 11.0;
 
-/// Length of one plasma advection cycle, in the same unit as `phase`. Must match
-/// `BlackHoleDynamics.advectionCycle` in Swift.
+/// How far away the camera stands. Its nearness gives the disk its perspective.
+constant float kCameraDistance = 26.0;
+
+/// The gas thins out between these radii.
+constant float kDiskInner = 2.55;
+constant float kDiskOuter = 9.8;
+/// Half the thickness of the disk over its radius.
+constant float kOpening = 0.045;
+
+/// How long one pattern of the gas lives, in the same unit as `phase`. Must match
+/// `BlackHoleWorld.advectionCycle` in Swift.
 constant float kAdvectionCycle = 60.0;
 
-// MARK: Hashing and noise
+/// The table of `DiskGas` in Swift: so many places around the orbit, and so many across it.
+constant int kAround = 128;
+constant int kAcross = 256;
 
-static inline uint pcg(uint v) {
-    uint state = v * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
+// MARK: Paths of light
+
+/// A ray at some angle around the hole, counted from the camera: u, du/db, u' and du'/db. The
+/// second and fourth say how far apart the rays of neighbouring pixels are.
+struct Ray {
+    float4 path;
+    float angle;
+    /// It fell in, or left for the sky.
+    bool isLost;
+};
+
+/// x: how u is pulled, y: how its change with the impact parameter is.
+static inline float2 pull(float2 u) {
+    return float2(u.x * (1.5 * u.x - 1.0), (3.0 * u.x - 1.0) * u.y);
 }
 
-static inline float unitFloat(uint h) {
-    return float(h >> 8u) * (1.0 / 16777216.0);
-}
-
-static inline float hash2(int2 p) {
-    return unitFloat(pcg(uint(p.x) + pcg(uint(p.y))));
-}
-
-static inline float4 hash3(int3 p) {
-    uint a = pcg(uint(p.x) + pcg(uint(p.y) + pcg(uint(p.z))));
-    uint b = pcg(a);
-    uint c = pcg(b);
-    uint d = pcg(c);
-    return float4(unitFloat(a), unitFloat(b), unitFloat(c), unitFloat(d));
-}
-
-/// Value noise that repeats every `period` cells along x, so it closes around the disk.
-static float ringNoise(float2 p, int period) {
-    float2 cell = floor(p);
-    float2 f = p - cell;
-    float2 u = f * f * (3.0 - 2.0 * f);
-    int x0 = int(cell.x) % period;
-    if (x0 < 0) { x0 += period; }
-    int x1 = (x0 + 1 == period) ? 0 : x0 + 1;
-    int y0 = int(cell.y);
-    float a = hash2(int2(x0, y0));
-    float b = hash2(int2(x1, y0));
-    float c = hash2(int2(x0, y0 + 1));
-    float d = hash2(int2(x1, y0 + 1));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-// MARK: Plasma
-
-/// Blackbody chromaticity in linear RGB, brightest channel normalised to 1.
-static float3 blackbody(float kelvin) {
-    float t = clamp(kelvin, 1000.0, 20000.0) * 0.01;
-    float3 c;
-    if (t <= 66.0) {
-        c.r = 1.0;
-        c.g = 0.3901 * log(t) - 0.6318;
-        c.b = 0.5432 * log(max(t - 10.0, 0.01)) - 1.1963;
-    } else {
-        c.r = 1.2929 * pow(t - 60.0, -0.1332);
-        c.g = 1.1299 * pow(t - 60.0, -0.0755);
-        c.b = 1.0;
+/// On to another angle, by Nystroem's rule of fourth order.
+static inline void follow(thread Ray &ray, float to, int steps) {
+    float h = (to - ray.angle) / float(steps);
+    for (int i = 0; i < steps && !ray.isLost; ++i) {
+        float2 u = ray.path.xy, v = ray.path.zw;
+        float2 a = pull(u);
+        float2 b = pull(u + h * (0.5 * v + 0.125 * h * a));
+        float2 c = pull(u + h * (v + 0.5 * h * b));
+        ray.path = float4(u + h * (v + h / 6.0 * (a + 2.0 * b)), v + h / 6.0 * (a + 4.0 * b + c));
+        ray.isLost = ray.path.x <= 0.0 || ray.path.x >= 1.0;
     }
-    return pow(saturate(c), float3(2.2));
+    ray.angle = to;
 }
 
-/// How much of one octave to use when it is looked at every `apart` units: all of it while it
-/// is resolved, fading out before it would turn into stripes.
-static inline float resolved(float frequency, float apart) {
-    return saturate(1.6 - 2.4 * frequency * apart);
+/// The higher images of the disk pile up at the edge of the shadow. For large angles a radius
+/// lies where (b / critical - 1) e^angle has this value.
+static inline float rung(float u) {
+    return 14.5 + u * (-35.0 + 23.0 * u);
 }
 
-/// Multi-octave filaments, much longer along the orbit than across it.
-static float filaments(float r, float phi, float seed, int octaves, float apart) {
-    float turn = phi / kTau;
-    float warp = ringNoise(float2(turn * 8.0, r * 0.9 + seed), 8) - 0.5;
-    float y = r + warp * 0.75;
-
-    float sum = 0.50 * (ringNoise(float2(turn * 10.0, y * 1.6 + seed), 10) - 0.5);
-    float norm = 0.50;
-    if (octaves > 1) {
-        float part = resolved(3.7, apart);
-        if (part > 0.0) { sum += 0.27 * part * (ringNoise(float2(turn * 22.0, y * 3.7 + seed + 17.0), 22) - 0.5); }
-        norm += 0.27;
-    }
-    if (octaves > 2) {
-        float part = resolved(8.1, apart);
-        if (part > 0.0) { sum += 0.15 * part * (ringNoise(float2(turn * 46.0, y * 8.1 + seed + 41.0), 46) - 0.5); }
-        norm += 0.15;
-    }
-    if (octaves > 3) {
-        float part = resolved(17.0, apart);
-        if (part > 0.0) { sum += 0.09 * part * (ringNoise(float2(turn * 90.0, y * 17.0 + seed + 73.0), 90) - 0.5); }
-        norm += 0.09;
-    }
-    return 0.5 + sum / norm;
+/// The disk over `rung` is a trapezoid. This is its mean over a pixel, so a ring thinner than a
+/// pixel neither breaks up nor gets thicker than it is.
+static inline float ringBand(float x, float wide) {
+    const float4 corners = float4(4.7, 5.9, 7.6, 11.2);
+    const float4 slopes = float4(1.0 / 1.2, -1.0 / 1.2, -1.0 / 3.6, 1.0 / 3.6);
+    float w = max(wide, 0.3);
+    float4 a = max(x + w - corners, 0.0), b = max(x - corners, 0.0), c = max(x - w - corners, 0.0);
+    return saturate(dot(slopes, a * a * a - 2.0 * b * b * b + c * c * c) / (6.0 * w * w));
 }
 
-/// Plasma density in the mid-plane, carried around by Keplerian rotation.
-///
-/// Differential rotation would wind a single noise field up without limit. Two copies are
-/// advected over a finite cycle instead, half a cycle apart, and each is re-seeded at the
-/// moment its weight reaches zero.
-static float plasmaDensity(float r, float phi, float phase, float turbulence, int octaves, float apart) {
-    float omega = 0.70710678 / (r * sqrt(r));
+// MARK: Gas
+
+/// Four sizes of turbulence at one place, each a normal distribution of width 1.
+static inline float4 gasAt(device const uchar4 *gas, float2 at) {
+    float2 q = at * float2(kAround, kAcross) - 0.5;
+    float2 cell = floor(q);
+    float2 f = q - cell;
+    int2 i = int2(cell);
+    int x0 = i.x & (kAround - 1), x1 = (i.x + 1) & (kAround - 1);
+    int y0 = (i.y & (kAcross - 1)) * kAround, y1 = ((i.y + 1) & (kAcross - 1)) * kAround;
+    float4 top = mix(float4(gas[y0 + x0]), float4(gas[y0 + x1]), f.x);
+    float4 low = mix(float4(gas[y1 + x0]), float4(gas[y1 + x1]), f.x);
+    return (mix(top, low, f.y) - 127.5) * (1.0 / 42.5);
+}
+
+/// The inner gas overtakes the outer, which winds every pattern up without limit. So two of
+/// them are carried along for one cycle each, half a cycle apart, and each is exchanged for a
+/// new one at the moment it cannot be seen.
+struct Winding {
+    float2 weight, age, seed;
+};
+
+static inline Winding windingAt(float phase) {
     float cycle = phase / kAdvectionCycle;
     float2 stage = float2(cycle, cycle + 0.5);
     float2 local = fract(stage);
-    float2 generation = floor(stage);
-    generation -= 64.0 * floor(generation / 64.0);
-
-    float w0 = 1.0 - abs(2.0 * local.x - 1.0);
-    float w1 = 1.0 - w0;
-
-    float2 shift = omega * (local - 0.5) * kAdvectionCycle;
-    float n = 0.0;
-    if (w0 > 0.01) {
-        n += w0 * filaments(r, phi + shift.x, 3.0 + generation.x * 13.7, octaves, apart);
-    }
-    if (w1 > 0.01) {
-        n += w1 * filaments(r, phi + shift.y, 1009.0 + generation.y * 13.7, octaves, apart);
-    }
-    // Averaging two fields flattens the contrast, so restore it.
-    n = 0.5 + (n - 0.5) / sqrt(w0 * w0 + w1 * w1);
-
-    float strands = smoothstep(0.34, 0.78, n);
-    float inner = smoothstep(kDiskInner, kISCO + 0.15, r);
-    float outer = 1.0 - smoothstep(5.2, kDiskOuter, r);
-    // The outer disk breaks into separate wisps. The inner disk stays nearly solid.
-    float solidity = mix(0.42, 0.04, smoothstep(3.2, 8.5, r)) * (1.15 - 0.5 * turbulence);
-    return inner * outer * (solidity + (0.8 + 0.7 * turbulence) * strands);
+    float w = 1.0 - abs(2.0 * local.x - 1.0);
+    Winding now;
+    now.weight = float2(w, 1.0 - w) / sqrt(w * w + (1.0 - w) * (1.0 - w));
+    now.age = local * kAdvectionCycle;
+    now.seed = floor(stage);
+    return now;
 }
 
-// MARK: Background stars
-
-/// One layer of point stars on the celestial sphere. `sigma` is their angular radius.
-static float3 starLayer(float3 dir, float cells, float sigma, float keep, float time) {
-    float3 cell = floor(dir * cells);
-    int3 id = int3(cell);
-    float4 h = hash3(id);
-    if (h.w > keep) { return float3(0.0); }
-    float3 site = cell + 0.3 + 0.4 * h.xyz;
-    float len = length(site);
-    // Only sites close to the sphere's surface project back into their own cell.
-    if (abs(len - cells) > 0.35) { return float3(0.0); }
-    float d = length(dir - site / len) / sigma;
-    if (d > 3.5) { return float3(0.0); }
-
-    float4 k = hash3(id + int3(191, 47, 83));
-    float magnitude = 0.18 + 0.82 * k.x * k.x * k.x;
-    float twinkle = 0.88 + 0.12 * sin(time * (0.6 + 1.7 * k.y) + k.z * kTau);
-    return blackbody(3600.0 + 8500.0 * k.w) * magnitude * twinkle * exp(-d * d);
+/// How dense the gas is, as the logarithm: turbulence faster than sound is spread that way.
+/// `foot` is the size of a pixel there, across the orbit and around it. A size that a pixel
+/// cannot show fades out before it could flicker.
+static inline float turbulence(
+    device const uchar4 *gas, float r, float azimuth, Winding now, float2 foot, float2 layer, float4 strength
+) {
+    const float4 rings = float4(3.0, 12.0, 30.0, 66.0), turns = float4(2.5, 5.0, 10.0, 19.0);
+    float omega = 0.70710678 / (r * sqrt(r));
+    float depth = log(r) * 0.625;
+    float4 across = rings * (foot.x * 0.625 / r);
+    float sum = 0.0;
+    for (int i = 0; i < 2; ++i) {
+        float carried = now.age[i] * omega;
+        float2 at = float2((azimuth - carried) / (2.0 * M_PI_F), depth)
+            + layer + now.seed[i] * float2(0.3819, 0.2360) + float(i) * float2(0.5, 0.147);
+        float4 around = turns * ((foot.y + 1.5 * carried * foot.x / r) / (2.0 * M_PI_F));
+        float4 shown = saturate(1.5 - 3.6 * max(around, across));
+        sum += now.weight[i] * dot(strength * shown, gasAt(gas, at));
+    }
+    return sum;
 }
 
-// MARK: Geodesics
+// MARK: Sky
 
-static inline float3 geodesicAcceleration(float3 p, float h2) {
-    float r2 = dot(p, p);
-    return p * (-1.5 * h2 / (r2 * r2 * sqrt(r2)));
+/// How far a ray from far away is bent, and how that changes with the impact parameter. Right
+/// at both ends, close to the hole and far away, and off by less than 0.002 between them.
+static inline float2 bending(float b) {
+    float x = kCriticalImpact / b;
+    float gap = max(1.0 - x, 1e-6);
+    return float2(
+        -log(gap) - x * (0.2302 + x * (0.0637 + x * (0.0292 + x * 0.0771))),
+        (1.0 / gap - 0.2302 - x * (0.1274 + x * (0.0876 + x * 0.3084))) * (-x / b)
+    );
+}
+
+/// Stars in one grid of cells around the sky. Each is a point, so it stays as round on the
+/// display as it would be without the hole, and only its place and its brightness change.
+static inline float3 starsAt(float3 sky, float3 outward, float3 around, float2 foot, float cells, float width) {
+    float3 size = abs(sky);
+    int axis = size.x > size.y ? (size.x > size.z ? 0 : 2) : (size.y > size.z ? 1 : 2);
+    float side = sky[axis] > 0.0 ? 1.0 : -1.0;
+    float2 face = (axis == 0 ? sky.yz : axis == 1 ? sky.xz : sky.xy) / size[axis] * cells;
+    float2 cell = floor(face);
+    float4 h = hash3(int3(int2(cell), axis * 2 + (side > 0.0 ? 1 : 0) + int(cells) * 16));
+    if (h.w > 0.5) { return float3(0.0); }
+    float2 at = (cell + 0.2 + 0.6 * h.xy) / cells;
+    float3 star = normalize(axis == 0 ? float3(side, at) : axis == 1 ? float3(at.x, side, at.y) : float3(at, side));
+    float3 away = star - sky;
+    float2 pixels = float2(dot(away, outward), dot(away, around)) / (foot * width);
+    float apart = dot(pixels, pixels);
+    if (apart > 9.0) { return float3(0.0); }
+    // Many faint ones for each bright one.
+    float brightness = 0.05 + 0.95 * pow(2.0 * h.w, 9.0);
+    return glowing(3400.0 + 9000.0 * h.z * h.z) * (brightness * exp(-apart));
+}
+
+// MARK: The small body
+
+/// What a ray meets besides the disk: at which angle, its light, and how much it hides.
+struct Meeting {
+    float angle;
+    float3 light;
+    float cover;
+};
+
+constant float kNever = 1e9;
+
+/// The light of the small body or of its path, seen where they come towards us (`shift` above 1)
+/// or leave: hotter and brighter, or cooler and redder. `age` cools what it left behind.
+static inline float3 emberLight(float3 colour, float shift, float age) {
+    float3 hotter = glowing(2600.0 * shift * age) / glowing(2600.0);
+    return colour * float3(1.0, hotter.g, min(hotter.g, hotter.b)) * (shift * sqrt(shift));
+}
+
+/// The same light where there is little of it. A dark orange would look red, so it has more of
+/// the colour that thin glowing gas has.
+static inline float3 faintLight(float3 colour, float shift, float age) {
+    float3 gas = glowing(2700.0 * shift * age) * (max(colour.r, max(colour.g, colour.b)) * shift * sqrt(shift));
+    return mix(emberLight(colour, shift, age), gas, 0.6);
+}
+
+/// A rough look ahead: most rays pass nowhere near, and need no more than this.
+static inline bool isNear(Ray ray, float to, float distance, float within) {
+    follow(ray, to, 4);
+    float lean = ray.path.z / ray.path.x;
+    return !ray.isLost && abs(1.0 / ray.path.x - distance) < within * sqrt(1.0 + lean * lean);
+}
+
+/// A small sphere on a circular orbit. It glows by itself, and the disk lights the side that is
+/// turned to the hole. Along its path it leaves a little light that cools behind it. Both are
+/// looked up where this ray really passes them. So behind the hole the body becomes an arc over
+/// the top and a second one below, and a ring in the moment it stands exactly there.
+///
+///  - body:   towards it (x right, y up, z to the camera), and its distance, 0 for none
+///  - orbit:  the axis of its orbit, and its radius
+///  - colour: its light, and how bright the line of its orbit is
+///  - lit:    how much of its way stays lit behind it, in radians
+static inline void meetBody(
+    Ray start, float b, float2 way, float pixel, float4 body, float4 orbit, float4 colour, float lit, thread Meeting *found
+) {
+    float3 turn = float3(-way.y, way.x, 0.0);
+    float spin = dot(orbit.xyz, turn);
+    float distance = body.w, radius = orbit.w;
+    // Compared with the body as it passes in front of us, so the colour there is the app's own.
+    float shift = 1.0 / (1.0 + 0.70710678 / (distance * sqrt(distance)) * b * spin);
+    float solid = 0.0;
+
+    float sine = dot(body.xyz, turn);
+    float off = distance * sine;
+    float to = atan2(dot(body.xy, way), body.z);
+    bool isOther = to < 0.0;
+    if (abs(off) < 6.0 * radius && (isOther ? b > kCriticalImpact && b < 4.8 : isNear(start, to, distance, 7.5 * radius))) {
+        Ray ray = start;
+        to += isOther ? 2.0 * M_PI_F : 0.0;
+        follow(ray, to, isOther ? 18 : 10);
+        if (!ray.isLost) {
+            float u = ray.path.x, lean = -ray.path.z / u;
+            float across = 1.0 / sqrt(1.0 + lean * lean), outward = lean * across;
+            float aside = (1.0 / u - distance * sqrt(1.0 - sine * sine)) * across;
+            float2 foot = pixel * float2(abs(ray.path.y) / (u * u) * across, distance * abs(sin(to)) / b);
+            float away = sqrt(aside * aside + off * off);
+            float slope = length(float2(aside * foot.x, off * foot.y)) / max(away, 1e-4);
+            solid = saturate(0.5 + (radius - away) / max(slope, 1e-4)) * saturate(2.0 * radius / foot.x);
+            float face = sqrt(max(1.0 - away * away / (radius * radius), 0.0));
+            float day = saturate(0.25 + 0.75 * (face * outward - clamp(aside / radius, -1.0, 1.0) * across));
+            float far = away / radius;
+            float glow = 0.035 * pow(saturate(1.0 - far / 6.0), 5.0);
+            // Its edge has the app's colour. The middle is hotter, the lit side the hottest.
+            float3 edge = emberLight(colour.rgb, shift, 1.0);
+            float3 core = glowing(2800.0 * sqrt(shift)) * (shift * (1.5 * face * face * face + 2.4 * day * day));
+            found[0] = { to, mix(faintLight(colour.rgb, shift, 1.0) * glow, edge * (0.42 + 0.45 * face) + core, solid), solid };
+        }
+    }
+
+    float above = orbit.z < 0.0 ? -1.0 : 1.0;
+    float rise = max(abs(orbit.z), 1e-3), along = dot(orbit.xy, way);
+    float first = atan2(rise, -above * along);
+    Ray ray = start;
+    bool isFirst = isNear(start, first, distance, 1.0 + 0.3 / (rise + 0.05));
+    bool isSecond = b > kCriticalImpact && b < 4.8;
+    for (int image = isFirst || isSecond ? 0 : 2; image < (isSecond ? 2 : 1); ++image) {
+        follow(ray, first + float(image) * M_PI_F, image == 0 ? 8 : 10);
+        if (ray.isLost) { break; }
+        float u = ray.path.x, v = ray.path.z;
+        float sa = sin(ray.angle), ca = cos(ray.angle);
+        float3 here = float3(sa * way, ca);
+        float behind = atan2(dot(orbit.xyz, cross(here, body.xyz)), dot(here, body.xyz));
+        behind += behind < 0.0 ? 2.0 * M_PI_F : 0.0;
+        float through = dot(orbit.xyz, float3(ca * way, -sa));
+        float flat = abs(through) / sqrt(through * through + v * v / (u * u) + 1e-6);
+        float2 spread = float2(ray.path.y, v * rise * spin / ((rise * rise + along * along) * b)) * (pixel / (u * u));
+        float foot = length(spread) * flat;
+        float miss = (1.0 / u - distance) * flat;
+        float done = lit > 0.0 ? 1.0 - smoothstep(lit - 0.04, lit, behind) : 0.0;
+        float width = 0.010 + 0.030 * done + 0.50 * radius * exp(-behind / 0.30);
+        float wide = width * width + 0.35 * foot * foot;
+        float shape = width / sqrt(wide) * exp(-miss * miss / wide);
+        float3 light = faintLight(colour.rgb, shift, 0.75 + 0.25 * exp(-behind / 0.35)) * (colour.w + 0.16 * done + 0.50 * exp(-behind / 0.26));
+        found[1 + image] = { ray.angle, light * (shape * (1.0 - solid)), 0.0 };
+    }
 }
 
 } // namespace hg
 
 // MARK: - Black hole
 
-/// SwiftUI `colorEffect`. Returns premultiplied, display-encoded colour. Everything except
-/// the shadow is as transparent as it is dark, so the hole sits on whatever is behind it.
+/// SwiftUI `colorEffect`. Returns premultiplied colour, encoded for the display. Everything
+/// except the shadow is as transparent as it is dark, so the hole sits on whatever is behind it.
 ///
-///  - camera:  elevation above the disk plane, azimuth, roll (radians), half-extent in r_s
-///  - plasma:  advection phase, inner-edge temperature (K), exposure, turbulence 0...1
-///  - effects: time (s), shockwave age (s, < 0 off), star gain, where the edge starts to fade
-///             (0...1 of the half width, above 1 for no fade)
-///  - quality: max steps, step scale, noise octaves, pixels per point
+///  - camera:  elevation above the disk, azimuth, roll (radians), half the view in r_s
+///  - plasma:  advection phase, temperature at the inner edge (K), exposure, roughness of the gas
+///  - effects: how strong the glare is, age of a wave (s, < 0 for none), how bright the stars are,
+///             where the edge starts to fade (0...1 of the half width, above 1 for a round view)
+///  - quality: layers through the disk, where the edge has faded out, how much of the small
+///             body's way stays lit (radians), pixels per point
+///  - body, orbit, colour: the small body, see `meetBody`
+///  - table:   the turbulence, made once by `DiskGas`
 [[ stitchable ]] half4 hypergravityBlackHole(
     float2 position,
     half4 currentColor,
@@ -212,219 +314,235 @@ static inline float3 geodesicAcceleration(float3 p, float h2) {
     float4 camera,
     float4 plasma,
     float4 effects,
-    float4 quality
+    float4 quality,
+    float4 body,
+    float4 orbit,
+    float4 colour,
+    device const void *table,
+    int tableSize
 ) {
     using namespace hg;
 
     float2 size = max(bounds.zw, float2(1.0));
     float halfMin = 0.5 * min(size.x, size.y);
     float2 centered = position - bounds.xy - 0.5 * size;
+    bool isRound = effects.w > 1.0;
+
+    // Free standing, it dissolves toward the edge of the view, so there is never a rectangle.
+    float2 edge = abs(centered) / (0.5 * size);
+    float rim = isRound ? length(edge) : pow(pow(edge.x, 2.2) + pow(edge.y, 2.2), 1.0 / 2.2);
+    if (rim >= (isRound ? 1.0 + 1.5 / halfMin : 1.0)) { return half4(0.0h); }
+
+    float fade = isRound ? 1.0 : 1.0 - smoothstep(effects.w, quality.y, rim);
+
+    // The place on the screen in r_s at the hole, y up, and the size of a pixel there.
     float extent = camera.w;
-
-    // Screen position in units of r_s at the hole, y up, and the size of one pixel there.
-    float2 screen = float2(centered.x, -centered.y) * (extent / halfMin);
+    float2 p = float2(centered.x, -centered.y) * (extent / halfMin);
     float pixel = extent / (halfMin * max(quality.w, 1.0));
-    float2 p = screen;
 
-    // A gravitational wave passes through: a radial metric ripple with a quadrupole (h+)
-    // pattern. It moves the rays themselves, so disk, ring and stars all distort together.
-    float crest = 0.0;
-    float shockAge = effects.y;
-    if (shockAge >= 0.0) {
-        float radius = length(p);
-        float2 outward = p / max(radius, 1e-3);
-        float x = radius - (1.6 + 9.5 * shockAge);
-        float envelope = exp(-x * x * 0.8) * exp(-1.9 * shockAge);
-        float quadrupole = 0.72 + 0.28 * (outward.x * outward.x - outward.y * outward.y);
-        // Amplitude x wavenumber stays below 1, so the image stretches but never folds over.
-        p += outward * (0.29 * sin(3.0 * x) * envelope * quadrupole);
-        crest = envelope * quadrupole;
+    // A gravitational wave runs outward. It moves the rays themselves, so the disk, the ring and
+    // the stars are stretched together: more along one axis than along the other, and each swing
+    // has a fifth of the one before, as after two holes have merged.
+    if (effects.y >= 0.0) {
+        float reach = length(p);
+        float2 outward = p / max(reach, 1e-3);
+        float front = 1.2 + 17.0 * effects.y;
+        float behind = (front - reach) / 3.4;
+        if (behind > 0.0) {
+            float swing = sin(2.0 * M_PI_F * behind) * exp(-1.5 * behind) * smoothstep(0.0, 0.3, behind);
+            float lean = 0.72 + 0.28 * (outward.x * outward.x - outward.y * outward.y);
+            // Amplitude times wave number stays below 1, so the picture never folds over.
+            p += outward * (0.42 * swing * lean / (1.0 + 0.07 * front));
+        }
     }
 
     float sr = sin(camera.z), cr = cos(camera.z);
     p = float2(cr * p.x + sr * p.y, -sr * p.x + cr * p.y);
 
-    // Camera frame. At azimuth 0 the camera sits on +z looking toward -z.
+    // The ray through this pixel stays in the plane of the hole, the camera and `way`.
+    float reach = max(length(p), 1e-4);
+    float2 way = p / reach;
+    float b = reach * kCameraDistance / sqrt(kCameraDistance * kCameraDistance + reach * reach);
+    float outside = smoothstep(kCriticalImpact - pixel, kCriticalImpact + pixel, b);
+
     float elevation = clamp(camera.x, -1.4, 1.4);
     float se = sin(elevation), ce = cos(elevation);
-    float sa = sin(camera.y), ca = cos(camera.y);
-    float3 toCamera = float3(ce * sa, se, ce * ca);
-    float3 right = float3(ca, 0.0, -sa);
-    float3 up = cross(toCamera, right);
+    float above = se < 0.0 ? -1.0 : 1.0;
+    float rise = max(abs(se), 1e-3);
+    // How steeply that plane stands on the disk, the angle at which they first meet, and where
+    // on the disk that is.
+    float steep2 = rise * rise + ce * ce * way.y * way.y, steep = sqrt(steep2);
+    float first = atan2(rise, -above * ce * way.y);
+    float azimuth = atan2(above * way.y, rise * way.x) + camera.y;
+    // The angular momentum of the light about the axis of the disk.
+    float momentum = -b * ce * way.x;
 
-    float3 origin = toCamera * kCameraDistance;
-    float3 ray = normalize(right * p.x + up * p.y - origin);
-    float along = -dot(origin, ray);
-    float3 nearest = origin + ray * along;
-    float impact = max(length(nearest), 1e-4);
+    device const uchar4 *gas = static_cast<device const uchar4 *>(table);
+    Winding now = windingAt(plasma.x);
+    float4 strength = plasma.w * float4(0.80, 0.50, 0.42, 0.34);
 
-    float3 light = float3(0.0);
-    float3 haze = float3(0.0);
-    float transmittance = 1.0;
-    float frontTransmittance = 1.0;
-    float3 exitDirection = ray;
-    bool escaped = true;
+    float u0 = 1.0 / kCameraDistance;
+    float v0 = sqrt(max(1.0 / (b * b) - u0 * u0 + u0 * u0 * u0, 1e-6));
+    Ray ray = { float4(u0, 0.0, v0, -1.0 / (b * b * b * v0)), 0.0, false };
 
-    if (impact < kFieldRadius) {
-        float chord = sqrt(kFieldRadius * kFieldRadius - impact * impact);
-        float3 pos = origin + ray * (along - chord);
-        float3 vel = ray;
-        float3 momentum = cross(pos, vel);
-        float h2 = dot(momentum, momentum);
-        float3 acc = geodesicAcceleration(pos, h2);
+    Meeting found[3] = { { kNever, float3(0.0), 0.0 }, { kNever, float3(0.0), 0.0 }, { kNever, float3(0.0), 0.0 } };
+    bool hasBody = body.w > 0.0 && b < body.w + 2.5;
+    if (hasBody) { meetBody(ray, b, way, pixel, body, orbit, colour, quality.z, found); }
 
-        int steps = int(quality.x);
-        int octaves = int(quality.z);
-        float3 hazeColor = blackbody(plasma.y * 0.62);
-        escaped = false;
+    // The light of the disk, that of the small body, and what still shines through them.
+    float3 light = float3(0.0), ember = float3(0.0);
+    float through = 1.0, hidden = 0.0;
 
-        for (int i = 0; i < steps; ++i) {
-            float r = length(pos);
-            if (r < 1.02) { break; }
-            if (r > kFieldRadius * 1.002 && dot(pos, vel) > 0.0) {
-                escaped = true;
-                break;
-            }
-
-            // Velocity Verlet, with the step growing with distance from the photon sphere.
-            float dt = quality.y * max(r - 0.7, 0.4);
-            float3 next = pos + vel * dt + acc * (0.5 * dt * dt);
-            float3 nextAcc = geodesicAcceleration(next, h2);
-            float3 nextVel = vel + (acc + nextAcc) * (0.5 * dt);
-
-            // Clip this step to the disk slab analytically. The integration step can then be
-            // much longer than the disk is thick without skipping it or banding. The slab grows
-            // thicker outward, and following that slope keeps the rim free of stripes.
-            float3 middle = 0.5 * (pos + next);
-            float slabRadius = length(middle.xz);
-            float height0 = 0.03 + 0.025 * length(pos.xz);
-            float height1 = 0.03 + 0.025 * length(next.xz);
-            float dy = next.y - pos.y;
-            float dh = height1 - height0;
-            float lo = 0.0, hi = 1.0;
-            for (int face = 0; face < 2; ++face) {
-                float sign = face == 0 ? 1.0 : -1.0;
-                float start = sign * pos.y - height0;
-                float slope = sign * dy - dh;
-                if (slope > 1e-5) {
-                    hi = min(hi, -start / slope);
-                } else if (slope < -1e-5) {
-                    lo = max(lo, -start / slope);
-                } else if (start > 0.0) {
-                    hi = -1.0;
-                }
-            }
-
-            if (hi > lo && transmittance > 0.01) {
-                float3 q = mix(pos, next, 0.5 * (lo + hi));
-                float radius = length(q.xz);
-                if (radius > kDiskInner && radius < kDiskOuter) {
-                    // A long piece crosses many filaments, so it is looked at in a few places.
-                    float across = abs(length(next.xz) - length(pos.xz)) * (hi - lo);
-                    int samples = clamp(int(ceil(across / 0.2)), 1, 3);
-                    float apart = across / float(samples);
-                    float density = 0.0;
-                    for (int k = 0; k < samples; ++k) {
-                        float3 place = mix(pos, next, mix(lo, hi, (float(k) + 0.5) / float(samples)));
-                        density += plasmaDensity(
-                            length(place.xz), atan2(place.z, place.x), plasma.x, plasma.w, octaves, apart
-                        );
-                    }
-                    density /= float(samples);
-                    // The gas thins out toward the faces of the slab. Its mean over this piece
-                    // of the ray does not depend on where the steps happen to end.
-                    float a = (pos.y + lo * dy) / (height0 + lo * dh);
-                    float b = (pos.y + hi * dy) / (height0 + hi * dh);
-                    float column = density * 1.3 * saturate(1.0 - (a * a + a * b + b * b) / 3.0)
-                        * (hi - lo) * length(next - pos);
-
-                    // Orbital speed seen by a static observer, then the combined Doppler and
-                    // gravitational shift for light leaving toward the camera.
-                    float beta = sqrt(0.5 / (radius - 1.0));
-                    float3 flow = float3(q.z, 0.0, -q.x) * (beta / radius);
-                    float towardCamera = -dot(flow, normalize(nextVel));
-                    float shift = sqrt(1.0 - beta * beta) / (1.0 - towardCamera)
-                        * sqrt(1.0 - 1.0 / radius);
-
-                    float falloff = kISCO / max(radius, kISCO);
-                    float kelvin = plasma.y * pow(falloff, 0.75) * shift;
-                    // Bolometric beaming goes as shift^4. At this inclination that hides the
-                    // receding side completely, so the exponent is softened for display.
-                    float radiance = 2.3 * pow(falloff, 1.9) * pow(shift, 2.2);
-
-                    float opacity = 1.0 - exp(-2.6 * column);
-                    light += transmittance * opacity * radiance * blackbody(kelvin);
-                    transmittance *= 1.0 - opacity;
-                }
-            }
-
-            // Light scattered by thin gas around the disk, which reads as bloom.
-            float glow = exp(-1.5 * abs(middle.y)) * smoothstep(1.8, 3.4, slabRadius)
-                * pow(kISCO / max(slabRadius, kISCO), 2.4);
-            haze += hazeColor * (transmittance * glow * dt * 0.020);
-
-            if (dot(pos, vel) < 0.0) { frontTransmittance = transmittance; }
-            pos = next;
-            vel = nextVel;
-            acc = nextAcc;
+    for (int image = 0; image < 3; ++image) {
+        float to = first + float(image) * M_PI_F;
+        for (int i = 0; hasBody && i < 3; ++i) {
+            if (found[i].angle >= to) { continue; }
+            ember += through * found[i].light;
+            hidden += through * found[i].cover;
+            through *= 1.0 - found[i].cover;
+            found[i].angle = kNever;
         }
-        exitDirection = normalize(vel);
+        // Close to the shadow the images are thin and known in closed form.
+        float known = image == 0 ? 0.0 : smoothstep(4.6, 5.2, to);
+        float x = 0.0, wide = 0.0;
+        if (known > 0.0) {
+            if (abs(b - kCriticalImpact) > 0.30 + 2.0 * pixel) { break; }
+            float grows = exp(to) / kCriticalImpact;
+            x = (b - kCriticalImpact) * grows;
+            wide = 1.2 * pixel * grows;
+        }
+        if (known < 1.0 && !ray.isLost) {
+            if (image > 0 && (b > 7.0 || b < kCriticalImpact)) { break; }
+            follow(ray, to, image == 0 ? 8 : 10);
+        }
+        if (ray.isLost && known == 0.0) { break; }
+
+        float u = ray.isLost ? 0.2 : ray.path.x, v = ray.path.z;
+        // One pixel on the disk: across the orbits and around them.
+        float spreadB = ray.path.y * pixel / (u * u);
+        float spreadA = v * (rise * ce * way.x / steep2) * pixel / (b * u * u);
+        float2 foot = float2(sqrt(spreadB * spreadB + spreadA * spreadA), rise / steep2 * pixel / b);
+
+        // How much of this image is too thin for its threads to be seen.
+        float blurred = 0.0;
+        if (image > 0) {
+            float own = ray.isLost ? x : rung(u);
+            x = mix(own, x, known);
+            wide = mix(ray.isLost ? wide : 1.2 * abs(46.0 * u - 35.0) * u * u * foot.x, wide, known);
+            float cover = ringBand(x, wide);
+            blurred = max(known, smoothstep(0.35, 1.2, foot.x));
+            if (blurred >= 1.0 && cover < 0.002) { continue; }
+            if (blurred > 0.0) {
+                // Its mean light, because a pixel holds many orbits.
+                float at = clamp((35.0 - sqrt(max(1225.0 - 92.0 * (14.5 - x), 0.0))) / 46.0, 0.10, 0.33);
+                at = mix(at, 0.21, saturate(wide / 3.0));
+                float shift = sqrt(1.0 - 1.5 * at) / (1.0 - 0.70710678 * at * sqrt(at) * momentum);
+                float heat = pow(min(kISCO * at, 1.0), 0.75) * shift;
+                cover *= blurred;
+                light += through * cover * heat * heat * glowing(plasma.y * heat);
+                through *= 1.0 - cover;
+                if (blurred >= 1.0) { continue; }
+            }
+        }
+
+        // Through the disk in layers, from the near face to the far one. Each lies at a fixed
+        // part of its height, so its threads stay sharp however flat one looks along it.
+        int layers = image == 0 ? int(quality.x) : 3;
+        float half0 = min(kOpening / steep, 0.97);
+        float bend = 1.5 * u * u;
+        float before = through;
+        for (int k = 0; k < layers && through > 0.01; ++k) {
+            float height = 1.0 - (2.0 * float(k) + 1.0) / float(layers);
+            float sd = -height * half0, cd = sqrt(1.0 - sd * sd);
+            // The ray near the disk, right to the second order in the curvature.
+            float at = bend + (u - bend) * cd + v * sd;
+            if (at <= 0.09 || at >= 0.44) { continue; }
+            float slope = (v * cd - (u - bend) * sd) / at;
+            float r = 1.0 / at;
+            float side = azimuth + float(image) * M_PI_F + atan2(ce * way.x * sd, cd);
+            float layer = 0.5 + 0.5 * above * height;
+            float rough = turbulence(gas, r, side, now, foot, float2(0.62, 0.79) * layer, strength);
+
+            float push = clamp(rough, -1.8, 1.8);
+            // Soft over a few pixels, because the film curve takes the most of it away again.
+            float ramp = max(0.50, 5.0 * foot.x);
+            float inner = saturate((r * (1.0 + 0.045 * push) - kDiskInner + 0.4 * (ramp - 0.50)) / ramp);
+            inner *= inner * inner * (4.0 - 3.0 * inner);
+            float outer = 1.0 - smoothstep(4.0 - 0.5 * foot.x, kDiskOuter + 0.5 * foot.x, r * (1.0 - 0.10 * push));
+            float density = outer * outer * exp(rough - 0.35) * (1.0 - height * height);
+            float length = sqrt(1.0 + slope * slope) * 2.0 * half0 / (float(layers) * cd);
+            float opacity = (1.0 - exp(-7.0 * density * length)) * inner * (1.0 - blurred);
+
+            float shift = sqrt(max(1.0 - 1.5 * at, 0.02)) / (1.0 - 0.70710678 * at * sqrt(at) * momentum);
+            // Cooler toward the faces, hotter in the dense threads.
+            float heat = pow(min(kISCO * at, 1.0), 0.75) * shift * (1.0 - 0.10 * height * height);
+            light += through * opacity * heat * heat * exp(0.45 * rough) * glowing(plasma.y * heat);
+            through *= 1.0 - opacity;
+        }
+        if (hasBody) {
+            // The gas near the small body catches a little of its light.
+            float3 gap = float3(sin(to) * way, cos(to)) / u - body.xyz * body.w;
+            float close = 1.0 / (1.0 + 4.0 * dot(gap, gap));
+            ember += faintLight(colour.rgb, 1.0, 1.0) * ((before - through) * 0.16 * close * close * fade);
+        }
+    }
+    for (int i = 0; hasBody && i < 3; ++i) {
+        if (found[i].angle >= kNever) { continue; }
+        ember += through * found[i].light;
+        hidden += through * found[i].cover;
+        through *= 1.0 - found[i].cover;
     }
 
-    // Whether a ray is captured depends only on its impact parameter, so the shadow edge can
-    // be antialiased exactly instead of depending on how the integration ended.
-    float outside = smoothstep(kCriticalImpact - pixel, kCriticalImpact + pixel, impact);
-    light += haze * outside;
-
-    // The infinite stack of higher-order images piles up at the critical impact parameter,
-    // closer together than any pixel. Resolve that limit in closed form.
-    float ringWidth = max(1.05 * pixel, 0.011);
-    float ringOffset = (impact - kCriticalImpact - 0.5 * ringWidth) / ringWidth;
-    float side = clamp(p.x / kCriticalImpact, -1.0, 1.0) * ce;
-    float beaming = pow(1.0 - 0.42 * side, 2.2);
-    float ring = 1.9 * exp(-ringOffset * ringOffset)
-        + 0.20 * outside * exp(-max(impact - kCriticalImpact, 0.0) / 0.17);
-    light += blackbody(plasma.y * 1.12 * (1.0 - 0.3 * side))
-        * (ring * beaming * frontTransmittance);
+    // Glare: bright light spreads a little in every eye and every lens. The disk is taken as a
+    // flat ellipse and the light bent around the hole as a round one.
+    if (effects.x > 0.0) {
+        float flat = max(abs(se), 0.05) * 6.0;
+        float over = max(abs(p.x) - 6.0, 0.0);
+        float up = max(abs(p.y) - flat * sqrt(max(1.0 - p.x * p.x / 36.0, 0.0)), 0.0);
+        float around = max(reach - 4.4, 0.0);
+        float2 away = float2(over * over + up * up, around * around);
+        float2 wide = 1.0 / (1.0 + 0.55 * away), tight = 1.0 / (1.0 + 6.0 * away);
+        float veil = dot(wide * wide, float2(0.12, 0.22)) + 0.5 * dot(tight * tight, float2(1.0));
+        // The gas that comes toward the person is the brighter side.
+        float side = 1.0 - 0.62 * ce * p.x / sqrt(p.x * p.x + 9.0);
+        float open = mix(0.03, 0.30 + 0.70 * smoothstep(2.6, 5.5, reach), outside);
+        light += glowing(plasma.y * (0.30 + 0.25 * side)) * (effects.x * veil * side * open * (1.0 - hidden));
+    }
 
     light *= plasma.z;
 
-    // Lensed stars: look up the sky in the direction the ray actually leaves.
-    float starGain = effects.z;
-    if (starGain > 0.0 && escaped && transmittance > 0.02) {
-        // Bending picked up outside the integrated sphere, so nothing jumps at its boundary.
-        float residual = 2.0 / impact;
-        if (impact < kFieldRadius) {
-            float R = kFieldRadius;
-            float X = sqrt(R * R - impact * impact);
-            residual -= X * (3.0 * impact * impact + 2.0 * X * X) / (impact * R * R * R);
-        }
-        float3 sky = normalize(exitDirection - (nearest / impact) * residual);
-        // Hold stars about one pixel wide radially. Lensing then stretches them tangentially.
-        float sigma = 1.15 * pixel * (1.0 / kCameraDistance + 2.0 / (impact * impact));
-        float3 stars = starLayer(sky, 23.0, sigma * 1.25, 0.17, effects.x)
-            + 0.6 * starLayer(sky, 47.0, sigma, 0.12, effects.x);
-        light += stars * (starGain * transmittance * outside);
+    // The sky, looked up where the ray really goes.
+    if (effects.z > 0.0 && b > 3.6 && through > 0.02) {
+        float2 bent = bending(b);
+        float out = M_PI_F + bent.x - asin(min(b / kCameraDistance, 1.0));
+        float sa = sin(camera.y), ca = cos(camera.y), so = sin(out), co = cos(out);
+        float3 toCamera = float3(ce * sa, se, ce * ca);
+        float3 right = float3(ca, 0.0, -sa);
+        float3 aside = right * way.x + cross(toCamera, right) * way.y;
+        float3 sky = toCamera * co + aside * so;
+        float3 outward = aside * co - toCamera * so;
+        float3 along = cross(toCamera, aside);
+        float2 foot = pixel * float2(
+            abs(bent.y - 1.0 / sqrt(kCameraDistance * kCameraDistance - b * b)), abs(so) / b
+        );
+        // Bending gathers light: an image that is squeezed less than the sky around it is brighter.
+        float gathered = min(pixel * pixel / (kCameraDistance * kCameraDistance * foot.x * foot.y + 1e-9), 3.0);
+        float width = max(0.8, 0.42 * quality.w);
+        float3 stars = starsAt(sky, outward, along, foot, 11.0, width)
+            + 0.45 * starsAt(sky, outward, along, foot, 23.0, width);
+        light += stars * (effects.z * gathered * through * smoothstep(3.6, 5.0, b));
     }
 
-    light += blackbody(9000.0) * (0.05 * crest * outside);
+    // Film: a little of each colour reaches its neighbours, so bright gas turns pale and not
+    // yellow. Then the shoulder, which keeps threads apart that are many times brighter than
+    // white, and the encoding for the display.
+    light *= fade * fade;
+    light = mix(light, float3(dot(light, float3(0.35, 0.45, 0.20))), 0.07) + ember;
+    float3 shown = light * (1.0 + light / 25.0) / (light + 0.62);
+    float3 color = pow(saturate(shown), float3(1.0 / 2.2));
 
-    // Filmic shoulder, then display encoding.
-    float3 color = pow(1.0 - exp(-1.15 * max(light, float3(0.0))), float3(1.0 / 2.2));
-
-    // Dissolve toward the view's edge so there is never a visible rectangle. Inside a ring the
-    // ring is the edge, and the picture runs right up to it.
-    float2 edge = abs(centered) / (0.5 * size);
-    float aspect = max(size.x, size.y) / min(size.x, size.y);
-    float power = aspect > 1.08 ? 4.0 : 2.2;
-    float rim = pow(pow(edge.x, power) + pow(edge.y, power), 1.0 / power);
-    float fade = effects.w > 1.0 ? 1.0 : 1.0 - smoothstep(effects.w, 1.0, rim);
-
-    float alpha = max(max(color.r, max(color.g, color.b)), 1.0 - outside);
-    float grain = (hash2(int2(position * quality.w)) - 0.5) / 255.0;
-    color = clamp(color + grain * saturate(alpha * 8.0) * outside, float3(0.0), float3(alpha));
-    color *= fade;
-    alpha *= fade;
-
+    float alpha = max(max(color.r, max(color.g, color.b)), max(1.0 - outside, hidden));
+    color = max(color + dither(position * quality.w) * saturate(60.0 * alpha) * max(outside, hidden), float3(0.0));
+    alpha = min(max(alpha, max(color.r, max(color.g, color.b))), 1.0);
     return half4(half3(color), half(alpha));
 }

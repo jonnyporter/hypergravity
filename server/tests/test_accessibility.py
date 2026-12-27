@@ -75,3 +75,34 @@ def test_phone_settings_reach_custom_controls() -> None:
     scanner = (ROOT / "ios/Hypergravity/Views/ScanScreen.swift").read_text()
     assert "accessibilityReduceTransparency" in scanner
     assert "opaque ? 1 : " in scanner
+
+
+def test_file_jump_and_proof_label_follow_display_settings() -> None:
+    changes = (ROOT / "ios/Hypergravity/Views/ChangesScreens.swift").read_text()
+    jump = changes.split("private func openFile(", 1)[1].split("\n}", 1)[0]
+    assert "accessibilityReduceMotion" in changes
+    assert "withAnimation {" not in jump
+    proof = (ROOT / "shared/Transcript/ProofView.swift").read_text()
+    label = proof.split("struct ProofCornerLabel", 1)[1].split("\n}", 1)[0]
+    assert "HG.background.opacity" not in label
+
+
+def test_resize_handles_can_be_adjusted_without_dragging() -> None:
+    for path, keys in [
+        ("mac/Hypergravity/Views/MainWindow.swift", ("leftArrow", "rightArrow")),
+        ("shared/Terminal/TerminalDrawer.swift", ("upArrow", "downArrow")),
+    ]:
+        source = (ROOT / path).read_text().split("DragGesture(minimumDistance: 1", 1)[1]
+        assert ".accessibilityAdjustableAction" in source, path
+        for key in keys:
+            assert f".onKeyPress(.{key})" in source, path
+
+
+def test_phone_file_and_simulator_actions() -> None:
+    changes = (ROOT / "ios/Hypergravity/Views/ChangesScreens.swift").read_text()
+    row = changes.split("struct FileRow:", 1)[1].split("\n}", 1)[0]
+    assert ".lineLimit(1)" not in row
+    assert ".accessibilityValue(isOpen" in row
+    preview = (ROOT / "ios/Hypergravity/Views/PreviewScreen.swift").read_text()
+    assert ".accessibilityRepresentation" in preview
+    assert "model.activate(target)" in preview

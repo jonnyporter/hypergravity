@@ -40,7 +40,10 @@ struct SplitDiffLayout {
         guard pitch > 0, y >= 0 else { return nil }
         let index = Int(y / pitch)
         guard rows.indices.contains(index) else { return nil }
-        let row = rows[index]
+        return target(rows[index], side: side)
+    }
+
+    static func target(_ row: SplitRow, side: LineComment.Side) -> DiffLine? {
         guard !row.isGap else { return nil }
         let line = side == .old ? row.old : row.new
         guard let line, line.isCommentable else { return nil }
@@ -855,113 +858,48 @@ private struct SplitDiffBlock: View {
     @Environment(\.showLineOrigin) private var showLineOrigin
 
     var body: some View {
-        let added = HG.addedBack
-        let removed = HG.removedBack
-        let empty = HG.raised.opacity(0.5)
-        HStack(alignment: .top, spacing: 0) {
-            column(numbers, alignment: .trailing)
-                .frame(width: numberWidth, alignment: .trailing)
-                .contentShape(Rectangle())
-            column(signs, alignment: .center).frame(width: signWidth)
-            column(code, alignment: .leading).padding(.trailing, 20)
-        }
-        .frame(minWidth: minWidth, alignment: .leading)
-        .frame(height: pitch * CGFloat(rows.count), alignment: .top)
-        .contentShape(Rectangle())
-        .simultaneousGesture(
-            SpatialTapGesture(coordinateSpace: .local).onEnded { value in
-                guard let line = SplitDiffLayout.tappedLine(y: value.location.y, pitch: pitch, in: rows, side: side.commentSide)
-                else { return }
-                if NSEvent.modifierFlags.contains(.option), let showLineOrigin {
-                    if let number = line.currentLine { showLineOrigin(number) }
-                    return
-                }
-                onTapLine?(line)
-            },
-            including: onTapLine == nil && showLineOrigin == nil ? .none : .all
-        )
-        .background(alignment: .topLeading) {
-            Canvas { context, size in
-                for (index, row) in rows.enumerated() {
-                    if row.isGap { continue }
-                    let color: Color
-                    if let line = side.line(in: row) {
-                        switch line.kind {
-                        case .added: color = added
-                        case .removed: color = removed
-                        case .context, .note: continue
+        let pieces = code
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(rows.indices, id: \.self) { index in
+                let row = rows[index]
+                let line = side.line(in: row)
+                let target = SplitDiffLayout.target(row, side: side.commentSide)
+                // Both sides scroll horizontally. Each row shares its height with the comment overlay.
+                DiffRow(line: line, code: pieces[index], pitch: pitch, numberWidth: numberWidth,
+                        signWidth: signWidth, minWidth: minWidth, isBlank: !row.isGap && line == nil)
+                    .frame(height: pitch)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(SpatialTapGesture().onEnded { _ in
+                        guard let target else { return }
+                        if NSEvent.modifierFlags.contains(.option), let showLineOrigin {
+                            if let number = target.currentLine { showLineOrigin(number) }
+                            return
                         }
-                    } else {
-                        color = empty
+                        onTapLine?(target)
+                    }, including: onTapLine == nil && showLineOrigin == nil ? .none : .all)
+                    .accessibilityRepresentation {
+                        if let line {
+                            if let target, let onTapLine {
+                                Button(spoken(line)) { onTapLine(target) }
+                            } else {
+                                Text(spoken(line))
+                            }
+                        }
                     }
-                    // Half a point of overlap, so no hairline shows between two rows.
-                    let rect = CGRect(x: 0, y: CGFloat(index) * pitch, width: size.width, height: pitch + 0.5)
-                    context.fill(Path(rect), with: .color(color))
-                }
-            }
-        }
-        .accessibilityChildren {
-            ForEach(rows) { row in
-                if let line = side.line(in: row) {
-                    let tapLine = (side == .old && line.kind == .context) ? (row.new ?? line) : line
-                    if let onTapLine, tapLine.isCommentable {
-                        Button(spoken(line)) { onTapLine(tapLine) }
-                    } else {
-                        Text(spoken(line))
-                    }
-                }
             }
         }
     }
 
-    private func column(_ text: AttributedString, alignment: TextAlignment) -> some View {
-        SplitMonoColumn(text: text, pitch: pitch, alignment: alignment)
-    }
-
-    private func join(_ part: (SplitRow) -> (String, Color)) -> AttributedString {
-        var result = AttributedString()
-        for (index, row) in rows.enumerated() {
-            let (string, color) = part(row)
-            var piece = AttributedString((string.isEmpty ? " " : string) + (index + 1 < rows.count ? "\n" : ""))
-            piece.foregroundColor = color
-            result += piece
-        }
-        return result
-    }
-
-    private var numbers: AttributedString {
-        let quiet = HG.dim, onColor = HG.muted
-        return join { row in
-            if row.isGap { return ("···", quiet) }
-            guard let line = side.line(in: row) else { return ("", quiet) }
-            let isChanged = line.kind == .added || line.kind == .removed
-            return (line.number.map(String.init) ?? "", isChanged ? onColor : quiet)
-        }
-    }
-
-    private var signs: AttributedString {
-        let added = HG.added, removed = HG.removed
-        return join { row in
-            switch side.line(in: row)?.kind {
-            case .added: return ("+", added)
-            case .removed: return ("-", removed)
-            default: return ("", added)
-            }
-        }
-    }
-
-    private var code: AttributedString {
+    private var code: [AttributedString] {
         let ink = HG.ink, muted = HG.muted, dim = HG.dim
-        var reader = CodeText(language, isOnColor: true), result = AttributedString()
-        for (index, row) in rows.enumerated() {
+        var reader = CodeText(language, isOnColor: true)
+        return rows.map { row in
             let line = side.line(in: row), text = line?.text.replacingOccurrences(of: "\t", with: "    ") ?? ""
             let read = reader.line(text, ink)
             var piece = AttributedString(text.isEmpty ? " " : text)
             piece.foregroundColor = line?.kind == .context ? muted : dim
-            result += !text.isEmpty && (line?.kind == .added || line?.kind == .removed) ? read : piece
-            if index + 1 < rows.count { result += AttributedString("\n") }
+            return !text.isEmpty && (line?.kind == .added || line?.kind == .removed) ? read : piece
         }
-        return result
     }
 
     private func spoken(_ line: DiffLine) -> String {
@@ -1092,24 +1030,5 @@ private struct SplitCommentRow: View {
         .overlay(alignment: .top) { Rule() }
         .onChange(of: isFocused) { _, focused in onFocusChange?(focusKey, focused) }
         .onDisappear { onFocusChange?(focusKey, false) }
-    }
-}
-
-/// Text whose lines stand exactly `pitch` apart.
-private struct SplitMonoColumn: View {
-    let text: AttributedString
-    let pitch: CGFloat
-    let alignment: TextAlignment
-
-    @ScaledMetric(relativeTo: .footnote) private var natural: CGFloat = 13 * 1.3
-
-    var body: some View {
-        Text(text)
-            .font(TypeStyle.monoSmall.font)
-            .lineSpacing(max(0, pitch - natural))
-            .multilineTextAlignment(alignment)
-            .fixedSize()
-            .textSelection(.enabled)
-            .padding(.top, max(0, pitch - natural) / 2)
     }
 }

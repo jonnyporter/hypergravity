@@ -1541,6 +1541,7 @@ private struct WebSheetItem: Identifiable {
 
 /// Manages web access, shared MCP tool servers, and discovered SKILL.md skills under This Mac.
 struct ToolsView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -1594,7 +1595,6 @@ struct ToolsView: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .focusable()
                 .focused($isListFocused)
-                .focusEffectDisabled()
                 .onKeyPress(.downArrow) { moveSelection(by: 1, in: overview) }
                 .onKeyPress(.upArrow) { moveSelection(by: -1, in: overview) }
                 .onKeyPress(.return) { openSelected() }
@@ -1614,17 +1614,15 @@ struct ToolsView: View {
                 }
             }
         }
-        .onAppear {
+        .onAppear { isListFocused = true }
+        .task(id: scenePhase == .active && app.isConnected) {
+            guard scenePhase == .active else { return }
             store.startWatching()
-            isListFocused = true
-        }
-        .onDisappear {
-            store.stopWatching()
-        }
-        .task(id: app.isConnected) {
+            defer { store.stopWatching() }
             store.attach(helper: app.client, isConnected: app.isConnected, connectionGeneration: app.connectionGeneration)
             if app.isConnected {
                 await store.loadSnapshot()
+                await waitForCancellation()
             }
         }
         .sheet(item: $webSheetItem) { item in
@@ -1721,7 +1719,7 @@ struct ToolsView: View {
                     store.query = ""
                     isSearchFocused = true
                 }
-                .buttonStyle(.macQuiet(HG.muted, .macNote, height: 28))
+                .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
                 .fixedSize()
             }
         }
@@ -2050,7 +2048,7 @@ struct ToolsView: View {
                         Button(Copy.Tools.forgetFolder) {
                             Task { _ = await store.removeSkillFolder(path: folder.path) }
                         }
-                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 28))
+                        .buttonStyle(.macQuiet(HG.muted, .macNote, height: 44))
                         .disabled(store.removingFolders.contains(folder.path))
                         .fixedSize()
                     }
@@ -2413,7 +2411,7 @@ private struct AddToolServerSheet: View {
                         HStack(spacing: 10) {
                             field(Copy.Tools.serverProject, text: $form.projectPath, placeholder: Copy.Tools.serverProjectPlaceholder, mono: true)
                             Button(Copy.Tools.chooseFolder) { chooseProjectFolder() }
-                                .buttonStyle(.macPill(isFilled: false, height: 28))
+                                .buttonStyle(.macPill(isFilled: false, height: 44))
                                 .padding(.top, 18)
                         }
                     }

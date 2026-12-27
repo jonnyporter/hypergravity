@@ -19,6 +19,7 @@ from hypergravity_server.git_work import GitProblem, branch_name
 from hypergravity_server.lmstudio import LMStudioClient
 from hypergravity_server.main import create_app
 from hypergravity_server.project_config import layout_trust_hash
+from hypergravity_server.search import SearchIndex
 
 KEY = "test-key-of-some-length"
 
@@ -334,6 +335,35 @@ def test_names_of_branches() -> None:
     assert branch_name("feature/new thing") == "feature/new-thing"
     assert branch_name("--upload-pack=x") == "upload-pack-x"
     assert branch_name("../..") == "" and branch_name("ä ö") == ""
+
+
+async def test_git_can_vanish_during_an_update_and_come_back(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs = tmp_path / "updating"
+    programs.mkdir()
+    (repo / "a.txt").write_text("still mine\n")
+    key = "artichoke-plums-and-peppers"
+    (repo / ".env").write_text(f"BILLING_KEY={key}\n")
+    search = SearchIndex(Database(tmp_path / "search.db"))
+
+    async def path() -> str:
+        return str(programs)
+
+    monkeypatch.setattr(git_run, "search_path", path)
+    for _ in range(2):
+        assert await git_run.ask(repo, "rev-parse", "--show-toplevel") is None
+        with pytest.raises(GitProblem, match="Git couldn’t start"):
+            await git_work.make_copy(str(repo), "waiting")
+        await search.prepare_session("waiting", (str(repo / "src"),), replace=True)
+        assert key not in search.scrub("waiting", f"I saw {key}")
+        (programs / "git").touch()
+    (programs / "git").unlink()
+    binary = shutil.which("git")
+    assert binary
+    (programs / "git").symlink_to(binary)
+    assert await git_run.ask(repo, "rev-parse", "--show-toplevel") == str(repo.resolve())
+    assert (repo / "a.txt").read_text() == "still mine\n"
 
 
 async def test_a_copy_of_its_own(repo: Path) -> None:

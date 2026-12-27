@@ -20,6 +20,7 @@ struct HypergravityApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(pushDelegate: pushDelegate, openNotification: openNotification)
+                .modifier(WindowReader())
                 .safeAreaInset(edge: .top, spacing: 0) { DiskSpaceBanner(client: appState.apiClient) }
                 .environment(AppLanguage.shared)
                 .environment(\.locale, AppLanguage.locale)
@@ -256,6 +257,29 @@ struct HypergravityApp: App {
     }
 }
 
+private struct WindowReader: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var size = CGSize.zero
+    @State private var bent = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.windowFit, WindowFit(size: size, bent: bent, largeText: type.isAccessibilitySize))
+            .background {
+                Color.clear
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                    .ignoresSafeArea(.keyboard)
+            }
+            .background {
+                if #available(iOS 27.1, *) {
+                    Color.clear.onHingeChange { _, context in
+                        bent = context.hinge?.status == .partiallyOpen
+                    }
+                }
+            }
+    }
+}
+
 private struct RootView: View {
     let pushDelegate: PushDelegate
     let openNotification: (NotificationNavigationTarget) -> Void
@@ -268,6 +292,7 @@ private struct RootView: View {
             Group {
                 if appState.isPaired { HomeScreen() } else { PairScreen() }
             }
+            .modifier(FoldPage())
             .background(SwipeBack().frame(width: 0, height: 0).accessibilityHidden(true))
             // A screen that takes the place of another of its kind starts anew. Without this it
             // would keep what the other had, and a session would never be opened.
@@ -298,14 +323,24 @@ struct RouteScreen: View {
 
     @EnvironmentObject private var navigator: Navigator
     @State private var door = FileDoor()
+    @State private var fileSearch = ""
 
     var body: some View {
         // Names of files lead to their pages wherever they stand in a session.
-        screen.opensFiles(route.chat == nil ? nil : door).onAppear {
+        screen.modifier(fold).opensFiles(route.chat == nil ? nil : door).onAppear {
             guard let chat = route.chat else { return }
             door.open = { [weak navigator, weak chat] spot, _ in
                 if let chat { navigator?.open(.chatFile(chat, path: spot.path, line: spot.line, word: spot.word)) }
             }
+        }
+    }
+
+    private var fold: FoldPage {
+        switch route {
+        case .chat, .chatChanges: FoldPage(columns: true, splitVertically: true)
+        case .chatFile: FoldPage(columns: true, readsAbove: true)
+        case .tableText: FoldPage(readsAbove: true)
+        default: FoldPage()
         }
     }
 
@@ -350,15 +385,24 @@ struct RouteScreen: View {
         case let .approval(sessionID, approval): HomeApprovalScreen(sessionID: sessionID, approval: approval)
         case let .approvalByID(sessionID, asksID, requiresFaceID):
             HomeApprovalScreen(sessionID: sessionID, asksID: asksID, requiresFaceID: requiresFaceID)
-        case let .chat(chat): ChatScreen(chat: chat)
+        case let .chat(chat):
+            ReadingColumns {
+                SessionIndex(chat: chat)
+            } detail: {
+                ChatScreen(chat: chat)
+            }
         case let .chatApproval(chat, approvalID): ChatApprovalScreen(chat: chat, approvalID: approvalID)
         case let .chatQuestion(chat, questionID): QuestionScreen(chat: chat, questionID: questionID)
         case let .chatChanges(chat): ChangesScreen(chat: chat)
-        case let .chatFiles(chat): FilesScreen(chat: chat)
+        case let .chatFiles(chat): FilesScreen(chat: chat, search: $fileSearch)
         case let .otherApps(chat): ComputerScreen(chat: chat)
         case let .tableText(chat, path): FileScreen(chat: chat, path: path, isTableText: true)
         case let .chatFile(chat, path, line, word, isAsText):
-            FileScreen(chat: chat, path: path, target: line == nil && word == nil ? nil : FileTarget(line: line, word: word), isAsText: isAsText)
+            ReadingColumns {
+                FilesScreen(chat: chat, search: $fileSearch, besideFile: true)
+            } detail: {
+                FileScreen(chat: chat, path: path, target: line == nil && word == nil ? nil : FileTarget(line: line, word: word), isAsText: isAsText)
+            }
         case let .chatEnv(chat, only): EnvScreen(chat: chat, only: only)
         case let .chatPreview(chat): PreviewScreen(chat: chat)
         case let .chatWork(chat, place): WorkScreen(chat: chat, place: place)
