@@ -22,6 +22,17 @@ _ANSWERS = ("done", "partly", "missing", "unsure")
 _MOST_QUOTE = 300
 _MOST_NOTE = 200
 _CHECK_WORDS_RE = re.compile(r"\b(test|tests|check|checks|build|builds|compile|compiles|pass|passes|lint)\b", re.I)
+# Words in "don't change anything else" that say nothing about what was to stay.
+_COMMON = {
+    "touch", "change", "changes", "delete", "remove", "edit", "modify", "alter", "move", "rename", "anything",
+    "everything", "something", "else", "other", "others", "rest", "please", "already", "there", "that", "this", "with",
+    "they", "them", "from", "have", "should", "make", "want", "their", "your",
+}
+# The person's own words must say that something was to stay or not to happen. A model can't call a piece of work that.
+_LEAVE_RE = re.compile(
+    r"\b(no|not|never|nothing|none|without|avoid|except|only|just|leave|keep|stay|stays|untouched|unchanged|same|as is"
+    r"|nicht|nichts|kein\w*|ohne|nie|nur|lass\w*|behalt\w*|bleib\w*|sin|nunca|nada|solo|sólo|deja\w*|manten\w*"
+    r"|pas|sans|jamais|rien|seulement|laisse\w*|garde\w*)\b|n't\b|不|别|沒|没|ない|しない|まま", re.I)
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
@@ -66,9 +77,14 @@ class Material:
     words_cut: bool = False
 
 
+def unframed(text: str) -> str:
+    """Words that a model copied out of the material, the way they stood there before `pack.prompt` framed them."""
+    return text.replace("<\\/", "</").replace("<\\words", "<words")
+
+
 def normal(text: str) -> str:
     """One way to compare quotes: spaces, quote marks, dashes and capitals do not count."""
-    text = unicodedata.normalize("NFKC", text)
+    text = unicodedata.normalize("NFKC", unframed(text))
     for old, new in (("’", "'"), ("‘", "'"), ("“", '"'), ("”", '"'), ("–", "-"), ("—", "-")):
         text = text.replace(old, new)
     return " ".join(text.split()).casefold()
@@ -96,7 +112,7 @@ def parse(raw: str) -> dict[str, Any] | None:
 def _text(value: Any, limit: int) -> str:
     if not isinstance(value, str):
         return ""
-    value = " ".join(value.split())
+    value = " ".join(unframed(value).split())
     return value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
 
 
@@ -139,6 +155,22 @@ def _has(text: str, shows: str) -> bool:
     return wanted in normal(text) or wanted in normal(bare)
 
 
+def _left_alone(quote: str, material: Material) -> bool:
+    """Whether these words ask for something to stay, and no changed line names what was to stay."""
+    quote = normal(quote)
+    if not _LEAVE_RE.search(quote):
+        return False
+    things = {w for w in re.findall(r"\w{4,}", quote) if not _LEAVE_RE.fullmatch(w)} - _COMMON
+    for change in material.changes:
+        lines = change.text.split("\n")
+        if any(line.startswith("@@") for line in lines):
+            lines = [line for line in lines if line[:1] in "+-"]
+        changed = normal(change.path + " " + " ".join(lines))
+        if any(thing in changed for thing in things):
+            return False
+    return True
+
+
 def _proof(point: dict[str, Any], material: Material) -> tuple[bool, str, int | None, str]:
     """Whether the place the model names is there: (found, path, line, place)."""
     shows = point.get("shows") if isinstance(point.get("shows"), str) else ""
@@ -160,6 +192,9 @@ def _proof(point: dict[str, Any], material: Material) -> tuple[bool, str, int | 
         if not _has(change.text, shows):
             return False, "", None, ""
         return True, path, _line_of(change.text, shows) or line, ""
+    # Something was to be left alone. No line shows that, only that every change was read and none goes against it.
+    if point.get("wants") == "leave" and not material.cut and _left_alone(str(point.get("quote")), material):
+        return True, "", None, ""
     # What the worker wrote is proof only where an answer was wanted, not where work was.
     if (not material.changes or point.get("wants") == "reply") and _has(material.reply, shows):
         return True, "", None, "reply"

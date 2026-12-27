@@ -13,7 +13,7 @@ A second model that did not do the work gets one request: what the person wrote 
 The helper does not take its word (`asked/judge.py`):
 
 - A point counts only when its quote is really in the person's words. Words from files and web pages can't become points.
-- "Done" needs a place that exists: a changed file with the quoted text, a passed check of that name, or the answer itself where an answer was asked for. Without it the point is "can't tell".
+- "Done" needs a place that exists: a changed file with the quoted text, a passed check of that name, or the answer itself where an answer was asked for. Without it the point is "can't tell". Something that was to stay as it is or not to happen has no such place. It is done when the person's words say so, every change was read and no changed line names it.
 - A failed check beats an opinion about tests or checks.
 - "Everything is there" needs every point done, every message of the person accounted for, and nothing of the request cut off.
 - "Missing" becomes "can't tell" when not all of the files were read.

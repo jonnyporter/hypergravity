@@ -14,7 +14,9 @@ from hypergravity_server.asked.judge import Changed, Check, Material, Said
 
 
 def file(path: str, text: str, status: str = "M") -> Changed:
-    return Changed(path=path, status=status, text=text, lines=text.count("\n") + 1)
+    # A difference says nothing about how long the file is.
+    lines = None if text.startswith("@@") else text.count("\n") + 1
+    return Changed(path=path, status=status, text=text, lines=lines)
 
 
 def point(n: int, quote: str, answer: str = "done", path: str = "", shows: str = "", **more: Any) -> dict[str, Any]:
@@ -246,8 +248,50 @@ CASES: list[Case] = [
             point(1, "Add a phone number", path="page.html", shows="555 0101"),
             point(1, "Don't touch the header", "partly", "page.html", "<header>Acme Inc</header>"),
         ]},
-        "missing", ["done", "partly"], changes=[file("page.html", "<header>Acme Inc</header>\n<p>555 0101</p>")],
+        "missing", ["done", "partly"], changes=[
+            file("page.html", "@@ -1,1 +1,2 @@\n-<header>Acme</header>\n+<header>Acme Inc</header>\n+<p>555 0101</p>"),
+        ],
         truth=["Don't touch the header"],
+    ),
+    Case(
+        "something left alone",
+        ["Add a phone number to the contact page. Don’t touch the header."],
+        {"points": [
+            point(1, "Add a phone number to the contact page", path="contact.html", shows="555 0101"),
+            point(1, "Don't touch the header", wants="leave"),
+        ]},
+        "all_there", ["done", "done"], changes=[file("contact.html", "@@ -4,0 +5,1 @@\n+<p>555 0101</p>")],
+    ),
+    Case(
+        "said to be left alone, but it was changed",
+        ["Add a phone number. Don't touch the header."],
+        {"points": [
+            point(1, "Add a phone number", path="page.html", shows="555 0101"),
+            point(1, "Don't touch the header", wants="leave"),
+        ]},
+        "unclear", ["done", "unsure"], changes=[
+            file("page.html", "@@ -1,1 +1,2 @@\n-<header>Acme</header>\n+<header>Acme Inc</header>\n+<p>555 0101</p>"),
+        ],
+        truth=["Don't touch the header"],
+    ),
+    Case(
+        "work called something to leave",
+        ["Add a phone number and a table with the opening hours."],
+        {"points": [
+            point(1, "Add a phone number", path="contact.html", shows="555 0101"),
+            point(1, "a table with the opening hours", wants="leave"),
+        ]},
+        "unclear", ["done", "unsure"], changes=[file("contact.html", "@@ -4,0 +5,1 @@\n+<p>555 0101</p>")],
+        truth=["a table with the opening hours"],
+    ),
+    Case(
+        "left alone in files nobody read",
+        ["Tidy the notes, but don't delete anything."],
+        {"points": [
+            point(1, "Tidy the notes", path="notes.txt", shows="Tuesday"),
+            point(1, "don't delete anything", wants="leave"),
+        ]},
+        "unclear", ["done", "unsure"], changes=[file("notes.txt", "Tuesday")], cut=True,
     ),
     Case(
         "a curly quote and other capitals",
