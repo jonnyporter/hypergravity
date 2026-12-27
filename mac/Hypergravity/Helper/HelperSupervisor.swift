@@ -26,8 +26,8 @@ final class HelperSupervisor {
         case running(Running)
         /// It ended without being asked to. `count` times in a row without a longer good run.
         case restarting(count: Int)
-        /// Another program uses the port.
-        case portTaken(port: Int, free: Int?)
+        /// Another program uses the port that a paired device may know.
+        case portTaken(port: Int, free: Int?, devicesFollow: Bool = true)
         case damagedSettings
         case failed(String)
         case stopped
@@ -50,6 +50,8 @@ final class HelperSupervisor {
     /// How often a helper went away that was not asked to. What it did then was cut off.
     private(set) var losses = 0
     enum Step { case settings, checking, launching, waiting }
+    /// So many ports in a row are tried without asking.
+    private static let mostMoves = 5
     private(set) var step: Step = .settings
 
     #if HG_TESTING
@@ -127,6 +129,7 @@ final class HelperSupervisor {
     private func run(newPort: Int?) async {
         var newPort = newPort
         var crashes = 0
+        var moves = 0
 
         while !Task.isCancelled, !isStopping {
             step = .settings
@@ -152,8 +155,9 @@ final class HelperSupervisor {
 
             let port = newPort ?? settings?.port ?? SavedSettings.firstPort()
             guard await probe.ask(port: port) == .nobody else {
-                await reportTaken(port)
-                return
+                guard let free = await makeWay(from: port, settings, moves: &moves) else { return }
+                newPort = free
+                continue
             }
             guard !Task.isCancelled, !isStopping else { return }
 
@@ -180,7 +184,7 @@ final class HelperSupervisor {
 
             let startedAt = ContinuousClock.now
             if let running = await waitUntilReady(helper, port: port) {
-                newPort = nil
+                (newPort, moves) = (nil, 0)
                 if !isStopping { state = .running(running) }
             }
             let code = await helper.waitForExit()
@@ -189,8 +193,9 @@ final class HelperSupervisor {
 
             switch code {
             case HelperExit.portInUse:
-                await reportTaken(port)
-                return
+                guard let free = await makeWay(from: port, settings, moves: &moves) else { return }
+                newPort = free
+                continue
             case HelperExit.damagedSettings:
                 state = .damagedSettings
                 return
@@ -206,10 +211,17 @@ final class HelperSupervisor {
         }
     }
 
-    private func reportTaken(_ port: Int) async {
+    /// Another program is there. While nothing is paired nobody knows the port, so the next free one is as good and nobody is
+    /// asked. Otherwise somebody decides, and until then there is none.
+    private func makeWay(from port: Int, _ settings: SavedSettings?, moves: inout Int) async -> Int? {
         let free = await probe.freePort(after: port)
-        guard !Task.isCancelled else { return }
-        state = .portTaken(port: port, free: free)
+        guard !Task.isCancelled else { return nil }
+        if let free, settings?.hasDevices != true, moves < Self.mostMoves {
+            moves += 1
+            return free
+        }
+        state = .portTaken(port: port, free: free, devicesFollow: settings?.hasRelay != false)
+        return nil
     }
 
     /// A helper that works on the same settings, wherever it listens.

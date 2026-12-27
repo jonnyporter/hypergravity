@@ -1320,7 +1320,7 @@ final class ModelTests: XCTestCase {
             readySummary: MacReadySummary(agents: [], models: [])
         )
         XCTAssertEqual(portTaken.title, "Not running")
-        XCTAssertEqual(portTaken.note, "Port 8765 is in use.")
+        XCTAssertEqual(portTaken.note, "Another program uses Hypergravity’s connection.")
 
         let damaged = MacSentence(
             supervisorState: .damagedSettings,

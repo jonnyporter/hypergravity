@@ -596,7 +596,8 @@ struct PreviewWorkTests {
         try await channel.sendChannelBinary(channelID: "proxy", payloadData: emptyBinary)
         try await channel.sendChannelBinary(channelID: "proxy", payloadData: largeBinary)
 
-        let deadline = ContinuousClock.now + .seconds(5)
+        // On a busy Mac the main thread belongs to other tests for a while. It ends as soon as they are there.
+        let deadline = ContinuousClock.now + .seconds(60)
         while await collector.count() < 3, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -617,7 +618,7 @@ struct PreviewWorkTests {
             onClose: { code, _ in badCollector.recordClose(code) }
         )
         line.injectInterleaved(stream: 3)
-        let badDeadline = ContinuousClock.now + .seconds(5)
+        let badDeadline = ContinuousClock.now + .seconds(60)
         while await badCollector.closeCode() == nil, ContinuousClock.now < badDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }

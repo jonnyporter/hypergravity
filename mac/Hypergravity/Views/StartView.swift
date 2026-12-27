@@ -665,7 +665,7 @@ struct HelperNotice: Equatable {
         var title: String {
             switch self {
             case .tryAgain: return Copy.Screen.labelTryAgain
-            case let .usePort(port): return Copy.Screen.labelUsePort("\(port)")
+            case .usePort: return Copy.StartPage.useAnother
             case .showSettings: return Copy.Screen.labelShowInFinder
             case .showLog: return Copy.Screen.labelShowLog
             }
@@ -675,6 +675,8 @@ struct HelperNotice: Equatable {
     let title: String
     let text: String
     let actions: [Action]
+    /// For whoever wants to know exactly.
+    var small: String?
 
     /// `nil` while everything is as it should be, or will be in a moment.
     init?(_ state: HelperSupervisor.State) {
@@ -687,12 +689,11 @@ struct HelperNotice: Equatable {
             title = Copy.Screen.labelHypergravityKeepsStopping
             text = Copy.Screen.labelTheBackgroundServiceStoppedTimesAndRestarts("\(count)")
             actions = [.showLog]
-        case let .portTaken(port, free):
-            title = Copy.Screen.labelPortIsInUse("\(port)")
-            text = free == nil
-                ? Copy.Screen.labelAnotherProcessIsUsingThisPortStop
-                : Copy.Screen.labelAnotherProcessIsUsingThisPortSwitching
+        case let .portTaken(port, free, devicesFollow):
+            title = Copy.StartPage.connectionTaken
+            text = free == nil ? Copy.StartPage.quitTheOther : Copy.StartPage.anotherConnection(devicesFollow: devicesFollow)
             actions = [free.map(Action.usePort), .tryAgain].compactMap { $0 }
+            small = Copy.StartPage.ports("\(port)", free: free.map(String.init))
         case .damagedSettings:
             title = Copy.Screen.labelCanTReadSettingsFile
             text = Copy.Screen.labelTheFileWasnTChangedRestoreA
@@ -723,6 +724,14 @@ struct NoticeView: View {
                 }
             }
             .padding(.top, 8)
+            if let small = notice.small {
+                Text(small)
+                    .type(.macNote)
+                    .foregroundStyle(HG.dim)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(20)

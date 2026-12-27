@@ -37140,18 +37140,6 @@
       },
       "comment": "Pairing.swift"
     },
-    "Screen.labelPortIsInUse": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Port {1} is in use"
-          }
-        }
-      },
-      "comment": "Standing.swift"
-    },
     "Screen.labelCanTReadSettingsFile": {
       "extractionState": "manual",
       "localizations": {
@@ -39317,18 +39305,6 @@
       },
       "comment": "SplitDiff.swift"
     },
-    "Screen.labelUsePort": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use port {1}"
-          }
-        }
-      },
-      "comment": "StartView.swift"
-    },
     "Screen.labelHypergravityKeepsStopping": {
       "extractionState": "manual",
       "localizations": {
@@ -39348,30 +39324,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "The background service stopped {1} times and restarted each time. Check the log for details."
-          }
-        }
-      },
-      "comment": "StartView.swift"
-    },
-    "Screen.labelAnotherProcessIsUsingThisPortStop": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Another process is using this port. Stop it and try again."
-          }
-        }
-      },
-      "comment": "StartView.swift"
-    },
-    "Screen.labelAnotherProcessIsUsingThisPortSwitching": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Another process is using this port. Switching ports works right away on this Mac, but paired devices will need to pair again."
           }
         }
       },
@@ -55153,6 +55105,83 @@
           "stringUnit": {
             "state": "translated",
             "value": "Shows a likely next message above the box. Nothing is sent by itself."
+          }
+        }
+      }
+    },
+    "StartPage.connectionTaken": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another program uses Hypergravity’s connection"
+          }
+        }
+      }
+    },
+    "StartPage.anotherConnection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity can use another one and start right away. Your paired iPhone finds it again by itself."
+          }
+        }
+      }
+    },
+    "StartPage.anotherConnectionPairAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity can use another one and start right away. Pair your iPhone again after that."
+          }
+        }
+      }
+    },
+    "StartPage.quitTheOther": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit that program, then try again."
+          }
+        }
+      }
+    },
+    "StartPage.useAnother": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use another connection"
+          }
+        }
+      }
+    },
+    "StartPage.portsOther": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Port {1} is in use, port {2} is free."
+          }
+        }
+      }
+    },
+    "StartPage.ports": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Port {1} is in use."
           }
         }
       }

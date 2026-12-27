@@ -10149,8 +10149,6 @@ extension Copy {
         static func labelAlreadyUsedBy(_ value1: String, _ value2: String) -> String { tr("Screen.labelAlreadyUsedBy", "Already used by {1} ({2}).", value1, value2) }
         static var labelAlt: String { tr("Screen.labelAlt", "Alt") }
         static func labelAnotherAppUsesChooseAnotherShortcutFor(_ value1: String) -> String { tr("Screen.labelAnotherAppUsesChooseAnotherShortcutFor", "Another app uses {1}. Choose another shortcut for Quick question.", value1) }
-        static var labelAnotherProcessIsUsingThisPortStop: String { tr("Screen.labelAnotherProcessIsUsingThisPortStop", "Another process is using this port. Stop it and try again.") }
-        static var labelAnotherProcessIsUsingThisPortSwitching: String { tr("Screen.labelAnotherProcessIsUsingThisPortSwitching", "Another process is using this port. Switching ports works right away on this Mac, but paired devices will need to pair again.") }
         static func labelAnotherProgramAlreadyUsesHygAt(_ value1: String) -> String { tr("Screen.labelAnotherProgramAlreadyUsesHygAt", "Another program already uses `hyg` at {1}.", value1) }
         static var labelAnswer: String { tr("Screen.labelAnswer", "Answer") }
         static var labelAnswerCutOffTooLong: String { tr("Screen.labelAnswerCutOffTooLong", "Answer cut off, too long") }
@@ -10652,7 +10650,6 @@ extension Copy {
         static var labelPipe: String { tr("Screen.labelPipe", "Pipe") }
         static var labelPlan: String { tr("Screen.labelPlan", "Plan") }
         static var labelPointYourCameraAtThePairingCode: String { tr("Screen.labelPointYourCameraAtThePairingCode", "Point your camera at the QR code.") }
-        static func labelPortIsInUse(_ value1: String) -> String { tr("Screen.labelPortIsInUse", "Port {1} is in use", value1) }
         static func labelPortStopsWhenYouQuit(_ value1: String) -> String { tr("Screen.labelPortStopsWhenYouQuit", "Port {1}. Stops when you quit.", value1) }
         static var labelPressNewShortcut: String { tr("Screen.labelPressNewShortcut", "Press new shortcut") }
         static var labelPreviousSession: String { tr("Screen.labelPreviousSession", "Previous session") }
@@ -10920,7 +10917,6 @@ extension Copy {
         static var labelUpdateHypergravityOnYourMacThenScan: String { tr("Screen.labelUpdateHypergravityOnYourMacThenScan", "Update Hypergravity on your Mac, then scan the new QR code.") }
         static var labelUse2: String { tr("Screen.labelUse2", "Use") }
         static var labelUseAnyway: String { tr("Screen.labelUseAnyway", "Use anyway") }
-        static func labelUsePort(_ value1: String) -> String { tr("Screen.labelUsePort", "Use port {1}", value1) }
         static var labelUseSelectionForFind: String { tr("Screen.labelUseSelectionForFind", "Use selection for Find") }
         static var labelUseThisFolder: String { tr("Screen.labelUseThisFolder", "Use this folder") }
         static var labelUseWithYourPhone: String { tr("Screen.labelUseWithYourPhone", "Use with your phone") }
@@ -11892,6 +11888,20 @@ extension Copy {
         }
         static var plan: String { tr("StartPage.plan", "Turn an idea into a plan") }  // words: draft
         static var planText: String { tr("StartPage.planText", "Turn this idea into a plan:") + " " }  // words: draft
+        /// Where: the start page and the list, when another program listens where Hypergravity does and something is paired.
+        static var connectionTaken: String { tr("StartPage.connectionTaken", "Another program uses Hypergravity’s connection") }  // words: draft
+        /// Below it. The other one is a number further.
+        static func anotherConnection(devicesFollow: Bool) -> String {  // words: draft
+            devicesFollow
+                ? tr("StartPage.anotherConnection", "Hypergravity can use another one and start right away. Your paired iPhone finds it again by itself.")  // words: draft
+                : tr("StartPage.anotherConnectionPairAgain", "Hypergravity can use another one and start right away. Pair your iPhone again after that.")  // words: draft
+        }
+        static var quitTheOther: String { tr("StartPage.quitTheOther", "Quit that program, then try again.") }  // words: draft
+        static var useAnother: String { tr("StartPage.useAnother", "Use another connection") }  // words: draft
+        /// In small print below it.
+        static func ports(_ port: String, free: String?) -> String {  // words: draft
+            free.map { tr("StartPage.portsOther", "Port {1} is in use, port {2} is free.", port, $0) } ?? tr("StartPage.ports", "Port {1} is in use.", port)  // words: draft
+        }
         /// Where: said by VoiceOver for the name of a project below the box.
         static func work(in folder: String) -> String { tr("StartPage.workIn", "Work in {1}", folder) }  // words: draft
     }

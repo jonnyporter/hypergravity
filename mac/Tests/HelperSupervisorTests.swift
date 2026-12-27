@@ -27,8 +27,8 @@ final class HelperSupervisorTests: XCTestCase {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    private func save(port: Int = 9100, serverID: String = "this-mac") throws {
-        let values: [String: Any] = ["token": "a-token", "port": port, "server_id": serverID]
+    private func save(port: Int = 9100, serverID: String = "this-mac", _ more: [String: Any] = [:]) throws {
+        let values = ["token": "a-token", "port": port, "server_id": serverID].merging(more) { $1 }
         try JSONSerialization.data(withJSONObject: values).write(to: files.settings)
     }
 
@@ -191,8 +191,59 @@ final class HelperSupervisorTests: XCTestCase {
         await supervisor.stop()
     }
 
-    func testSaysWhenThePortIsTakenAndTakesAnother() async throws {
+    func testNobodyIsAskedWhileNothingIsPaired() async throws {
+        try save(port: 9100, ["devices": [String: Any]()])
+        ports.set(9100, .somethingElse)
+        ports.set(9101, .helper(serverID: "somebody-else-on-this-mac", version: "2.0.0"))
+        let supervisor = make()
+        var asked = false
+        supervisor.onChange = { if case .portTaken = supervisor.state { asked = true } }
+        supervisor.start()
+        try await wait(for: "running") { supervisor.running?.port == 9102 }
+        XCTAssertEqual(launcher.launches, [.init(port: 9102, savePort: true)])
+        XCTAssertFalse(asked)
+        await supervisor.stop()
+    }
+
+    func testAMacThatNeverRanItMakesWayToo() async throws {
+        ports.set(SavedSettings.defaultPort, .somethingElse)
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "running") { supervisor.running?.port == SavedSettings.defaultPort + 1 }
+        await supervisor.stop()
+    }
+
+    /// Something that refuses every port is not another program in the way.
+    func testItDoesNotTryForEver() async throws {
         try save(port: 9100)
+        launcher.endsAtOnce = HelperExit.portInUse
+        let supervisor = make()
+        supervisor.start()
+        try await wait(for: "asked in the end") { supervisor.state == .portTaken(port: 9105, free: 9106) }
+        XCTAssertEqual(launcher.launches.map(\.port), [9100, 9101, 9102, 9103, 9104, 9105])
+        await supervisor.stop()
+    }
+
+    func testWhatHappensToAPairedPhoneIsSaid() async throws {
+        for follows in [true, false] {
+            // Without the relay the phone only knows the old port.
+            let relay: [String: Any] = follows ? [:] : ["wormhole_url": NSNull()]
+            try save(port: 9100, relay.merging(["devices": ["phone": ["name": "iPhone"]]]) { $1 })
+            ports.set(9100, .somethingElse)
+            let supervisor = make()
+            supervisor.start()
+            try await wait(for: "asked") { supervisor.state == .portTaken(port: 9100, free: 9101, devicesFollow: follows) }
+            let notice = try XCTUnwrap(HelperNotice(supervisor.state))
+            XCTAssertEqual(notice.text, Copy.StartPage.anotherConnection(devicesFollow: follows))
+            // The number is for whoever wants to know, not for everybody.
+            XCTAssertFalse((notice.title + notice.text + notice.actions.map(\.title).joined()).contains { $0.isNumber })
+            XCTAssertEqual(notice.small?.contains("9100"), true)
+            await supervisor.stop()
+        }
+    }
+
+    func testSaysWhenThePortIsTakenAndTakesAnother() async throws {
+        try save(port: 9100, ["devices": ["phone": ["name": "iPhone"]]])
         ports.set(9100, .somethingElse)
         ports.set(9101, .somethingElse)
         let supervisor = make()
@@ -206,7 +257,7 @@ final class HelperSupervisorTests: XCTestCase {
     }
 
     func testAnotherMacsHelperIsSomethingElse() async throws {
-        try save(port: 9100, serverID: "this-mac")
+        try save(port: 9100, serverID: "this-mac", ["devices": ["phone": ["name": "iPhone"]]])
         ports.set(9100, .helper(serverID: "another-mac", version: "2.0.0"))
         let supervisor = make()
         supervisor.start()
@@ -225,7 +276,7 @@ final class HelperSupervisorTests: XCTestCase {
     }
 
     func testRefusalsFromTheHelperItself() async throws {
-        try save()
+        try save(["devices": ["phone": ["name": "iPhone"]]])
         launcher.endsAtOnce = HelperExit.portInUse
         let supervisor = make()
         supervisor.start()

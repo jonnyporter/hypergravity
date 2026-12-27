@@ -100,6 +100,10 @@ A model that is here already and does not fit is not passed over in silence. One
 
 **What was written waits.** Return works on this page too. The line below the box then says what the message waits for, and it starts by itself with whoever is ready first: a finished sign-in, a finished download. Changing the words lets it go, so nothing half written is ever sent. Keys in the text are asked about once, when it is sent.
 
+### Another program is in the way
+
+Another program may already listen on Hypergravity's port. While nothing is paired nobody knows the number, so Hypergravity takes the next free one and says nothing about it. If a device is paired, the page asks once, in plain words: that another program uses the connection, and whether the phone finds this Mac again by itself, which it does over the relay, or has to be paired again. The numbers stand in small print below the button.
+
 ### The iPhone
 
 ```text
