@@ -25,6 +25,15 @@ def written(folder: Path, size: int = 1000) -> Path:
     return file
 
 
+def test_kept_files_leave_the_reserve_free(kept: Kept, monkeypatch: pytest.MonkeyPatch) -> None:
+    kept.folder.parent.mkdir()
+    usage = keep.shutil.disk_usage(kept.folder.parent)
+    assert kept.has_room(1024, 1024)
+    monkeypatch.setattr(keep.shutil, "disk_usage", lambda path: usage._replace(free=keep._DISK_RESERVE + 1024))
+    assert not kept.has_room(1024, 1024)
+    assert kept.has_room(1023, 1024)
+
+
 def test_a_file_is_found_for_its_model_only(kept: Kept, tmp_path: Path) -> None:
     file = written(tmp_path / "engine")
     assert kept.take(file, "model one", "a-session", 10_000) and not file.exists()
