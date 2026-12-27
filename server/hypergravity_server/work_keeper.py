@@ -2047,9 +2047,11 @@ class WorkKeeper:
             record.root = os.path.realpath(record.folder)
             return
         record.root = found["root"]
-        if is_new and not _has_open_files(record) and (record.facts is not None or not record.touched):
+        new_start = found.get("tip") or ""
+        # A commit made in a copy before anybody has looked is work that is still under way.
+        is_unseen = record.is_copy and record.facts is None and record.start not in (None, "", new_start)
+        if is_new and not is_unseen and not _has_open_files(record) and (record.facts is not None or not record.touched):
             # The work before this is settled. What comes now is a new piece, and starts here.
-            new_start = found.get("tip") or ""
             if new_start != record.start:
                 record.fix_round = 0
                 record.fix_tree = None

@@ -142,6 +142,33 @@ async def test_arrives_in_main_and_a_new_piece_begins(office: Office) -> None:
     assert work.changes is not None and work.changes.files == 1
 
 
+async def test_work_is_followed_into_main_after_a_question_about_it(office: Office) -> None:
+    session = await office.copy()
+    await office.writes(session)
+    await git_work.commit(session.workspace_path, "Say hello")
+    await office.keeper._look_now(session.id)
+    await office.desk.says(session, "is that all?")
+    await office.settled(session)
+    git(office.repo, "merge", "-q", "--no-ff", "-m", "Bring it in", git(Path(session.workspace_path), "branch", "--show-current"))
+    work = await office.until(session, lambda work: work.why == "in_main")
+    assert work.next is not None and work.next.do == "clean_up"
+    await office.keeper._look_now(session.id)
+    assert (await office.settled(session)).why == "in_main"
+
+
+async def test_a_commit_that_comes_before_the_first_look_is_followed_into_main(office: Office) -> None:
+    session = await office.copy()
+    copy = Path(session.workspace_path)
+    put(copy, 5, "written by hand")
+    # The commit is there before the note about the file has asked git where the folder stands.
+    git(copy, "commit", "-qam", "Write by hand")
+    await office.keeper.changed_by_hand(session, [("a.txt", None, "new")], ["a.txt"])
+    await office.until(session, lambda work: work.why == "no_checks")
+    git(office.repo, "merge", "-q", "--no-ff", "-m", "Bring it in", git(copy, "branch", "--show-current"))
+    work = await office.until(session, lambda work: work.why == "in_main")
+    assert work.next is not None and work.next.do == "clean_up"
+
+
 async def test_a_merge_that_drops_lines(office: Office) -> None:
     session = await office.copy()
     copy = Path(session.workspace_path)
