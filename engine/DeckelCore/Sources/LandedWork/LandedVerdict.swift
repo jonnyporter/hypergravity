@@ -702,6 +702,12 @@ extension LandedRun {
 
     // MARK: - Files as a whole
 
+    /// The commit that undid it on purpose. A merge only passes on what the commits on its other side did.
+    private func takenBack(by commit: HistoryCommit, _ path: String, where undoes: (DiffFile) -> Bool) async throws -> Verdict? {
+        guard commit.isMerge, !Self.announcesRemoval(commit) else { return Self.takenBack(commit) }
+        return try await own(commit, paths: [path]).first { Self.oneFile($0.files.filter { $0.path == path }).map(undoes) == true }.flatMap(Self.takenBack)
+    }
+
     /// Git writes down a file that becomes a link as a deleted one and a new one.
     private static func oneFile(_ files: [DiffFile]) -> DiffFile? {
         guard files.count == 2, let old = files.first(where: \.isDeletedFile), let new = files.first(where: \.isNewFile) else { return files.first }
@@ -720,7 +726,7 @@ extension LandedRun {
         case .mode:
             let arrived = touching.first { $0.file.newMode == change.newMode && ($0.file.changedModes != nil || $0.file.isNewFile) }
             if arrived != nil, let later = touching.first(where: { $0.file.changedModes?.old == change.newMode })?.commit {
-                if let back = Self.takenBack(later) { return back }
+                if let back = try await takenBack(by: later, change.path, where: { $0.changedModes?.old == change.newMode }) { return back }
                 if later.isMerge, try await !own(later, paths: [change.path]).contains(where: { $0.files.contains { $0.changedModes?.old == change.newMode } }) {
                     return Verdict(status: .missing, reason: "Merge \(later.title) put the old permissions back.", commit: later)
                 }
@@ -730,7 +736,7 @@ extension LandedRun {
 
         case .rename:
             if let later = touching.first(where: { $0.file.isDeletedFile }) {
-                if let back = Self.takenBack(later.commit) { return back }
+                if let back = try await takenBack(by: later.commit, change.path, where: \.isDeletedFile) { return back }
                 return Verdict(status: .unclear, reason: "Commit \(later.commit.title) moved it back or deleted it.", commit: later.commit)
             }
             return Verdict(reason: "\(targetName) still has the file under its old name.")
@@ -766,9 +772,7 @@ extension LandedRun {
                 return Verdict(reason: "\(targetName) has the version from \(writer.title).", commit: writer)
             }
             guard let later = touching.last(where: { $0.index < arrived.index }) else { return Verdict(reason: "") }
-            if Self.announcesRemoval(later.commit) {
-                return Verdict(status: .changedLater, reason: "Commit \(later.commit.title) took it back.", commit: later.commit, isAnnounced: true)
-            }
+            if let back = try await takenBack(by: later.commit, change.path, where: { $0.oldBlobOID == change.newOID }) { return back }
             let older = Set(touching.filter { $0.index >= arrived.index }.map(\.file.oldBlobOID) + [change.oldOID])
             if !later.file.isDeletedFile, older.contains(later.file.newBlobOID) {
                 // The exact old bytes are back. In a merge that means one side was thrown away.

@@ -183,20 +183,21 @@ extension LandingHistoryTests {
 }
 
 extension LandingHistoryTests {
-    @Test("A fast-forward keeps the revert on main when both sides removed the same line")
-    func parallelRemoval() async throws {
+    @Test("A revert that a merge brought in is found for files without lines, names and permissions as well")
+    func revertBehindMerge() async throws {
         let talk = try Talk("""
+        seq 1 40 > old; print run > tool; commit Base
         copy first
-        (cd ../first; print 'cache.clear(contents)' >> numbers.txt; commit Mine)
-        git merge -q --no-ff --no-edit first
+        (cd ../first; printf 'a\\0b' > picture; git mv old new; chmod +x tool; commit Mine)
+        git merge -q --squash first; commit Landed
         copy second
-        git revert -m 1 --no-edit HEAD
-        (cd ../second; sed -i '' '$d' numbers.txt; print second > other; commit Other; git merge -q --no-edit main)
+        git revert --no-edit HEAD
+        (cd ../second; print second > other; commit Other; git merge -q --no-edit main)
         git merge -q --ff-only second
         """)
-        let start = try talk.run("git rev-list --max-parents=0 HEAD")
+        let start = try talk.run("git rev-parse first^")
         let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("first"))", "target": "main", "from": start]).ok
-        #expect(detail.lost.items.flatMap { $0.lines.items.map(\.words) } == ["cache.clear(contents)"])
+        #expect(Set(detail.lost.items.map(\.path.words)) == ["picture", "new", "tool"])
     }
 }
 
