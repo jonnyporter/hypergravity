@@ -223,3 +223,38 @@ extension LandingHistoryTests {
         #expect(detail.lost.items.flatMap { $0.lines.items.map(\.words) }.contains("# total missing result"))
     }
 }
+
+extension LandingHistoryTests {
+    @Test("An empty file that a merge left out is named, although the target has other empty files")
+    func leftOutEmptyFiles() async throws {
+        let talk = try Talk("""
+        seq 1 40 > old; : > was; commit Base
+        copy first
+        (cd ../first; : > empty; git mv was is; print mine > mine; commit Mine)
+        : > other; commit Other
+        git merge -q --no-ff --no-commit first; git rm -q -f empty is; : > was; commit Merge
+        """)
+        let start = try talk.run("git rev-parse first^")
+        let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("first"))", "target": "main", "from": start]).ok
+        #expect(detail.state.words == "lost")
+        #expect(Set(detail.lost.items.map(\.path.words)) == ["empty", "is", "was"])
+    }
+
+    @Test("Lines that were taken back under a name that the file had only for a while are named")
+    func revertUnderAnotherName() async throws {
+        let talk = try Talk("""
+        for i in {1..40}; do print "original line $i"; done > old; commit Base
+        copy first; copy second
+        (cd ../first; sed -i '' '20s/$/ and what the copy wrote/' old; commit Mine)
+        (cd ../second; git mv old middle; commit Rename)
+        git merge -q --squash first; commit Landed
+        (cd ../second; git merge -q --no-edit main)
+        git merge -q --ff-only second
+        git revert --no-edit HEAD^2
+        git mv middle new; commit Again
+        """)
+        let start = try talk.run("git rev-parse first^")
+        let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("first"))", "target": "main", "from": start]).ok
+        #expect(detail.lost.items.flatMap { $0.lines.items.map(\.words) } == ["original line 20 and what the copy wrote"])
+    }
+}

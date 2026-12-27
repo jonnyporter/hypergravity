@@ -27,6 +27,14 @@ extension LandedRun {
 
     func explain(_ pending: [Pending], segment: Segment) async throws -> [ChangeResult] {
         guard pending.contains(where: { !$0.lost.isEmpty }) else { return pending.map(\.result) }
+        var pending = pending
+        for index in pending.indices {
+            for place in pending[index].lost.indices {
+                let lost = pending[index].lost[place]
+                guard lost.verdict == nil, let now = lost.targetPath, now != lost.change.path else { continue }
+                pending[index].lost[place].formerNames = try await formerNames(of: now, since: segment.fork)
+            }
+        }
         let lostPaths = pending.flatMap { $0.lost.filter { $0.verdict == nil }.flatMap(\.historyPaths) }
         let history = lostPaths.isEmpty ? [] : try await targetHistory(since: segment.fork, paths: lostPaths)
 
