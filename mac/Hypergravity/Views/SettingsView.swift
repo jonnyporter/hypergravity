@@ -123,6 +123,22 @@ private struct GeneralPage: View {
             }
             .padding(.bottom, 14)
             OpenAtStartRow(hasRule: false)
+            if let setting = app.settings?.checkFinishedWork.flatMap(AskedSetting.init) {
+                MacLabel(Copy.Finished.setting).padding(.top, 10).padding(.bottom, 4)
+                SegmentRow(
+                    label: Copy.Finished.setting, options: AskedSetting.allCases,
+                    selection: Binding(
+                        get: { setting },
+                        set: { new in Task { await app.change(HelperSettingsChange(checkFinishedWork: new.rawValue)) } }
+                    ),
+                    minHeight: 30
+                ) { $0.title }
+                Text(Copy.Finished.settingWhy)
+                    .type(.macNote)
+                    .foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 8)
+            }
             SwitchRow(title: Copy.Screen.nextPrompt, isOn: $suggests)
             SwitchRow(title: MacWords.staysInMenuBar, note: MacWords.staysInMenuBarNote, isOn: $preferences.showsMenuBarItem)
             SwitchRow(

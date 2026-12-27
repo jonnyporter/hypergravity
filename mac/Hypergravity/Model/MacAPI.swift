@@ -11,6 +11,8 @@ struct HelperSettings: Codable, Equatable, Sendable {
     let lmStudioURL: String
     let relayEnabled: Bool
     let relayConnected: Bool
+    /// `nil` with an older helper.
+    var checkFinishedWork: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case version, port
@@ -20,6 +22,7 @@ struct HelperSettings: Codable, Equatable, Sendable {
         case lmStudioURL = "lm_studio_url"
         case relayEnabled = "relay_enabled"
         case relayConnected = "relay_connected"
+        case checkFinishedWork = "check_finished_work"
     }
 }
 
@@ -29,12 +32,14 @@ struct HelperSettingsChange: Encodable, Sendable {
     var defaultModel: String?
     var lmStudioURL: String?
     var relayEnabled: Bool?
+    var checkFinishedWork: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case defaultWorkspace = "default_workspace"
         case defaultModel = "default_model"
         case lmStudioURL = "lm_studio_url"
         case relayEnabled = "relay_enabled"
+        case checkFinishedWork = "check_finished_work"
     }
 }
 

@@ -270,6 +270,11 @@ struct ConversationView: View {
                 .contextMenu { SessionMenu(session: session) }
                 .accessibilityElement(children: app.supportsProjects ? .contain : .combine)
                 if !facts.isEmpty { FactLine(facts: facts) { window.toggle(WindowModel.Side($0)) } }
+                AskedView(socket: socket, isWorking: isWorking, onFinish: { message in
+                    conversation.draft = conversation.draft.isEmpty ? message : conversation.draft + "\n\n" + message
+                }, onOpen: { point in
+                    window.openFile(point.path, point.line.map { FileTarget(line: $0) })
+                })
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if isWorking {

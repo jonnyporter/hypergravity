@@ -121,6 +121,19 @@ struct AskedReader: Codable, Equatable, Sendable {
     var free: Bool
 }
 
+/// "Check finished work" in Settings, as the helper keeps it.
+enum AskedSetting: String, CaseIterable, Sendable {
+    case off, free, always
+
+    var title: String {
+        switch self {
+        case .off: return Copy.Finished.settingOff
+        case .free: return Copy.Finished.settingFree
+        case .always: return Copy.Finished.settingAlways
+        }
+    }
+}
+
 /// `GET /api/sessions/{id}/asked`.
 struct AskedAnswer: Codable, Equatable, Sendable {
     var asked: AskedCheck?

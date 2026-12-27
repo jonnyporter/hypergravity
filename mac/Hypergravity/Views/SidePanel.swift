@@ -120,7 +120,7 @@ struct SidePanel: View {
                         onRefreshChanges: { Task { await conversation.loadChanges() } }
                     ) {
                         ChangesPage(
-                            conversation: conversation, git: conversation.git, session: session, work: now.work, leftOut: now.work?.changes?.leftOut,
+                            conversation: conversation, socket: conversation.socket, git: conversation.git, session: session, work: now.work, leftOut: now.work?.changes?.leftOut,
                             isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
                         )
                         .id(session.id)
@@ -128,7 +128,7 @@ struct SidePanel: View {
                     .id(session.id)
                 } else {
                     ChangesPage(
-                        conversation: conversation, git: conversation.git, session: session, work: now.work, leftOut: now.work?.changes?.leftOut,
+                        conversation: conversation, socket: conversation.socket, git: conversation.git, session: session, work: now.work, leftOut: now.work?.changes?.leftOut,
                         isQuiet: isQuiet, width: width, widest: widest, onWidth: onWidth
                     )
                     .id(session.id)
@@ -328,6 +328,7 @@ struct ChangesPage: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     let conversation: Conversation
+    @ObservedObject var socket: SessionSocket
     @ObservedObject var git: GitWork
     let session: SessionSummary
     let work: Work?
@@ -713,7 +714,13 @@ struct ChangesPage: View {
                     && !conversation.isReviewUnsupported && !isReviewing
                 // Two are used all the time. The others are one click further.
                 HStack(spacing: 16) {
-                    if canReview, let recipient {
+                    // One button checks both: what was asked for, and the code. An older helper only reviews.
+                    if canReview, socket.asked?.with != nil {
+                        Button(Copy.Finished.check) { Task { await socket.checkAsked() } }
+                            .plainButton(HG.muted)
+                            .help(socket.asked?.with.map { Copy.Finished.reads($0.name) } ?? "")
+                            .disabled(!app.isConnected || socket.asked?.asked?.state == "running")
+                    } else if canReview, let recipient {
                         Button(recipient.label) { Task { await conversation.startReview(agentID: recipient.agentID) } }
                             .plainButton(HG.muted)
                             .disabled(!app.isConnected || conversation.isReviewActionInFlight)
@@ -812,6 +819,9 @@ struct ChangesPage: View {
                             .disabled(!app.isConnected || conversation.isReviewActionInFlight)
                     }
                 } else {
+                    if socket.asked != nil, !review.summary.isEmpty {
+                        MacLabel(Copy.Finished.code)
+                    }
                     if !review.summary.isEmpty {
                         Text(verbatim: review.summary)
                             .type(Sized.note)

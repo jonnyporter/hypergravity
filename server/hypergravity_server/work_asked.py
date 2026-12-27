@@ -454,13 +454,20 @@ class WorkAsked:
         record = self._keeper.record_of(session.id)
         running = self._runs.get(session.id)
         check = running[1] if running is not None else (record.asked if record is not None else None)
+        offer = True
+        if check is None:
+            # A question and a short answer are no piece of work, so nothing is offered under them.
+            offer = False
+            if record is not None:
+                material = (await self.gather(session))[0]
+                offer = bool(material.said) and not is_tiny(material)
         if check is not None and check.state == "done":
             material, _, _, _ = await self.gather(session)
             stale = (files_mark(material.changes, material.reply), words_mark(material.said)) != (
                 check.files_mark, check.words_mark
             )
             check = check.model_copy(update={"is_stale": stale})
-        who = await self.who(session)
+        who = await self.who(session) if offer else None
         return {
             "asked": self.shown(check) if check is not None else None,
             "with": {k: who[k] for k in ("agent_id", "model_id", "name", "free")} if who else None,

@@ -214,7 +214,8 @@ final class SessionSocket: ObservableObject {
     private var deltaFlushTask: Task<Void, Never>?
 
     let sessionID: String
-    private let apiClient: APIClient
+    /// Also used by AskedSocket.swift.
+    let apiClient: APIClient
     private let urlSession: URLSession
     private let redirectDelegate: StrictRedirectDelegate
     private var webSocketTask: URLSessionWebSocketTask?

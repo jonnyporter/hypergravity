@@ -182,6 +182,14 @@ def test_no_model_in_memory_means_nothing_happens_by_itself(tmp_path: Path) -> N
         assert client.get(f"/api/sessions/{sid}/asked").json()["asked"] is None
 
 
+def test_a_short_chat_is_offered_no_check(tmp_path: Path) -> None:
+    for client in _make_client(tmp_path, lmstudio=MockLMStudioClient(loaded_models=[_MODEL])):
+        sid = client.post(
+            "/api/sessions", json={"workspace_path": str(tmp_path), "agent_id": "local", "model_id": _MODEL}
+        ).json()["id"]
+        assert client.get(f"/api/sessions/{sid}/asked").json() == {"asked": None, "with": None}
+
+
 def test_the_setting_is_kept(tmp_path: Path) -> None:
     for client in _make_client(tmp_path):
         assert client.get("/api/settings").json()["check_finished_work"] == "free"
