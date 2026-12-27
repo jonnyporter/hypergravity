@@ -632,6 +632,14 @@ struct ChatScreen: View {
                 )
                 .overlay(alignment: .top) { Rule() }
             }
+            if !isTight {
+                AskedView(socket: chat.socket, isWorking: chat.isWorking, onFinish: { message in
+                    chat.draft = chat.draft.isEmpty ? message : chat.draft + "\n\n" + message
+                }, onOpen: { point in
+                    navigator.open(.chatFile(chat, path: point.path, line: point.line, word: nil))
+                })
+                .padding(.horizontal, Space.side)
+            }
             if let plan = chat.plan, !isTight {
                 PlanStrip(progress: plan).padding(.horizontal, Space.side)
             }

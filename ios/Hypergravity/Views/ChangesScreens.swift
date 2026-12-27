@@ -448,6 +448,19 @@ struct ChangesScreen: View {
                 .plainButton(HG.bad)
                 .disabled(!chat.isInReach || chat.isReviewBusy)
             }
+        } else if let reader = chat.socket.asked?.with {
+            // One button checks both: what was asked for, and the code. An older helper only reviews.
+            VStack(alignment: .leading, spacing: 0) {
+                Button(Copy.Finished.check) {
+                    Task { await chat.socket.checkAsked() }
+                }
+                .plainButton(HG.accentText)
+                .disabled(!chat.isInReach || chat.socket.asked?.asked?.state == "running")
+                Text(Copy.Finished.reads(reader.name))
+                    .type(Sized.note)
+                    .foregroundStyle(HG.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         } else if let target = chat.reviewTarget {
             let isStale = review?.isOutOfDate(for: answer.tree) == true
             Button(isStale ? Copy.Review.reviewAgain : target.buttonTitle) {
