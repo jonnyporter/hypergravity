@@ -63,7 +63,8 @@ final class PairingWork {
         let round = round
         await app.lookForPhones()
         guard !Task.isCancelled, round == self.round else { return }
-        known = Set(app.phones.map(\.id))
+        resume(with: app.phones)
+        guard arrived == nil else { return }
         // A code of the round before may allow something else.
         if round.number > 0 { await app.forgetPairingCodes() }
         while !Task.isCancelled, round == self.round, arrived == nil {
@@ -88,6 +89,12 @@ final class PairingWork {
             }
             try? await Task.sleep(for: .seconds(pause))
         }
+    }
+
+    /// A phone may have used the displayed code while the window was covered.
+    func resume(with devices: [PairedPhone]) {
+        if known == nil { known = Set(devices.map(\.id)) }
+        else { look(at: devices) }
     }
 
     /// Somebody came in who was not here before. The code has done its work.

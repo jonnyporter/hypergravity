@@ -231,7 +231,13 @@ final class RealHelperTests: XCTestCase {
         try await wait(for: "a code for the next one") { work.link != nil }
         work.look(at: app.phones)
         XCTAssertNil(work.arrived)
+        let covered = try XCTUnwrap(work.link)
         third.cancel()
+        try await comeIn(covered, at: here)
+        let resumed = Task { await work.keepFresh(app) }
+        defer { resumed.cancel() }
+        try await wait(for: "the phone that paired while hidden") { work.arrived != nil }
+        XCTAssertEqual(work.arrived?.rights, "look")
 
         // Another Mac begins with looking and has a link to take along.
         work.pair(.mac)

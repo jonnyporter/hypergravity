@@ -4435,6 +4435,17 @@ final class ModelTests: XCTestCase {
         XCTAssertFalse(app.isLoadingWorkers)
     }
 
+    func testPairingSeesAPhoneThatArrivedWhileHiddenOnlyOnce() {
+        let work = PairingWork()
+        let phone = PairedPhone(id: "p1", name: "iPhone", rights: "look", allowTerminal: false, supportsTerminal: false)
+        work.resume(with: [])
+        work.resume(with: [phone])
+        XCTAssertEqual(work.arrived?.id, phone.id)
+        work.pairAnother()
+        work.resume(with: [phone])
+        XCTAssertNil(work.arrived)
+    }
+
     func testHiddenMacWaitsForSessionChangesOnlyAfterSubscription() {
         for working in [true, false] {
             XCTAssertNil(AppModel.nextRead(visible: false, working: working, watching: true, oldPhones: false))

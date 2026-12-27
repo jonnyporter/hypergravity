@@ -2,7 +2,6 @@ import SwiftUI
 
 /// The code a phone scans, drawn by the app itself.
 struct PairView: View {
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppModel.self) private var app
 
     @State private var work: PairingWork
@@ -15,11 +14,6 @@ struct PairView: View {
     init(kind: DeviceKind = .phone, close: @escaping () -> Void = {}) {
         _work = State(initialValue: PairingWork(kind: kind))
         self.close = close
-    }
-
-    private struct Turn: Hashable {
-        let round: PairingWork.Round
-        let isConnected: Bool
     }
 
     var body: some View {
@@ -42,9 +36,9 @@ struct PairView: View {
         }
         .clipped()
         .ignoresSafeArea()
+        .background { PairingReader(work: work) }
         .windowLife()
         .macLook()
-        .task(id: Turn(round: work.round, isConnected: app.isConnected)) { await work.keepFresh(app) }
         .onChange(of: app.isConnected) { _, isConnected in if !isConnected { work.lost() } }
         .onChange(of: app.phones) { _, devices in work.look(at: devices) }
         // The code on the screen has done its work, or nobody sees it any longer.
@@ -54,13 +48,6 @@ struct PairView: View {
             Task { await app.forgetPairingCodes() }
         }
         .onDisappear { if !work.isElsewhere { Task { await app.forgetPairingCodes() } } }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
-            while !Task.isCancelled {
-                await app.lookForPhones()
-                try? await Task.sleep(for: .seconds(2))
-            }
-        }
     }
 
     private var showsCode: Bool { work.arrived == nil && work.kind == .phone }
@@ -274,3 +261,23 @@ extension PairView {
     }
 }
 #endif
+
+private struct PairingReader: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(AppModel.self) private var app
+    let work: PairingWork
+
+    var body: some View {
+        if scenePhase == .active, app.isConnected, work.arrived == nil {
+            Color.clear
+                .task(id: work.round) { await work.keepFresh(app) }
+                .task {
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(2))
+                        guard !Task.isCancelled else { return }
+                        await app.lookForPhones()
+                    }
+                }
+        }
+    }
+}
