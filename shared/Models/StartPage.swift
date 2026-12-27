@@ -112,6 +112,25 @@ enum StartPage {
         /// Where something stands already, and why it is worth a look.
         var note: String?
         let does: Does
+
+        /// The sign in front of it.
+        var icon: Icon {
+            switch id {
+            case "open": .talk
+            case "document", "summarize": .document
+            case "table": .table
+            case "tidy", "organize", "empty_project": .folder
+            case "plan": .plan
+            case "uncommitted": .changes
+            case "checks", "tests": .checks
+            case "overview": .ask
+            case "web_colors", "web_overview", "empty_web": .browser
+            case "web_mobile": .phone
+            case "empty_python": .terminal
+            // Whatever a newer helper offers is something to write.
+            default: .edit
+            }
+        }
     }
 
     static func points(in folder: String, starters: [FolderStarter], sessions: [SessionSummary]) -> [Point] {

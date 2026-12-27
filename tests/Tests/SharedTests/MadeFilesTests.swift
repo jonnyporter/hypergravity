@@ -54,6 +54,14 @@ import Testing
         #expect(try !has(ConversationDisplay.questionFolder))
     }
 
+    @Test func eachCarriesTheSignOfItsKind() {
+        #expect(MadeFiles.kind(of: file("Budget.xlsx")).icon == .table)
+        #expect(MadeFiles.kind(of: file("Talk.pptx")).icon == .slides)
+        #expect(MadeFiles.kind(of: file("make_letter.py")).icon == .file)
+        // A PDF is a document to anybody who looks at it. Everything else is told apart.
+        #expect(Set(MadeFiles.Kind.allCases.map(\.icon)).count == MadeFiles.Kind.allCases.count - 1)
+    }
+
     @Test func eachSaysWhatItIsInPlainWords() {
         #expect(MadeFiles.note(file("Budget.XLSX", size: 24_000)) == "Table, 24 KB")
         #expect(MadeFiles.note(file("notes.md", size: nil)) == "Document")

@@ -492,14 +492,13 @@ struct StartPoints: View {
     let points: [StartPage.Point]
     let text: String
     let begin: (StartPage.Point) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let isOffered = StartPage.mayFill(text, with: points)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(points.enumerated()), id: \.element.id) { index, point in
                 Button { begin(point) } label: {
                     HStack(spacing: 12) {
+                        IconView(point.icon, size: Sized.iconSmall, color: HG.dim)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(verbatim: point.label).type(.body).foregroundStyle(HG.muted)
                             if let note = point.note, !note.isEmpty { Text(verbatim: note).type(.small).foregroundStyle(HG.dim) }
@@ -517,10 +516,7 @@ struct StartPoints: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .opacity(isOffered ? 1 : 0)
-        .disabled(!isOffered)
-        .accessibilityHidden(!isOffered)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isOffered)
+        .modifier(StepsBack(isBack: !StartPage.mayFill(text, with: points)))
     }
 }
 

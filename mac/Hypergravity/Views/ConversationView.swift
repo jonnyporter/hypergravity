@@ -1512,7 +1512,7 @@ private struct BlankSession: View {
             conversation.draft = words
             window.focus()
         }
-        .frame(maxWidth: 420)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var words: some View {

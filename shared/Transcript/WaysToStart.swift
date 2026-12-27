@@ -317,3 +317,17 @@ struct FreeModel: View {
         .padding(.vertical, 3)
     }
 }
+
+/// What helps to begin leaves once somebody writes. Its place stays, so nothing jumps.
+struct StepsBack: ViewModifier {
+    let isBack: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isBack ? 0 : 1)
+            .disabled(isBack)
+            .accessibilityHidden(isBack)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isBack)
+    }
+}

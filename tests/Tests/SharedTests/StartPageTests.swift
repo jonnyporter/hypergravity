@@ -160,6 +160,18 @@ import Testing
         #expect(StartPage.starters(docs) == docs.starters && !docs.starters.isEmpty)
     }
 
+    @Test func whatCanBeBegunWithCarriesASign() {
+        let points = StartPage.points(in: WithoutProject.folder, starters: [], sessions: [])
+        #expect(points.map(\.icon) == [.document, .table, .folder, .plan])
+        // What the helper offers in a project, and what a newer one may add.
+        let offered = [
+            "uncommitted", "checks", "tests", "overview", "summarize", "organize", "web_colors", "web_mobile", "web_overview",
+            "empty_web", "empty_python", "empty_project",
+        ].map { StartPage.Point(id: $0, label: $0, does: .write($0)).icon }
+        #expect(!offered.contains(.edit))
+        #expect(StartPage.Point(id: "a_new_one", label: "New", does: .write("New")).icon == .edit)
+    }
+
     @Test func aStartingPointNeverTakesSomebodysOwnWords() {
         let points = StartPage.points(in: WithoutProject.folder, starters: [], sessions: [])
         #expect(StartPage.mayFill("", with: points))

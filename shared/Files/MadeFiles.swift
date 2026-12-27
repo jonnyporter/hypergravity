@@ -3,7 +3,25 @@ import SwiftUI
 /// What a conversation without a project has made: the files in the folder of its own. The newest stand first, and what
 /// somebody wants to have before what only helped to make it, such as a script.
 struct MadeFiles: Equatable, Sendable {
-    enum Kind: Equatable, Sendable { case document, table, slides, pdf, picture, page, audio, video, archive, folder, other }
+    enum Kind: Equatable, CaseIterable, Sendable {
+        case document, table, slides, pdf, picture, page, audio, video, archive, folder, other
+
+        /// The sign in front of its name.
+        var icon: Icon {
+            switch self {
+            case .document, .pdf: .document
+            case .table: .table
+            case .slides: .slides
+            case .picture: .picture
+            case .page: .browser
+            case .audio: .speak
+            case .video: .play
+            case .archive: .archive
+            case .folder: .folder
+            case .other: .file
+            }
+        }
+    }
 
     static let most = 4
     /// Folders that programs make for themselves.
@@ -111,9 +129,12 @@ struct MadeFilesList<Head: View, Action: View, Hold: ViewModifier>: View {
             ForEach(made.shown) { file in
                 HStack(spacing: 12) {
                     Button { look(file) } label: {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(verbatim: file.name).type(Sized.strong).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.middle)
-                            Text(verbatim: MadeFiles.note(file)).type(Sized.note).foregroundStyle(HG.muted)
+                        HStack(spacing: 12) {
+                            IconView(MadeFiles.kind(of: file).icon, size: Sized.icon, color: HG.muted)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(verbatim: file.name).type(Sized.strong).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.middle)
+                                Text(verbatim: MadeFiles.note(file)).type(Sized.note).foregroundStyle(HG.muted)
+                            }
                         }
                         .frame(maxWidth: .infinity, minHeight: Sized.rowHeight, alignment: .leading)
                         .padding(.vertical, 8)

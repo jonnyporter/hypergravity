@@ -13,6 +13,8 @@ enum Icon: String, CaseIterable, Sendable {
     case sidebar, panel, drawer, phone, mac, eye, eyeOff, key, lock, link, clock, talk, ask, bookmark
     // Pages beside a conversation
     case changes, checks, folder, file, preview, terminal, plan, browser, branch, home
+    // What a file holds
+    case document, table, slides
     case clash, request, race, tasks
 }
 
@@ -498,10 +500,28 @@ extension Icon {
         case .folder:
             let x = on(9), top = on(-7), fold = on(-3.75), low = on(7.25)
             pen.stroke([(-x, top), (-2.6, top), (0.2, fold), (x, fold), (x, low), (-x, low)], corner: 2.4, closed: true, pane: true)
-        case .file:
+        case .file, .document:
             let x = on(6.75), y = on(9), fold = on(1.25), step = x - on(1.25)
             pen.stroke([(-x, -y), (fold, -y), (x, step - y), (x, y), (-x, y)], corner: 2.4, closed: true, pane: true)
             pen.stroke([(fold, -y), (fold, step - y), (x, step - y)])
+            if self == .document {
+                let half = on(2.75), first = on(1)
+                pen.stroke([(-half, first), (half, first)])
+                pen.stroke([(-half, first + pen.clear(4)), (on(0.5), first + pen.clear(4))])
+            }
+        case .table:
+            // The first row and the first column carry the names.
+            let x = on(9), y = on(7.5), row = on(-2.75), column = on(-2.75)
+            pen.frame(-x, -y, x, y, corner: corner)
+            pen.stroke([(-x, row), (x, row)])
+            pen.stroke([(column, -y), (column, y)])
+        case .slides:
+            // A board on its stand.
+            let x = on(9), top = on(-8.75), low = on(3.75), foot = on(9)
+            pen.frame(-x, top, x, low, corner: corner)
+            pen.stroke([(on(-2), low), (on(-4.75), foot)])
+            pen.stroke([(on(2), low), (on(4.75), foot)])
+            pen.stroke([(-4.5, on(-0.25)), (-1.25, -3.75), (1.25, -1.75), (4.5, on(-5))])
         case .terminal:
             let x = on(9), y = on(7.25), h = on(2.75), low = on(3)
             pen.frame(-x, -y, x, y, corner: corner)

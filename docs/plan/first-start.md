@@ -69,7 +69,9 @@ The page with projects says more than it did: 12 of its words name the open work
 - When a session begins the box moves down to its place in the conversation, as one movement. With Reduce Motion it is simply there.
 - The one filled button is the arrow. While nobody can work, the filled one is the nearest step instead, and the arrow still takes the message.
 
-**Things to begin with** fill the box and never start anything. They step back as soon as somebody writes something of their own, so that no click can take those words away, and they are there again when the box is empty.
+**Things to begin with** fill the box and never start anything. They step back as soon as somebody writes something of their own, so that no click can take those words away, and they are there again when the box is empty. On the Mac the names of the other projects leave with them, so the box stands alone.
+
+A small sign stands in front of each: a document, a table, a folder, a plan, a bubble for a conversation to go on with. They come from the one family of `Icons.swift`, quieter than the words, and the same signs stand in front of the files that were made. Plans and models carry none, because there are no foreign logos here.
 
 | Where | What stands there |
 | --- | --- |

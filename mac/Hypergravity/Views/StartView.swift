@@ -172,8 +172,7 @@ struct StartView: View {
                     .padding(.horizontal, 16)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    points(folder: folder)
-                    others(folder: folder)
+                    toBeginWith(folder: folder)
                     ReachHint().padding(.horizontal, 12).padding(.top, 6)
                 }
             }
@@ -250,9 +249,11 @@ struct StartView: View {
     }
 
     @ViewBuilder
-    private func points(folder: String) -> some View {
+    private func toBeginWith(folder: String) -> some View {
         let points = StartPage.points(in: folder, starters: starters, sessions: app.sessions)
         if !points.isEmpty { StartPoints(points: points, text: window.new.text, begin: begin) }
+        // The box names the folder too, and other folders behind it.
+        others(folder: folder).modifier(StepsBack(isBack: !StartPage.mayFill(window.new.text, with: points)))
     }
 
     private func begin(_ point: StartPage.Point) {
@@ -303,19 +304,14 @@ struct StartPoints: View {
     let points: [StartPage.Point]
     let text: String
     let begin: (StartPage.Point) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let isOffered = StartPage.mayFill(text, with: points)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(points) { point in
                 StartRow(point: point) { begin(point) }
             }
         }
-        .opacity(isOffered ? 1 : 0)
-        .disabled(!isOffered)
-        .accessibilityHidden(!isOffered)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isOffered)
+        .modifier(StepsBack(isBack: !StartPage.mayFill(text, with: points)))
     }
 }
 
@@ -328,6 +324,7 @@ private struct StartRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
+                IconView(point.icon, size: Sized.iconSmall, color: isOver ? HG.muted : HG.dim)
                 Text(verbatim: point.label)
                     .type(.macRow)
                     .foregroundStyle(isOver ? HG.ink : HG.muted)
