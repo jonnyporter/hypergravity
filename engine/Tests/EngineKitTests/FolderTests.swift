@@ -126,6 +126,21 @@ struct FolderTests {
         #expect(await talk.waits { news() == [talk.path(), talk.path("work")] })
     }
 
+    @Test("Retiring the last folder watcher lets the engine close its database")
+    func releaseAfterWatching() async throws {
+        var owner: Talk? = try Talk()
+        weak var retired = owner?.engine
+        if let talk = owner {
+            let watched = await talk.ask("watch", ["paths": [talk.path()]])
+            #expect(watched.ok.paths.items.count == 1)
+            let removed = await talk.ask("watch", ["paths": [String]()])
+            #expect(removed.error.isNull)
+            await talk.engine.close()
+        }
+        owner = nil
+        #expect(retired == nil)
+    }
+
     @Test("A change in the last moment before the list of folders is a new one is told, too")
     func changeBeforeANewList() async throws {
         let talk = try Talk("copy work")
