@@ -199,6 +199,8 @@ class Codex:
                 "cwd": self._turn.folder,
                 "model": model,
                 "approvalPolicy": asks,
+                # Without this, Codex lets a model of its own say yes or no, and nobody here ever hears the question.
+                "approvalsReviewer": "user",
                 "sandbox": kinds.get(sandbox, "danger-full-access"),
                 "developerInstructions": FOR_AGENTS,
             }
@@ -230,6 +232,7 @@ class Codex:
                 "cwd": self._turn.folder,
                 "model": model,
                 "approvalPolicy": asks,
+                "approvalsReviewer": "user",
                 "sandboxPolicy": policy,
                 "summary": "detailed",
             }
