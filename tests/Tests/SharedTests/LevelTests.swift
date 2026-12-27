@@ -4,6 +4,27 @@ import Testing
 @testable import Shared
 
 struct LevelTests {
+    @Test func windowFitFollowsEachResize() {
+        var fit = WindowFit()
+        for size in [CGSize(width: 320, height: 568), CGSize(width: 466, height: 678), CGSize(width: 678, height: 466)] {
+            fit.size = size
+            #expect(fit.sidebar == nil)
+        }
+        for size in [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669), CGSize(width: 1024, height: 768)] {
+            fit.size = size
+            #expect((fit.sidebar ?? 0) >= 220)
+            fit.largeText = true
+            #expect(fit.sidebar == nil)
+            fit.largeText = false
+        }
+        fit = WindowFit(size: CGSize(width: 951, height: 669), bent: true)
+        #expect(fit.sidebar == nil)
+        #expect(fit.readingHeight(available: 669) == 314.5)
+        #expect(fit.readingHeight(available: 390) == nil)
+        fit.size = CGSize(width: 669, height: 951)
+        #expect(fit.sidebar == 314.5)
+        #expect(fit.gap == 40)
+    }
 
     @Test func onlyOfferedModelsShowFast() throws {
         let json = """

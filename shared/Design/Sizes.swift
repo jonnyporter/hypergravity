@@ -5,6 +5,46 @@ extension EnvironmentValues {
     @Entry var bottomSpace: CGFloat = Space.bottom
 }
 
+/// The window before the keyboard takes space. Hinge status has no crease coordinates.
+struct WindowFit: Equatable {
+    var size: CGSize = .zero
+    var bent = false
+    var largeText = false
+
+    var across: Bool { bent && size.width > size.height }
+    var sidebar: CGFloat? {
+        guard !largeText, !across, size.width >= 640, size.height >= 500 else { return nil }
+        return bent ? size.width / 2 - 20 : min(320, (size.width * 0.33).rounded())
+    }
+    var gap: CGFloat { bent ? 40 : 1 }
+
+    func readingHeight(available: CGFloat) -> CGFloat? {
+        guard across, available > size.height / 2 + 96 else { return nil }
+        return max(0, size.height / 2 - 20)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var windowFit = WindowFit()
+}
+
+/// Keep the detail in the same position in the view tree through every resize.
+struct ReadingColumns<Index: View, Detail: View>: View {
+    @Environment(\.windowFit) private var fit
+    @ViewBuilder let index: () -> Index
+    @ViewBuilder let detail: () -> Detail
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let width = fit.sidebar {
+                index().frame(width: width).clipped()
+                HG.rule.frame(width: fit.gap)
+            }
+            detail().frame(maxWidth: .infinity)
+        }
+    }
+}
+
 enum ScreenWidth {
     /// Text does not get wider than this on an iPad or a phone held sideways.
     static let column: CGFloat = 640

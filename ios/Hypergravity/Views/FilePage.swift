@@ -194,9 +194,10 @@ private struct PhonePicture: View {
 /// The files of a session, and one field that finds both names and words.
 struct FilesScreen: View {
     @ObservedObject var chat: ChatModel
+    @Binding var search: String
+    var besideFile = false
 
     @EnvironmentObject private var navigator: Navigator
-    @State private var search = ""
     @State private var names: [FoundFile]?
     @State private var lines: [FoundLine] = []
     @FocusState private var isSearching: Bool
@@ -204,7 +205,11 @@ struct FilesScreen: View {
     var body: some View {
         let files = PhoneFiles.of(chat.client), place = FilePlace.session(chat.session.id), tree = files.tree(place)
         VStack(spacing: 0) {
-            ScreenHead(title: Copy.Files.title)
+            if besideFile {
+                Text(Copy.Files.title).type(.bar).frame(minHeight: 50).accessibilityAddTraits(.isHeader)
+            } else {
+                ScreenHead(title: Copy.Files.title)
+            }
             TextField("", text: $search, prompt: Text(Copy.Files.searchBoth).foregroundStyle(HG.dim))
                 .type(.body)
                 .foregroundStyle(HG.ink)
@@ -258,7 +263,10 @@ struct FilesScreen: View {
         }
     }
 
-    private func open(_ path: String, _ line: Int? = nil) { navigator.open(.chatFile(chat, path: path, line: line, word: line == nil ? nil : search.trimmingCharacters(in: .whitespaces))) }
+    private func open(_ path: String, _ line: Int? = nil) {
+        let route = Route.chatFile(chat, path: path, line: line, word: line == nil ? nil : search.trimmingCharacters(in: .whitespaces))
+        if besideFile { navigator.replaceTop(with: route) } else { navigator.open(route) }
+    }
 
     private func line(_ title: String, _ note: String, isCode: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {

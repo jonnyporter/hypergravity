@@ -96,56 +96,60 @@ struct ChangesScreen: View {
                     MultiRepoChangesContent(chat: chat, model: multi, canRestore: canRestore)
                 } else {
                     ScrollViewReader { proxy in
-                        VStack(spacing: 0) {
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    heading
-                                    notices
-                                    if isFinding, showsFindButton {
-                                        findBar
-                                    }
-                                    if let answer {
-                                        if supportsStep3, answer.isGitRepo, !answer.files.isEmpty {
-                                            reviewSummary(answer, proxy: proxy)
+                        ReadingColumns {
+                            changeIndex(proxy)
+                        } detail: {
+                            VStack(spacing: 0) {
+                                ScrollView {
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        heading
+                                        notices
+                                        if isFinding, showsFindButton {
+                                            findBar
                                         }
-                                        if !answer.files.isEmpty { readSummary(answer) }
-                                        fileList(answer, proxy: proxy)
-                                        if answer.isGitRepo, canRestore {
-                                            Button { navigator.open(.chatRestore(chat)) } label: {
-                                                LinkRowLabel(
-                                                    title: Copy.Restore.name, note: Copy.Screen.labelBackToBeforeAnEarlierMessage,
-                                                    hasRule: !filteredFiles.isEmpty && filteredFiles.last?.path != openPath
-                                                )
+                                        if let answer {
+                                            if supportsStep3, answer.isGitRepo, !answer.files.isEmpty {
+                                                reviewSummary(answer, proxy: proxy)
                                             }
-                                            .buttonStyle(.row)
-                                            .padding(.horizontal, Space.side)
-                                            .accessibilityElement(children: .combine)
-                                            .accessibilityAddTraits(.isButton)
+                                            if !answer.files.isEmpty { readSummary(answer) }
+                                            fileList(answer, proxy: proxy)
+                                            if answer.isGitRepo, canRestore {
+                                                Button { navigator.open(.chatRestore(chat)) } label: {
+                                                    LinkRowLabel(
+                                                        title: Copy.Restore.name, note: Copy.Screen.labelBackToBeforeAnEarlierMessage,
+                                                        hasRule: !filteredFiles.isEmpty && filteredFiles.last?.path != openPath
+                                                    )
+                                                }
+                                                .buttonStyle(.row)
+                                                .padding(.horizontal, Space.side)
+                                                .accessibilityElement(children: .combine)
+                                                .accessibilityAddTraits(.isButton)
+                                            }
+                                        }
+                                        if isBottomInPage {
+                                            bottomActions
+                                                .padding(.horizontal, Space.side)
+                                                .padding(.top, 24)
                                         }
                                     }
-                                    if isBottomInPage {
-                                        bottomActions
-                                            .padding(.horizontal, Space.side)
-                                            .padding(.top, 24)
-                                    }
-                                }
-                                .frame(maxWidth: ScreenWidth.column, alignment: .leading)
-                                .frame(maxWidth: .infinity)
-                                .padding(.bottom, 24)
-                                .goesOnBelow($goesOn, room: 24)
-                            }
-                            .scrollBounceBehavior(.basedOnSize)
-                            .scrollDismissesKeyboard(.interactively)
-                            .pullForNews { await load() }
-
-                            if !isBottomInPage {
-                                bottomActions
-                                    .padding(.horizontal, Space.side)
-                                    .padding(.top, 10)
-                                    .padding(.bottom, bottomSpace)
-                                    .frame(maxWidth: ScreenWidth.column)
+                                    .frame(maxWidth: ScreenWidth.column, alignment: .leading)
                                     .frame(maxWidth: .infinity)
-                                    .ruledOff(goesOn)
+                                    .padding(.bottom, 24)
+                                    .goesOnBelow($goesOn, room: 24)
+                                }
+                                .scrollBounceBehavior(.basedOnSize)
+                                .scrollDismissesKeyboard(.interactively)
+                                .pullForNews { await load() }
+
+                                if !isBottomInPage {
+                                    bottomActions
+                                        .padding(.horizontal, Space.side)
+                                        .padding(.top, 10)
+                                        .padding(.bottom, bottomSpace)
+                                        .frame(maxWidth: ScreenWidth.column)
+                                        .frame(maxWidth: .infinity)
+                                        .ruledOff(goesOn)
+                                }
                             }
                         }
                         .onAppear {
@@ -786,6 +790,30 @@ struct ChangesScreen: View {
                 openStartsExpanded = false
             }
             if answer.isGitRepo, answer.files.isEmpty { await git.look() }
+        }
+    }
+
+    private func changeIndex(_ proxy: ScrollViewProxy) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(filteredFiles.enumerated()), id: \.offset) { _, file in
+                    let selected = file.path == openPath
+                    Button {
+                        openFile(file.path, expanded: false, proxy: proxy)
+                    } label: {
+                        Text(verbatim: file.path)
+                            .type(.body)
+                            .foregroundStyle(HG.ink)
+                            .lineLimit(3)
+                            .truncationMode(.middle)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .background(selected ? HG.raised : HG.background)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
         }
     }
 

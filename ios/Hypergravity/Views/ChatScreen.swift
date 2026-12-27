@@ -1,5 +1,41 @@
 import SwiftUI
 
+struct SessionIndex: View {
+    @ObservedObject var chat: ChatModel
+    @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var navigator: Navigator
+    @EnvironmentObject private var tips: TipJarManager
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(app.sessions.filter { !$0.isArchived }) { session in
+                        let selected = session.id == chat.session.id
+                        Button {
+                            if !selected { navigator.openSession(id: session.id, in: app, tipJar: tips) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(session.workspaceName).type(.label).foregroundStyle(HG.muted).lineLimit(1)
+                                Text(session.title).type(.body).foregroundStyle(HG.ink).lineLimit(3)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(selected ? HG.raised : HG.background)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .id(session.id)
+                    }
+                }
+            }
+            .onAppear { proxy.scrollTo(chat.session.id, anchor: .center) }
+        }
+        .background(HG.background)
+    }
+}
+
 /// One session: what was said, what it did, and the field to answer in.
 struct ChatScreen: View {
     @ObservedObject var chat: ChatModel
@@ -11,6 +47,7 @@ struct ChatScreen: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @FocusState private var isTyping: Bool
+    @Environment(\.windowFit) private var fit
     @State private var height: CGFloat = 800
     @AppStorage(ConversationDisplay.quietKey) private var quietSteps = false
     @State private var showsReach = false
@@ -44,7 +81,7 @@ struct ChatScreen: View {
     }
 
     /// While the keyboard is open on a small phone, or with very large text.
-    private var isTight: Bool { isTyping && (typeSize.isAccessibilitySize || height < 440) }
+    private var isTight: Bool { isTyping && (typeSize.isAccessibilitySize || fit.across || height < 440) }
 
     private var planSteps: [PlanStep] {
         chat.socket.planSteps.isEmpty ? chat.session.planSteps : chat.socket.planSteps
@@ -122,92 +159,12 @@ struct ChatScreen: View {
 
     var body: some View {
         let look = WorkSteps.Look(chat.work, isHere: isOnTop && scenePhase == .active && !showsReach && !showsTip)
+        let reading = fit.readingHeight(available: height)
         VStack(spacing: 0) {
-            head
-            if !isTight, setupStrip.isVisible {
-                SetupStatusStrip(
-                    strip: setupStrip,
-                    isRetrying: isRetryingSetup,
-                    isInReach: chat.isInReach,
-                    error: setupError,
-                    onOpenOutput: {
-                        navigator.openTerminal(for: chat, tabID: setupStrip.status?.terminalID)
-                    },
-                    onRetry: {
-                        Task { await retrySetup() }
-                    },
-                    onDismiss: {
-                        setupError = nil
-                        setupStrip.dismiss()
-                    }
-                )
-            }
-            if !isTight, !chat.agreed.isUnsupported, let agreed = chat.agreed.agreed, !agreed.isEmpty || !agreed.failedTries.isEmpty {
-                AgreedStrip(agreed: chat.agreed, isInReach: chat.isInReach, onEdit: chat.voice.cancelAll)
-            }
-            if !isTight {
-                if let move = activeMove {
-                    MoveStatusBanner(
-                        move: move,
-                        rights: appState.deviceRights,
-                        places: appState.places,
-                        isForking: isForking,
-                        problem: forkProblem,
-                        onFork: { Task { await forkSessionHere() } }
-                    )
-                }
-                if chat.running == .switch || chat.running == .cleanSwitch {
-                    HandingOverBanner(
-                        targetName: handoverTargetName,
-                        step: HandOverTranscriptLine.activeStep(running: chat.running, work: chat.work)
-                    )
-                } else if HandOverTranscriptLine.shouldShowStandaloneBanner(
-                    messages: chat.socket.messages,
-                    handover: chat.work?.handover
-                ), let handover = chat.work?.handover {
-                    HandOverNoticeLine(handover: handover, agents: appState.agents)
-                }
-                if chat.work?.race != nil || chat.work?.group != nil || canSplitPlan {
-                    workersContextStrip
-                }
-            }
-            Conversation(chat: chat, onResetCare: { Task { await resetCare() } })
-            if !isTight {
-                PendingCommentsStrip(count: chat.pendingComments.count) {
-                    chat.openChangesAtFirstComment()
-                    navigator.open(.chatChanges(chat))
-                }
-                if !pendingSuggestions.isEmpty {
-                    GuestSuggestionsStrip(
-                        suggestions: pendingSuggestions,
-                        rights: appState.deviceRights,
-                        support: appState.guestsSupport,
-                        isWritableHere: isWritableHere,
-                        busyID: suggestionBusyID,
-                        problems: suggestionProblems,
-                        onAccept: { suggestion in
-                            Task { await handleSuggestion(suggestion, action: .accept) }
-                        },
-                        onDismiss: { suggestion in
-                            Task { await handleSuggestion(suggestion, action: .dismiss) }
-                        }
-                    )
-                }
-                QuickAnswerStrip(chat: chat)
-            }
-            if let source = chat.linkSource {
-                HStack {
-                    Text(source).type(.small).foregroundStyle(HG.muted)
-                    Button(GlanceCopy.linkClear) { chat.draft = ""; chat.linkSource = nil }
-                        .buttonStyle(.quiet(HG.accentText))
-                }.padding(.horizontal, Space.side)
-            }
-            QuoteLinks(text: chat.draft, socket: chat.socket) { chat.jump(to: $0) }
-            ComposerBar(chat: chat, showsReach: $showsReach, isTyping: $isTyping, isTight: isTight)
-                .disabled(!isWritableHere)
-                .opacity(isWritableHere ? 1 : 0.6)
-                // It takes what it needs, the conversation gets the rest.
-                .layoutPriority(1)
+            readingPane
+                .frame(maxHeight: reading)
+            if reading != nil { Spacer(minLength: fit.gap) }
+            controls
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .screen()
@@ -519,6 +476,103 @@ struct ChatScreen: View {
     private func offerTip() {
         guard tipJar.shouldPresentTipPrompt, !tipJar.hasDonated, isOnTop, !showsReach, !chat.isWorking else { return }
         showsTip = true
+    }
+
+    private var readingPane: some View {
+        VStack(spacing: 0) {
+            head
+            if !isTight, setupStrip.isVisible {
+                SetupStatusStrip(
+                    strip: setupStrip,
+                    isRetrying: isRetryingSetup,
+                    isInReach: chat.isInReach,
+                    error: setupError,
+                    onOpenOutput: {
+                        navigator.openTerminal(for: chat, tabID: setupStrip.status?.terminalID)
+                    },
+                    onRetry: {
+                        Task { await retrySetup() }
+                    },
+                    onDismiss: {
+                        setupError = nil
+                        setupStrip.dismiss()
+                    }
+                )
+            }
+            if !isTight, !chat.agreed.isUnsupported, let agreed = chat.agreed.agreed, !agreed.isEmpty || !agreed.failedTries.isEmpty {
+                AgreedStrip(agreed: chat.agreed, isInReach: chat.isInReach, onEdit: chat.voice.cancelAll)
+            }
+            if !isTight {
+                if let move = activeMove {
+                    MoveStatusBanner(
+                        move: move,
+                        rights: appState.deviceRights,
+                        places: appState.places,
+                        isForking: isForking,
+                        problem: forkProblem,
+                        onFork: { Task { await forkSessionHere() } }
+                    )
+                }
+                if chat.running == .switch || chat.running == .cleanSwitch {
+                    HandingOverBanner(
+                        targetName: handoverTargetName,
+                        step: HandOverTranscriptLine.activeStep(running: chat.running, work: chat.work)
+                    )
+                } else if HandOverTranscriptLine.shouldShowStandaloneBanner(
+                    messages: chat.socket.messages,
+                    handover: chat.work?.handover
+                ), let handover = chat.work?.handover {
+                    HandOverNoticeLine(handover: handover, agents: appState.agents)
+                }
+                if chat.work?.race != nil || chat.work?.group != nil || canSplitPlan {
+                    workersContextStrip
+                }
+            }
+            Conversation(chat: chat, onResetCare: { Task { await resetCare() } })
+        }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 0) {
+            if !isTight {
+                PendingCommentsStrip(count: chat.pendingComments.count) {
+                    chat.openChangesAtFirstComment()
+                    navigator.open(.chatChanges(chat))
+                }
+                if !pendingSuggestions.isEmpty {
+                    GuestSuggestionsStrip(
+                        suggestions: pendingSuggestions,
+                        rights: appState.deviceRights,
+                        support: appState.guestsSupport,
+                        isWritableHere: isWritableHere,
+                        busyID: suggestionBusyID,
+                        problems: suggestionProblems,
+                        onAccept: { suggestion in
+                            Task { await handleSuggestion(suggestion, action: .accept) }
+                        },
+                        onDismiss: { suggestion in
+                            Task { await handleSuggestion(suggestion, action: .dismiss) }
+                        }
+                    )
+                }
+                QuickAnswerStrip(chat: chat)
+            }
+            if let source = chat.linkSource {
+                HStack {
+                    Text(source).type(.small).foregroundStyle(HG.muted)
+                    Button(GlanceCopy.linkClear) { chat.draft = ""; chat.linkSource = nil }
+                        .buttonStyle(.quiet(HG.accentText))
+                }.padding(.horizontal, Space.side)
+            }
+            QuoteLinks(text: chat.draft, socket: chat.socket) { chat.jump(to: $0) }
+            ComposerBar(chat: chat, showsReach: $showsReach, isTyping: $isTyping, isTight: isTight)
+                .disabled(!isWritableHere)
+                .opacity(isWritableHere ? 1 : 0.6)
+                // It takes what it needs, the conversation gets the rest.
+                .layoutPriority(1)
+        }
+        .frame(maxWidth: ScreenWidth.column)
+        .layoutPriority(1)
     }
 
     private var head: some View {
