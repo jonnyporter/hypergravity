@@ -67,3 +67,98 @@ async def test_only_an_exact_npm_release(tmp_path: Path, monkeypatch: pytest.Mon
     latest = "1.10.2 extra"
     with pytest.raises(ValueError):
         await updates.check("pi", "pi", str(program), "1.9.1", str(tmp_path))
+
+
+@pytest.mark.parametrize("manager", ["pnpm", "bun", "volta", "formula", "cask", "claude", "codex", "opencode", "kiro",
+                                     "grok", "fx", "copilot", "antigravity"])
+async def test_only_the_manager_that_owns_the_program(
+    manager: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    agent = manager if manager in updates.NATIVE else "codex"
+    name = {"kiro": "kiro-cli", "antigravity": "agy"}.get(agent, agent)
+    package = updates.PACKAGES.get(agent, "")
+    folder = tmp_path / ".local/bin"
+    real = tmp_path / "node_modules" / package / "bin" / name
+    tool = manager
+    if manager == "volta":
+        folder = tmp_path / ".volta/bin"
+    if manager in ("formula", "cask"):
+        tool = "brew"
+        real = tmp_path / ("Cellar" if manager == "formula" else "Caskroom") / agent / "1.0.0" / name
+    if manager == "claude":
+        real = tmp_path / ".local/share/claude/versions/1.0.0"
+    if manager == "codex":
+        real = tmp_path / ".codex/packages/standalone/releases/1.0.0/bin/codex"
+    if manager == "opencode":
+        folder = tmp_path / ".opencode/bin"
+        real = folder / name
+    if manager == "grok":
+        folder = tmp_path / ".grok/bin"
+        real = tmp_path / ".grok/downloads/grok-darwin-arm64"
+    if manager in {"kiro", "fx", "copilot", "antigravity"}:
+        real = folder / name
+    real.parent.mkdir(parents=True)
+    real.touch(mode=0o755)
+    folder.mkdir(parents=True, exist_ok=True)
+    link = folder / name
+    if manager == "volta":
+        link.touch(mode=0o755)
+    elif real != link:
+        link.symlink_to(real)
+    if manager not in updates.NATIVE:
+        (folder / tool).touch(mode=0o755)
+
+    async def run(argv: list[str], env: dict[str, str], limit: int, *, cwd: str) -> tuple[int, str, str]:
+        if argv[1] == "--help":
+            return 0, updates.NATIVE[agent], ""
+        if argv[-1] in {"https://x.ai/cli/stable", "https://releases.fx.sh/latest.txt"}:
+            return 0, "1.2.3", ""
+        if "/manifests/darwin_" in argv[-1]:
+            return 0, json.dumps({"url": "https://example.org/antigravity-cli/1.2.3-111/cli.tar.gz"}), ""
+        if argv[0] == "/usr/bin/curl":
+            assert argv[-1].startswith(updates.REGISTRY)
+            return 0, json.dumps({"name": package, "version": "1.2.3"}), ""
+        if argv[1:3] == ["update", "--check"]:
+            return 0, "Update available: 1.2.3", ""
+        if argv[1] == "which":
+            return 0, str(real), ""
+        if argv[1] in ("bin", "pm"):
+            return 0, str(folder), ""
+        if manager == "pnpm":
+            return 0, json.dumps([{"dependencies": {package: {}}}]), ""
+        if argv[2] != "--" + manager:
+            return 1, "", ""
+        if argv[1] == "list":
+            return 0, str(real), ""
+        return 0, json.dumps({
+            "formulae": [{"name": agent, "installed": [{}], "versions": {"stable": "1.2.3"}, "bottle": True}],
+            "casks": [{"token": agent, "installed": "1.0.0", "version": "1.2.3", "artifacts": [{"binary": [name]}]}],
+        }), ""
+
+    monkeypatch.setattr(updates.process, "run", run)
+    offer = await updates.check(agent, name, str(link), "1.0.0", str(folder))
+    assert offer and offer.latest == "1.2.3" and not offer.manual
+    assert offer.command.startswith((name if manager in updates.NATIVE else tool) + " ")
+    monkeypatch.setattr(updates, "writable", lambda p: False)
+    copy = await updates.check(agent, name, str(link), "1.0.0", str(folder))
+    assert copy and copy.manual and copy.command == offer.command
+    assert await updates.check(agent, name, str(tmp_path / "other" / name), "1.0.0", str(folder)) is None
+
+
+def test_a_manual_update_can_only_be_copied(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    catalog = client.app.state.agent.agents
+    path = "/api/agents/claude/update"
+    offer = updates.Offer("1.0.0", "1.0.1", "claude update", (), time.monotonic() + 30, "claude", manual=True)
+
+    async def release(id: str) -> updates.Offer:
+        catalog.offers[id] = offer
+        return offer
+
+    monkeypatch.setattr(catalog, "release", release)
+    assert client.get(path).json() == {"latest": "1.0.1", "manager": "claude", "copy": "claude update"}
+    assert client.post("/api/sure", json={"method": "POST", "path": path, "body": {}}).status_code == 409
+    assert client.post(path, json={}).status_code == 409
+    assert not client.app.state.terminals.list_terminals("install-claude")

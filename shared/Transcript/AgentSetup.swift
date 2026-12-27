@@ -150,10 +150,16 @@ struct AgentProgramButton: View {
     @State private var busy = false
     @State private var output = ""
     @State private var latest: String?
-    private struct Release: Decodable { let latest: String? }
+    @State private var manager: String?
+    private struct Release: Decodable {
+        let latest: String?
+        let manager: String?
+        let copy: String?
+    }
 
     var body: some View {
         VStack(alignment: .leading) {
+            if let manager { Text(verbatim: manager).font(.caption) }
             if let latest {
                 Text(Copy.Agents.versions(agent.version ?? "", latest)).font(.caption)
             }
@@ -186,8 +192,13 @@ struct AgentProgramButton: View {
             if updating {
                 guard latest != nil else {
                     let release: Release = try await client.send(method: "GET", path: "/api/agents/\(id)/update")
-                    latest = release.latest
-                    output = latest == nil ? Copy.Agents.noUpdate : ""
+                    manager = release.manager
+                    if let command = release.copy {
+                        output = Copy.Agents.versions(agent.version ?? "", release.latest ?? "") + "\n" + command
+                    } else {
+                        latest = release.latest
+                        output = latest == nil ? Copy.Agents.noUpdate : ""
+                    }
                     return
                 }
                 latest = nil

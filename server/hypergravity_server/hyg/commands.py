@@ -1980,6 +1980,11 @@ async def agents(desk: Desk) -> int:
                 tab = await desk.mac.post(f"/api/agents/{id}/install", {})
             else:
                 release = await desk.mac.get(f"/api/agents/{id}/update")
+                if manager := release.get("manager"):
+                    screen.tell(f"{id} · {manager}")
+                if command := release.get("copy"):
+                    screen.tell(f"{id} → {release['latest']}   {command}")
+                    return DONE
                 if not release.get("latest"):
                     screen.tell(i18n.t("hyg.no_update", "No update found."))  # words: draft
                     return DONE

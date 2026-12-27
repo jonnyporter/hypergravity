@@ -508,7 +508,12 @@ def register_terminal_routes(
             offer = await catalog.release(id)
         except (AgentProblem, OSError, TimeoutError, ValueError) as exc:
             raise HTTPException(503, words.SURE_UNAVAILABLE) from exc
-        return {"latest": offer.latest if offer and catalog.offers.get(id) == offer else None}
+        if offer is None:
+            raise HTTPException(409, words.SURE_UNAVAILABLE)
+        if catalog.offers.get(id) != offer:
+            return {"latest": None, "manager": offer.manager}
+        return {"latest": offer.latest, "manager": offer.manager,
+                "copy": offer.command if offer.copy_only else None}
 
     @app.post("/api/agents/{id}/update", dependencies=terminal_guards)
     async def update_agent(id: str, request: Request) -> dict[str, Any]:
@@ -525,7 +530,8 @@ def register_terminal_routes(
             await recheck(request)
             offer = catalog.offers.get(id)
             spec = ADAPTERS.get(id)
-            if not spec or not offer or offer.marks != marks_of(spec.program, path) + marks_of("npm", path):
+            if (not spec or not offer or offer.copy_only
+                    or offer.marks != marks_of(spec.program, path) + marks_of(offer.manager, path)):
                 raise HTTPException(409, words.SURE_CHANGED)
             if getattr(state, "terminals_closing", False):
                 raise HTTPException(503, words.SURE_UNAVAILABLE)
@@ -539,9 +545,13 @@ def register_terminal_routes(
                 if any(state.agent.using_agent(s, ids) for s in sessions):
                     raise HTTPException(409, words.AGENT_RUNNING_UNDO)
                 state.terminals.logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                command = offer.command
+                if offer.folders:
+                    command = ("CI=1 GIT_TERMINAL_PROMPT=0 SUDO_ASKPASS=/usr/bin/false "
+                               "HOMEBREW_NO_AUTO_UPDATE=1 " + command + " </dev/null")
                 term = await state.terminals.create(
                     "install-" + id, state.terminals.logs_dir, title=spec.name, shell="/bin/bash",
-                    setup_command=offer.command, setup_path=path,
+                    setup_command=command, setup_path=path,
                 )
             except BaseException:
                 catalog.updating.pop(id, None)

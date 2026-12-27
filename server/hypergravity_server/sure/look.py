@@ -346,7 +346,7 @@ async def look(
         from ..agents.adapters import ADAPTERS
 
         offer = state.agent.agents.offers.get(path["id"])
-        if not offer or offer.expires < monotonic():
+        if not offer or offer.copy_only or offer.expires < monotonic():
             raise HTTPException(409, words.SURE_CHANGED)
         spec = ADAPTERS[path["id"]]
         view.subject = spec.name

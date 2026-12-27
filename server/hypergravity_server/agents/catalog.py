@@ -417,13 +417,13 @@ class AgentCatalog:
         return await self._ensure_known(id) is not None
 
     async def release(self, id: str) -> updates.Offer | None:
-        if id not in updates.PACKAGES:
+        if id not in updates.SUPPORTED:
             return None
         known = await self._checked(id)
         if not known.place or known.place.app or not known.info.version:
             return None
-        offer = await updates.check(id, ADAPTERS[id].program, known.place.program, known.info.version, await search_path())
         self.offers.pop(id, None)
+        offer = await updates.check(id, ADAPTERS[id].program, known.place.program, known.info.version, await search_path())
         if offer and updates.version(offer.latest) > updates.version(offer.current):
             self.offers[id] = offer
         return offer
@@ -592,8 +592,8 @@ class AgentCatalog:
                     kind=known.info.kind,
                     account_env=known.account_env,
                 )
-                if id in updates.PACKAGES and not other.app and found.version:
-                    found.can_check_update = f"/node_modules/{updates.PACKAGES[id]}/" in str(Path(other.program).resolve())
+                if id in updates.SUPPORTED and not other.app and found.version:
+                    found.can_check_update = True
                 if found.state == "ready":
                     info, place = found, other
                     break
