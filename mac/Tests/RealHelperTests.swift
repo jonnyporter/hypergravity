@@ -14,6 +14,8 @@ final class RealHelperTests: XCTestCase {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "server")
 
+    private var asked: SurePrompt.Present?
+
     override func setUp() async throws {
         let python = Self.server.appending(path: ".venv/bin/python")
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: python.path), "server/.venv is missing")
@@ -27,9 +29,18 @@ final class RealHelperTests: XCTestCase {
         let start = Int.random(in: 20000...50000)
         let free = await HelperProbe().freePort(after: start)
         port = try XCTUnwrap(free)
+        // Where the app asks a person first, these tests look at the facts and say yes.
+        asked = SurePrompt.presenter
+        SurePrompt.presenter = { prompt in
+            await prompt.load()
+            if prompt.finished { return nil }
+            guard prompt.ready else { throw CancellationError() }
+            return prompt.facts
+        }
     }
 
     override func tearDown() async throws {
+        SurePrompt.presenter = asked
         for supervisor in supervisors { await supervisor.stop() }
         supervisors = []
         if let folder { try? FileManager.default.removeItem(at: folder) }
