@@ -65,6 +65,7 @@ The table records the starting points on the common branch. “Some” means tha
 | Restore session mode after reading outside text | Conversation on both, hyg | Some | Ask with the sources |
 | Replace or clear an endpoint key | Settings, hyg | Some | Ask with the endpoint name and keep the value private |
 | Trust hook, allow all file changes in a session, always allow, allow site or remove lasting permission | Approval card, Work, project permissions, hyg | Some | Ask with permission |
+| Allow an app, a site, the clipboard or a folder of an app for this session | The question itself, on both | Nothing | Don't ask again, the question is the decision |
 | Turn on use of other apps after somebody turned it off for the whole Mac, add or remove allowed app or site | Computer controls, Mac Settings, hyg | Some | Ask |
 | Stop an agent working in other apps | Mac menu, badge, Control and Escape | Immediate | Keep Stop immediate |
 | Trust project checks, setup or actions, enable actions on creation or completion | Checks, project actions, terminal, hyg | Some | Ask |

@@ -590,7 +590,8 @@ class Desk:
         entry, look = self._entry, answer.get("state")
         entry.notes += answer.get("notes") or []
         said = [_NOTES[note] for note in entry.notes if note in _NOTES]
-        if entry.yes_to is not None:
+        if entry.yes_to is not None and entry.asked and entry.asked["id"]:
+            # In Bypass a yes can come without a question, and then nobody has said anything.
             said.insert(0, "The person said yes.")
         if cut_by := answer.get("cut"):
             return await self._was_cut(cut_by, said)

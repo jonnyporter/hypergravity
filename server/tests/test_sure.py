@@ -13,6 +13,7 @@ from test_routes import _ROUTES
 
 from hypergravity_server import glance, words
 from hypergravity_server.computer import words as computer_words
+from hypergravity_server.models import ApprovalRequest
 from hypergravity_server.sure.actions import CONDITIONAL, ROUTES, action
 
 CURRENT = {"X-Hypergravity-Sure": "1"}
@@ -255,6 +256,26 @@ def test_branch_and_uncommitted_edits_are_checked(client: TestClient, tmp_path: 
 ])
 def test_only_lasting_grants_and_serious_steps(route: str, body: dict[str, Any], expected: str | None) -> None:
     assert action(route, {}, body) == expected
+
+
+def test_one_yes_is_enough_for_an_app(client: TestClient, tmp_path: Path) -> None:
+    sid = session(client, tmp_path).rsplit("/", 1)[1]
+    needed = {}
+    for tool in ["app_look", "write_file"]:
+        asked = ApprovalRequest(id=f"ask_{tool}", session_id=sid, tool_call_id=tool, tool_name=tool, summary="Use Notes?", arguments_json="{}", created_at="2026-12-27T00:00:00Z")
+        client.portal.call(client.app.state.db.create_approval, asked)
+        for decision in ["approve_session", "approve_always"]:
+            proposed = {"method": "POST", "path": f"/api/approvals/{asked.id}", "body": {"decision": decision}}
+            needed[tool, decision] = client.post("/api/sure", json=proposed, headers=CURRENT).json()["required"]
+    assert needed == {
+        ("app_look", "approve_session"): False, ("app_look", "approve_always"): True,
+        ("write_file", "approve_session"): True, ("write_file", "approve_always"): True,
+    }
+    # The answer goes through without a code, as the apps send it after they have heard that none is needed.
+    said = client.post("/api/approvals/ask_app_look", json={"decision": "approve_session"}, headers=CURRENT)
+    assert "sure" not in said.json()
+    said = client.post("/api/approvals/ask_write_file", json={"decision": "approve_session"}, headers=CURRENT)
+    assert said.status_code == 409 and "sure" in said.json()
 
 
 def test_push_follows_the_approved_branch_to_one_destination(client: TestClient, tmp_path: Path) -> None:

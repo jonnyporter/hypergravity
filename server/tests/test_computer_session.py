@@ -171,7 +171,8 @@ async def test_bypass_asks_for_the_app_and_before_it_sends(
     begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch, enabled: bool,
 ) -> None:
     write = lambda told: ("app_write", {"thing": told.number('field "Email"'), "text": "jane@example.com"})  # noqa: E731
-    turns = [LOOK, write, SEND, "Done."] if enabled else [LOOK, "I can't."]
+    paid = lambda told: ("app_press", {"thing": told.number('checkbox "Paid"'), "stakes": "changes_setting"})  # noqa: E731
+    turns = [LOOK, paid, write, SEND, "Done."] if enabled else [LOOK, "I can't."]
     session = await begin(ScriptedModel(*turns), is_on=enabled, agent_mode="auto")
     original = session.runner.db.get_session
 
@@ -191,6 +192,8 @@ async def test_bypass_asks_for_the_app_and_before_it_sends(
     assert len(session.of("approval_required")) == (2 if enabled else 0)
     assert bool(stage.did("sent")) == bool(stage.asked("look")) == enabled
     if enabled:
+        # Only what somebody was asked is called their yes.
+        assert ["The person said yes." in (call.output or "") for call in await session.calls()] == [False, False, False, True]
         # "Always here" holds in Bypass too, so the next session only asks before it sends.
         other = await begin(ScriptedModel(LOOK, "Done."), agent_mode="auto")
         other.computer.allowed = session.computer.allowed
