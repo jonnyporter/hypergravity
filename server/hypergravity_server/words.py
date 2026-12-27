@@ -4748,3 +4748,7 @@ DOCTOR_LEFT = _i.Word("doctor.left", "Commands are still running after a restart
 DOCTOR_PROCESSES = _i.Word("doctor.processes", "No commands were left running by an earlier helper.")  # words: draft
 
 DOCTOR_NO_MODELS = _i.Word("doctor.empty", "No local models are set up.")  # words: draft
+
+
+def other_processes(ids: str) -> str:
+    return _i.t("process.other", "This also stops programs outside this session ({ids}).", ids=ids)  # words: draft

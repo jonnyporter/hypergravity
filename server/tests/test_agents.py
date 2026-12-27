@@ -1006,3 +1006,70 @@ async def test_shell_folder_comes_from_the_step(desk: Desk, mode: str, monkeypat
     await desk.runner.resolve_approval(asked["approval"]["id"], "reject")
     await desk.done(session)
     assert len(seen) == 3
+
+
+async def test_restore_reaches_the_ignored_file_saved_before_removal(desk: Desk) -> None:
+    from hypergravity_server.stakes import Step, judge
+
+    folder = desk.folder
+    (folder / ".gitignore").write_text("*.tmp\n")
+    for args in (["init", "-q"], ["add", ".gitignore"],
+                 ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "First"]):
+        assert await (await asyncio.create_subprocess_exec("git", *args, cwd=folder)).wait() == 0
+    path = folder / "notes.tmp"
+    path.write_text("shopping list")
+    session = await desk.session("claude", agent_mode="auto", sandbox_policy="workspace")
+    turn = AgentTurn(desk.runner, session, "run")
+    await desk.runner._note_files(session, "first", begins_run=True)
+    command = "rm -f notes.tmp"
+    assert judge(Step(command=command, folder=folder), []).needs_yes
+    await turn.step("c", "run_command", {"command": command})
+    assert await asyncio.wait_for(turn.may("c", command=command, folder=str(folder)), 5)
+    path.unlink()
+    await git_work.go_back(str(folder), session.id, "first")
+    assert path.read_text() == "shopping list"
+    for name, data in ((".env.tmp", "a"), ("big.tmp", "z" * 65537), ("note.tmp", "password=SuperSecret42")):
+        (folder / name).write_text(data)
+        assert not await turn._kept_removal(session, f"rm -f {name}", str(folder))
+
+
+async def test_only_this_sessions_unchanged_temporary_file(desk: Desk) -> None:
+    session = await desk.session("claude", agent_mode="auto", sandbox_policy="workspace")
+    other = await desk.session("claude", agent_mode="auto", sandbox_policy="workspace")
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch).resolve() / "own.txt"
+        command, remove = f"touch {path}", f"rm -f {path}"
+        folder = str(desk.folder)
+        turn = AgentTurn(desk.runner, session, "run")
+        await turn.step("write", "run_command", {"command": command})
+        assert await asyncio.wait_for(turn.may("write", command=command, folder=folder), 5)
+        path.touch()
+        await turn.end_step("write")
+        assert await desk.runner.calm_command(session, remove, folder)
+        assert not await desk.runner.calm_command(other, remove, folder)
+        path.write_text("mine now")
+        assert not await desk.runner.calm_command(session, remove, folder)
+
+
+def test_stop_only_our_children(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server.agents import owned
+
+    parents = {20: 10, 21: 20, 33: 1}
+    matches = [20, 21]
+
+    def processes(*args: str) -> list[int]:
+        if args[0] == "/usr/bin/pgrep":
+            assert args[1:] == ("-f", "node server.js")
+            return matches
+        return [parents[int(args[2])]]
+
+    monkeypatch.setattr(owned, "_ids", processes)
+    stop = 'pkill -f "node server.js"'
+    assert owned.other_targets(stop, 10) == []
+    matches.append(33)
+    assert owned.other_targets(stop, 10) == [33]
+    assert owned.other_targets("kill 21", 10) == []
+    assert owned.other_targets("kill 10", 10) == [10]
+    assert owned.other_targets("kill 33", 10) == [33]
+    for command in ("kill -1", "kill 0", "kill 21 33", "kill 21; rm x", 'pkill -f ".*"', 'pkill -f "$name"'):
+        assert owned.other_targets(command, 10) is None

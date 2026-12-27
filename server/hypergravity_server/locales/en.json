@@ -1,4 +1,5 @@
 {
+  "process.other": "This also stops programs outside this session ({ids}).",
   "sure.actions.left": "Stop leftover commands",
   "LEFT_COMMANDS": "Only commands left running by an earlier helper will stop. Unsaved work may be lost.",
   "doctor.empty": "No local models are set up.",

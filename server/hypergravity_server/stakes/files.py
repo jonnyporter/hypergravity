@@ -150,12 +150,12 @@ class Files:
 
     def is_temp(self, path: Path) -> bool:
         # A temporary folder holding a home or a checkout is real work, including its neighbours.
-        for temp in self.temps:
+        # TMPDIR itself can sit below /tmp. Its separate children are separate areas.
+        for temp in sorted(self.temps, key=lambda p: len(p.parts), reverse=True):
             if temp in path.parents:
                 area = temp / path.relative_to(temp).parts[0]
-                if self.is_inside(self.project, area) or self.is_inside(self.home, area):
-                    return False
-        return any(temp in path.parents for temp in self.temps) and not self.is_inside(path)
+                return not (self.is_inside(self.project, area) or self.is_inside(self.home, area) or self.is_inside(path))
+        return False
 
     def matches(self, arg: Arg, folder: Path | None) -> list[Arg] | None:
         """The files that a pattern stands for right now. None when there are too many, or not all of it is known."""

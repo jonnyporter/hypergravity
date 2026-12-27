@@ -138,6 +138,8 @@ class AcpAgent:
         self._peer = await start_acp(
             self._argv, self._name, self._env, self._turn.folder, self._answer, self._notice
         )
+        if isinstance(self._turn, AgentTurn):
+            self._turn.process = self._peer.process
         if self._takes_http_mcp():
             try:
                 await self._bridge.start()

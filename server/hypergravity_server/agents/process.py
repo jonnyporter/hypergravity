@@ -80,6 +80,10 @@ class AgentProcess:
         return cls(process)
 
     @property
+    def live_pid(self) -> int | None:
+        return self._process.pid if self.is_running else None
+
+    @property
     def is_running(self) -> bool:
         return self._process.returncode is None
 

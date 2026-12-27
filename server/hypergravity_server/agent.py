@@ -1082,6 +1082,9 @@ class _RunUsage:
 
 @dataclass
 class _SessionRuntime:
+    saved_before: str | None = None
+    extra_files: int = 0
+    own_temp: dict[str, tuple[int, int]] = field(default_factory=dict)
     worker: TurnWorker | None = None
     # A change of agent starts a new run. Later messages keep their place behind it.
     following: list[QueuedSteer] = field(default_factory=list)
@@ -2642,11 +2645,13 @@ class AgentRunner:
         from .stakes.facts import Step
         from .stakes.policy import judge
 
+        own = self._rt(session.id).own_temp.copy()
+
         def look() -> bool:
             project, place = Path(os.path.realpath(session.workspace_path)), Path(os.path.realpath(folder))
             if not place.is_relative_to(project):
                 return False
-            verdict = judge(Step(command=command, folder=place, project=project), ())
+            verdict = judge(Step(command=command, folder=place, project=project, own=own), ())
             if verdict.needs_yes or session.agent_mode == "auto":
                 return not verdict.needs_yes
             from .stakes.policy import project_read
@@ -3703,6 +3708,9 @@ class AgentRunner:
         """So that the files can be put back to how they were before a message, and that its own
         changes can be told from others."""
 
+        runtime = self._rt(session.id)
+        runtime.saved_before = None
+        runtime.extra_files = 0
         is_noted = False
         repos = self._session_repos(session)
 
@@ -3746,6 +3754,8 @@ class AgentRunner:
             if isinstance(problem, Exception):
                 # Work goes on without it. Going back then says that it is not possible.
                 logger.info("The files as they are were not noted: %s", problem)
+        if is_noted and len(repos) < 2:
+            runtime.saved_before = message_id
         if self.keeper is not None:
             await self.keeper.noted(session.id, is_noted)
 

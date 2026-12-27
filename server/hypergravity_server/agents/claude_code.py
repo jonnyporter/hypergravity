@@ -262,6 +262,8 @@ class ClaudeCode:
             self._process = await AgentProcess.start(
                 [self._program, *arguments, *resume], cwd=self._turn.folder, env=self._env
             )
+            if isinstance(self._turn, AgentTurn):
+                self._turn.process = self._process
             await self._process.send({
                 "type": "control_request", "request_id": "initialize",
                 "request": {"subtype": "initialize", "hooks": {

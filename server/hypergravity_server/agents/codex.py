@@ -129,6 +129,8 @@ class Codex:
             self._peer = await start_codex(
                 self._program, self._env, self._turn.folder, self._answer, self._notice
             )
+            if isinstance(self._turn, AgentTurn):
+                self._turn.process = self._peer.process
         except BaseException:
             await self._bridge.close()
             raise
