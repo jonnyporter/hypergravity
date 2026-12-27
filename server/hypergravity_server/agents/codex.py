@@ -199,6 +199,8 @@ class Codex:
                 "cwd": self._turn.folder,
                 "model": model,
                 "approvalPolicy": asks,
+                # Without this, Codex lets a model of its own say yes or no, and nobody here ever hears the question.
+                "approvalsReviewer": "user",
                 "sandbox": kinds.get(sandbox, "danger-full-access"),
                 "developerInstructions": FOR_AGENTS,
             }
@@ -230,6 +232,7 @@ class Codex:
                 "cwd": self._turn.folder,
                 "model": model,
                 "approvalPolicy": asks,
+                "approvalsReviewer": "user",
                 "sandboxPolicy": policy,
                 "summary": "detailed",
             }
@@ -706,7 +709,9 @@ class Codex:
                     parent_call_id=parent_call_id,
                     helper_name=helper,
                 )
-            allowed = await self._allowed(id, command=command, why=str(params.get("reason") or ""))
+            allowed = await self._allowed(
+                id, command=command, why=str(params.get("reason") or ""), folder=str(params.get("cwd") or "")
+            )
             return {"decision": "accept" if allowed else "decline"}
         if method == "item/fileChange/requestApproval":
             steps = self._files.get(id) or [id]
@@ -820,10 +825,10 @@ class Codex:
         raise RpcError(-32601, "Not supported")
 
     async def _allowed(
-        self, step: str, *, command: str | None = None, why: str = "", always_ask: bool = False
+        self, step: str, *, command: str | None = None, why: str = "", always_ask: bool = False, folder: str = ""
     ) -> bool:
         try:
-            return await self._turn.may(step, command=command, why=why, always_ask=always_ask)
+            return await self._turn.may(step, command=command, why=why, always_ask=always_ask, folder=folder)
         except asyncio.CancelledError:
             if (task := asyncio.current_task()) is not None and task.cancelling():
                 raise

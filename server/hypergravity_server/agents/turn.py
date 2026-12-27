@@ -1302,8 +1302,11 @@ class AgentTurn:
         command: str | None = None,
         why: str = "",
         always_ask: bool = False,
+        folder: str = "",
     ) -> bool:
-        """Whether the person allows a step, which has to be known already."""
+        """Whether the person allows a step, which has to be known already.
+
+        folder: where a command runs, when the agent says so."""
         session = await self.session_now()
         known = self._steps.get(id)
         if known is None:
@@ -1346,6 +1349,14 @@ class AgentTurn:
                     and command in ("ls", "ls -l", "ls -la", "pwd")):
                 return True
             if tool.name == "run_command" and self._runner.is_always_allowed(session, command):
+                return True
+            # In Auto a command may leave the agent's sandbox without a question when nothing is at stake in it.
+            if (
+                folder and not start_tainted and tool.name == "run_command"
+                and session.agent_mode == "auto" and session.sandbox_policy == "workspace"
+                and await self._runner.calm_command(session, command, folder)
+                and not self._runner.tainted_by(session.id)
+            ):
                 return True
 
         # Escape invisible/bidi chars and collapse newlines before storing or broadcasting.

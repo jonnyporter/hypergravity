@@ -2543,6 +2543,21 @@ class AgentRunner:
         target = record.facts.target if record and record.facts else None
         return await asyncio.to_thread(serious, command, session.workspace_path, target or "")
 
+    async def calm_command(self, session: SessionSummary, command: str | None, folder: str) -> bool:
+        """Whether nothing is at stake in a command, as far as that can be known without running it."""
+        if not command:
+            return False
+        from .stakes.facts import Step
+        from .stakes.policy import judge
+
+        def look() -> bool:
+            project, place = Path(os.path.realpath(session.workspace_path)), Path(os.path.realpath(folder))
+            if not place.is_relative_to(project):
+                return False
+            return not judge(Step(command=command, folder=place, project=project), ()).needs_yes
+
+        return await asyncio.to_thread(look)
+
     def is_always_allowed(self, session: SessionSummary, command: str | None) -> bool:
         """Whether a person said once that this project may run exactly this command."""
         if (

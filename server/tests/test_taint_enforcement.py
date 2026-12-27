@@ -728,6 +728,11 @@ async def _check_codex_restart_and_elicitation(rig: Rig) -> None:
         lines = [json.loads(line) for line in rig.desk.notes_file.read_text().splitlines()]
         resumed = [entry["params"] for entry in lines if entry.get("method") == "thread/resume"]
         assert resumed[-1]["approvalPolicy"] == "on-request"
+        # Codex would otherwise let a model of its own answer, and none of its questions would arrive here.
+        opened = ("thread/start", "thread/resume", "turn/start")
+        asked = [entry["params"] for entry in lines if entry.get("method") in opened]
+        assert len(asked) >= 6
+        assert {params.get("approvalsReviewer") for params in asked} == {"user"}
     finally:
         await live_codex.close()
 
