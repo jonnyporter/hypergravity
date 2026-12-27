@@ -135,8 +135,10 @@ else
     || { grep -E 'error:' "$BUILD_DIR/xcodebuild.log" | sort -u >&2; stop "The app did not build. All of it: $BUILD_DIR/xcodebuild.log"; }
   ditto "$BUILD_DIR/dd/Build/Products/Release/Hypergravity.app" "$NEW"
 fi
-# As for the engine: the notes for a debugger name the folder it was built in.
-strip -S "$NEW/Contents/MacOS/Hypergravity" 2>/dev/null
+# As for the engine: the notes for a debugger name the folder it was built in. The plug-ins have such notes too.
+for program in "$NEW/Contents/MacOS/Hypergravity" "$NEW"/Contents/PlugIns/*/Contents/MacOS/*(N); do
+  strip -S "$program" 2>/dev/null
+done
 mv "$HELPER" "$NEW/Contents/Resources/helper"
 cp "$STAGE/Acknowledgements.txt" "$NEW/Contents/Resources/"
 mkdir -p "$NEW/Contents/Resources/bin"
