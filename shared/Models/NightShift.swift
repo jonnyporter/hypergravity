@@ -1120,6 +1120,12 @@ struct NightTaskCreateRequest: Encodable, Equatable, Sendable {
         self.sandboxPolicy = sandboxPolicy
         self.autoApprove = autoApprove
     }
+
+    /// From a message box. Whoever is chosen there does it, and where nobody is, the night finds somebody.
+    init(project: String, prompt: String, worker: Worker?) {
+        let agent = worker.flatMap { $0.isPhone || !$0.isOnThisMac ? nil : $0.agentID }
+        self.init(project: project, prompt: prompt, preferredAgent: agent)
+    }
 }
 
 struct NightTaskCreateResponse: Decodable, Equatable, Sendable {

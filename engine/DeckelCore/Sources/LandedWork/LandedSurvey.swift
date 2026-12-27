@@ -247,6 +247,18 @@ struct LandedSurvey {
         guard !mainline.contains(where: { $0.oid == commit }) else { return nil }
         let after = Set(try await git.lines(["rev-list", "--ancestry-path", "\(commit)..\(target.oid)"]))
         guard let first = mainline.last(where: { after.contains($0.oid) }), first.parents.count > 1 else { return nil }
+        // A later fast-forward to a copy that merged the target can put all of the
+        // earlier target history on a second parent. Prefer its recorded landing.
+        let log = try await git.run(["rev-list", "--walk-reflogs", "--max-count=1000", targetName, "--"])
+        let tips = log.stdoutString.split(separator: "\n").map(String.init)
+        if let previous = tips.firstIndex(where: { $0 != commit && !after.contains($0) }), previous > 0 {
+            let landed = tips[previous - 1]
+            if landed == commit { return nil }
+            if landed != first.oid, let actual = try await git.commit(landed),
+               actual.parents.first == tips[previous], actual.parents.dropFirst().contains(commit) {
+                return actual
+            }
+        }
         return try await git.commit(first.oid)
     }
 

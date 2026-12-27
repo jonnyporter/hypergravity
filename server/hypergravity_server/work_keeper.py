@@ -433,6 +433,7 @@ class WorkKeeper:
                 else []
             ),
             helpers=self._helpers(session) if record is not None and record.limit is not None else [],
+            has_other_agent=record is not None and record.limit is not None and record.limit.agent != session.agent_id,
         )  # fmt: skip
         multi = record and len(record.repos) >= 2
         latest = self.multi.latest.get(session.id) if multi else None
@@ -2046,8 +2047,8 @@ class WorkKeeper:
                 record.seen, record.run_files, record.limit, record.guard, record.not_landed = True, 0, None, None, None
                 record.landing_pending = False
                 if effective_asked is None:
-                    record.fix_round = 0
-                    record.fix_tree = None
+                    record.fix_round = record.fix_idle = 0
+                    record.fix_tree, record.fix_seen = None, []
                     self.clear_attempted_agents(session.id)
                     live.handover = None
                 elif (
@@ -2080,8 +2081,8 @@ class WorkKeeper:
         if is_new and not is_unseen and not _has_open_files(record) and (record.facts is not None or not record.touched):
             # The work before this is settled. What comes now is a new piece, and starts here.
             if new_start != record.start:
-                record.fix_round = 0
-                record.fix_tree = None
+                record.fix_round = record.fix_idle = 0
+                record.fix_tree, record.fix_seen = None, []
                 record.guard_tree = None
                 record.guard_findings = []
                 record.excluded_parts = {}
@@ -3384,8 +3385,8 @@ class WorkKeeper:
                     all_passed = all(check.id in results and results[check.id].state == "passed" for check in chosen)
                     guard_clear = any(finding.clear for finding in active_guard_findings(record))
                     if all_passed and not guard_clear:
-                        record.fix_round = 0
-                        record.fix_tree = None
+                        record.fix_round = record.fix_idle = 0
+                        record.fix_tree, record.fix_seen = None, []
                 record.project = project
                 if before is not None and record.request is not None:
                     # Another branch has a request of its own, and what was merged or closed was about just that commit.

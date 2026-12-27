@@ -49,6 +49,8 @@ struct ChoiceButton<Content: View>: View {
     var width: CGFloat = 320
     /// The page brings its own size and margins.
     var isBare = false
+    /// Opens it from elsewhere, whenever this changes.
+    var request = 0
     @ViewBuilder let content: (_ close: @escaping () -> Void) -> Content
 
     @State private var isOpen = false
@@ -75,6 +77,7 @@ struct ChoiceButton<Content: View>: View {
         .accessibilityLabel(label)
         .accessibilityValue(words?.text ?? title)
         .popover(isPresented: $isOpen, arrowEdge: .bottom) { page }
+        .onChange(of: request) { _, _ in isOpen = true }
         #if HG_TESTING
         .onReceive(NotificationCenter.default.publisher(for: Driver.openChoice)) { note in
             if note.object as? String == choice.rawValue { Driver.shared.present(page) }

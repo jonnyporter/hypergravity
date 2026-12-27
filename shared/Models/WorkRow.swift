@@ -8,11 +8,14 @@ struct WorkRow: Equatable, Sendable {
         case step(Work.Step)
         /// The whole of an approval, where not all of it is in sight.
         case look
+        /// All who could go on, instead of the one that is offered.
+        case others
 
         var id: String {
             switch self {
             case let .step(step): return step.name
             case .look: return "look"
+            case .others: return "others"
             }
         }
 
@@ -20,6 +23,7 @@ struct WorkRow: Equatable, Sendable {
             switch self {
             case let .step(step): return step.title
             case .look: return Copy.Row.look
+            case .others: return Copy.Chooser.someoneElse
             }
         }
 
@@ -49,7 +53,7 @@ struct WorkRow: Equatable, Sendable {
         switch next {
         case let .step(step): return step.isQuiet || step.action == .stop ? nil : next
         case .look: return next
-        case nil: return nil
+        case .others, nil: return nil
         }
     }
 
@@ -167,6 +171,10 @@ extension WorkRow {
             since = work.checks?.at.flatMap(TimestampFormatter.parse)
         case .landing:
             since = work.landing?.at.flatMap(TimestampFormatter.parse)
+        case .limit where next?.action == .switch:
+            // The one that is offered is not the only one. To begin afresh with a summary is there as well.
+            also.removeAll { $0.action == .cleanSwitch }
+            also.insert(.others, at: 0)
         case .guard?:
             if line.isEmpty, let guardLine = work.guard?.line, !guardLine.isEmpty { line = guardLine }
             when = work.guard?.at.flatMap { TimestampFormatter.parse($0) != nil ? TimestampFormatter.short($0) : nil } ?? ending?.when

@@ -31,7 +31,6 @@ enum Route: Hashable {
     case newRule(editingID: String? = nil, prefilledSentence: String? = nil, projectPath: String? = nil)
     case newSession(NewSessionDraft)
     case folder(NewSessionDraft)
-    case modelForNew(NewSessionDraft)
     /// An approval looked at from the home screen, without opening its session.
     case approval(sessionID: String, approval: ApprovalRequest)
     /// An approval opened from a notification banner, loaded live by ID.
@@ -49,8 +48,6 @@ enum Route: Hashable {
     case otherApps(ChatModel)
     case chatEnv(ChatModel, only: String? = nil)
     case chatPreview(ChatModel)
-    case chatModels(ChatModel)
-    case chatLoading(ChatModel)
     case chatFolder(ChatModel)
     /// Commit and push, or a pull request with what it still needs before.
     case chatCommit(ChatModel, forRequest: Bool = false)
@@ -60,7 +57,7 @@ enum Route: Hashable {
     var chat: ChatModel? {
         switch self {
         case let .chat(chat), let .chatApproval(chat, _), let .chatQuestion(chat, _), let .chatChanges(chat),
-             let .chatWork(chat, _), let .chatFile(chat, _, _, _, _), let .chatFiles(chat), let .chatEnv(chat, _), let .chatPreview(chat), let .chatModels(chat), let .chatLoading(chat),
+             let .chatWork(chat, _), let .chatFile(chat, _, _, _, _), let .chatFiles(chat), let .chatEnv(chat, _), let .chatPreview(chat),
              let .chatFolder(chat), let .chatCommit(chat, _), let .chatRestore(chat):
             return chat
         default:
@@ -91,7 +88,7 @@ struct WhyLineTarget: Equatable, Hashable, Identifiable {
 /// Sheet targets for limits, races, split plans, and session history over relay.
 enum WorkersSheetTarget: Equatable, Hashable, Identifiable {
     case race(id: String, sessionID: String?)
-    case startRace(project: String, defaultAgentID: String?, isGitRepo: Bool)
+    case startRace(project: String, current: Worker?, isGitRepo: Bool)
     case group(id: String, sessionID: String?)
     case splitPlan(sessionID: String, project: String, isGitRepo: Bool?)
     case workerRuns(agentID: String?, agentName: String, path: String?)
@@ -99,7 +96,7 @@ enum WorkersSheetTarget: Equatable, Hashable, Identifiable {
     var id: String {
         switch self {
         case let .race(id, sessionID): return "race:\(id):\(sessionID ?? "")"
-        case let .startRace(project, defaultAgentID, isGitRepo): return "startRace:\(project):\(defaultAgentID ?? ""):\(isGitRepo)"
+        case let .startRace(project, current, isGitRepo): return "startRace:\(project):\(current?.agentID ?? ""):\(isGitRepo)"
         case let .group(id, sessionID): return "group:\(id):\(sessionID ?? "")"
         case let .splitPlan(sessionID, project, isGitRepo):
             return "splitPlan:\(sessionID):\(project):\(isGitRepo.map(String.init) ?? "unknown")"

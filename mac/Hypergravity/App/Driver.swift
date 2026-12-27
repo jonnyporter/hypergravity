@@ -159,6 +159,7 @@ final class Driver {
             switch choice {
             case let .step(step): window.take(step, now, in: conversation, desk.app)
             case .look: if let approval = now.approval { window.look(at: approval) }
+            case .others: window.askWho()
             }
         case "side":
             guard let side = WindowModel.Side(rawValue: rest) else { desk.current?.side = nil; return "closed" }

@@ -38,6 +38,7 @@ from .tools import WorkspaceSecurityError, command_profile
 from .week_report import CheckEventDraft, WeekStore
 from .work import RepoRecord
 from .work import (
+    IDLE_ROUNDS,
     Checking,
     CheckResult,
     Facts,
@@ -815,7 +816,6 @@ class WorkChecker:
         bad = [result for result in facts.results if result.check in chosen and result.state != "passed"]
         eligible = (
             project.rounds > 0
-            and record.fix_round < project.rounds
             and session.agent_mode not in ("ask", "plan")
             and record.limit is None
             and bool(facts.tree)
@@ -831,6 +831,14 @@ class WorkChecker:
         if not eligible:
             live.auto_fix_eligible = False
             return
+        mark, failures = _failure_mark(bad)
+        is_closer = mark not in record.fix_seen or failures < record.fix_best
+        idle = 0 if record.fix_round == 0 or is_closer else record.fix_idle + 1
+        if idle >= IDLE_ROUNDS:
+            record.fix_idle = idle
+            live.auto_fix_eligible = False
+            await self._keeper.save(session.id)
+            return
         failed = [
             words.failed_check(
                 chosen[result.check].command, chosen[result.check].folder, result.failed if result.is_counted else 0,
@@ -840,14 +848,19 @@ class WorkChecker:
         ]  # fmt: skip
         findings = _guard_notes(active_guard_findings(record))
         prev_round, prev_tree = record.fix_round, record.fix_tree
+        prev_progress = (record.fix_idle, record.fix_seen, record.fix_best)
         prev_follow, prev_eligible = live.checks_follow, live.auto_fix_eligible
         record.fix_round += 1
         record.fix_tree = facts.tree
+        is_first = record.fix_round == 1
+        record.fix_idle = idle
+        record.fix_seen = [mark] if is_first else [*record.fix_seen[-49:], mark]
+        record.fix_best = failures if is_first else min(record.fix_best, failures)
         attempted_round, attempted_tree = record.fix_round, record.fix_tree
         live.checks_follow = True
         live.auto_fix_eligible = True
-        asked = Asked(do="fix_checks", round=record.fix_round, of_rounds=project.rounds, auto=True)
-        message = words.fix_checks_message(failed, findings or None, record.fix_round, project.rounds)
+        asked = Asked(do="fix_checks", round=record.fix_round, auto=True)
+        message = words.fix_checks_message(failed, findings or None, record.fix_round)
         await self._keeper.save(session.id)
         # Drop our task handle before handle_user_message enters before_message in a gather child task,
         # otherwise checker.drop would cancel this coroutine mid-launch and strand active_run_id.
@@ -863,6 +876,7 @@ class WorkChecker:
                 and record.fix_tree == attempted_tree
             ):
                 record.fix_round, record.fix_tree = prev_round, prev_tree
+                record.fix_idle, record.fix_seen, record.fix_best = prev_progress
                 live.checks_follow, live.auto_fix_eligible = prev_follow, prev_eligible
                 await self._keeper.save(session.id)
             raise
@@ -874,6 +888,7 @@ class WorkChecker:
             and record.fix_tree == attempted_tree
         ):
             record.fix_round, record.fix_tree = prev_round, prev_tree
+            record.fix_idle, record.fix_seen, record.fix_best = prev_progress
             live.checks_follow, live.auto_fix_eligible = prev_follow, False
             await self._keeper.save(session.id)
 
@@ -961,6 +976,16 @@ class WorkChecker:
             return await asyncio.to_thread(folder_tree_digest, session.workspace_path)
         tree = answer.get("tree")
         return tree if isinstance(tree, str) and tree else None
+
+
+def _failure_mark(bad: list[CheckResult]) -> tuple[str, int]:
+    """What the checks said, without the numbers that differ on every run, and how much failed."""
+    said = [
+        [r.check, r.state, r.failed, sorted(r.failures or []) or [re.sub(r"\d+", "", r.first_failure or "")]]
+        for r in sorted(bad, key=lambda r: r.check)
+    ]
+    mark = hashlib.sha256(json.dumps(said).encode("utf-8", "replace")).hexdigest()[:16]
+    return mark, sum(max(1, r.failed) for r in bad)
 
 
 def _can_auto_fix_result(result: CheckResult) -> bool:

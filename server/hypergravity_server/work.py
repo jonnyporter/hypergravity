@@ -62,6 +62,10 @@ class Landed(BaseModel):
     is_replaced: bool = False
 
 
+# Fixing goes on as long as a round comes closer. So many in a row that do not, and it is the person's turn.
+IDLE_ROUNDS = 2
+
+
 class CheckResult(BaseModel):
     """What a check said about exactly one content."""
 
@@ -372,6 +376,10 @@ class WorkRecord(BaseModel):
     # Automatic check fix rounds used so far, and the tree that started the last one.
     fix_round: int = 0
     fix_tree: str | None = None
+    # Rounds in a row that came no closer, what the checks have said so far, and the fewest failures seen.
+    fix_idle: int = 0
+    fix_seen: list[str] = Field(default_factory=list)
+    fix_best: int = 0
     agreed: Agreed | None = None
     failed_tries: list[FailedTry] = Field(default_factory=list)
     seen_tests: list[str] = Field(default_factory=list)
@@ -513,6 +521,8 @@ class Now:
     others: list[ClashWith] = field(default_factory=list)
     # Who could take over when a limit is used up: id, name, part that is left.
     helpers: list[tuple[str, str, float | None]] = field(default_factory=list)
+    # Somebody has chosen another agent since the limit was used up. That one can go on right away.
+    has_other_agent: bool = False
     # Optional per-repository runtime state keyed by `RepoRecord.id` for multi-repo sessions.
     repo_now: dict[str, RepoNow] = field(default_factory=dict)
     # Optional summary of the session's `multi_landings` row for multi-repo sessions.
@@ -1102,9 +1112,10 @@ def _failed_checks(record: WorkRecord, now: Now, facts: dict[str, Any]) -> Work 
     bad = [result for result in _known_results(known, now) if result.state != "passed"]
     if not bad:
         return None
-    if now.rounds > 0 and record.fix_round >= now.rounds and any(result.is_counted for result in bad):
+    given_up = now.rounds > 0 and record.fix_idle >= IDLE_ROUNDS
+    if given_up and any(result.is_counted for result in bad):
         line = words.rounds_exhausted(checks.failed, checks.passed + checks.failed, record.fix_round)
-    elif now.rounds > 0 and record.fix_round >= now.rounds:
+    elif given_up:
         line = words.rounds_exhausted(len(bad), len(now.checks), record.fix_round)
     elif any(result.is_counted for result in bad):
         line = words.checks_failed(checks.failed, checks.passed + checks.failed)
@@ -1147,6 +1158,9 @@ def _clash_with_main(record: WorkRecord, facts: dict[str, Any]) -> Work | None:
 
 def _limit(limit: Limit, now: Now, facts: dict[str, Any]) -> Work:
     state = WorkLimit(agent=limit.agent, name=limit.name, until=limit.until)
+    if now.has_other_agent:
+        line = words.limit_used_up(limit.name)
+        return Work(state="needs_you", why="limit", line=line, next=_go_on_step(), limit=state, **facts)
     if (until := moment(limit.until)) and until <= datetime.now().astimezone():
         line = words.limit_is_over(limit.name)
         return Work(state="needs_you", why="limit", line=line, next=_go_on_step(), limit=state, **facts)

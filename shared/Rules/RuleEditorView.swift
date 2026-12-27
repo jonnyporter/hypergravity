@@ -7,6 +7,8 @@ struct RuleEditorView: View {
     var onSaved: (RuleMutationResponse) -> Void
     /// What stands under the head, such as the phone's choice of project.
     var belowHead: AnyView?
+    /// Who could do it.
+    var workers = ChooserSource()
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var commandsText = ""
@@ -379,12 +381,12 @@ struct RuleEditorView: View {
     private var whoSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionLabel(Copy.Rules.partWho)
-            labeledField(Copy.Rules.agentLabel, text: $model.draft.who.agent, isMono: true)
-            labeledField(Copy.Rules.modelLabel, text: $model.draft.who.model, isMono: true)
-            labeledField(Copy.Rules.effortLabel, text: Binding(
-                get: { model.draft.who.effort ?? "" },
-                set: { model.draft.who.effort = $0.isEmpty ? nil : $0 }
-            ), isMono: true)
+            ChooserField(
+                label: Copy.Rules.partWho, source: workers, chosen: [model.draft.who.worker],
+                rules: ModelChoices.Rules(takesAnyModel: true), effort: $model.draft.who.level, isOnLine: true, look: .sheet
+            ) { picked in
+                if let worker = picked.first { model.draft.who.worker = worker }
+            }
             if model.draft.who.isExternalAgent {
                 Text(Copy.Rules.externalBudget)
                     .type(.label)

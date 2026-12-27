@@ -395,59 +395,6 @@ struct LevelTests {
         )
     }
 
-    // MARK: - Chooser form and width rules
-
-    @Test func chooserSelectsRowOrTwoRowsForZeroThroughSevenLevels() {
-        // Smallest iPhone (375 pt) minus 2 * 20 pt side margins minus 6 pt container padding = 329 pt.
-        let smallPhoneWidth: CGFloat = 329
-        let phoneMin = EffortChooserModel.buttonMinWidth(for: .phone)
-        let macMin = EffortChooserModel.buttonMinWidth(for: .mac)
-
-        #expect(EffortChooserModel.form(for: [], in: smallPhoneWidth, minWidth: phoneMin) == .none)
-        #expect(EffortChooserModel.slotHeight(for: 0) == 0)
-
-        // 2 levels: Off, On
-        #expect(EffortChooserModel.form(for: [30, 28], in: smallPhoneWidth, minWidth: phoneMin) == .row)
-
-        // 3 levels: Low, Medium, High
-        #expect(EffortChooserModel.form(for: [34, 60, 38], in: smallPhoneWidth, minWidth: phoneMin) == .row)
-
-        // 4 levels: Low, Medium, High, Extra high fits on one line at full font on a 375 pt iPhone.
-        #expect(EffortChooserModel.form(for: [34, 60, 38, 73], in: smallPhoneWidth, minWidth: phoneMin) == .row)
-        #expect(EffortChooserModel.form(for: [30, 34, 60, 73], in: smallPhoneWidth, minWidth: phoneMin) == .row)
-
-        // 4 levels that do not fit at full font drop to the two-row form.
-        #expect(EffortChooserModel.form(for: [84, 86, 84, 92], in: smallPhoneWidth, minWidth: phoneMin) == .twoRows)
-        // 4 levels where a short word would shrink below the 44 pt iPhone touch target drop to two rows on iPhone.
-        #expect(EffortChooserModel.form(for: [28, 95, 95, 95], in: smallPhoneWidth, minWidth: phoneMin) == .twoRows)
-        #expect(EffortChooserModel.form(for: [28, 95, 95, 95], in: smallPhoneWidth, minWidth: macMin) == .row)
-
-        // 5, 6, and 7 levels always use equal-sized buttons in two rows.
-        #expect(EffortChooserModel.form(for: [34, 60, 38, 73, 35], in: smallPhoneWidth, minWidth: phoneMin) == .twoRows)
-        let fiveGrid = EffortChooserModel.gridMetrics(count: 5, in: smallPhoneWidth)
-        #expect(fiveGrid.columns == 3)
-        #expect(fiveGrid.rows == 2)
-        #expect(abs(fiveGrid.cellWidth - 107) < 0.01)
-
-        #expect(EffortChooserModel.form(for: [34, 60, 38, 73, 35, 42], in: smallPhoneWidth, minWidth: phoneMin) == .twoRows)
-        let sixGrid = EffortChooserModel.gridMetrics(count: 6, in: smallPhoneWidth)
-        #expect(sixGrid.columns == 3)
-        #expect(sixGrid.rows == 2)
-
-        #expect(EffortChooserModel.form(for: [34, 60, 38, 73, 35, 42, 71], in: smallPhoneWidth, minWidth: phoneMin) == .twoRows)
-        let sevenGrid = EffortChooserModel.gridMetrics(count: 7, in: smallPhoneWidth)
-        #expect(sevenGrid.columns == 4)
-        #expect(sevenGrid.rows == 2)
-        #expect(abs(sevenGrid.cellWidth - 79.25) < 0.01)
-
-        // Models with levels share one slot height so switching between 1-row and 2-row models does not jump.
-        let expectedSlot = EffortChooserModel.slotHeight(for: 5)
-        #expect(expectedSlot == 98)
-        for count in [2, 3, 4, 5, 6, 7] {
-            #expect(EffortChooserModel.slotHeight(for: count) == expectedSlot)
-        }
-    }
-
     // MARK: - Versions, older models, stands_for, and names with commas
 
     @Test func desktopOpusSelectionCanDifferFromTheDefault() throws {

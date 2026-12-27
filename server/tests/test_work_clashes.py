@@ -362,3 +362,43 @@ async def test_fix_refuses_to_commit_excluded_parts(office: Office) -> None:
     assert git(folder, "rev-parse", "HEAD") == before_head
     assert git(folder, "status", "--porcelain") == before_status
     assert "mine" in (folder / "a.txt").read_text()
+
+
+@pytest.mark.parametrize("other", ["rename", "delete", "folder", "link", "mode"])
+async def test_unmarked_clash_waits_for_a_decision(tmp_path: Path, other: str) -> None:
+    from hypergravity_server import git_merge
+
+    repo = make_repo(tmp_path / "repo")
+    git(repo, "branch", "copy")
+    if other == "rename":
+        git(repo, "mv", "a.txt", "theirs")
+    elif other == "delete":
+        git(repo, "rm", "a.txt")
+    elif other == "folder":
+        (repo / "mine").mkdir()
+        (repo / "mine/child").write_text("child")
+    elif other == "link":
+        (repo / "mine").symlink_to("b.txt")
+    else:
+        (repo / "mine").write_text("same")
+        (repo / "mine").chmod(0o755)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Theirs")
+    git(repo, "switch", "copy")
+    if other in ("rename", "delete"):
+        git(repo, "mv", "a.txt", "mine")
+    else:
+        (repo / "mine").write_text("same")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Mine")
+    before = git(repo, "rev-parse", "HEAD")
+    paths = {item.path for item in await git_merge.begin_merge(str(repo), "main")}
+    assert paths and git(repo, "rev-parse", "HEAD") == before
+    assert paths == set(git(repo, "diff", "--name-only", "--diff-filter=U").splitlines())
+    if other == "rename":
+        assert {"mine", "theirs"} <= paths
+        (repo / "theirs").unlink()
+    assert await git_merge.conclude_merge(str(repo))
+    assert git(repo, "status", "--porcelain") == ""
+    if other == "rename":
+        assert git(repo, "ls-tree", "--name-only", "HEAD", "mine", "theirs") == "mine"

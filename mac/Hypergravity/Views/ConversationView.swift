@@ -179,6 +179,7 @@ struct ConversationView: View {
             StartRaceSheet(
                 projectPath: session.effectiveProjectPath,
                 initialPrompt: conversation.draft,
+                current: session.worker,
                 isGitRepo: conversation.changes?.isGitRepo ?? conversation.git.state?.isRepo ?? false
             ) { race in
                 if let firstID = race.entries.first?.sessionID, app.session(firstID) != nil {
@@ -1360,6 +1361,8 @@ private struct NextStep: View {
                     }
                 case .look:
                     if let approval = now.approval { onLook(approval) }
+                case .others:
+                    window.askWho()
                 }
             }
             if let question = now.question { answerForm(question) }

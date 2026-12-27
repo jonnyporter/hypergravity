@@ -4192,33 +4192,6 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(update?.fallbackOrder, ["codex", "local", "antigravity"])
     }
 
-    func testRaceDraftValidationAndAutoModeClamp() {
-        let claude = AgentInfo(id: "claude", name: "Claude Code", state: .ready)
-        let codex = AgentInfo(id: "codex", name: "Codex", state: .ready)
-        let signedOut = AgentInfo(id: "antigravity", name: "Antigravity", state: .signedOut)
-        let local = localModel("qwen-14b", state: .loaded)
-        let options = RaceDraft.availableWorkers(agents: [claude, codex, signedOut], models: [local])
-        XCTAssertEqual(options.map(\.agentID), ["claude", "codex", Worker.local])
-
-        let pair = RaceDraft.defaultPair(from: options)
-        XCTAssertEqual(pair.first?.agentID, "claude")
-        XCTAssertEqual(pair.second?.agentID, "codex")
-
-        XCTAssertEqual(
-            RaceDraft.validationMessage(first: pair.first, second: pair.second, prompt: "Fix", isGitRepo: false),
-            Copy.Workers.raceNeedsGit
-        )
-        XCTAssertFalse(RaceDraft.canStart(first: pair.first, second: pair.second, prompt: "Fix", isGitRepo: true, workersSupported: false))
-        XCTAssertFalse(RaceDraft.canStart(first: pair.first, second: pair.first, prompt: "Fix", isGitRepo: true, workersSupported: true))
-        XCTAssertFalse(RaceDraft.canStart(first: pair.first, second: pair.second, prompt: "  ", isGitRepo: true, workersSupported: true))
-        XCTAssertTrue(RaceDraft.canStart(first: pair.first, second: pair.second, prompt: "Add retry", isGitRepo: true, workersSupported: true))
-
-        let req = RaceDraft.makeRequest(project: "/work/harbor-api", prompt: " Add retry ", first: pair.first!, second: pair.second!, mode: .auto)
-        XCTAssertEqual(req.prompt, "Add retry")
-        XCTAssertEqual(req.agentMode, .agent)
-        XCTAssertEqual(req.agents.count, 2)
-    }
-
     func testSplitPlanPolicyDetectsCyclesAndGatesLanding() {
         let cyclic = GroupSummary(id: "g1", title: "Split", state: "draft", parts: [
             .init(id: "p1", title: "One", agentID: "codex", after: ["p2"]),
@@ -4246,17 +4219,6 @@ final class ModelTests: XCTestCase {
 
         XCTAssertEqual(SplitPlanPolicy.stateMark(for: .needsYou), .waiting)
         XCTAssertEqual(SplitPlanPolicy.partMark(for: "in_group"), .arrived)
-
-        let claudePart = GroupSummary.Part(id: "p1", title: "Parse", agentID: "claude", modelID: "claude-opus-4-6")
-        let sameAgent = SplitPlanPolicy.assigningAgent("claude", to: claudePart)
-        XCTAssertEqual(sameAgent.agentID, "claude")
-        XCTAssertEqual(sameAgent.modelID, "claude-opus-4-6")
-        let switchedToCodex = SplitPlanPolicy.assigningAgent("codex", to: claudePart)
-        XCTAssertEqual(switchedToCodex.agentID, "codex")
-        XCTAssertEqual(switchedToCodex.modelID, Worker.anyModel)
-        let switchedToLocal = SplitPlanPolicy.assigningAgent(Worker.local, to: claudePart)
-        XCTAssertEqual(switchedToLocal.agentID, Worker.local)
-        XCTAssertEqual(switchedToLocal.modelID, Worker.anyModel)
     }
 
     func testSidebarArrowsFollowVisibleSessionsAndStopAtTheEnds() {

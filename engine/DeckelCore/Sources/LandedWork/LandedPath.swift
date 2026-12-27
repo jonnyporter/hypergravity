@@ -850,6 +850,11 @@ extension LandedRun {
         var orders: [(path: String, order: Reordering)] = []
         for (path, order) in try await reorderings(in: texts, patches) {
             if let blob = targetTree[path], let there = try await text(blob.oid), order.isThere(in: there) { continue }
+            // The target can acquire the move later, when the copy lands.
+            // Only follow it twice if it was already there at take-in.
+            if let held = segment.heldBy {
+                guard let before = try await file(path, in: held), order.isThere(in: before) else { continue }
+            }
             orders.append((path, order))
         }
         followed.formUnion(orders.map(\.path))

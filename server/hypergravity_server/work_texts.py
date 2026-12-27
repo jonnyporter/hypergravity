@@ -50,7 +50,8 @@ _LEADING_TYPE_RE = re.compile(
     rf"^(?:{'|'.join(_CONVENTIONAL_TYPES)})\s*[:/-]\s*", re.IGNORECASE
 )
 _DEFAULT_BRANCHES = {"main", "master", "develop", "trunk", "HEAD"}
-_CHEAP_MODEL_WORDS = ("haiku", "mini", "flash", "small")
+# Whole words in a model's name, the smallest first. "mini" must not find "Gemini".
+_CHEAP_MODEL_WORDS = ("nano", "mini", "haiku", "flash", "lite", "small", "luna", "hydrogen", "helium")
 _AGENT_ORDER = {"claude": 0, "codex": 1, "antigravity": 2}
 _TEMPLATE_PATHS = (
     ".github/pull_request_template.md",
@@ -1064,10 +1065,11 @@ def _pick_agent(infos: list[AgentInfo], preferred_id: str) -> tuple[AgentInfo, s
 
 
 def _cheap_model(info: AgentInfo) -> str | None:
-    for model in sorted(info.models, key=lambda known: known.is_older):
-        haystack = f"{model.id} {model.name}".lower()
-        if any(word in haystack for word in _CHEAP_MODEL_WORDS):
-            return model.id
+    for is_older in (False, True):
+        for word in _CHEAP_MODEL_WORDS:
+            for model in info.models:
+                if model.is_older == is_older and word in re.split(r"[^a-z0-9]+", f"{model.id} {model.name}".lower()):
+                    return model.id
     return None
 
 

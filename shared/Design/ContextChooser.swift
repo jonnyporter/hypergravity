@@ -1228,7 +1228,7 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Shares a `LengthFieldArea` between sibling views (such as `WorkerList` and `ContextChooser`).
+    /// Shares a `LengthFieldArea` between sibling views (such as a list of models and `ContextChooser`).
     func lengthFieldScope(_ area: LengthFieldArea) -> some View {
         environment(\.lengthFieldArea, area)
     }

@@ -444,7 +444,8 @@ def tests_bent(checks: int, paths: list[str], kinds: set[str] | None = None) -> 
 # Chosen checks still fail after all automatic fix rounds ran.
 # words: draft
 def rounds_exhausted(failed: int, checks: int, rounds: int) -> Line:
-    return _i.t("rounds_exhausted", "{failed} of {count} failed after {count2}", failed=failed, count=count(checks, 'check'), count2=count(rounds, 'round'))
+    # words: draft
+    return _i.t("rounds_exhausted", "{failed} of {count} still failing, no closer after {count2}", failed=failed, count=count(checks, 'check'), count2=count(rounds, 'round'))
 
 
 LANDING_INTERRUPTED: Line = _i.Word("LANDING_INTERRUPTED", "Merge interrupted, check files before retrying")
@@ -1263,8 +1264,9 @@ def fix_checks_message(
         "Find the cause and fix it. Do not remove, skip, or weaken any test. "
         "If a test itself is wrong, explain why before changing it. The checks will run again when you finish."
     )
-    if round_number is not None and of_rounds is not None:
-        closing += f"\n\nRound {round_number} of {of_rounds}. Keep agreed decisions and do not weaken tests."  # words: draft
+    if round_number is not None:
+        of = f" of {of_rounds}" if of_rounds is not None else ""
+        closing += f"\n\nRound {round_number}{of}. Keep agreed decisions and do not weaken tests."  # words: draft
     sections.append(closing)
     return "\n\n".join(sections)
 
@@ -1282,7 +1284,7 @@ def disputed_file(path: str, how: str, branch: str | None) -> Message:
         case "deleted_there":
             return f"- `{path}`: {other} deleted it, and you changed it"
         case "whole":
-            return f"- `{path}`: non-text file. Your version is in place, and `git show MERGE_HEAD:{path}` shows the other version"
+            return f"- `{path}`: check both sides with `git ls-files -u` and decide which names and contents to keep"  # words: draft
     return f"- `{path}`"
 
 

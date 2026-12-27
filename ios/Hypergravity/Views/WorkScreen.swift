@@ -157,7 +157,7 @@ struct WorkScreen: View {
                 Button(Copy.Workers.startRace) {
                     navigator.openWorkersSheet(.startRace(
                         project: project,
-                        defaultAgentID: chat.session.worker.agentID,
+                        current: chat.session.worker,
                         isGitRepo: true
                     ))
                 }

@@ -657,12 +657,12 @@ struct ReviewWorkTests {
         #expect(!warningsOnly.hasClear)
         #expect(!warningsOnly.isEmpty)
 
-        #expect(CheckRoundsOptions.all == [0, 1, 2, 3])
+        #expect(CheckRoundsOptions.all == [0, 3])
         #expect(CheckRoundsOptions.clamp(-1) == 0)
-        #expect(CheckRoundsOptions.clamp(2) == 2)
+        #expect(CheckRoundsOptions.clamp(2) == 3)
         #expect(CheckRoundsOptions.clamp(8) == 3)
-        #expect(CheckRoundsOptions.label(3) == "3")
-        #expect(CheckRoundsOptions.label(0) == Copy.Review.noRounds)
+        #expect(CheckRoundsOptions.label(3) == "On")
+        #expect(CheckRoundsOptions.label(0) == "Off")
     }
 
     @Test func askedSeparatorFormatsAutoFixRounds() {
@@ -683,8 +683,9 @@ struct ReviewWorkTests {
         #expect(manual.line == Copy.Asked.fixChecks)
 
         let missingTotal = AskedSeparator(Asked(step: "fix_checks", round: 2, ofRounds: nil, auto: true))
-        #expect(!missingTotal.isAutoFixRound)
-        #expect(missingTotal.line == Copy.Asked.fixChecks)
+        // Fixing has no set number of rounds, so none is named.
+        #expect(missingTotal.isAutoFixRound)
+        #expect(missingTotal.line == "Asked agent to fix failed checks, round 2")
 
         let clash = AskedSeparator(Asked(step: "fix_clash", branch: "main"))
         #expect(!clash.isAutoFixRound)

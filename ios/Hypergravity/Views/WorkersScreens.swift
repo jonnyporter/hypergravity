@@ -246,8 +246,8 @@ struct WorkersSheetHost: View {
                 .environmentObject(appState)
                 .environmentObject(tipJar)
                 .environmentObject(navigator)
-        case let .startRace(project, defaultAgentID, isGitRepo):
-            StartRaceSheetView(project: project, defaultAgentID: defaultAgentID, isGitRepo: isGitRepo) { started in
+        case let .startRace(project, current, isGitRepo):
+            StartRaceSheetView(project: project, current: current, isGitRepo: isGitRepo) { started in
                 navigator.openWorkersSheet(.race(id: started.id, sessionID: chat?.session.id))
             }
             .environmentObject(appState)
@@ -824,39 +824,23 @@ struct RaceComparisonView: View {
 
 struct StartRaceSheetView: View {
     let project: String
-    let defaultAgentID: String?
+    /// Who works in the session it is started from. That one takes part unless somebody says otherwise.
+    let current: Worker?
     let isGitRepo: Bool
     let onStarted: (RaceComparison) -> Void
 
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
 
-    @State private var prompt = ""
-    @State private var firstAgentID = ""
-    @State private var secondAgentID = ""
+    @State private var draft = RaceDraft()
     @State private var isStarting = false
     @State private var isProbing = false
     @State private var workersSupport: APIClient.WorkersSupport?
     @State private var probeGeneration: UInt64 = 0
     @State private var problem: String?
 
-    private var hasLocalModel: Bool {
-        (appState.modelsWork?.rows ?? appState.models).contains(where: FirstStartState.isEligibleLocalModel)
-    }
-
-    private var choices: [GroupViewState.AgentChoice] {
-        GroupViewState.availableAgentChoices(agents: appState.agents, hasLocalModel: hasLocalModel, device: .phone)
-    }
-
     private var validationError: String? {
-        RaceViewState.startValidationError(
-            isGitRepo: isGitRepo,
-            isSupported: workersSupport == .supported,
-            prompt: prompt,
-            firstAgentID: firstAgentID,
-            secondAgentID: secondAgentID,
-            availableAgentIDs: Set(choices.map(\.id))
-        )
+        draft.problem(isGitRepo: isGitRepo, isSupported: workersSupport == .supported)
     }
 
     var body: some View {
@@ -883,21 +867,21 @@ struct StartRaceSheetView: View {
                             NoticeLine(text: problem, isProblem: true) { self.problem = nil }
                         }
                         VStack(alignment: .leading, spacing: 6) {
-                            SectionLabel(Copy.Workers.raceFirstAgent)
-                            agentMenu(selection: $firstAgentID)
+                            SectionLabel(Copy.Workers.raceWho)
+                            ChooserField(
+                                label: Copy.Workers.raceWho, source: appState.chooserSource, chosen: draft.workers,
+                                rules: RaceDraft.rules, effort: $draft.effort
+                            ) { draft.workers = $0 }
+                            .disabled(isStarting)
                         }
-                        VStack(alignment: .leading, spacing: 6) {
-                            SectionLabel(Copy.Workers.raceSecondAgent)
-                            agentMenu(selection: $secondAgentID)
-                        }
-                        if choices.count < 2 {
+                        if draft.workers.count < RaceDraft.least {
                             Text(Copy.Workers.raceNeedTwoAgents)
                                 .type(.small)
                                 .foregroundStyle(HG.muted)
                         }
                         VStack(alignment: .leading, spacing: 6) {
                             SectionLabel(Copy.Screen.labelTask) // words: draft
-                            TextField("", text: $prompt, prompt: Text(Copy.Workers.racePromptPlaceholder).foregroundStyle(HG.dim), axis: .vertical)
+                            TextField("", text: $draft.prompt, prompt: Text(Copy.Workers.racePromptPlaceholder).foregroundStyle(HG.dim), axis: .vertical)
                                 .type(.body)
                                 .foregroundStyle(HG.ink)
                                 .lineLimit(2...6)
@@ -936,12 +920,9 @@ struct StartRaceSheetView: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(HG.background)
         .preferredColorScheme(.dark)
-        .task(id: appState.pairingGeneration) {
-            seedChoices()
-            await probeSupport()
-        }
-        .onChange(of: choices.map(\.id)) { _, _ in
-            seedChoices()
+        .task(id: appState.pairingGeneration) { await probeSupport() }
+        .onChange(of: RaceDraft.able(appState.chooserKnown), initial: true) { _, _ in
+            draft.fill(appState.chooserKnown, first: current)
         }
     }
 
@@ -965,42 +946,9 @@ struct StartRaceSheetView: View {
         }
     }
 
-    private func agentMenu(selection: Binding<String>) -> some View {
-        let title = choices.first(where: { $0.id == selection.wrappedValue })?.name ?? Copy.FirstStart.noAgent
-        return Menu {
-            ForEach(choices) { choice in
-                Button(choice.name) { selection.wrappedValue = choice.id }
-            }
-        } label: {
-            LinkRowLabel(title: title, minHeight: 48, hasRule: false)
-                .padding(.horizontal, 12)
-                .background { RoundedRectangle(cornerRadius: Space.cardRadius).fill(HG.raised) }
-        }
-        .disabled(choices.isEmpty || isStarting)
-    }
-
-    private func seedChoices() {
-        let resolved = RaceViewState.reconciledSelection(
-            first: firstAgentID,
-            second: secondAgentID,
-            defaultAgentID: defaultAgentID,
-            availableIDs: choices.map(\.id)
-        )
-        if firstAgentID != resolved.first { firstAgentID = resolved.first }
-        if secondAgentID != resolved.second { secondAgentID = resolved.second }
-    }
-
-    private func modelID(for agentID: String) -> String {
-        if agentID == Worker.local {
-            return appState.preferredDefaultModelID ?? Worker.anyModel
-        }
-        return appState.agents.first { $0.id == agentID }?.defaultModel ?? Worker.anyModel
-    }
-
     private func startRace() async {
         guard !isStarting, let client = appState.apiClient else { return }
         if let err = validationError {
-            seedChoices()
             problem = err
             return
         }
@@ -1008,15 +956,7 @@ struct StartRaceSheetView: View {
         isStarting = true
         problem = nil
         defer { isStarting = false }
-        let request = CreateRaceRequest(
-            project: project,
-            prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-            agents: [
-                .init(agentID: firstAgentID, modelID: modelID(for: firstAgentID)),
-                .init(agentID: secondAgentID, modelID: modelID(for: secondAgentID)),
-            ],
-            agentMode: .agent
-        )
+        let request = draft.request(project: project)
         do {
             let started = try await client.createRace(request)
             guard appState.pairingGeneration == expectedGeneration, appState.apiClient === client else { return }
@@ -1211,14 +1151,6 @@ struct GroupDetailView: View {
 
     private var isReachable: Bool { appState.isConnected || appState.connectionIssue == nil }
 
-    private var hasLocalModel: Bool {
-        (appState.modelsWork?.rows ?? appState.models).contains(where: FirstStartState.isEligibleLocalModel)
-    }
-
-    private var agentChoices: [GroupViewState.AgentChoice] {
-        GroupViewState.availableAgentChoices(agents: appState.agents, hasLocalModel: hasLocalModel, device: .phone)
-    }
-
     var body: some View {
         Group {
             if isUnsupported {
@@ -1363,9 +1295,7 @@ struct GroupDetailView: View {
 
     private func partRow(_ part: GroupSummary.Part, in group: GroupSummary, isDraft: Bool, hasRule: Bool) -> some View {
         let deps = GroupViewState.dependencyTitles(for: part, in: group.parts)
-        let agentName = part.agentID == Worker.local
-            ? Copy.Places.local(on: .phone)
-            : AgentInfo.name(of: part.agentID, in: appState.agents)
+        let worker = part.worker.name(models: appState.localModels, agents: appState.agents)
         let label = HStack(alignment: .firstTextBaseline, spacing: 12) {
             StatusMark(kind: mark(for: part.stage), size: 13)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
@@ -1375,9 +1305,26 @@ struct GroupDetailView: View {
                     .foregroundStyle(HG.ink)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     .truncationMode(.tail)
-                Text(Copy.Phrase.agentStage("\(agentName)", "\(Copy.Workers.stageLabel(part.stage))"))
-                    .type(.label)
-                    .foregroundStyle(HG.muted)
+                if isDraft {
+                    ChooserButton(source: appState.chooserSource, chosen: [part.worker]) { picked in
+                        if let worker = picked.first { Task { await setPartWorker(partID: part.id, worker) } }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(worker).truncationMode(.middle).lineLimit(1)
+                            Chevron(direction: .down, width: 7, lineWidth: 1.5)
+                        }
+                        .type(.label)
+                        .foregroundStyle(HG.accentText)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.row)
+                    .disabled(isBusy || !isReachable)
+                } else {
+                    Text(Copy.Phrase.agentStage("\(worker)", "\(Copy.Workers.stageLabel(part.stage))"))
+                        .type(.label)
+                        .foregroundStyle(HG.muted)
+                }
                 if !part.touches.isEmpty {
                     Text(Copy.Transcript.labeled(Copy.Workers.touchesLabel, part.touches.joined(separator: ", ")))
                         .type(.monoSmall)
@@ -1393,21 +1340,7 @@ struct GroupDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if isDraft && !agentChoices.isEmpty {
-                Menu {
-                    ForEach(agentChoices) { choice in
-                        Button(choice.name) {
-                            Task { await setPartAgent(partID: part.id, agentID: choice.id) }
-                        }
-                    }
-                } label: {
-                    Text(Copy.Workers.agentLabel)
-                        .type(.label)
-                        .foregroundStyle(HG.accentText)
-                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-                }
-                .disabled(isBusy || !isReachable)
-            } else if !isDraft, onOpenSession != nil, let sessionID = part.sessionID, !sessionID.isEmpty {
+            if !isDraft, onOpenSession != nil, let sessionID = part.sessionID, !sessionID.isEmpty {
                 Chevron().foregroundStyle(HG.dim)
             }
         }
@@ -1478,17 +1411,11 @@ struct GroupDetailView: View {
         }
     }
 
-    private func setPartAgent(partID: String, agentID: String) async {
+    private func setPartWorker(partID: String, _ worker: Worker) async {
         guard !isBusy, let client = appState.apiClient, var current = currentGroup else { return }
-        guard let index = current.parts.firstIndex(where: { $0.id == partID }),
-              current.parts[index].agentID != agentID else { return }
+        guard let index = current.parts.firstIndex(where: { $0.id == partID }), current.parts[index].worker != worker else { return }
         let previous = current
-        current.parts[index].agentID = agentID
-        if agentID == Worker.local {
-            current.parts[index].modelID = appState.preferredDefaultModelID ?? Worker.anyModel
-        } else {
-            current.parts[index].modelID = appState.agents.first { $0.id == agentID }?.defaultModel ?? Worker.anyModel
-        }
+        current.parts[index].worker = worker
         generation &+= 1
         let token = generation
         let startRev = events.groupsRevision[groupID, default: 0]

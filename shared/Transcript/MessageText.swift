@@ -537,15 +537,16 @@ private struct MarkdownTableView: View {
     let table: MarkdownTable
 
     var body: some View {
-        if table.header.count > 4 {
-            ScrollView(.horizontal) { grid.fixedSize() }
-        } else {
-            grid
+        ViewThatFits(in: .horizontal) {
+            grid(spacing: 18).fixedSize()
+            grid(spacing: 10).fixedSize()
+            ScrollView(.horizontal) { grid(spacing: 18).fixedSize() }
         }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 
-    private var grid: some View {
-        Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: Sized.itemGap) {
+    private func grid(spacing: CGFloat) -> some View {
+        Grid(alignment: .topLeading, horizontalSpacing: spacing, verticalSpacing: Sized.itemGap) {
             GridRow {
                 ForEach(Array(table.header.enumerated()), id: \.offset) { cell($1, color: HG.muted) }
             }

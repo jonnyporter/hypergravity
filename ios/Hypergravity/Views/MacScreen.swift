@@ -486,6 +486,7 @@ struct MacScreen: View {
                   requestGeneration == workersGeneration else { return }
             workersSupport = .supported
             workersResponse = response
+            appState.take(workers: response)
             workersProblem = nil
         } catch let error as APIError where error.statusCode == 404 || error.statusCode == 405 {
             guard appState.pairingGeneration == expectedGeneration,
@@ -1359,94 +1360,6 @@ struct ModelList<Trailing: View>: View {
         .overlay(alignment: .bottom) {
             if let progress { ModelProgressLine(progress: progress) }
         }
-    }
-}
-
-// MARK: - One model
-
-/// What a model is and whether it fits, before anything is loaded. One that is too large
-/// needs a clear yes.
-struct ModelSheet: View {
-    /// Given along, since a sheet does not always inherit what its screen has.
-    @ObservedObject var appState: AppState
-    enum Choice { case load, useWithoutLoading }
-
-    let model: ModelInfo
-    let context: Int
-    /// In a session the model is also chosen for it.
-    var isForSession = false
-    /// For a session that does not exist yet nothing loads now.
-    var isForNew = false
-    let onChoose: (Choice) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        BottomSheet(title: title) {
-            SheetText(text)
-            if !details.isEmpty {
-                Text(details)
-                    .type(.mono)
-                    .foregroundStyle(HG.muted)
-                    .padding(.top, 14)
-            }
-            VStack(spacing: 12) {
-                if model.fitsInMemory {
-                    Button(loadTitle) { choose(.load) }.buttonStyle(.pill())
-                    if isForSession, !model.loaded {
-                        Button(Copy.Screen.labelUseLoadLater) { choose(.useWithoutLoading) }.buttonStyle(.pill(.outlined))
-                    } else {
-                        Button(Copy.Screen.labelCancel) { dismiss() }.buttonStyle(.pill(.outlined))
-                    }
-                } else {
-                    Button(Copy.Screen.labelCancel) { dismiss() }.buttonStyle(.pill())
-                    Button(isForNew ? Copy.Screen.labelUseAnyway : Copy.Screen.labelLoadAnyway) { choose(.load) }.buttonStyle(.pill(.outlined))
-                }
-            }
-            .padding(.top, 26)
-        }
-    }
-
-    private func choose(_ choice: Choice) {
-        dismiss()
-        onChoose(choice)
-    }
-
-    private var mac: String { MacWords.kind(appState.connectionConfig?.macName ?? "") }
-
-    private var title: String {
-        if !model.fitsInMemory { return Copy.Screen.labelWonTFit("\(model.displayName)") }
-        if model.loaded { return isForSession ? Copy.Screen.labelUse("\(model.displayName)") : model.displayName }
-        return Copy.Screen.labelLoad("\(model.displayName)")
-    }
-
-    private var text: String {
-        if !model.fitsInMemory {
-            // Not all of the memory is there for a model, so the Mac's own size would only confuse.
-            return Copy.Screen.labelThisModelNeedsOfMemoryMoreThan("\(model.sizeText)", "\(mac)", "\(mac)")
-        }
-        if model.loaded {
-            return isForSession
-                ? Copy.Screen.labelAlreadyLoadedThisSessionWillUseIt
-                : Copy.Screen.labelAlreadyLoadedReloadingSetsConversationLengthTo("\(lengthText)")
-        }
-        let others = appState.models.filter(\.loaded).map(\.displayName)
-        let room = others.isEmpty ? "" : Copy.Screen.labelWillBeUnloadedFirstToMakeRoom("\(others.formatted(.list(type: .and).locale(AppLanguage.locale)))")
-        let size = model.sizeText.isEmpty ? Copy.Screen.labelYourDidnTReportTheSize("\(mac)") : Copy.Screen.labelThisModelUses("\(model.sizeText)")
-        return Copy.Screen.labelConversationLengthIs("\(size)", "\(lengthText)", "\(room)")
-    }
-
-    private var lengthText: String { ContextChooserModel.lengthText(for: context) }
-
-    private var loadTitle: String {
-        guard model.loaded else { return isForSession ? Copy.Screen.labelLoadAndUse : Copy.Screen.labelLoad2 }
-        return isForSession ? Copy.Screen.labelUse2 : Copy.Screen.labelReload
-    }
-
-    private var details: String {
-        [model.paramsLabel, model.quantFormat, model.architecture, model.isAbliterated ? "abliterated" : ""]
-            .filter { !$0.isEmpty }
-            .joined(separator: ", ")
     }
 }
 

@@ -199,6 +199,18 @@ extension LandedWorkService {
         let fork = try await git.line(["merge-base", point, target.commit.oid])
         let isContained = fork == point
         let isInside = isContained && !hasOpenFiles
+        var range = range
+        // A fast-forward has no merge to name the work in a copy. Only trust an actual
+        // creation entry, since the oldest remaining entry can be much newer.
+        if isThorough, isContained, range.start == nil, range.tip == nil, !worktree.isMain,
+           let branch = worktree.branch, branch != target.name {
+            let log = try await git.run(["log", "-g", "--max-count=1000", "--format=%H %gs", "refs/heads/\(branch)", "--"])
+            if let first = log.stdoutString.split(separator: "\n").last,
+               let space = first.firstIndex(of: " "), first[space...].hasPrefix(" branch: Created from ") {
+                let origin = String(first[..<space])
+                if origin != point, try await Self.isAncestor(origin, of: point, git: git) { range.start = origin }
+            }
+        }
         let hasTakenIn = fork != nil && range.start != nil && range.start != fork && (isMerging || worktree.branch != target.name)
         var survey = LandedSurvey(
             git: git, workspace: workspace, options: LandedOptions(target: target.name, timeLimitSeconds: timeLimitSeconds), started: started, scratchObjects: objects
@@ -253,10 +265,10 @@ extension LandedWorkService {
         } else {
             let commit = hasOpenFiles ? try await git.data(["commit-tree", tree, "-p", point, "-m", "open files"]).firstLine : point
             let attempt = try await git.run([
-                "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", "--allow-unrelated-histories", target.commit.oid, commit,
+                "merge-tree", "--write-tree", "--name-only", "-z", "--messages", "--allow-unrelated-histories", target.commit.oid, commit,
             ])
             if attempt.exitCode == 0 { facts.clash = [] }
-            if attempt.exitCode == 1 { facts.clash = Set(GitReader.splitNUL(attempt.stdout).dropFirst()).filter { range.paths?.contains($0) ?? true }.sorted() }
+            if attempt.exitCode == 1 { facts.clash = GitWorkspaceService.conflictPaths(attempt.stdout).filter { range.paths?.contains($0) ?? true } }
         }
         if isMerging, !folder.unmergedPaths.isEmpty {
             facts.clash = Set(facts.clash ?? []).union(folder.unmergedPaths.filter { range.paths?.contains($0) ?? true }).sorted()
@@ -531,6 +543,10 @@ extension LandedWorkService {
             } else if existing.kind == .renamed, entry.kind == .deleted {
                 (combined.added, combined.removed) = (sum(existing.added, entry.added), sum(existing.removed, entry.removed))
                 combined.isCommitted = existing.isCommitted && entry.isCommitted
+            } else if existing.kind == entry.kind, existing.oldPath == entry.oldPath {
+                // A file added or renamed before taking in the target can occur in
+                // both ranges. The lines the target did not hold come off below.
+                (combined.added, combined.removed) = (sum(existing.added, entry.added), sum(existing.removed, entry.removed))
             } else if preferEntry {
                 combined = entry
             }
@@ -767,7 +783,13 @@ extension LandedSurvey {
             let worst = perCommit.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
             result.lostIn = lost.first { $0.later?.oid == worst && worst != nil }?.later?.summary
             result.changed = changes.reduce(0) { $0 + ($1.change.isTakenBack ? 0 : $1.change.changed) }
-            let ordered = lost + open + others.filter { $0.status == .unclear || $0.status == .changedLater }
+            // A change that never arrived is still open, even alongside a real loss.
+            let outstanding = open.map { change in
+                var change = change
+                if change.status == .missing { change.status = .neverMerged }
+                return change
+            }
+            let ordered = lost + outstanding + others.filter { $0.status == .unclear || $0.status == .changedLater }
             result.findings = ordered.enumerated().map { finding($1, source: source, place: source.name, number: $0) }
             for counts in await run.uncounted.values { uncounted.merge(counts, uniquingKeysWith: +) }
             held = await run.heldPaths

@@ -75,11 +75,13 @@ final class StatusItem {
             Task { @MainActor in self?.close() }
         }
         let here = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
-            if event.type == .keyDown, event.keyCode == 53 {
+            // What opens above the panel, such as the list of models, belongs to it and takes its own Escape.
+            let isAbove = event.window.map { $0 !== self?.panel && $0.isAbove(self?.panel) } ?? false
+            if event.type == .keyDown, event.keyCode == 53, !isAbove {
                 self?.close()
                 return nil
             }
-            if event.type == .leftMouseDown, let window = event.window, window !== self?.panel, window !== self?.item?.button?.window {
+            if event.type == .leftMouseDown, !isAbove, let window = event.window, window !== self?.panel, window !== self?.item?.button?.window {
                 self?.close()
             }
             return event
@@ -104,6 +106,14 @@ final class StatusItem {
         panel.level = .popUpMenu
         panel.setContentSize(host.view.fittingSize)
         return panel
+    }
+}
+
+extension NSWindow {
+    /// It hangs on that window, as a popover does, or on one that does.
+    func isAbove(_ other: NSWindow?) -> Bool {
+        guard let other else { return false }
+        return sequence(first: self, next: \.parent).dropFirst().contains { $0 === other }
     }
 }
 

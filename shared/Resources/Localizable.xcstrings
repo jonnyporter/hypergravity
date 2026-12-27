@@ -14410,7 +14410,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatic fix rounds"
+            "value": "Fix failed checks"
           }
         }
       }
@@ -14421,7 +14421,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sends failed checks back to the agent up to this many times."
+            "value": "Sends failed checks back to the agent as long as each try comes closer."
           }
         }
       }
@@ -18934,7 +18934,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Describe the task for both agents"
+            "value": "What should all of them do?"
           }
         }
       }
@@ -18945,7 +18945,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose 2 ready agents to compare."
+            "value": "Choose 2 or 3 models to compare."
           }
         }
       }
@@ -54958,6 +54958,83 @@
           "stringUnit": {
             "state": "translated",
             "value": "The agent stopped at its own step limit"
+          }
+        }
+      }
+    },
+    "Asked.fixChecksRound": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asked agent to fix failed checks, round {1}"
+          }
+        }
+      }
+    },
+    "Review.roundsOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
+    "Review.roundsOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        }
+      }
+    },
+    "Chooser.allOfThem": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All of them"
+          }
+        }
+      }
+    },
+    "Chooser.anyModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Picked when it runs"
+          }
+        }
+      }
+    },
+    "Chooser.someoneElse": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose another"
+          }
+        }
+      }
+    },
+    "Workers.raceWho": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Who does it, 2 or 3"
           }
         }
       }

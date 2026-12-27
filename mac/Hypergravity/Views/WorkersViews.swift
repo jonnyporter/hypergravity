@@ -142,70 +142,6 @@ struct GuardSettingsDraft: Equatable, Sendable {
     }
 }
 
-/// Pure validation and payload construction for starting a 2-agent race.
-enum RaceDraft {
-    static func availableWorkers(agents: [AgentInfo], models: [ModelInfo]) -> [Worker] {
-        var result = agents.filter { $0.state == .ready }.map(\.worker)
-        if let local = models.first(where: { $0.loaded }) ?? models.first(where: { $0.fitsInMemory }) {
-            result.append(Worker(modelID: local.id))
-        }
-        return result
-    }
-
-    static func defaultPair(from workers: [Worker]) -> (first: Worker?, second: Worker?) {
-        guard let first = workers.first else { return (nil, nil) }
-        let second = workers.dropFirst().first { $0.agentID != first.agentID || $0.modelID != first.modelID }
-        return (first, second)
-    }
-
-    static func validationMessage(
-        first: Worker?,
-        second: Worker?,
-        prompt: String,
-        isGitRepo: Bool
-    ) -> String? {
-        if !isGitRepo { return Copy.Workers.raceNeedsGit }
-        guard let first, let second else {
-            return Copy.Screen.labelChooseTwoReadyAgentsToStartA // words: draft
-        }
-        if first.agentID == second.agentID && first.modelID == second.modelID {
-            return Copy.Screen.labelChooseTwoDifferentAgentsOrModels // words: draft
-        }
-        if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return Copy.Screen.labelDescribeTheTaskBeforeStartingARace // words: draft
-        }
-        return nil
-    }
-
-    static func canStart(
-        first: Worker?,
-        second: Worker?,
-        prompt: String,
-        isGitRepo: Bool,
-        workersSupported: Bool
-    ) -> Bool {
-        workersSupported && validationMessage(first: first, second: second, prompt: prompt, isGitRepo: isGitRepo) == nil
-    }
-
-    static func makeRequest(
-        project: String,
-        prompt: String,
-        first: Worker,
-        second: Worker,
-        mode: AgentMode = .agent
-    ) -> CreateRaceRequest {
-        CreateRaceRequest(
-            project: project,
-            prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-            agents: [
-                .init(agentID: first.agentID, modelID: first.modelID),
-                .init(agentID: second.agentID, modelID: second.modelID),
-            ],
-            agentMode: mode.wire == .auto ? .agent : mode
-        )
-    }
-}
-
 /// Pure rules for validating draft split plans and rendering live group states.
 enum SplitPlanPolicy {
     static func hasCycle(in parts: [GroupSummary.Part]) -> Bool {
@@ -270,15 +206,6 @@ enum SplitPlanPolicy {
         return !group.parts.isEmpty && group.parts.allSatisfy {
             $0.stage == "ready" || $0.stage == "done" || $0.stage == "in_group" || $0.stage == "merged"
         }
-    }
-
-    static func assigningAgent(_ agentID: String, to part: GroupSummary.Part) -> GroupSummary.Part {
-        var updated = part
-        if updated.agentID != agentID {
-            updated.agentID = agentID
-            updated.modelID = Worker.anyModel
-        }
-        return updated
     }
 
     static func stateMark(for state: Work.State) -> StatusMark.Kind {
@@ -1053,37 +980,32 @@ struct StartRaceSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let projectPath: String
+    /// Who works in the session it is started from. That one takes part unless somebody says otherwise.
+    let current: Worker?
     let isGitRepo: Bool
     let onStarted: (RaceComparison) -> Void
 
-    @State private var prompt: String
-    @State private var first: Worker?
-    @State private var second: Worker?
+    @State private var draft: RaceDraft
     @State private var isStarting = false
     @State private var errorMessage: String?
 
     init(
         projectPath: String,
         initialPrompt: String,
+        current: Worker? = nil,
         isGitRepo: Bool,
         onStarted: @escaping (RaceComparison) -> Void
     ) {
         self.projectPath = projectPath
+        self.current = current
         self.isGitRepo = isGitRepo
         self.onStarted = onStarted
-        _prompt = State(initialValue: initialPrompt)
+        _draft = State(initialValue: RaceDraft(prompt: initialPrompt))
     }
 
     var body: some View {
-        let options = RaceDraft.availableWorkers(agents: app.agents, models: app.models)
-        let validation = RaceDraft.validationMessage(first: first, second: second, prompt: prompt, isGitRepo: isGitRepo)
-        let canStart = !isStarting && RaceDraft.canStart(
-            first: first,
-            second: second,
-            prompt: prompt,
-            isGitRepo: isGitRepo,
-            workersSupported: app.workersSupported
-        )
+        let source = app.chooserSource
+        let problem = draft.problem(isGitRepo: isGitRepo, isSupported: app.workersSupported)
 
         VStack(alignment: .leading, spacing: 14) {
             Text(Copy.Workers.startRace)
@@ -1091,16 +1013,9 @@ struct StartRaceSheet: View {
                 .foregroundStyle(HG.ink)
                 .accessibilityAddTraits(.isHeader)
 
-            if !isGitRepo {
-                Text(Copy.Workers.raceNeedsGit)
-                    .type(.macRow)
-                    .foregroundStyle(HG.bad)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
             VStack(alignment: .leading, spacing: 4) {
                 Text(Copy.Screen.labelTask).type(.macNote).foregroundStyle(HG.muted) // words: draft
-                TextField("", text: $prompt, prompt: Text(Copy.Screen.labelDescribeWhatBothAgentsShouldDo).foregroundStyle(HG.dim), axis: .vertical) // words: draft
+                TextField("", text: $draft.prompt, prompt: Text(Copy.Workers.racePromptPlaceholder).foregroundStyle(HG.dim), axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(2...5)
                     .type(.macRow)
@@ -1110,13 +1025,21 @@ struct StartRaceSheet: View {
                     .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(HG.rule, lineWidth: 1) }
             }
 
-            workerPickerRow(Copy.Screen.labelFirstAgent, selection: $first, options: options) // words: draft
-            workerPickerRow(Copy.Screen.labelSecondAgent, selection: $second, options: options) // words: draft
+            VStack(alignment: .leading, spacing: 4) {
+                Text(Copy.Workers.raceWho).type(.macNote).foregroundStyle(HG.muted)
+                ChooserField(
+                    label: Copy.Workers.raceWho, source: source, chosen: draft.workers, rules: RaceDraft.rules, effort: $draft.effort
+                ) { draft.workers = $0 }
+                .disabled(isStarting)
+            }
 
             if let errorMessage {
                 ProblemLine(text: errorMessage) { self.errorMessage = nil }
-            } else if let validation, isGitRepo {
-                Text(validation).type(.macNote).foregroundStyle(HG.muted)
+            } else if let problem {
+                Text(problem)
+                    .type(.macNote)
+                    .foregroundStyle(isGitRepo && app.workersSupported ? HG.muted : HG.bad)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             HStack(spacing: 10) {
@@ -1127,7 +1050,7 @@ struct StartRaceSheet: View {
                 Button(isStarting ? Copy.Screen.labelStartingCopies : Copy.Workers.startRace) { start() } // words: draft
                     .buttonStyle(.macPill(isFilled: true))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!canStart)
+                    .disabled(isStarting || problem != nil)
             }
             .padding(.top, 6)
         }
@@ -1136,46 +1059,12 @@ struct StartRaceSheet: View {
         .background(HG.raised)
         .preferredColorScheme(.dark)
         .tint(HG.accent)
-        .onAppear {
-            if first == nil && second == nil {
-                let pair = RaceDraft.defaultPair(from: options)
-                first = pair.first
-                second = pair.second
-            }
-        }
-    }
-
-    private func workerPickerRow(_ label: String, selection: Binding<Worker?>, options: [Worker]) -> some View {
-        HStack(spacing: 12) {
-            Text(label).type(.macNote).foregroundStyle(HG.muted).frame(width: 100, alignment: .leading)
-            Menu {
-                ForEach(options, id: \.self) { option in
-                    Button(app.name(option)) { selection.wrappedValue = option }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Text(selection.wrappedValue.map(app.name) ?? Copy.Screen.labelChoose) // words: draft
-                        .type(.macRow)
-                        .foregroundStyle(HG.ink)
-                    Spacer(minLength: 0)
-                    Chevron(direction: .down, width: 7, lineWidth: 1.4)
-                        .foregroundStyle(HG.dim)
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 32)
-                .background { RoundedRectangle(cornerRadius: 8).fill(HG.code) }
-                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(HG.rule, lineWidth: 1) }
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .disabled(options.isEmpty)
-        }
+        .onChange(of: RaceDraft.able(source.known), initial: true) { _, _ in draft.fill(source.known, first: current) }
     }
 
     private func start() {
-        guard let first, let second, !isStarting else { return }
-        let request = RaceDraft.makeRequest(project: projectPath, prompt: prompt, first: first, second: second)
+        guard !isStarting, draft.problem(isGitRepo: isGitRepo, isSupported: app.workersSupported) == nil else { return }
+        let request = draft.request(project: projectPath)
         isStarting = true
         errorMessage = nil
         Task {
@@ -1450,7 +1339,7 @@ struct PlanGroupSection: View {
             hasReadyLocalModel: hasLocal
         )
         let titleByID = Dictionary(uniqueKeysWithValues: current.parts.map { ($0.id, $0.title) })
-        let agentOptions: [String] = Array(readyIDs).sorted() + (hasLocal ? [Worker.local] : [])
+        let source = app.chooserSource
 
         return VStack(alignment: .leading, spacing: 10) {
             MacLabel(current.title.isEmpty ? Copy.Workers.splitPlan : current.title)
@@ -1468,26 +1357,18 @@ struct PlanGroupSection: View {
                         let names = part.after.map { titleByID[$0] ?? $0 }.joined(separator: ", ")
                         Text(Copy.Screen.labelAfter("\(names)")).type(.macNote).foregroundStyle(HG.muted) // words: draft
                     }
-                    Menu {
-                        ForEach(agentOptions, id: \.self) { agentID in
-                            Button(WorkerLabel.name(of: agentID, in: app.agents)) {
-                                guard let currentParts = draft?.parts, currentParts.indices.contains(index),
-                                      currentParts[index].agentID != agentID else { return }
-                                draft?.parts[index] = SplitPlanPolicy.assigningAgent(agentID, to: currentParts[index])
-                                draftEdited = true
-                            }
-                        }
+                    ChooserButton(source: source, chosen: [part.worker]) { picked in
+                        guard let worker = picked.first, let parts = draft?.parts, parts.indices.contains(index),
+                              parts[index].worker != worker else { return }
+                        draft?.parts[index].worker = worker
+                        draftEdited = true
                     } label: {
                         HStack(spacing: 4) {
-                            Text(WorkerLabel.name(of: part.agentID, in: app.agents))
+                            Text(app.name(part.worker))
                             Chevron(direction: .down, width: 6, lineWidth: 1.3)
                         }
                     }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .foregroundStyle(HG.accentText)
-                    .type(.macNote)
+                    .buttonStyle(.macQuiet(HG.accentText, .macNote))
                 }
                 .padding(.vertical, 6)
                 .overlay(alignment: .top) { if index > 0 { Rule() } }

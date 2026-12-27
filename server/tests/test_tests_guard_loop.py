@@ -194,6 +194,7 @@ def test_rounds_exhausted_words_only_when_rounds_used_up() -> None:
         touched=["importer.py"],
         facts=_facts(tree="t1", results=[failed]),
         fix_round=3,
+        fix_idle=2,
     )
     exhausted = work_of(_session(), record, Now(checks=[check], rounds=3))
     assert exhausted.state == "needs_you" and exhausted.why == "checks_failed"
@@ -202,10 +203,10 @@ def test_rounds_exhausted_words_only_when_rounds_used_up() -> None:
     assert [step.do for step in exhausted.also] == ["show_checks"]
     assert exhausted.checks is not None and (exhausted.checks.fix_round, exhausted.checks.fix_rounds) == (3, 3)
 
-    # Not exhausted when rounds == 0 or fix_round < rounds.
+    # Not given up when fixing is off, or while rounds still come closer, however many there were.
     disabled = work_of(_session(), record, Now(checks=[check], rounds=0))
     assert disabled.line == words.checks_failed(2, 34)
-    in_progress = work_of(_session(), record.model_copy(update={"fix_round": 2}), Now(checks=[check], rounds=3))
+    in_progress = work_of(_session(), record.model_copy(update={"fix_round": 30, "fix_idle": 1}), Now(checks=[check], rounds=3))
     assert in_progress.line == words.checks_failed(2, 34)
 
 
@@ -423,7 +424,8 @@ async def test_auto_fix_conditions_and_resets(tmp_path: Path, monkeypatch: pytes
         assert agent.sent == []
         record.facts = _facts(tree="t1", results=[failing])
 
-        # Eligible failure drives rounds 1 and 2, then stops at Project.rounds == 2.
+        # The same failures: rounds 1 and 2 go out, the second having brought nothing. The next would be the second
+        # in a row, so it is the person's turn.
         record.guard_findings = []
         for expected_round in (1, 2):
             live.checks_were_stopped = False
@@ -432,13 +434,36 @@ async def test_auto_fix_conditions_and_resets(tmp_path: Path, monkeypatch: pytes
             assert record.fix_round == expected_round and record.fix_tree == "t1"
             assert live.checks_follow is True and live.auto_fix_eligible is True
             _, msg, asked = agent.sent[-1]
-            assert asked == Asked(do="fix_checks", round=expected_round, of_rounds=2, auto=True)
-            assert f"Round {expected_round} of 2." in msg
+            assert asked == Asked(do="fix_checks", round=expected_round, auto=True)
+            assert f"Round {expected_round}." in msg
 
         live.checks_were_stopped = False
         live.auto_fix_eligible = True
         await keeper.checker._maybe_auto_fix(session, record.facts, Checking(checks=[check], ended={"c1": failing}))
         assert len(agent.sent) == 2 and record.fix_round == 2 and live.auto_fix_eligible is False
+        assert record.fix_idle == 2
+
+        # As long as each round comes closer it goes on, far past the three of before.
+        await keeper.before_message(session, begins_run=True, asked=None)
+        assert record.fix_round == record.fix_idle == 0
+        record.guard_tree = "t1"
+        for number, left in enumerate((20, 18, 15, 11, 8, 5, 4, 2), 1):
+            result = _check_result(check, "failed", is_counted=True, passed=30 - left, failed=left)
+            record.facts = _facts(tree="t1", results=[result])
+            live.checks_were_stopped, live.auto_fix_eligible = False, True
+            await keeper.checker._maybe_auto_fix(session, record.facts, Checking(checks=[check], ended={"c1": result}))
+            assert record.fix_round == number and record.fix_idle == 0
+        # Going back and forth between two results is not coming closer.
+        sent = len(agent.sent)
+        for left in (20, 18, 20, 18):
+            result = _check_result(check, "failed", is_counted=True, passed=30 - left, failed=left)
+            record.facts = _facts(tree="t1", results=[result])
+            live.checks_were_stopped, live.auto_fix_eligible = False, True
+            await keeper.checker._maybe_auto_fix(session, record.facts, Checking(checks=[check], ended={"c1": result}))
+        assert len(agent.sent) == sent + 1
+        record.facts = _facts(tree="t1", results=[failing])
+
+        record.fix_round, record.fix_idle, record.fix_tree = 2, 0, "t1"
 
         # before_message with asked.auto=True preserves fix_round/fix_tree; asked=None resets them.
         await keeper.before_message(session, begins_run=True, asked=Asked(do="fix_checks", round=2, of_rounds=2, auto=True))
@@ -529,7 +554,7 @@ async def test_auto_fix_runs_through_round_without_cancelling_itself(office: Off
     assert record is not None and record.fix_round == 1 and record.fix_tree is not None
     assert record.failed_tries and record.failed_tries[-1].kind == "check"
     user_messages = [m for m in await office.desk.messages(session) if m.role == "user"]
-    assert any(m.asked == Asked(do="fix_checks", round=1, of_rounds=3, auto=True) for m in user_messages)
+    assert any(m.asked == Asked(do="fix_checks", round=1, auto=True) for m in user_messages)
 
     # Stop clears auto_fix_eligible.
     office.keeper.live(session.id).auto_fix_eligible = True

@@ -258,7 +258,6 @@ final class SessionSocket: ObservableObject {
     var onPendingApprovalsChanged: ((Bool) -> Void)?
     var onPendingQuestionsChanged: ((Bool) -> Void)?
     var onModelLoaded: ((String) -> Void)?
-    var onModelLoadFailed: ((String) -> Void)?
     var onDownloadUpdated: ((ModelDownload) -> Void)?
     var onBrowserCommand: ((BrowserCommand) -> Void)?
 
@@ -578,7 +577,6 @@ final class SessionSocket: ObservableObject {
         onPendingApprovalsChanged = nil
         onPendingQuestionsChanged = nil
         onModelLoaded = nil
-        onModelLoadFailed = nil
         onDownloadUpdated = nil
         onBrowserCommand = nil
         isPreviewAttached = false
@@ -742,12 +740,14 @@ final class SessionSocket: ObservableObject {
     /// Does one of the steps the session offers. Returns whether it was done; if not, why it was
     /// not stands in `lastError`. `nil` from a helper that cannot do them itself.
     ///
-    /// - Parameter shown: how the session stood on screen.
-    func carryOut(_ step: Work.Action, shown: Work?, message: String? = nil) async -> Bool? {
+    /// - Parameters:
+    ///   - shown: how the session stood on screen.
+    ///   - agent: who takes over, instead of the one that was offered.
+    func carryOut(_ step: Work.Action, shown: Work?, message: String? = nil, agent chosen: String? = nil) async -> Bool? {
         do {
             let reply: Work?
             if step == .switch || step == .cleanSwitch {
-                let agent = shown?.offers(step)?.agentID ?? shown?.next?.agentID
+                let agent = chosen ?? shown?.offers(step)?.agentID ?? shown?.next?.agentID
                 reply = try await apiClient.carryOutStep(
                     step,
                     sessionID: sessionID,
@@ -1726,37 +1726,6 @@ final class SessionSocket: ObservableObject {
         }
     }
 
-    func requestModelLoad(modelID: String, contextLength: Int) async {
-        activeLoadModelID = modelID
-        if !connectionState.isConnected {
-            await ensureConnected()
-        }
-
-        if hasActiveTransport, connectionState.isConnected {
-            do {
-                modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: Copy.Socket.startingLoad)
-                try await sendEvent(.loadModel(modelID: modelID, contextLength: contextLength))
-                lastError = nil
-                return
-            } catch {
-                // Fall back to REST below
-            }
-        }
-
-        do {
-            modelLoadProgress = ModelLoadProgress(modelID: modelID, progress: 0.02, detail: Copy.Socket.startingLoad)
-            _ = try await apiClient.loadModel(modelID: modelID, contextLength: contextLength)
-            modelLoadProgress = nil
-            activeLoadModelID = nil
-            onModelLoaded?(modelID)
-        } catch {
-            modelLoadProgress = nil
-            activeLoadModelID = nil
-            lastError = Copy.Socket.theModelDidntLoad("\(error.localizedDescription)")
-            onModelLoadFailed?(modelID)
-        }
-    }
-
     func stopGeneration() async {
         onRunInterruptedOrFailed?()
         guard hasActiveTransport, connectionState.isConnected else {
@@ -2307,13 +2276,8 @@ final class SessionSocket: ObservableObject {
                 lastError = words.isEmpty ? nil : words
             }
             onRunInterruptedOrFailed?()
-            if let failedModel = activeLoadModelID {
-                activeLoadModelID = nil
-                modelLoadProgress = nil
-                onModelLoadFailed?(failedModel)
-            } else {
-                modelLoadProgress = nil
-            }
+            activeLoadModelID = nil
+            modelLoadProgress = nil
 
         case let .computerChanged(state):
             computer.take(state)

@@ -87,3 +87,18 @@ struct ProjectTests {
         #expect(await talk.ask("look_back", ["path": talk.path(), "state": "nothing"]).why.words == "no_state")
     }
 }
+
+extension ProjectTests {
+    @Test("A copy still names the lines lost after a fast-forward without a supplied start")
+    func fastForwardLoss() async throws {
+        let talk = try Talk("""
+        copy piece
+        (cd ../piece; print important > new.txt; commit Work)
+        git merge -q --ff-only piece
+        git revert --no-edit HEAD
+        """)
+        let detail = await talk.ask("piece", ["path": talk.path(), "piece": "worktree:\(talk.path("piece"))", "target": "main"]).ok
+        #expect(detail.state.words == "lost")
+        #expect(detail.lost.items.flatMap { $0.lines.items }.map(\.words) == ["important"])
+    }
+}

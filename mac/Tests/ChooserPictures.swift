@@ -11,11 +11,64 @@ extension PictureBookTests {
         // How large the letters are is settled once for a whole run.
         let isLarge = ProcessInfo.processInfo.environment["HG_BOOK_VARIANT"] == "large"
         for sample in ChooserSample.all {
-            for look in sample.looks where (look == .large) == isLarge {
+            for look in sample.looks where look.isLarge == isLarge {
                 try autoreleasepool {
-                    let page = ChooserPage(sample: sample, look: look)
+                    let page = look.isPhone ? AnyView(PhonePicture(sample: sample, look: look)) : AnyView(MacPicture(sample: sample, look: look))
                     try draw(page, to: folder.appendingPathComponent("\(sample.name)-\(look.rawValue).png"), light: look == .light)
                 }
+            }
+        }
+    }
+
+    /// The places outside of the message box, each in its real screen.
+    func testChooserForms() throws {
+        guard let path = ProcessInfo.processInfo.environment["HG_CHOOSER_PICTURES"] else { return }
+        try Self.registerFonts()
+        let folder = URL(fileURLWithPath: path)
+        let isLarge = ProcessInfo.processInfo.environment["HG_BOOK_VARIANT"] == "large"
+        let known = ChooserSample.everybody
+        let client = APIClient(config: ConnectionConfig(macName: "Studio", lanURL: "http://127.0.0.1:1", token: "test"))
+        let keeper = LoginItem.Keeper(read: { .off }, add: {}, remove: {}, openSettings: {})
+        let app = AppModel(preferences: Preferences(defaults: try TestDefaults.make(in: self)), login: LoginItem(keeper: keeper))
+        app.setClientForTesting(client)
+        app.setOverviewForTesting(models: known.models, agents: known.agents)
+        app.setWorkersForTesting(nil, support: .supported)
+        let session = SessionSummary(
+            id: "one", title: "Plan the autumn trip", workspacePath: "/work/harbor", agentID: "claude", modelID: "default", createdAt: "", updatedAt: ""
+        )
+        let plan = GroupSummary(id: "draft", title: "Weekend deliveries", parts: [
+            .init(id: "dates", title: "Calculate local dates", agentID: "codex", modelID: "gpt-6.3-astra", touches: ["Shipping/Delivery.swift"]),
+            .init(id: "tests", title: "Write the tests", agentID: Worker.local, modelID: "m1", touches: ["Tests/DeliveryTests.swift"], after: ["dates"]),
+        ])
+        let spec = RuleSpec(
+            id: "news", name: "Morning news", sentence: "Every morning at 8, read what is new and tell me what matters",
+            place: RuleWhere(projectPath: "/work/harbor"), who: RuleWho(agent: "claude", model: "sonnet", effort: "high")
+        )
+        let rule = RuleEditorView(
+            model: RuleEditorModel(client: client, projectPath: "/work/harbor", editing: RuleDetail(id: "news", spec: spec)), onBack: {}, onSaved: { _ in },
+            workers: ChooserSource(known: known)
+        )
+        let limit = try JSONDecoder().decode(Work.self, from: Data("""
+        {"state": "needs_you", "why": "limit", "line": "Claude Code limit resets at 4:00 PM, Codex has 44% left",
+         "next": {"do": "switch", "title": "Use Codex", "agent": "codex"}, "also": [{"do": "wait", "title": "Resume at 4:00 PM"},
+         {"do": "clean_switch", "title": "Clean handover", "agent": "codex"}]}
+        """.utf8))
+        let row = try XCTUnwrap(WorkRow(limit, now: .init(run: .ended(RunEnding(run: LastRun(outcome: .completed), steps: [], updatedAt: nil)))))
+        let pages: [(String, CGFloat, AnyView)] = [
+            ("form-compare", 520, AnyView(StartRaceSheet(
+                projectPath: "/work/harbor", initialPrompt: "Find out why the orders of Sunday arrive on Monday", current: session.worker, isGitRepo: true
+            ) { _ in })),
+            ("form-plan", 700, AnyView(PlanGroupSection(session: session, example: plan).padding(24))),
+            ("form-rule", 700, AnyView(rule.frame(height: 1500))),
+            ("form-rule-phone", 390, AnyView(rule.frame(height: 1700))),
+            ("form-limit", 760, AnyView(WorkRowView(row: row) { _ in }.padding(24))),
+        ]
+        for (name, width, page) in pages {
+            try autoreleasepool {
+                try draw(
+                    page.frame(width: width).environment(app).environment(WindowModel()).macLook(),
+                    to: folder.appendingPathComponent("\(name)\(isLarge ? "-large" : "").png"), light: false
+                )
             }
         }
     }
@@ -44,7 +97,13 @@ extension PictureBookTests {
     }
 }
 
-enum ChooserPictureLook: String { case mac, light, large }
+enum ChooserPictureLook: String {
+    case mac, light, large, phone
+    case phoneLarge = "phone-large"
+
+    var isPhone: Bool { self == .phone || self == .phoneLarge }
+    var isLarge: Bool { self == .large || self == .phoneLarge }
+}
 
 struct ChooserSample {
     let name: String
@@ -124,7 +183,7 @@ struct ChooserSample {
     ]
 
     private static let memory = MemoryShare(total: 128, model: 45, free: 31)
-    private static let everybody = ModelChoices.Known(agents: [claude(), codex(), gemini] + away, models: local, memory: memory)
+    static let everybody = ModelChoices.Known(agents: [claude(), codex(), gemini] + away, models: local, memory: memory)
     private static let astra = Worker(agentID: "codex", modelID: "gpt-6.3-astra")
     private static let opus = Worker(agentID: "claude", modelID: "default")
 
@@ -141,67 +200,126 @@ struct ChooserSample {
             claude([usage("5 hours", 1, 1.4), usage("Week", 0.62, 70)]), codex([]), gemini,
         ], models: Array(local.prefix(4)), memory: memory)
         return [
-            ChooserSample(name: "codex", looks: [.mac, .light, .large], known: recent, chosen: [astra]),
-            ChooserSample(name: "claude", known: everybody, chosen: [opus], effort: .high),
+            ChooserSample(name: "codex", looks: [.mac, .light, .large, .phone, .phoneLarge], known: recent, chosen: [astra]),
+            ChooserSample(name: "claude", looks: [.mac, .phone], known: everybody, chosen: [opus], effort: .high),
             ChooserSample(name: "older", known: everybody, chosen: [Worker(agentID: "codex", modelID: "c")], effort: .high),
-            ChooserSample(name: "local", looks: [.mac, .large], known: everybody, chosen: [Worker(modelID: "m12")], efforts: ["m12": [.none, .on]],
+            ChooserSample(name: "local", looks: [.mac, .large, .phone, .phoneLarge], known: everybody, chosen: [Worker(modelID: "m12")], efforts: ["m12": [.none, .on]],
                           extras: { $0 == .thisMac ? [Copy.Screen.labelModelsAndMemory] : [] }),
-            ChooserSample(name: "length", known: everybody, chosen: [Worker(modelID: "m1")], effort: .none, length: 131_072,
+            ChooserSample(name: "length", looks: [.mac, .phone], known: everybody, chosen: [Worker(modelID: "m1")], effort: .none, length: 131_072,
                           efforts: ["m1": [.none, .low, .medium, .high]], change: { state, _ in state.showsLength = true }),
-            ChooserSample(name: "recent", known: recent, chosen: [opus], change: { state, all in state.look(at: .recent, all) }),
-            ChooserSample(name: "search", known: recent, chosen: [astra], change: { state, all in state.type("mini", all) }),
+            ChooserSample(name: "recent", looks: [.mac, .phone], known: recent, chosen: [opus], change: { state, all in state.look(at: .recent, all) }),
+            ChooserSample(name: "search", looks: [.mac, .phone], known: recent, chosen: [astra], change: { state, all in state.type("mini", all) }),
             ChooserSample(name: "search-many", known: recent, chosen: [astra], change: { state, all in state.type("5", all) }),
             ChooserSample(name: "search-none", known: recent, chosen: [astra], change: { state, all in state.type("zebra", all) }),
-            ChooserSample(name: "used-up", known: used, chosen: [Worker(agentID: "claude", modelID: "sonnet")]),
-            ChooserSample(name: "sign-in", known: everybody, chosen: [astra], change: { state, all in state.look(at: .agent("copilot"), all) }),
-            ChooserSample(name: "working", known: everybody, chosen: [opus], rules: .init(isWorking: true),
+            ChooserSample(name: "used-up", looks: [.mac, .phone], known: used, chosen: [Worker(agentID: "claude", modelID: "sonnet")]),
+            ChooserSample(name: "sign-in", looks: [.mac, .phone], known: everybody, chosen: [astra], change: { state, all in state.look(at: .agent("copilot"), all) }),
+            ChooserSample(name: "working", looks: [.mac, .phone], known: everybody, chosen: [opus], rules: .init(isWorking: true),
                           extras: { $0 == .agent("claude") ? [Copy.Workers.cleanHandOver] : [] }, below: Copy.Workers.startRace,
                           change: { state, all in state.look(at: .agent("codex"), all) }),
-            ChooserSample(name: "running", known: everybody, chosen: [opus], extras: { $0 == .thisMac ? [] : [Copy.Workers.cleanHandOver] }, below: Copy.Workers.startRace),
-            ChooserSample(name: "long-names", known: names, chosen: [Worker(modelID: "long")], efforts: ["long": [.none, .low, .medium, .high]]),
+            ChooserSample(name: "running", known: everybody, chosen: [opus], extras: { $0 == .agent("claude") ? [] : [Copy.Workers.cleanHandOver] },
+                          below: Copy.Workers.startRace, change: { state, all in state.look(at: .agent("codex"), all) }),
+            ChooserSample(name: "long-names", looks: [.mac, .phone], known: names, chosen: [Worker(modelID: "long")], efforts: ["long": [.none, .low, .medium, .high]]),
             ChooserSample(name: "long-agent", known: names, chosen: [Worker(agentID: "claude:work", modelID: "x")]),
-            ChooserSample(name: "one-agent", known: .init(agents: [claude()]), chosen: [opus], rules: .init(takesModels: false)),
-            ChooserSample(name: "nothing", known: .init(agents: away, noModels: "No models found on this Mac yet."), chosen: []),
-            ChooserSample(name: "opening", known: .init(), chosen: [astra]),
+            ChooserSample(name: "one-agent", looks: [.mac, .phone], known: .init(agents: [claude()]), chosen: [opus], rules: .init(takesModels: false)),
+            ChooserSample(name: "nothing", looks: [.mac, .phone], known: .init(agents: away, noModels: "No models found on this Mac yet."), chosen: []),
+            ChooserSample(name: "opening", looks: [.mac, .phone], known: .init(), chosen: [astra]),
+            ChooserSample(name: "compare", looks: [.mac, .phone], known: everybody, chosen: [opus, astra], rules: RaceDraft.rules, effort: .high),
+            ChooserSample(name: "menu-bar", known: everybody, chosen: [Worker(modelID: "m1")], rules: .init(takesAgents: false), extras: { _ in [Copy.Screen.labelModelsAndMemory] }),
+            ChooserSample(name: "rule-any", looks: [.mac, .phone], known: everybody, chosen: [Worker(modelID: Worker.anyModel)], rules: .init(takesAnyModel: true)),
         ]
     }
 }
 
+private extension ChooserSample {
+    var choices: ModelChoices { ModelChoices(known, chosen: chosen, rules: rules) }
+
+    var dials: ModelDials {
+        var dials = ModelDials(
+            chosen.first, models: known.models, agents: known.agents, localEfforts: efforts,
+            effort: .constant(effort), length: .constant(length), isFast: .constant(isFast), isWorking: rules.isWorking
+        )
+        // Outside of a message box there is only the level, and where a model is loaded not even that.
+        if rules.most > 1 || rules.takesAnyModel || !rules.takesAgents {
+            dials = ModelDials()
+            guard rules.takesAgents else { return dials }
+            dials.levels = choices.levels(efforts)
+            dials.effort = .constant(effort)
+        }
+        return dials
+    }
+
+    var desk: ChooserDesk {
+        var desk = ChooserDesk()
+        desk.extras = { who in extras(who).map { ChooserDesk.Extra(title: $0, isAble: !rules.isWorking) {} } }
+        desk.below = below.map { ChooserDesk.Extra(title: $0, icon: .race, isAble: !rules.isWorking) {} }
+        return desk
+    }
+
+    var state: ModelChooserState {
+        let choices = choices
+        var state = ModelChooserState.opened(choices)
+        change(&state, choices)
+        return state
+    }
+
+    var words: ChosenWords {
+        chosen.first.map {
+            ChosenWords(model: $0.modelName(models: known.models, agents: known.agents), levels: dials.levels, effort: effort, isFast: isFast)
+        } ?? ChosenWords(model: Copy.Box.worker)
+    }
+}
+
 /// The chooser as it stands over the message box, with the button that opened it.
-private struct ChooserPage: View {
+private struct MacPicture: View {
     let sample: ChooserSample
     let look: ChooserPictureLook
 
     var body: some View {
-        let choices = ModelChoices(sample.known, chosen: sample.chosen, rules: sample.rules)
-        let dials = ModelDials(
-            sample.chosen.first, models: sample.known.models, agents: sample.known.agents, localEfforts: sample.efforts,
-            effort: .constant(sample.effort), length: .constant(sample.length), isFast: .constant(sample.isFast), isWorking: sample.rules.isWorking
-        )
-        var desk = ChooserDesk()
-        desk.extras = { who in sample.extras(who).map { ChooserDesk.Extra(title: $0, isAble: !sample.rules.isWorking) {} } }
-        desk.below = sample.below.map { ChooserDesk.Extra(title: $0, isAble: !sample.rules.isWorking) {} }
-        var state = ModelChooserState()
-        state.open(choices)
-        sample.change(&state, choices)
-        let words = sample.chosen.first.map {
-            ChosenWords(model: $0.modelName(models: sample.known.models, agents: sample.known.agents), levels: dials.levels, effort: sample.effort)
-        }
-        return VStack(alignment: .leading, spacing: 10) {
-            ModelChooser(choices, dials: dials, desk: desk, look: .popover, state: state, onTake: { _ in }, onClose: {})
+        VStack(alignment: .leading, spacing: 10) {
+            ModelChooser(sample.choices, dials: sample.dials, desk: sample.desk, state: sample.state, onTake: { _ in }, onClose: {})
                 .background(HG.background)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(HG.rule, lineWidth: 1) }
             MessageBox(prompt: "Message the agent", text: .constant(""), pictures: .constant([]), onSend: {}) {
                 ChoiceButton(choice: .mode, title: "Agent", label: "Mode") { _ in EmptyView() }
-                ChoiceButton(choice: .worker, title: "", words: words ?? ChosenWords(model: Copy.Box.worker), label: "Worker", isBare: true) { _ in EmptyView() }
+                ChoiceButton(choice: .worker, title: "", words: sample.words, label: "Worker", isBare: true) { _ in EmptyView() }
                 ChoiceButton(choice: .folder, title: "harbor", label: "Folder") { _ in EmptyView() }
-            } actions: { Text("Send").type(.macNote).foregroundStyle(HG.accentText) }
+            } actions: { SendButton(isFilled: false) {} }
             .environment(WindowModel())
         }
         .frame(width: ModelChooser.width)
         .padding(24)
         .macLook()
         .environment(\.colorScheme, look == .light ? .light : .dark)
+    }
+}
+
+/// The sheet over a page, on a phone that is 390 wide.
+private struct PhonePicture: View {
+    let sample: ChooserSample
+    let look: ChooserPictureLook
+
+    var body: some View {
+        let height = ModelChooserSheet.height(sample.choices, dials: sample.dials, desk: sample.desk, scale: look == .phoneLarge ? 1.35 : 1)
+        ZStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("harbor").type(.label).foregroundStyle(HG.muted)
+                Text("Sort the photos of the boat trip").type(.sheetTitle).foregroundStyle(HG.ink)
+            }
+            .padding(.horizontal, Space.side)
+            .padding(.top, 70)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(HG.background)
+            .overlay(Color.black.opacity(0.45))
+            ModelChooserSheet(sample.choices, dials: sample.dials, desk: sample.desk, state: sample.state) { _ in }
+                .frame(height: min(height, 760))
+                .padding(.bottom, 34)
+                .background(HG.raised)
+                .overlay(alignment: .top) { Capsule().fill(HG.dim).frame(width: 36, height: 5).padding(.top, 6) }
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+        }
+        .frame(width: 390, height: 844)
+        .environment(\.colorScheme, .dark)
+        .environment(\.dynamicTypeSize, look == .phoneLarge ? .accessibility2 : .large)
     }
 }

@@ -52,7 +52,7 @@ class Disputed:
     """A file in which Git could not decide."""
 
     path: str
-    # Both sides stand in it, one of them deleted it, or it is not text and has one of the two.
+    # Both sides stand in it, one of them deleted it, or Git needs a choice about the file itself.
     how: Literal["marks", "deleted_here", "deleted_there", "whole"]
 
 
@@ -72,6 +72,8 @@ async def begin_merge(
 ) -> list[Disputed]:
     """Takes a branch in and commits that, unless there is something to decide. Then the merge stays
     open with both sides in the files. All that was changed before has to be committed."""
+    code = None
+    out = err = ""
     if not await is_merging(root):
         hook_args = await hooks_args(root, _ALL_MERGE_HOOKS, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
         code, out, err = await run(
@@ -84,6 +86,13 @@ async def begin_merge(
                 raise GitProblem(in_words(err or out))
             return []
     disputed = await _disputed(root)
+    if not disputed and code != 0:
+        # Some directory conflicts leave no higher stages in the index.
+        _, paths = await _merge_tree(root, "HEAD", "MERGE_HEAD")
+        if paths:
+            return [Disputed(path, "whole") for path in paths]
+        if code:
+            raise GitProblem(in_words(err or out))
     if not disputed:
         await conclude_merge(root, approved_hooks=approved_hooks, skip_hooks=skip_hooks)
     return disputed
@@ -144,22 +153,10 @@ async def _disputed(root: str) -> list[Disputed]:
             found.append(Disputed(path, "marks"))
         elif how in ("DU", "UD"):
             found.append(Disputed(path, "deleted_here" if how == "DU" else "deleted_there"))
-        elif how != "DD" and await _is_whole(root, path):
+        else:
+            # Renames, links and mode conflicts can leave ordinary text without marks.
             found.append(Disputed(path, "whole"))
     return found
-
-
-async def _is_whole(root: str, path: str) -> bool:
-    """Not text, so there is only one or the other. A text without marks has been decided already."""
-
-    def look() -> bool:
-        try:
-            with (Path(root) / path).open("rb") as file:
-                return b"\0" in file.read(8000)
-        except OSError:
-            return False
-
-    return await asyncio.to_thread(look)
 
 
 # Without touching a file
@@ -167,15 +164,33 @@ async def _is_whole(root: str, path: str) -> bool:
 
 async def join(folder: str, ours: str, theirs: str, message: str) -> str:
     """A commit that has both, in no branch yet."""
-    code, out, err = await run(
-        ["git", "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", ours, theirs], folder, limit=120
-    )
-    tree, *files = out.split("\0")
-    if code == 1:
-        raise Clash(sorted({path for path in files if path}), tree)
-    if code != 0:
-        raise GitProblem(in_words(err or out))
+    tree, files = await _merge_tree(folder, ours, theirs)
+    if files:
+        raise Clash(files, tree)
     return await _commit(folder, tree, ours, theirs, message)
+
+
+async def _merge_tree(folder: str, ours: str, theirs: str) -> tuple[str, list[str]]:
+    code, out, err = await run(
+        ["git", "merge-tree", "--write-tree", "--name-only", "-z", "--messages", ours, theirs], folder, limit=120
+    )
+    tree, _, rest = out.partition("\0")
+    if code == 0:
+        return tree, []
+    if code != 1:
+        raise GitProblem(in_words(err or out))
+    # After the unmerged names Git lists messages as path count, paths, type and text.
+    fields = iter(rest.split("\0"))
+    files = set(iter(lambda: next(fields, ""), ""))
+    while count := next(fields, ""):
+        paths = [next(fields) for _ in range(int(count))]
+        kind = next(fields)
+        next(fields)
+        if kind.startswith("CONFLICT"):
+            files.update(paths)
+    if not files:
+        raise GitProblem(in_words(err or out))
+    return tree, sorted(files)
 
 
 async def _commit(folder: str, tree: str, ours: str, theirs: str, message: str) -> str:

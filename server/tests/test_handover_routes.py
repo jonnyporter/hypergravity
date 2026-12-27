@@ -1352,3 +1352,52 @@ async def test_auto_handover_rechecks_expiry_and_tries_next_helper_after_refusal
         assert after is not None and after.agent_id == "antigravity"
         assert keeper.live(session.id).auto_switches == 1
         assert sent == [("antigravity", Asked(do="hand_over", auto=True, clean=False))]
+
+
+async def test_another_agent_chosen_after_a_limit_goes_on_at_once(tmp_path: Path) -> None:
+    app, cfg = _make_app(tmp_path, _ListLM([]))
+    headers = {"Authorization": f"Bearer {cfg.token}"}
+    sent: list[str] = []
+
+    async def fake_send(session_id: str, content: str, *, asked: Asked | None = None, **_: Any) -> None:
+        session = await app.state.db.get_session(session_id)
+        assert session is not None
+        sent.append(session.agent_id)
+        await app.state.work.before_message(session, begins_run=True, asked=asked)
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=LOCAL), base_url="http://mac"
+        ) as client,
+    ):
+        catalog: AgentCatalog = app.state.agent.agents
+        keeper = app.state.work
+        catalog.pacer.forget()
+        _mark_ready(catalog, "claude", "codex", "antigravity")
+        app.state.agent.handle_user_message = fake_send
+        session = await app.state.db.create_session(
+            title="Limit", workspace_path=str(tmp_path), agent_id="claude", model_id="default"
+        )
+        await app.state.db.begin_run(session.id, utc_now())
+        await app.state.db.end_run(session.id, "error", "Usage limit reached.")
+        await keeper.created(session)
+        record = keeper.record_of(session.id)
+        assert record is not None
+        record.limit = Limit(agent="claude", name="Claude Code", until=_future_iso(HOUR))
+
+        # The one that is offered is chosen by a button. Everybody else is chosen where one always chooses.
+        fresh = await app.state.db.get_session(session.id)
+        assert fresh is not None
+        offered = keeper.work_for(app.state.agent.with_status(fresh))
+        assert offered.next is not None and offered.next.do == "switch"
+        reply = await client.patch(f"/api/sessions/{session.id}", json={"agent_id": "antigravity"}, headers=headers)
+        assert reply.status_code == 200
+        work = reply.json()["work"]
+        assert (work["why"], work["next"]["do"], work["also"]) == ("limit", "go_on", [])
+
+        reply = await client.post(f"/api/sessions/{session.id}/do", json={"do": "go_on", "why": "limit"}, headers=headers)
+        assert reply.status_code == 200
+        assert sent == ["antigravity"]
+        after = keeper.record_of(session.id)
+        assert after is not None and after.limit is None

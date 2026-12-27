@@ -14,6 +14,7 @@ struct NewSessionScreen: View {
     @State private var hasLoadedFolders = false
     @State private var isStarting = false
     @State private var problem: String?
+    @State private var showsWho = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -72,7 +73,7 @@ struct NewSessionScreen: View {
                     SectionLabel(Copy.Screen.labelAgentAndModel)
                         .padding(.top, 18)
                         .overlay(alignment: .top) { Rule() }
-                    Button { navigator.open(.modelForNew(draft)) } label: { LinkRowLabel(title: modelName, note: modelNote, hasRule: false) }
+                    Button { showsWho = true } label: { LinkRowLabel(title: modelWords, note: modelNote, hasRule: false) }
                         .buttonStyle(.row)
                         .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(.isButton)
@@ -103,6 +104,15 @@ struct NewSessionScreen: View {
         .disabled(isStarting)
         .onChange(of: navigator.path.last != .newSession(draft)) { _, covered in
             if covered { draft.voice.cancelAll() }
+        }
+        .sheet(isPresented: $showsWho) {
+            ChooserSheet(
+                appState: appState, worker: worker,
+                // The first start takes what fits, nobody is asked to try more.
+                rules: ModelChoices.Rules(takesTooLarge: !appState.sessions.isEmpty),
+                effort: $draft.effort, context: $draft.context, isFast: $draft.isFast,
+                onShowModels: { navigator.open(.mac) }
+            ) { draft.worker = $0 }
         }
         .task { await findFolders() }
         .onChange(of: draft.folder) { _, folder in
@@ -154,6 +164,15 @@ struct NewSessionScreen: View {
     private var modelName: String {
         guard let worker else { return Copy.FirstStart.noAgent }
         return worker.isLocal && currentModels.isEmpty ? Copy.Screen.labelNoModels : appState.name(worker)
+    }
+
+    /// With the level, as on the button in a message box.
+    private var modelWords: String {
+        guard let worker, !(worker.isLocal && currentModels.isEmpty) else { return modelName }
+        return ChosenWords(
+            model: modelName, levels: worker.levels(models: currentModels, agents: appState.agents, localEfforts: appState.modelEfforts),
+            effort: draft.effort, isFast: draft.isFast && worker.fastPrice(agents: appState.agents) != nil
+        ).text
     }
 
     private var modelNote: String {
@@ -234,7 +253,7 @@ struct NewSessionScreen: View {
             do {
                 let session = try await appState.createSession(
                     workspacePath: folder, worker: worker, ownCopy: draft.ownCopy, repositories: draft.repositories, reasoningEffort: draft.effort,
-                    agentMode: draft.mode, sandboxPolicy: draft.sandbox,
+                    isFast: draft.isFast, agentMode: draft.mode, sandboxPolicy: draft.sandbox,
                     contextLength: draft.context, autoApprove: draft.approvesEverything, firstWords: draft.prompt
                 )
                 guard generation == appState.pairingGeneration, navigator.path.last == .newSession(draft),
@@ -258,67 +277,6 @@ struct NewSessionScreen: View {
                 problem = appState.message(for: error)
             }
         }
-    }
-}
-
-// MARK: - Model
-
-/// Who works in a new session, how long it thinks and how much it can keep in mind. Nothing loads
-/// yet, that happens with the first message.
-struct ModelForNewScreen: View {
-    @Environment(\.scenePhase) private var scenePhase
-    @ObservedObject var draft: NewSessionDraft
-    @EnvironmentObject private var appState: AppState
-    @EnvironmentObject private var navigator: Navigator
-    @State private var asked: ModelInfo?
-    @State private var tooLarge: ModelInfo?
-
-    /// First-start setup only accepts ready fitting models, never a "Use anyway" override.
-    private var forbidsTooLarge: Bool { appState.sessions.isEmpty }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ScreenHead(title: Copy.Screen.labelAgentAndModel)
-            ScreenPage {
-                WorkerPicker(worker: draft.worker ?? appState.suggestedWorker, effort: $draft.effort, context: $draft.context) { model in
-                    if forbidsTooLarge {
-                        if FirstStartState.isEligibleLocalModel(model) {
-                            choose(Worker(modelID: model.id))
-                        } else if !model.fitsInMemory {
-                            tooLarge = model
-                        }
-                    } else if model.fitsInMemory {
-                        choose(Worker(modelID: model.id))
-                    } else {
-                        asked = model
-                    }
-                } onChooseAgent: { choose($0) }
-                .padding(.horizontal, Space.side)
-            }
-            .pullForNews {
-                await appState.refreshModelsAndStatus()
-                await appState.lookForAgents(again: true)
-            }
-        }
-        .screen()
-        .task { await appState.refreshModelsAndStatus() }
-        .task(id: scenePhase) { if scenePhase == .active { await appState.watchAgents() } }
-        .sheet(item: $asked) { model in
-            ModelSheet(appState: appState, model: model, context: draft.context, isForNew: true) { _ in choose(Worker(modelID: model.id)) }
-        }
-        .sheet(item: $tooLarge) { model in
-            BottomSheet(title: model.displayName) {
-                SheetText(Copy.Models.fitTooLarge)
-                Button(Copy.Screen.labelDone) { tooLarge = nil }
-                    .buttonStyle(.pill(.outlined))
-                    .padding(.top, 26)
-            }
-        }
-    }
-
-    private func choose(_ worker: Worker) {
-        draft.worker = worker
-        navigator.back()
     }
 }
 

@@ -935,6 +935,10 @@ enum Copy {
         static func fixChecksAuto(round: Int, of total: Int) -> String {
             tr("Asked.fixChecksAuto", "Asked agent to fix failed checks, round {1} of {2}", "\(CountWords.number(round))", "\(CountWords.number(total))")
         }
+        // words: draft
+        static func fixChecksRound(_ round: Int) -> String {
+            tr("Asked.fixChecksRound", "Asked agent to fix failed checks, round {1}", "\(CountWords.number(round))") // words: draft
+        }
         /// When: the button was "Sort it out". The agent got both versions of the lines. `branch` is
         /// usually "main".
         static func fixClash(_ branch: String) -> String { tr("Asked.fixClash", "Asked agent to resolve the clash with {1}", "\(branch)") }
@@ -1007,6 +1011,12 @@ enum Copy {
         static var deeper: String { tr("Chooser.deeper", "Deeper") }  // words: draft
         /// Where: a switch for the faster service of a plan, with its price beside it. Longest: 8.
         static var fast: String { tr("Chooser.fast", "Fast") }  // words: draft
+        /// Where: beside the level, when several models are chosen for a comparison. Longest: 16.
+        static var allOfThem: String { tr("Chooser.allOfThem", "All of them") }  // words: draft
+        /// Where: beside "Default" among the models on this Mac, for a rule. Longest: 26.
+        static var anyModel: String { tr("Chooser.anyModel", "Picked when it runs") }  // words: draft
+        /// Where: beside "Use Claude Code", when a limit is used up. Leads to all others. Longest: 16.
+        static var someoneElse: String { tr("Chooser.someoneElse", "Choose another") }  // words: draft
         /// Where: VoiceOver only, for the line of levels as a whole. Longest: 20.
         static var level: String { tr("Chooser.level", "Thinking level") }  // words: draft
     }
@@ -1315,20 +1325,6 @@ enum Copy {
             return agent.canSignIn(on: device)
         }
 
-        /// Allows a filled accent button only when one expanded agent on screen shows `AgentSetup`.
-        static func showsFilledSetup(
-            in expandedAgents: [AgentInfo],
-            for agent: AgentInfo,
-            on device: AgentInfo.Device = .this
-        ) -> Bool {
-            expandedAgents.filter(showsSetup(for:)).count == 1 && showsFilledSignIn(for: agent, on: device)
-        }
-
-        /// Uses flat matched rows only when search narrowed an agent's models to a subset.
-        static func usesFlatModelList(isFiltered: Bool, matchedCount: Int, totalCount: Int) -> Bool {
-            isFiltered && matchedCount < totalCount
-        }
-
         static func rowNote(for agent: AgentInfo, on device: AgentInfo.Device = .this) -> String? {
             if agent.kind == .api {
                 let meta = [agent.endpointProtocol?.displayName, agent.baseURLHost]
@@ -1398,51 +1394,6 @@ enum Copy {
             case .acp: return nil
             case .builtin, .account: return agent.state == .ready ? AgentInfo.note(agent.displayName) : nil
             }
-        }
-
-        static func resolvedSelection(requested: String?, currentWorker: Worker?, agents: [AgentInfo]) -> String {
-            func isValid(_ id: String) -> Bool {
-                id == Worker.local || agents.contains(where: { $0.id == id })
-            }
-            if let requested, isValid(requested) { return requested }
-            if let currentID = currentWorker?.agentID, isValid(currentID) { return currentID }
-            return Worker.local
-        }
-
-        static func pickerRowNote(for entry: WorkerPickerModel.Entry, isSearching: Bool) -> String? {
-            switch entry {
-            case let .local(matchedModels):
-                guard isSearching, !matchedModels.isEmpty else { return nil }
-                return matchedModels.prefix(2).map(\.displayName).joined(separator: ", ")
-            case let .agent(agent, matchedModels):
-                if agent.kind == .api {
-                    let meta = [agent.endpointProtocol?.displayName, agent.baseURLHost]
-                        .compactMap { $0 }
-                        .joined(separator: ", ")
-                    if agent.state != .ready, let problem = problemLine(for: agent) {
-                        let joined = SentenceWords.joined([meta.isEmpty ? nil : meta, problem])
-                        return joined.isEmpty ? nil : joined
-                    }
-                    if isSearching, !matchedModels.isEmpty, matchedModels.count < agent.models.count {
-                        let names = matchedModels.prefix(2).map(\.name).joined(separator: ", ")
-                        return meta.isEmpty ? names : tr("Agents.pickerRowNote", "{1}, {2}", "\(meta)", "\(names)")
-                    }
-                    return meta.isEmpty ? nil : meta
-                }
-                if agent.state != .ready { return problemLine(for: agent) }
-                if isSearching, !matchedModels.isEmpty {
-                    return matchedModels.prefix(2).map(\.name).joined(separator: ", ")
-                }
-                return agent.standing
-            }
-        }
-
-        static func pickerRowTrailing(for entry: WorkerPickerModel.Entry) -> String? {
-            guard case let .agent(agent, _) = entry else { return nil }
-            if agent.kind == .api {
-                return agent.hasKey ? endpointKeySaved : endpointKeyMissing
-            }
-            return agent.state == .ready ? nil : statusLabel(for: agent)
         }
 
         // words: draft
@@ -3219,10 +3170,11 @@ enum Copy {
         // words: draft
         static var noAgent: String { tr("Review.noAgent", "No agent ready on this Mac to review these changes.") }
         // words: draft
-        static var rounds: String { tr("Review.rounds", "Automatic fix rounds") }
-        static var noRounds: String { tr("Review.noRounds", "Off") } // words: draft
+        static var rounds: String { tr("Review.rounds", "Fix failed checks") } // words: draft
+        static var roundsOff: String { tr("Review.roundsOff", "Off") } // words: draft
+        static var roundsOn: String { tr("Review.roundsOn", "On") } // words: draft
         // words: draft
-        static var roundsNote: String { tr("Review.roundsNote", "Sends failed checks back to the agent up to this many times.") }
+        static var roundsNote: String { tr("Review.roundsNote", "Sends failed checks back to the agent as long as each try comes closer.") } // words: draft
         // words: draft
         static var readFirstLabel: String { tr("Review.readFirstLabel", "Read first") }
         // words: draft
@@ -4123,21 +4075,17 @@ enum Copy {
         // words: draft
         static var removingCopy: String { tr("Workers.removingCopy", "Removing copy") }
         // words: draft
-        static var racePromptPlaceholder: String { tr("Workers.racePromptPlaceholder", "Describe the task for both agents") }
+        static var racePromptPlaceholder: String { tr("Workers.racePromptPlaceholder", "What should all of them do?") }
         // words: draft
-        static var raceNeedTwoAgents: String { tr("Workers.raceNeedTwoAgents", "Choose 2 ready agents to compare.") }
+        static var raceNeedTwoAgents: String { tr("Workers.raceNeedTwoAgents", "Choose 2 or 3 models to compare.") }
         // words: draft
         static var racePromptRequired: String { tr("Workers.racePromptRequired", "Enter a task before starting.") }
-        // words: draft
-        static var raceFirstAgent: String { tr("Workers.raceFirstAgent", "First agent") }
-        // words: draft
-        static var raceSecondAgent: String { tr("Workers.raceSecondAgent", "Second agent") }
+        /// Where: above the field with the models of a comparison. Longest: 26.
+        static var raceWho: String { tr("Workers.raceWho", "Who does it, 2 or 3") }  // words: draft
         // words: draft
         static var touchesLabel: String { tr("Workers.touchesLabel", "Touches") }
         // words: draft
         static var afterLabel: String { tr("Workers.afterLabel", "After") }
-        // words: draft
-        static var agentLabel: String { tr("Workers.agentLabel", "Agent") }
         // words: draft
         static var readOnlyOn: String { tr("Workers.readOnlyOn", "On") }
         // words: draft
@@ -5123,12 +5071,6 @@ enum Copy {
         static var sessionSame: String { tr("Rules.sessionSame", "Same session") }
         // words: draft
         static var ownCopyLabel: String { tr("Rules.ownCopyLabel", "Own copy") }
-        // words: draft
-        static var agentLabel: String { tr("Rules.agentLabel", "Agent") }
-        // words: draft
-        static var modelLabel: String { tr("Rules.modelLabel", "Model") }
-        // words: draft
-        static var effortLabel: String { tr("Rules.effortLabel", "Effort") }
         // words: draft
         static var modeLabel: String { tr("Rules.modeLabel", "Mode") }
         // words: draft
@@ -7350,63 +7292,6 @@ struct AgentRowSummary: Equatable, Sendable {
     }
 }
 
-/// Pure keyboard navigation decisions for the grouped WorkerChoice list.
-enum PickerNavigation {
-    enum EscapeAction: Equatable, Sendable {
-        case clearSearch
-        case back
-        case close
-    }
-
-    static func escapeAction(hasQuery: Bool, isDrilledIn: Bool) -> EscapeAction {
-        if hasQuery { return .clearSearch }
-        if isDrilledIn { return .back }
-        return .close
-    }
-
-    static func initialHighlight(
-        current: String?,
-        workerAgentID: String?,
-        in entries: [WorkerPickerModel.Entry]
-    ) -> String? {
-        if let current, entries.contains(where: { $0.id == current }) {
-            return current
-        }
-        if let workerAgentID, entries.contains(where: { $0.id == workerAgentID }) {
-            return workerAgentID
-        }
-        return entries.first?.id
-    }
-
-    static func moveHighlight(
-        current: String?,
-        in entries: [WorkerPickerModel.Entry],
-        offset: Int
-    ) -> String? {
-        guard !entries.isEmpty else { return nil }
-        guard let current, let index = entries.firstIndex(where: { $0.id == current }) else {
-            return offset >= 0 ? entries.first?.id : entries.last?.id
-        }
-        let next = min(max(index + offset, 0), entries.count - 1)
-        return entries[next].id
-    }
-
-    static func enterAction(
-        entries: [WorkerPickerModel.Entry],
-        highlightedID: String?,
-        currentWorker: Worker?,
-        isWorking: Bool
-    ) -> WorkerPickerModel.Entry? {
-        guard !entries.isEmpty else { return nil }
-        let target = highlightedID.flatMap { id in entries.first(where: { $0.id == id }) } ?? entries.first
-        guard let target else { return nil }
-        if isWorking {
-            guard let currentWorker, target.id == currentWorker.agentID else { return nil }
-        }
-        return target
-    }
-}
-
 // MARK: - Temporary piece 4b decisions (move to shared/Models/ToolsWork.swift when writable)
 
 /// Tracks request ordering so stale polls never overwrite newer mutations or refreshes.
@@ -8105,77 +7990,6 @@ enum GuestSuggestionState {
     }
 }
 
-/// Place selection and worker construction rules for `WorkerPicker`.
-enum WorkerPlaceSelection {
-    static func shouldShowPlaces(support: PlacesFeatureSupport, places: [PlaceInfo]) -> Bool {
-        support == .supported && !PlacesScreenState.remotePlaces(from: places).isEmpty
-    }
-
-    static func resolvedSelectedPlaceID(
-        requested: String?,
-        worker: Worker?,
-        places: [PlaceInfo]
-    ) -> String {
-        if let requested, places.contains(where: { $0.id == requested }) {
-            return requested
-        }
-        let workerPlace = PlacesScreenState.normalizedPlaceID(worker?.placeID)
-        if places.contains(where: { $0.id == workerPlace }) {
-            return workerPlace
-        }
-        return places.first(where: \.isLocal)?.id ?? PlaceInfo.localID
-    }
-
-    static func canPickPlace(
-        _ place: PlaceInfo,
-        currentWorker: Worker?,
-        isWorking: Bool,
-        allowsPlaceSwitch: Bool = true
-    ) -> Bool {
-        guard place.isReady else { return false }
-        if isWorking || !allowsPlaceSwitch {
-            return PlacesScreenState.normalizedPlaceID(currentWorker?.placeID) == PlacesScreenState.normalizedPlaceID(place.id)
-        }
-        return true
-    }
-
-    static func canPickRemoteModel(
-        on place: PlaceInfo,
-        currentWorker: Worker?,
-        isWorking: Bool,
-        allowsPlaceSwitch: Bool = true
-    ) -> Bool {
-        guard canPickPlace(place, currentWorker: currentWorker, isWorking: isWorking, allowsPlaceSwitch: allowsPlaceSwitch) else {
-            return false
-        }
-        guard isWorking else { return true }
-        return currentWorker?.isLocal == true
-    }
-
-    static func canPickRemoteAgent(
-        _ agent: AgentInfo,
-        on place: PlaceInfo,
-        currentWorker: Worker?,
-        isWorking: Bool,
-        allowsPlaceSwitch: Bool = true
-    ) -> Bool {
-        guard canPickPlace(place, currentWorker: currentWorker, isWorking: isWorking, allowsPlaceSwitch: allowsPlaceSwitch),
-              agent.state == .ready else {
-            return false
-        }
-        guard isWorking else { return true }
-        return currentWorker?.agentID == agent.id
-    }
-
-    static func remoteModelWorker(model: PlaceModel, on place: PlaceInfo) -> Worker {
-        Worker(agentID: Worker.local, modelID: model.id, placeID: place.id)
-    }
-
-    static func remoteAgentWorker(agent: AgentInfo, modelID: String, on place: PlaceInfo) -> Worker {
-        Worker(agentID: agent.id, modelID: modelID, placeID: place.id)
-    }
-}
-
 /// Fact rows displayed in `PlaceDetailSheet` without view logic.
 struct PlaceDetailFacts: Equatable, Identifiable, Sendable {
     var id: String { title }
@@ -8754,53 +8568,6 @@ enum RaceViewState {
         return AgentInfo.name(of: agentID, in: agents)
     }
 
-    static func reconciledSelection(
-        first: String,
-        second: String,
-        defaultAgentID: String?,
-        availableIDs: [String]
-    ) -> (first: String, second: String) {
-        let resolvedFirst: String
-        if availableIDs.contains(first) {
-            resolvedFirst = first
-        } else if let defaultAgentID, availableIDs.contains(defaultAgentID) {
-            resolvedFirst = defaultAgentID
-        } else {
-            resolvedFirst = availableIDs.first ?? ""
-        }
-        let resolvedSecond: String
-        if availableIDs.contains(second), second != resolvedFirst {
-            resolvedSecond = second
-        } else {
-            resolvedSecond = availableIDs.first { $0 != resolvedFirst } ?? ""
-        }
-        return (resolvedFirst, resolvedSecond)
-    }
-
-    static func startValidationError(
-        isGitRepo: Bool,
-        isSupported: Bool,
-        prompt: String,
-        firstAgentID: String?,
-        secondAgentID: String?,
-        availableAgentIDs: Set<String>? = nil
-    ) -> String? {
-        guard isSupported else { return Copy.Workers.racesUnavailable }
-        guard isGitRepo else { return Copy.Workers.raceNeedsGit }
-        let first = firstAgentID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let second = secondAgentID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !first.isEmpty, !second.isEmpty, first != second else {
-            return Copy.Workers.raceNeedTwoAgents
-        }
-        if let availableAgentIDs, !availableAgentIDs.contains(first) || !availableAgentIDs.contains(second) {
-            return Copy.Workers.raceNeedTwoAgents
-        }
-        guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return Copy.Workers.racePromptRequired
-        }
-        return nil
-    }
-
     struct SocketUpdateResult: Equatable, Sendable {
         let race: RaceComparison?
         let shouldReload: Bool
@@ -8849,11 +8616,6 @@ enum RaceViewState {
 }
 
 enum GroupViewState {
-    struct AgentChoice: Equatable, Identifiable, Sendable {
-        let id: String
-        let name: String
-    }
-
     static func isDraft(_ group: GroupSummary) -> Bool {
         group.state == "draft"
     }
@@ -8944,20 +8706,6 @@ enum GroupViewState {
         if let changesIsGitRepo { return changesIsGitRepo }
         if isInCopy || hasMain { return true }
         return nil
-    }
-
-    static func availableAgentChoices(
-        agents: [AgentInfo],
-        hasLocalModel: Bool,
-        device: AgentInfo.Device = .this
-    ) -> [AgentChoice] {
-        var choices = agents
-            .filter { $0.state == .ready }
-            .map { AgentChoice(id: $0.id, name: $0.displayName) }
-        if hasLocalModel {
-            choices.append(AgentChoice(id: Worker.local, name: Copy.Places.local(on: device)))
-        }
-        return choices
     }
 
     static func dependencyTitles(for part: GroupSummary.Part, in parts: [GroupSummary.Part]) -> [String] {
@@ -10423,8 +10171,6 @@ extension Copy {
         static var labelChooseAnotherFolder: String { tr("Screen.labelChooseAnotherFolder", "Choose another folder") }
         static var labelChooseFolder: String { tr("Screen.labelChooseFolder", "Choose folder") }
         static var labelChooseModel: String { tr("Screen.labelChooseModel", "Choose model") }
-        static var labelChooseTwoDifferentAgentsOrModels: String { tr("Screen.labelChooseTwoDifferentAgentsOrModels", "Choose 2 different agents or models.") }
-        static var labelChooseTwoReadyAgentsToStartA: String { tr("Screen.labelChooseTwoReadyAgentsToStartA", "Choose 2 ready agents to start a race.") }
         static var labelClaudeCode: String { tr("Screen.labelClaudeCode", "Claude Code") }
         static var labelClearKey: String { tr("Screen.labelClearKey", "Clear key") }
         static var labelClearSearch: String { tr("Screen.labelClearSearch", "Clear search") }
@@ -10538,8 +10284,6 @@ extension Copy {
         static var labelDenied: String { tr("Screen.labelDenied", "Denied") }
         static var labelDeny: String { tr("Screen.labelDeny", "Deny") }
         static var labelDependenciesLoopBackOnThemselves: String { tr("Screen.labelDependenciesLoopBackOnThemselves", "Dependencies loop back on themselves.") }
-        static var labelDescribeTheTaskBeforeStartingARace: String { tr("Screen.labelDescribeTheTaskBeforeStartingARace", "Describe the task before starting a race.") }
-        static var labelDescribeWhatBothAgentsShouldDo: String { tr("Screen.labelDescribeWhatBothAgentsShouldDo", "Describe what both agents should do") }
         static var labelDescription: String { tr("Screen.labelDescription", "Description") }
         static var labelDev: String { tr("Screen.labelDev", "Dev") }
         static func labelDidnT(_ value1: String) -> String { tr("Screen.labelDidnT", "Didn’t {1}", value1) }
@@ -10592,7 +10336,6 @@ extension Copy {
         static var labelFindPrevious: String { tr("Screen.labelFindPrevious", "Find previous") }
         static var labelFind2: String { tr("Screen.labelFind2", "Find…") }
         static var labelFinishOnYourMac: String { tr("Screen.labelFinishOnYourMac", "Use Hypergravity on your Mac for this.") }
-        static var labelFirstAgent: String { tr("Screen.labelFirstAgent", "First agent") }
         static var labelFolder: String { tr("Screen.labelFolder", "Folder") }
         static var labelFolderOnThisMac: String { tr("Screen.labelFolderOnThisMac", "Folder on this Mac") }
         static var labelFolderOnYourMac: String { tr("Screen.labelFolderOnYourMac", "Folder on your Mac") }
@@ -10977,7 +10720,6 @@ extension Copy {
         static var labelSearchSessions: String { tr("Screen.labelSearchSessions", "Search sessions") }
         static var labelSearchTheWeb: String { tr("Screen.labelSearchTheWeb", "Search the web?") }
         static var labelSearching: String { tr("Screen.labelSearching", "Loading") }
-        static var labelSecondAgent: String { tr("Screen.labelSecondAgent", "Second agent") }
         static var labelSecretKey: String { tr("Screen.labelSecretKey", "Secret key") }
         static var labelSecretValue: String { tr("Screen.labelSecretValue", "Secret value") }
         static var labelSelectAll: String { tr("Screen.labelSelectAll", "Select all") }
@@ -11800,8 +11542,6 @@ extension Copy {
         static var yourMacIsntRespondingYourMessage: String { tr("Socket.yourMacIsntRespondingYourMessage", "Couldn’t reach your Mac. Your message wasn’t sent.") }
         static var yourMacIsntRespondingTheMessage: String { tr("Socket.yourMacIsntRespondingTheMessage", "Couldn’t reach your Mac. The message is still queued.") }
         static func theMessageIsStillInLine(_ value: String) -> String { tr("Socket.theMessageIsStillInLine", "The message is still queued. {1}", value) }
-        static var startingLoad: String { tr("Socket.startingLoad", "Starting to load") }
-        static func theModelDidntLoad(_ value: String) -> String { tr("Socket.theModelDidntLoad", "The model didn’t load. {1}", value) }
         static var notStoppedYourMacIsntResponding: String { tr("Socket.notStoppedYourMacIsntResponding", "Couldn’t reach your Mac to stop the session.") }
         static func notStopped(_ value: String) -> String { tr("Socket.notStopped", "Couldn’t stop the session. {1}", value) }
         static var yourDecisionDidntReachYourMac: String { tr("Socket.yourDecisionDidntReachYourMac", "Your decision didn’t reach your Mac. Try again.") }

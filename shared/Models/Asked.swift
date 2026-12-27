@@ -31,6 +31,7 @@ struct Asked: Codable, Equatable, Sendable {
             if let round, let ofRounds, round > 0, ofRounds > 0 {
                 return Copy.Asked.fixChecksAuto(round: round, of: ofRounds)
             }
+            if auto, let round, round > 0 { return Copy.Asked.fixChecksRound(round) }
             return Copy.Asked.fixChecks
         case "fix_clash": return Copy.Asked.fixClash(branch ?? "main")
         case "go_on": return Copy.Asked.goOn

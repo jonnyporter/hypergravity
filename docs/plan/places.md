@@ -50,7 +50,7 @@ Left sidebar (270 pt via `WindowSpace.sidebar`) and right main column (830 pt, c
 +---------------------------+---------------------------------------------------------+
 ```
 
-In `WorkerChoice` (width 400 pt), the message box stays at three choices (`README.md` rule 6): **Place** appears inside the worker popover (`This Mac`, `Studio`, `build-box`), followed by that place’s agents and models (remote models show `Qwen3 32B, Studio`). Inside a session, `Share` opens a guest link sheet and `Move to place` sits in the session header menu. Pending guest suggestions render in `ConversationView` above the message box with `Accept` and `Dismiss`.
+The message box stays at three choices (`README.md` rule 6). The chooser offers what runs on this Mac: the helper starts every session here, and work gets to another computer with **Move**. A session that is already there keeps its computer whatever is chosen. Inside a session, `Share` opens a guest link sheet and `Move to place` sits in the session header menu. Pending guest suggestions render in `ConversationView` above the message box with `Accept` and `Dismiss`.
 
 ### iPhone (393 pt wide)
 
@@ -124,7 +124,6 @@ Nothing installs, pairs, connects, moves work, forwards a port, shares a link, a
 | Add SSH computer | `Add place` -> SSH alias from `~/.ssh/config` -> `Check` | Runs `ssh -T` preflight (no key files read, strict host keys) | Raw `ssh` stderr summary (unknown host key refused) |
 | Install remote helper | Confirm path, size (~18 MB download, ~45 MB disk), OS -> `Install helper` | Streams upload/extract; cancels cleanly on `Cancel` | Deletes partial temp folder; remote unchanged |
 | Remove remote helper | `Remove helper` -> confirm | Stops remote stdio process, deletes `~/.hypergravity/remote/` | Shows SSH error; marks `needs_removal` |
-| Pick remote place/model | `WorkerChoice` / `WorkerPicker` -> place -> agent or `Qwen3 32B, Studio` | Updates draft or session target | Disables unready place with missing list before start |
 | Move session to place | `Move to place` -> confirm (shows project match, missing `.env` names) | Source locks read-only (`Moving to build-box`); target stays read-only until `finalize` | Before `finalize`: rollback to source; unacked `finalize`: `Fork here` (`new session_id`, incremented epoch) |
 | Open remote server port | `Open` on a running remote port (`preview.md` / `v6`) | Opens single loopback tunnel `127.0.0.1:0` to that port | `Couldn’t reach port 5173 on build-box. The tunnel was closed.` |
 | Change device rights | Mac only: tap device row -> `Look only`, `Answer`, or `Everything` | `PATCH /api/devices/{id}`; closes downgraded sockets | Reverts picker and shows error; old rights stay |

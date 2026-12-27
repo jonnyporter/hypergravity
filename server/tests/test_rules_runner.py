@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import sys
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1052,6 +1053,53 @@ async def test_quiet_run_journal_and_session_archive(rig: Rig, tmp_path: Path) -
     assert tell_step["state"] == "skipped"
     session = await rig.desk.runner.db.get_session(str(run["session_id"]))
     assert session is not None and session.archived_at is not None
+
+
+async def test_a_rule_works_with_whoever_it_names(rig: Rig, tmp_path: Path) -> None:
+    db = rig.desk.runner.db
+    store = RulesStore(db)
+    await store.start()
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    spec = _make_spec("briefing", session="same", copy=False, mode="ask")
+    await _seed_state(store, spec, folder)
+    asked: list[str] = []
+
+    async def usual(agent_id: str) -> str:
+        asked.append(agent_id)
+        return "qwen3-14b"
+
+    runner = RulesRunner(
+        store,
+        agent=rig.desk.runner,
+        keeper=rig.keeper,
+        power_probe=_healthy_probe(10.0),
+        default_model_of=usual,
+        agent_executor=lambda _ctx, _prompt: asyncio.sleep(
+            0, result=StepOutcome(succeeded=True, has_result=True, summary="read", findings=True)
+        ),
+        is_git_repo_fn=lambda _p: asyncio.sleep(0, result=False),
+    )
+
+    async def run_as(who: RuleWho) -> tuple[str, str, str, str]:
+        run = await runner.run_rule(
+            "briefing", project_path=str(folder), spec=replace(spec, who=who), check_enabled_hash=False
+        )
+        session = await db.get_session(str(run["session_id"]))
+        assert session is not None
+        return session.id, session.agent_id, session.model_id, session.reasoning_effort
+
+    # "default" is the name of no model on this Mac.
+    first = await run_as(RuleWho(agent="local", model="default", effort="medium"))
+    assert first[1:] == ("local", "qwen3-14b", "medium")
+    # The same session goes on with the model it began with.
+    assert await run_as(RuleWho(agent="local", model="default", effort="medium")) == first
+    assert asked == ["local"]
+    # Somebody else is chosen for the rule, and the session is still the same one.
+    assert await run_as(RuleWho(agent="codex", model="gpt-6.3-astra", effort="high")) == (
+        first[0], "codex", "gpt-6.3-astra", "high",
+    )
+    assert await run_as(RuleWho(agent="codex", model="default")) == (first[0], "codex", "default", "medium")
 
 
 async def test_pause_all_kill_switch_and_file_changed_hash_check(tmp_path: Path) -> None:

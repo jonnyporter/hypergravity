@@ -373,7 +373,8 @@ struct RuleDetailScreen: View {
                         onDeleted: {
                             Task { await appState.refreshRules() }
                             navigator.back()
-                        }
+                        },
+                        workers: appState.chooserSource
                     )
                     .id(modelKey)
                     .opacity(isOffline ? 0.6 : 1)
@@ -619,7 +620,8 @@ struct NewRuleScreen: View {
                                 navigator.replaceTop(with: .ruleDetail(saved.rule.id))
                             }
                         },
-                        belowHead: editingID == nil ? AnyView(projectRow(for: editorModel)) : nil
+                        belowHead: editingID == nil ? AnyView(projectRow(for: editorModel)) : nil,
+                        workers: appState.chooserSource
                     )
                     .id(modelKey)
                     .opacity(isOffline ? 0.6 : 1)

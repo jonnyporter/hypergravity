@@ -350,6 +350,7 @@ struct QueuedStart: Equatable, Sendable {
         var effort: ReasoningEffort
         var contextLength: Int
         var approvesAll: Bool
+        var isFast = false
 
         init(
             folder: String,
@@ -361,7 +362,8 @@ struct QueuedStart: Equatable, Sendable {
             sandbox: SandboxPolicy = .workspace,
             effort: ReasoningEffort = .medium,
             contextLength: Int = 0,
-            approvesAll: Bool = false
+            approvesAll: Bool = false,
+            isFast: Bool = false
         ) {
             self.folder = folder
             self.mode = mode
@@ -373,6 +375,7 @@ struct QueuedStart: Equatable, Sendable {
             self.effort = effort
             self.contextLength = contextLength
             self.approvesAll = approvesAll
+            self.isFast = isFast
         }
 
         var hasContent: Bool {
