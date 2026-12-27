@@ -746,3 +746,8 @@ struct LevelTests {
         }
     }
 }
+
+@Test func aModelNobodyNamedIsNotCalledLocal() {
+    #expect(Worker(agentID: Worker.local, modelID: Worker.local).name(models: [], agents: []) == Copy.Screen.labelThisMac)
+    #expect(Worker(agentID: Worker.local, modelID: "").shortName(models: [], agents: []) == Copy.Screen.labelThisMac)
+}

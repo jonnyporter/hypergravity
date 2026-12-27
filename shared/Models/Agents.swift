@@ -676,7 +676,9 @@ extension Worker {
     func name(models: [ModelInfo], agents: [AgentInfo]) -> String {
         if isLocal {
             guard isOnThisMac else { return PathWords.name(modelID) }
-            return models.first { $0.id == modelID }?.displayName ?? PathWords.name(modelID)
+            if let name = models.first(where: { $0.id == modelID })?.displayName { return name }
+            // "local" stands where nobody has named one. It is no word to show.
+            return modelID.isEmpty || modelID == Worker.local ? Copy.Screen.labelThisMac : PathWords.name(modelID)
         }
         let matched = matchingAgent(in: agents)
         let agent = matched?.displayName ?? AgentInfo.name(of: agentID, in: [])
