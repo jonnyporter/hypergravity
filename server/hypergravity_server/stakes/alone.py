@@ -85,6 +85,12 @@ class _Files(Files):
             path.is_relative_to(self.home / cache) for cache in (".cache", "Library/Caches")
         )
 
+    def write(
+        self, arg: Arg, folder: Path | None, where: str = "", *, adds: bool = False, edits: bool = False,
+    ) -> None:
+        # An in-place edit also overwrites the original outside the project.
+        super().write(arg, folder, where, adds=adds)
+
     def is_lost(self, path: Path) -> bool:
         return not self.is_inside(path) and not self.is_temp(path)
 
@@ -103,6 +109,10 @@ class _Review(Walk):
         self.depth = 0
         self.stream = ""
         self.in_pipe = False
+
+    def check(self, name: str, value: Arg | list[Arg], state: State, where: str) -> None:
+        # An environment override does not hide the command that follows it.
+        pass
 
     def _pipe(self, node: Pipe, state: State, given: Arg) -> Arg:
         before, self.in_pipe = self.in_pipe, True
@@ -194,12 +204,14 @@ class _Review(Walk):
         if name in {"cat", "env", "printenv", "security"} or name in {"echo", "printf"} and "$" in where:
             self.stream = "data"
         if name in {"curl", "wget", "scp", "rsync", "sftp", "nc", "ssh", "http"}:
-            # A variable used as the entire URL is a destination, not a payload.
             content = where
-            if name in {"curl", "wget"} and not any(
-                a.startswith(("-d", "-H", "-F", "--data", "--header", "--form")) for a in args
-            ):
-                content = re.sub(r"""\s["']?\$\{?\w+\}?["']?\s*$""", "", where)
+            if name in {"curl", "wget"}:
+                # A download path and a variable naming the whole URL are not payloads.
+                output = r"-o\s*|--output[= ]" if name == "curl" else r"-O\s*|--output-document[= ]"
+                content = re.sub(rf"""\s(?:{output})(?:"[^"]*"|'[^']*'|\S+)""", "", where)
+                if not any(a.startswith(("-d", "-H", "-F", "-T", "--data", "--header", "--form",
+                                         "--upload-file", "--post", "--user", "-u")) for a in args):
+                    content = re.sub(r"""\s["']?\$\{?\w+\}?["']?(?=\s|$)""", "", content)
             if self.outside and (
                 self.stream == "data" or name in {"scp", "rsync"} and args and ":" in args[-1]
                 or any(a.startswith(("@", "-d@", "-T")) or "=@" in a for a in args)
