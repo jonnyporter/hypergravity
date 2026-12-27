@@ -315,6 +315,93 @@ async def report(desk: Desk) -> int:
     return DONE
 
 
+async def theme(desk: Desk) -> int:
+    return print_theme(desk.args.file, desk.screen)
+
+
+def print_theme(file: str, screen: Screen) -> int:
+    """Write a single importable palette with no references to other files."""
+    import re
+    import stat
+
+    keys = {
+        "editor.background", "editor.foreground", "focusBorder", "button.background",
+        "textLink.foreground", "activityBarBadge.background", "gitDecoration.addedResourceForeground",
+        "editorGutter.addedBackground", "diffEditor.insertedTextBackground",
+        "gitDecoration.deletedResourceForeground", "editorGutter.deletedBackground", "diffEditor.removedTextBackground",
+    }
+    limit = 2 * 1024 * 1024
+    try:
+        fd = os.open(Path(file).expanduser(), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError
+            data = source.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError
+        # Preserve strings while removing JSONC comments and trailing commas.
+        string = r'"(?:[^"\\]|\\.)*"'
+        text = re.sub(string + r'|//[^\r\n]*|/\*[\s\S]*?\*/',
+                      lambda m: m[0] if m[0].startswith('"') else ' ', data.decode("utf-8-sig"))
+        text = re.sub(string + r'|,(?=\s*[\]}])', lambda m: m[0] if m[0] != ',' else '', text)
+        colors = json.loads(text)["colors"]
+        palette = {
+            key: value for key, value in colors.items()
+            if key in keys and isinstance(value, str) and re.fullmatch(r"#[\da-fA-F]{3,4}(?:[\da-fA-F]{3,4})?", value, re.ASCII)
+            and len(value) in (4, 5, 7, 9)
+        }
+        if not palette:
+            raise ValueError
+    except (OSError, AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        raise HygProblem(words.NOT_OFFERED) from None
+    screen.tell(json.dumps({"colors": palette}))
+    return DONE
+
+
+async def views(desk: Desk) -> int:
+    args = desk.args
+    path = {"path": str(desk.folder)}
+    if args.filter and not args.requests:
+        raise HygProblem(words.NOT_OFFERED)
+    if args.requests or args.issues is not None:
+        key = "forget_view" if args.forget else "save_view"
+        view = {"scope": args.requests or "issues", "query": (args.filter or args.issues or "").strip()}
+        payload = await desk.mac.call("PATCH", "/api/project", params=path, json={key: view})
+    elif args.forget:
+        raise HygProblem(words.NOT_OFFERED)
+    else:
+        payload = await desk.mac.get("/api/project", params=path)
+    saved = payload.get("saved_views")
+    if not isinstance(saved, list):
+        raise HygProblem(words.NOT_OFFERED)
+    if args.open is None:
+        if args.json:
+            _json(desk, saved)
+        else:
+            for index, item in enumerate(saved, 1):
+                desk.screen.tell(f"{index}  {plain(item['scope'])}  {plain(item['query'], strict=True)}")
+        return DONE
+
+    if not 1 <= args.open <= len(saved):
+        raise HygProblem(words.NOT_OFFERED)
+    item = saved[args.open - 1]
+    if item["scope"] == "issues":
+        args.query, args.state = [item["query"]], "open"
+        return await issue(desk)
+    result = await desk.mac.get("/api/project/requests", params={**path, "view": item["scope"]})
+    query = item["query"].casefold()
+    result["requests"] = [
+        row for row in result["requests"]
+        if any(query in str(row.get(key) or "").casefold() for key in ("title", "author", "number"))
+    ]
+    if args.json:
+        _json(desk, result)
+    else:
+        for row in result["requests"]:
+            desk.screen.tell(f"#{row['number']} {plain(row['title'])}")
+    return DONE
+
+
 async def issue(desk: Desk) -> int:
     result = await desk.mac.get("/api/project/issues", params={
         "path": str(desk.folder), "state": desk.args.state, "q": " ".join(desk.args.query),

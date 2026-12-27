@@ -610,6 +610,7 @@ struct ProjectMergeView: View {
     @State private var confirmingBatch: (sessions: [MergeQueue.Eligible], target: String)?
     @State private var autoResolveDraft = true
     @State private var showsPublishSheet = false
+    @State private var requestFilter = ""
     @State private var lastSearchedQuery = ""
 
     init(
@@ -987,6 +988,14 @@ struct ProjectMergeView: View {
                 .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 280)
             }
 
+            if let saved = model.snapshot?.savedViews {
+                SavedViews(saved: saved, scope: model.requestView, query: $requestFilter, select: { scope in
+                    Task { await model.loadRequests(view: scope) }
+                }, edit: { change in
+                    Task { _ = await model.updateRules(change) }
+                })
+                .disabled(effectiveReadOnly || model.isSavingRules)
+            }
             if let note = ProjectMergePolicy.hostNotSignedInNote(host) {
                 Text.marked(note, code: .macMonoSmall, HG.muted)
                     .type(.macNote)
@@ -1028,7 +1037,7 @@ struct ProjectMergeView: View {
                     .overlay(alignment: .bottom) { Rule() }
             } else {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(model.requests.enumerated()), id: \.element.id) { index, request in
+                    ForEach(Array(model.requests.filter { SavedView.matches($0, requestFilter) }.enumerated()), id: \.element.id) { index, request in
                         Button {
                             openRequest(request)
                         } label: {
@@ -1067,6 +1076,12 @@ struct ProjectMergeView: View {
             headerLayout {
                 MacLabel(Copy.Issues.heading)
                 Spacer(minLength: 0)
+                if let saved = model.snapshot?.savedViews {
+                    SavedViews(saved: saved, scope: nil, query: $model.issueQuery, edit: { change in
+                        Task { _ = await model.updateRules(change) }
+                    })
+                    .disabled(effectiveReadOnly || model.isSavingRules)
+                }
                 TextField("", text: $model.issueQuery, prompt: Text(Copy.MergeQueue.issuesSearch).foregroundStyle(HG.dim))
                     .textFieldStyle(.plain)
                     .type(.macRow)

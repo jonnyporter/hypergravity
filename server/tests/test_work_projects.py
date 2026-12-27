@@ -218,6 +218,25 @@ def test_running_scan_failure_is_not_an_empty_list(
     assert picture.json()["has_git"]
 
 
+def test_saved_views(client: TestClient, tmp_path: Path) -> None:  # noqa: F811
+    repo = make_repo(tmp_path / "views")
+    client.post("/api/sessions", json={"workspace_path": str(repo), "own_copy": False})
+    path = {"path": str(repo)}
+    issue = {"scope": "issues", "query": "update"}
+    review = {"scope": "review", "query": "fix"}
+    for item in (issue, review, review):
+        answer = client.patch("/api/project", params=path, json={"save_view": item})
+        assert answer.status_code == 200, answer.text
+    assert client.get("/api/project", params=path).json()["saved_views"] == [review, issue]
+    result = client.patch("/api/project", params=path, json={"forget_view": review})
+    assert result.json()["saved_views"] == [issue]
+    (repo / ".env").write_text("SERVICE_TOKEN=not-for-a-filter-123456789\n")
+    secret = {"scope": "issues", "query": "not-for-a-filter-123456789"}
+    result = client.patch("/api/project", params=path, json={"save_view": secret})
+    assert result.status_code == 409 and secret["query"] not in result.text
+    assert client.get("/api/project", params=path).json()["saved_views"] == [issue]
+
+
 def test_the_routes(client: TestClient, tmp_path: Path) -> None:  # noqa: F811
     repo, other = make_repo(tmp_path / "plums"), make_repo(tmp_path / "pears")
     for folder, copy in ((repo, True), (repo, False), (other, False)):

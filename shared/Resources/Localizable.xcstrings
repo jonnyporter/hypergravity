@@ -51494,6 +51494,83 @@
           }
         }
       }
+    },
+    "List.requestFilter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter loaded requests"
+          }
+        }
+      }
+    },
+    "List.savedViews": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved views"
+          }
+        }
+      }
+    },
+    "List.saveView": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save this view"
+          }
+        }
+      }
+    },
+    "List.removeView": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this view"
+          }
+        }
+      }
+    },
+    "List.importTheme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use VS Code theme colours"
+          }
+        }
+      }
+    },
+    "List.invalidTheme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a VS Code colour theme file up to 2 MB."
+          }
+        }
+      }
+    },
+    "List.editorTheme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VS Code"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

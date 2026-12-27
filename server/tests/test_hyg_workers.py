@@ -425,6 +425,26 @@ def test_argument_validation_rejects_bad_invocations() -> None:
 # ------------------------------------------------------------------ hyg workers
 
 
+def test_hyg_views_and_theme(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        view = {"scope": "mine", "query": "fix"}
+        if request.url.path == "/api/project":
+            if request.method == "PATCH":
+                assert json.loads(request.content) == {"save_view": view}
+            return httpx.Response(200, json={"saved_views": [view]})
+        assert request.url.path == "/api/project/requests" and request.url.params["view"] == "mine"
+        return httpx.Response(200, json={"requests": [{"title": "Fix it"}, {"title": "Other"}]})
+
+    code, out, _ = _run_cli(handler, ["views", "--requests", "mine", "--filter", "fix", "--json"])
+    assert code == 0 and json.loads(out) == [{"scope": "mine", "query": "fix"}]
+    code, out, _ = _run_cli(handler, ["views", "--open", "1", "--json"])
+    assert code == 0 and json.loads(out)["requests"] == [{"title": "Fix it"}]
+    theme = tmp_path / "theme.json"
+    theme.write_text('{"include":"missing.json",/* file */"colors":{"focusBorder":"#adc","task":"never",}}')
+    code, out, _ = _run_cli(handler, ["theme", str(theme)])
+    assert code == 0 and json.loads(out) == {"colors": {"focusBorder": "#adc"}}
+
+
 def test_report_previews_before_saving(tmp_path: Path) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/diagnostics"

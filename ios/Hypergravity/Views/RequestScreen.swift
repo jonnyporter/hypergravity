@@ -497,6 +497,7 @@ struct RequestScreenContent: View {
 struct ProjectPullRequestsSection: View {
     @ObservedObject var model: ProjectMergeModel
     let isConnected: Bool
+    @State private var requestFilter = ""
     let onOpenRequest: (Int) -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -518,6 +519,14 @@ struct ProjectPullRequestsSection: View {
                 .padding(.bottom, 8)
                 .disabled(!isConnected)
 
+                if let saved = model.snapshot?.savedViews {
+                    SavedViews(saved: saved, scope: model.requestsView, query: $requestFilter, select: { scope in
+                        Task { await model.selectRequestsView(scope) }
+                    }, edit: { change in
+                        Task { await model.editView(change) }
+                    })
+                    .disabled(!isConnected || model.isSavingRules)
+                }
                 if let host = model.snapshot?.host, !host.signedIn, let kind = host.kind {
                     Text.marked(
                         host.signInNote(kind),
@@ -553,7 +562,7 @@ struct ProjectPullRequestsSection: View {
                         .padding(.vertical, 10)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(model.requests.enumerated()), id: \.element.id) { index, request in
+                        ForEach(Array(model.requests.filter { SavedView.matches($0, requestFilter) }.enumerated()), id: \.element.id) { index, request in
                             Button { onOpenRequest(request.number) } label: {
                                 LinkRowLabel(
                                     title: Copy.Phrase.requestTitle("\(Copy.PullRequest.tab(request.number))", "\(request.title)"),
@@ -596,6 +605,12 @@ struct ProjectIssuesSection: View {
                 SectionLabel(Copy.Issues.heading)
                     .padding(.bottom, 8)
 
+                if let saved = model.snapshot?.savedViews {
+                    SavedViews(saved: saved, scope: nil, query: $model.issueQuery, edit: { change in
+                        Task { await model.editView(change) }
+                    })
+                    .disabled(!isConnected || model.isSavingRules)
+                }
                 TextField(Copy.Issues.searchPrompt, text: $model.issueQuery)
                     .textFieldStyle(.plain)
                     .type(Sized.row)

@@ -503,6 +503,18 @@ final class ProjectMergeModel: ObservableObject {
         }
     }
 
+    func editView(_ change: ProjectMergeRulesChange) async {
+        guard !isSavingRules else { return }
+        isSavingRules = true
+        defer { isSavingRules = false }
+        do {
+            snapshot = try await client.changeProjectMergeRules(change, path: path)
+            rulesProblem = nil
+        } catch {
+            if !error.isCancellation { rulesProblem = error.localizedDescription }
+        }
+    }
+
     func setFetchBeforeMerge(_ enabled: Bool) async {
         guard !isSavingRules else { return }
         let previous = snapshot?.fetchBeforeMerge

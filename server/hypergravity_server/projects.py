@@ -105,7 +105,20 @@ class HostBinding(BaseModel):
     tracker_account: str | None = None
 
 
+class SavedView(BaseModel):
+    scope: Literal["issues", "open", "mine", "review"]
+    query: str = Field(max_length=200)
+
+    @field_validator("query")
+    @classmethod
+    def clean_query(cls, value: str) -> str:
+        if not value.isprintable():
+            raise ValueError("query")
+        return value.strip()
+
+
 class Project(HostBinding):
+    saved_views: list[SavedView] = Field(default_factory=list)
     def bitbucket_binding(self) -> tuple[str | None, str | None]:
         # An explicit host takes precedence. Never combine one key's account with another origin.
         if self.tracker_kind == "bitbucket" and not (self.host_url or self.host_account):

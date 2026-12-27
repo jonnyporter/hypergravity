@@ -47,6 +47,7 @@ struct ColorChoices: View {
             accent
             background.padding(.top, 14)
             hole.padding(.top, 22)
+            EditorThemeButton(store: store).padding(.top, 16)
             lines.padding(.top, 12)
         }
     }
@@ -93,7 +94,7 @@ struct ColorChoices: View {
     private var backgroundTitle: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(Copy.Screen.labelBackground).type(.row).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
-            Text(store.settings.background.name).type(.label).foregroundStyle(HG.muted)
+            Text(store.settings.editorBackground == nil ? store.settings.background.name : Copy.List.editorTheme).type(.label).foregroundStyle(HG.muted)
         }
         .fixedSize()
     }
@@ -105,8 +106,12 @@ struct ColorChoices: View {
                     name: choice.name,
                     color: choice.surface,
                     isOutlined: true,
-                    isOn: store.settings.background == choice
-                ) { store.settings.background = choice }
+                    isOn: store.settings.editorBackground == nil && store.settings.background == choice
+                ) {
+                    store.settings.editorBackground = nil
+                    store.settings.editorForeground = nil
+                    store.settings.background = choice
+                }
             }
         }
         .padding(.trailing, -7)

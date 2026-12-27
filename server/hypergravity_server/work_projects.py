@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, Field, field_validator
 
 from . import copy_setup, multi_repos, words
-from .projects import ProjectRepo, ProjectRepoChoice
+from .projects import ProjectRepo, ProjectRepoChoice, SavedView
 from .agents.programs import find_program, search_path
 from .db import utc_now
 from .engine import Engine, EngineGone, EngineProblem
@@ -223,6 +223,8 @@ class ProjectHost(BaseModel):
 
 
 class ProjectChange(HostBinding):
+    save_view: SavedView | None = None
+    forget_view: SavedView | None = None
     repos: list[ProjectRepoChoice] | None = Field(default=None, max_length=200)
     @field_validator("tracker_kind")
     @classmethod
@@ -300,6 +302,7 @@ class ProjectChange(HostBinding):
 
 
 class ProjectPicture(HostBinding):
+    saved_views: list[SavedView] = Field(default_factory=list)
     repos: list[ProjectRepo] = Field(default_factory=list)
     discovered_repos: list[ProjectRepo] = Field(default_factory=list)
     path: str
@@ -418,6 +421,7 @@ class WorkProjects:
             takes_requests=takes_requests, always_allowed=chosen.always_allowed, default_env_mode=default_env_mode,
             allowed_since={cmd: chosen.allowed_since[cmd] for cmd in chosen.always_allowed if cmd in chosen.allowed_since},
             auto_trash_hours=chosen.auto_trash_hours, strip_agent_names=chosen.strip_agent_names,
+            saved_views=chosen.saved_views,
             pinned=chosen.pinned, archived=chosen.archived,
             checkpoint_ignored=chosen.checkpoint_ignored,
             fetch_before_merge=chosen.fetch_before_merge, host=host,
@@ -538,9 +542,25 @@ class WorkProjects:
 
             if await asyncio.to_thread(lambda: any(command_at_stake(cmd, root) for cmd in added)):
                 raise CheckProblem(words.NOT_OFFERED)
-        if values or removed or added or wanted.revoke_hooks is not None:
+        view = wanted.save_view or wanted.forget_view
+        if wanted.save_view:
+            query = wanted.save_view.query
+            folders = [r.folder for r in self._keeper.records_in(root).values() if r.is_copy and os.path.isdir(r.folder)]
+            secrets = combine_values(await load_project_values(root, path, *folders), get_global_values())
+            if has_secret(query) or "(hidden:" in query or (secrets and secrets.out_of(query) != query):
+                raise CheckProblem(words.NOT_OFFERED)
+            if wanted.forget_view or (not query and wanted.save_view.scope == "issues"):
+                raise CheckProblem(words.NOT_OFFERED)
+        if values or removed or added or wanted.revoke_hooks is not None or view:
             def mutate(current: Project) -> Project:
                 updates = dict(values)
+                if view:
+                    saved = [item for item in current.saved_views if item != view]
+                    if wanted.save_view:
+                        if len(saved) >= 50:
+                            raise CheckProblem(words.NOT_OFFERED)
+                        saved.insert(0, view)
+                    updates["saved_views"] = saved
                 if removed or added:
                     current = current.with_commands(added, removed)
                 if wanted.revoke_hooks == "all":

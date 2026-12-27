@@ -173,6 +173,8 @@ struct ColorSettings: Codable, Equatable, Sendable {
 
     var accent: Accent = .indigo
     var ownAccent = RGB(0x9297ff)
+    var editorBackground: RGB?
+    var editorForeground: RGB?
     var background: Background = .night
     /// 0 is warm, about a half is white, 1 is blue.
     var holeBlueness: Double = 0
@@ -192,6 +194,8 @@ struct ColorSettings: Codable, Equatable, Sendable {
         }
         accent = value(.accent, accent)
         ownAccent = value(.ownAccent, ownAccent)
+        editorBackground = try? c.decode(RGB.self, forKey: .editorBackground)
+        editorForeground = try? c.decode(RGB.self, forKey: .editorForeground)
         background = value(.background, background)
         holeBlueness = min(max(value(.holeBlueness, holeBlueness), 0), 1)
         changedLines = value(.changedLines, changedLines)
@@ -271,25 +275,33 @@ struct Palette: Equatable, Sendable {
 
     init(_ settings: ColorSettings = .original) {
         let night = RGB(0x0a0a0e)
-        switch settings.background {
-        case .night:
-            background = night
-            raised = RGB(0x15151b)
-            rule = RGB(0x26262d)
-            code = RGB(0x101015)
-        case .black:
-            background = RGB(0x000000)
-            raised = RGB(0x111116)
-            rule = RGB(0x232329)
-            code = RGB(0x0a0a0d)
-        case .slate:
-            background = RGB(0x14171c)
-            raised = RGB(0x1f232a)
-            rule = RGB(0x30353e)
-            code = RGB(0x1a1e24)
+        if let surface = settings.editorBackground {
+            // Keep the app's dark surfaces, including when importing a light theme.
+            let base = surface.luminance <= 0.045 ? surface : surface.mixed(with: night, 0.84)
+            background = base
+            code = base
+            raised = base.mixed(with: RGB(0xffffff), 0.04)
+            rule = base.mixed(with: RGB(0xffffff), 0.14)
+        } else {
+            switch settings.background {
+            case .night:
+                background = night
+                raised = RGB(0x15151b)
+                rule = RGB(0x26262d)
+                code = RGB(0x101015)
+            case .black:
+                background = RGB(0x000000)
+                raised = RGB(0x111116)
+                rule = RGB(0x232329)
+                code = RGB(0x0a0a0d)
+            case .slate:
+                background = RGB(0x14171c)
+                raised = RGB(0x1f232a)
+                rule = RGB(0x30353e)
+                code = RGB(0x1a1e24)
+            }
         }
 
-        ink = RGB(0xeceae3)
         muted = RGB(0xaba9b0).readable(on: [background, raised, code])
         dim = RGB(0x87858f).readable(on: [background, raised, code])
 
@@ -299,7 +311,7 @@ struct Palette: Equatable, Sendable {
         self.accent = accent
         accentText = accent.readable(on: [background, raised])
         onAccent = [night, RGB(0xffffff), RGB(0x000000)].first { $0.contrast(with: accent) >= 4.5 } ?? night
-        let isOriginal = settings.accent == .indigo && settings.background == .night
+        let isOriginal = settings.editorBackground == nil && settings.accent == .indigo && settings.background == .night
         let accentSoft = isOriginal ? RGB(0x1f2040) : background.mixed(with: accent, 0.17)
         self.accentSoft = accentSoft
 
@@ -315,7 +327,7 @@ struct Palette: Equatable, Sendable {
         badName = warning == yellow ? "yellow" : (warning == pink ? "pink" : "coral")
         let bad = warning.readable(on: [background, raised, code])
         self.bad = bad
-        badSoft = bad == coral && settings.background == .night ? RGB(0x38201d) : code.mixed(with: bad, 0.17)
+        badSoft = bad == coral && settings.background == .night && settings.editorBackground == nil ? RGB(0x38201d) : code.mixed(with: bad, 0.17)
         dot = apart([RGB(0xff5a3c), RGB(0xffc53d), RGB(0xeceae3)])
 
         let surfaces = [background, raised, code]
@@ -344,6 +356,9 @@ struct Palette: Equatable, Sendable {
         }
 
         // Code also stands on lines that were added or removed.
+        ink = (settings.editorForeground ?? RGB(0xeceae3)).readable(
+            on: surfaces + [added.back, removed.back, accentSoft, badSoft]
+        )
         let fields = [code, added.back, removed.back], ink = self.ink
         var used = [ink, dim]
         func own(_ candidates: [UInt32]) -> RGB {

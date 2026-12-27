@@ -185,6 +185,13 @@ enum Copy {
         static var reportNote: String { tr("List.reportNote", "Only the data below will be saved. Nothing is sent.") } // words: draft
         static var reportProblem: String { tr("List.reportProblem", "Could not prepare or save the report.") } // words: draft
         static var reportFilename: String { tr("List.reportFilename", "Diagnostics") } // words: draft
+        static var requestFilter: String { tr("List.requestFilter", "Filter loaded requests") } // words: draft
+        static var savedViews: String { tr("List.savedViews", "Saved views") } // words: draft
+        static var saveView: String { tr("List.saveView", "Save this view") } // words: draft
+        static var removeView: String { tr("List.removeView", "Remove this view") } // words: draft
+        static var importTheme: String { tr("List.importTheme", "Use VS Code theme colours") } // words: draft
+        static var invalidTheme: String { tr("List.invalidTheme", "Choose a VS Code colour theme file up to 2 MB.") } // words: draft
+        static var editorTheme: String { tr("List.editorTheme", "VS Code") } // words: draft
         static var pin: String { tr("List.pin", "Pin") }
         // words: draft
         static var unpin: String { tr("List.unpin", "Unpin") }

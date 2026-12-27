@@ -172,6 +172,18 @@ struct ProjectModelTests {
         #expect(text.contains("http"))
     }
 
+    @Test func projectSavedViewRoundTrip() throws {
+        let snapshot = try Made.decode(ProjectMergeSnapshot.self, [
+            "path": "/a", "saved_views": [["scope": "review", "query": "fix"]],
+        ])
+        let saved = try #require(snapshot.savedViews?.first)
+        #expect(saved.request == .review)
+        let data = try JSONEncoder().encode(saved.change(removing: true))
+        #expect(try JSONDecoder().decode([String: SavedView].self, from: data) == ["forget_view": saved])
+        let old = try Made.decode(ProjectMergeSnapshot.self, ["path": "/b"])
+        #expect(old.savedViews == nil)
+    }
+
     @Test func projectChangeEncodesOnlyTheChangedField() throws {
         let data = try JSONEncoder().encode(ProjectChange(landsBy: .pullRequest))
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]

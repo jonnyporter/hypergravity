@@ -36,6 +36,28 @@ private func allSettings() -> [ColorSettings] {
 }
 
 struct PaletteTests {
+    @Test func importOnlyLiteralThemeColors() throws {
+        let data = Data(#"""
+        {
+          // An extension can specify more things than we read.
+          "include": "missing.json", "command": "ignored",
+          "colors": {"focusBorder": "#abc", "editor.background":"#181820",
+                     "editor.foreground":"#181821", "editorGutter.addedBackground":"#1248aaff",},
+        }
+        """#.utf8)
+        let settings = try EditorTheme.read(data).applying(to: .original)
+        #expect(settings.chosenAccent == RGB(0xaabbcc))
+        #expect(settings.ownAdded == RGB(0x1248aa))
+        let palette = Palette(settings)
+        #expect(palette.background == RGB(0x181820))
+        #expect(palette.ink.contrast(with: palette.background) >= 4.5)
+        #expect(try JSONDecoder().decode(ColorSettings.self, from: JSONEncoder().encode(settings)) == settings)
+        #expect(throws: Error.self) { try EditorTheme.read(Data(count: EditorTheme.limit + 1)) }
+        #expect(throws: Error.self) {
+            try EditorTheme.read(Data(#"{"colors":{"focusBorder":"command:test"}}"#.utf8)).applying(to: .original)
+        }
+    }
+
     @Test func theOriginalColorsAreTheOnesOnTheBoards() {
         let palette = Palette()
         #expect(palette.background.hex == 0x0a0a0e)

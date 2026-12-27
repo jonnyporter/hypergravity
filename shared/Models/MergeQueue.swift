@@ -354,6 +354,7 @@ struct CancelMergeResponse: Decodable, Equatable, Sendable {
 
 /// Step 4 merge-queue and rule fields decoded kindly from `GET` or `PATCH /api/project`.
 struct ProjectMergeSnapshot: Decodable, Equatable, Sendable {
+    var savedViews: [SavedView]?
     let path: String
     var target: String?
     /// `nil` on older helpers that do not expose merge queues.
@@ -368,6 +369,7 @@ struct ProjectMergeSnapshot: Decodable, Equatable, Sendable {
     var pieceAutoTrashAt: [String: String]
 
     enum CodingKeys: String, CodingKey {
+        case savedViews = "saved_views"
         case path, target, host, pieces
         case mergeQueue = "merge_queue"
         case autoTrashHours = "auto_trash_hours"
@@ -434,6 +436,7 @@ struct ProjectMergeSnapshot: Decodable, Equatable, Sendable {
             autoTrashHours = nil
         }
         stripAgentNames = c.kindly(.stripAgentNames)
+        savedViews = c.kindly(.savedViews)
         fetchBeforeMerge = c.kindly(.fetchBeforeMerge)
         host = c.kindly(.host)
         let entries: [PieceTrashEntry] = c.kindly(all: .pieces)
@@ -471,6 +474,8 @@ struct ProjectMergeRulesChange: Encodable, Equatable, Sendable {
     var stripAgentNames: Bool?
     var hostKind: HostKind?
     var hostAccount: String?
+    var saveView: SavedView?
+    var forgetView: SavedView?
     var revokeHooks: RevokeHooks?
 
     enum CodingKeys: String, CodingKey {
@@ -479,6 +484,8 @@ struct ProjectMergeRulesChange: Encodable, Equatable, Sendable {
         case stripAgentNames = "strip_agent_names"
         case hostKind = "host_kind"
         case hostAccount = "host_account"
+        case saveView = "save_view"
+        case forgetView = "forget_view"
         case revokeHooks = "revoke_hooks"
     }
 
@@ -506,6 +513,8 @@ struct ProjectMergeRulesChange: Encodable, Equatable, Sendable {
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(saveView, forKey: .saveView)
+        try c.encodeIfPresent(forgetView, forKey: .forgetView)
         if let fetchBeforeMerge { try c.encode(fetchBeforeMerge, forKey: .fetchBeforeMerge) }
         switch autoTrashHours {
         case .unchanged: break
