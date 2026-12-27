@@ -3,6 +3,7 @@ set -eu
 action=$1
 shift
 case "$action" in
+    archive) exec "${@:1:9}" "" ;;
     identity) echo "Developer ID Application: Trial (ABCDEFGHIJ)" ;;
     team) codesign -dv "$1" 2>&1 | grep -q 'Signature=adhoc' ;;
     sign) exec codesign --force --timestamp=none --options runtime --sign - "$@" ;;
@@ -14,6 +15,11 @@ case "$action" in
 
     submit)
         case "${ANSWER:-accepted}" in
+            comment)
+                if [[ $1 == *.dmg ]]; then
+                    printf 'extra\n' | /usr/bin/zip -z "${1%.dmg}.zip" >/dev/null
+                fi
+                echo '{"status":"Accepted"}' ;;
             accepted|changed) echo '{"status":"Accepted"}' ;;
             rejected) echo '{"status":"Invalid","id":"00000000-0000-0000-0000-000000000000"}' ;;
             never) exec sleep 30 ;;

@@ -4,6 +4,7 @@ set -euo pipefail
 action=$1
 shift
 case "$action" in
+    archive) exec "$@" ;;
     identity)
         security find-identity -v -p codesigning | sed -nE 's/.*"(Developer ID Application: .*)"/\1/p'
         ;;

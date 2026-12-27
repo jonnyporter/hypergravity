@@ -55,6 +55,8 @@ def trial(root: Path) -> None:
     refused("rejection log", ANSWER="rejected")
     refused("timed out", ANSWER="never")
     assert not published.exists()
+    refused("invalidArchive", ANSWER="comment")
+    assert not published.exists()
     refused("Archive changed after signing", ANSWER="changed")
     assert not published.exists()
     subprocess.run(command, check=True)

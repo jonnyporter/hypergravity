@@ -113,8 +113,8 @@ public struct Applications: Sendable {
         return InstalledCopy(path: destination, version: source.running, seal: seal)
     }
 
-    // Only the private, verified copy of the already running app.
-    private static func clearQuarantine(_ copy: URL) throws {
+    // Only a verified copy in private staging.
+    static func clearQuarantine(_ copy: URL) throws {
         func clear(_ url: URL) throws {
             let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
             try checkUpdate(fd >= 0)

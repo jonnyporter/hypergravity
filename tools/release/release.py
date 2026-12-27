@@ -111,7 +111,7 @@ def build_app(version: str, build: str, stage: Path, config: Path, team: str) ->
     final = stage / "publish"
     final.mkdir()
     archive = final / f"Hypergravity-{version}.zip"
-    run("ditto", "-c", "-k", "--keepParent", app, archive)
+    run("ditto", "-c", "-k", "--norsrc", "--keepParent", app, archive)
     disk_image(app, archive.with_suffix(".dmg"), stage)
     require(0 < archive.stat().st_size <= 4294967296, "Archive too large")
     return archive
@@ -188,7 +188,7 @@ def prepare(version: str, now: dt.datetime, stage: Path, spare: Path | None, wit
     with archive.open("rb") as file:
         require(hashlib.file_digest(file, "sha256").hexdigest() == release["sha256"] and archive.stat().st_size == release["size"], "Archive changed after signing")
     unpacked = stage / "unpacked"
-    run("ditto", "-x", "-k", archive, unpacked)
+    run(APPLE, "archive", check, signed, public, str(number), last, "14.0", "arm64", archive, unpacked, team)
     restored = unpacked / "Hypergravity.app"
     require(list(unpacked.iterdir()) == [restored], "Unexpected archive contents")
     verify(restored, version, build, team)

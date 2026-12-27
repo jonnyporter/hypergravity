@@ -69,6 +69,7 @@ struct Exchange {
             let app = try UpdateArchive.unpack(input, release: release, into: dir.child("unpack"))
             expected = UpdateVersion(release.version, release.build)
             seal = try source.policy.check(app, expected: expected)
+            try Applications.clearQuarantine(app)
             slot = state.previous?.slot == .first ? .second : .first
             try shelf.discard(slot.rawValue)
             let destination = try shelf.child(slot.rawValue)

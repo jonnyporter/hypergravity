@@ -3,7 +3,17 @@ import Foundation
 
 /// The release uses ditto -c -k --norsrc --keepParent. Reject alternate paths,
 /// special files and links before the first byte is extracted.
-enum UpdateArchive {
+package enum UpdateArchive {
+    package static func verify(_ archive: URL, release: UpdateRelease, into folder: URL,
+                               team: String, mode: UpdateRequirement.Mode) throws {
+        let rule = try UpdateRequirement.text(team: team, bundleID: UpdateSource.identifier, mode: mode)
+        let file = try FileHandle(forReadingFrom: archive)
+        defer { try? file.close() }
+        try checkUpdate(mkdir(folder.path, 0o700) == 0)
+        let app = try unpack(file, release: release, into: UpdateFolder(folder))
+        _ = try AppPolicy(requirement: rule).check(app, expected: UpdateVersion(release.version, release.build))
+    }
+
     static func unpack(_ input: FileHandle, release: UpdateRelease, into folder: UpdateFolder) throws -> URL {
         try checkUpdate(try input.seekToEnd() == release.size, .invalidArchive)
         try input.seek(toOffset: 0)
