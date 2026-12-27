@@ -44,14 +44,14 @@ struct MainWindow: View {
                     SidePanel(conversation: conversation, socket: conversation.socket, steps: conversation.steps, session: session, covers: space.sideCovers, width: space.side, widest: space.widestSide) { choose($0) }
                         .frame(width: space.side)
                         .overlay(alignment: .leading) {
-                            if !space.sideCovers { SideHandle(width: Binding(get: { sideWidth }, set: choose), current: space.side) }
+                            if !space.sideCovers { SideHandle(width: Binding(get: { sideWidth }, set: choose), current: space.side, maximum: space.widestSide) }
                         }
                 } else if let (work, side) = activeProjectSide {
                     ProjectSidePanel(work: work, side: side, covers: space.sideCovers)
                         .id(ObjectIdentifier(work))
                         .frame(width: space.side)
                         .overlay(alignment: .leading) {
-                            if !space.sideCovers { SideHandle(width: Binding(get: { sideWidth }, set: choose), current: space.side) }
+                            if !space.sideCovers { SideHandle(width: Binding(get: { sideWidth }, set: choose), current: space.side, maximum: space.widestSide) }
                         }
                 }
             }
@@ -179,11 +179,13 @@ struct MainWindow: View {
 private struct SideHandle: View {
     @Binding var width: Double
     let current: CGFloat
+    let maximum: CGFloat
+    @FocusState private var focused: Bool
     @State private var start: CGFloat?
 
     var body: some View {
-        HG.rule
-            .frame(width: 1)
+        (focused ? HG.accent : HG.rule)
+            .frame(width: focused ? 3 : 1)
             .frame(width: 9)
             .contentShape(Rectangle())
             .onHover { $0 ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
@@ -197,7 +199,18 @@ private struct SideHandle: View {
                     .onEnded { _ in start = nil }
             )
             .offset(x: -4)
-            .accessibilityHidden(true)
+            .focusable()
+            .focused($focused)
+            .onKeyPress(.leftArrow) { adjust(24); return .handled }
+            .onKeyPress(.rightArrow) { adjust(-24); return .handled }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Copy.Screen.labelSidePanel)
+            .accessibilityValue("\(Int(current.rounded())) points")
+            .accessibilityAdjustableAction { adjust($0 == .increment ? 24 : -24) }
+    }
+
+    private func adjust(_ delta: CGFloat) {
+        width = min(maximum, max(WindowSpace.smallestSide, current + delta))
     }
 }
 

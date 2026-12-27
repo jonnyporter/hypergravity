@@ -476,7 +476,8 @@ struct ChangesScreen: View {
                                 Text(verbatim: note.line.map { "\(note.path):\($0)" } ?? note.path)
                                     .type(.monoSmall)
                                     .foregroundStyle(HG.muted)
-                                    .lineLimit(1)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                    .fixedSize(horizontal: false, vertical: true)
                                     .truncationMode(.head)
                                 Text(verbatim: note.text)
                                     .type(Sized.note)
@@ -857,6 +858,7 @@ struct ChangesScreen: View {
 // MARK: - File row and open file
 
 struct FileRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let file: ChangedFileItem
     let isOpen: Bool
     let hasRule: Bool
@@ -889,13 +891,15 @@ struct FileRow: View {
                         Text(verbatim: isOpen ? file.path : file.fileName)
                             .type(.mono)
                             .foregroundStyle(HG.ink)
-                            .lineLimit(1)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: true)
                             .truncationMode(isOpen ? .head : .middle)
                         if !isOpen {
                             Text(reasonText ?? note(diff))
                                 .type(.label)
                                 .foregroundStyle(reasonIsBad ? HG.bad : HG.muted)
-                                .lineLimit(1)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -907,6 +911,7 @@ struct FileRow: View {
             }
             .buttonStyle(.row)
             .accessibilityElement(children: .combine)
+            .accessibilityValue(isOpen ? Copy.Files.isOpen : Copy.Files.isClosed)
             .accessibilityHint(isOpen ? Copy.Screen.labelHidesChanges : Copy.Screen.labelShowsChanges)
             if isOpen {
                 OpenFile(

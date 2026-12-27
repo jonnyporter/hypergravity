@@ -8,6 +8,7 @@ struct PreviewScreen: View {
     @ObservedObject var chat: ChatModel
     @StateObject private var model: PreviewScreenModel
     @State private var showsErrors = false
+    @State private var target = CGPoint(x: 0.5, y: 0.5)
     @State private var askingToBoot: SimulatorInfo?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -181,7 +182,18 @@ struct PreviewScreen: View {
                         .frame(width: space.size.width, height: space.size.height)
                         .contentShape(Rectangle())
                         .onTapGesture { point in model.tapped(point, in: space.size) }
-                        .accessibilityLabel(Copy.Preview.simulator)
+                        .accessibilityRepresentation {
+                            VStack {
+                                Slider(value: $target.x, in: 0...1, step: 0.01) { Text(Copy.Preview.across) }
+                                Slider(value: $target.y, in: 0...1, step: 0.01) { Text(Copy.Preview.down) }
+                                Button(model.isPointing ? Copy.Preview.point : Copy.Preview.tapHere) {
+                                    model.activate(target)
+                                }
+                            }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel(Copy.Preview.simulator)
+                        }
+                        .onChange(of: udid) { target = CGPoint(x: 0.5, y: 0.5) }
                 } else {
                     Text(Copy.Preview.looking)
                         .type(.small)
@@ -345,8 +357,12 @@ final class PreviewScreenModel: ObservableObject {
     }
 
     func tapped(_ point: CGPoint, in space: CGSize) {
-        guard let udid, let frame,
-              let spot = PreviewPointing.fraction(of: point, picture: frame.size, in: space) else { return }
+        guard let frame, let spot = PreviewPointing.fraction(of: point, picture: frame.size, in: space) else { return }
+        activate(spot)
+    }
+
+    func activate(_ spot: CGPoint) {
+        guard let udid, let frame, (0...1).contains(spot.x), (0...1).contains(spot.y) else { return }
         if isPointing {
             guard chat.pins.count < PreviewPin.maxPerMessage else {
                 line = Copy.Preview.pinLimit
