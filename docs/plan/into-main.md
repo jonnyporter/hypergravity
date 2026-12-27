@@ -265,7 +265,7 @@ All UI texts follow [docs/voice.md](../voice.md): US English, sentence case, cur
 | Issues heading | `Issues` |
 | Issues empty | `No open issues` |
 | Issue start button | `Start session` |
-| Issue tainted note | `Read outside content, asks before commands or sending.` |
+| Issue source | `Read outside text from this issue.` |
 | Draft text label | `Suggested text, edit before sending` |
 | Why-line menu item | `Why is this line here?` |
 | Why-line heading | `Why is this line here?` |

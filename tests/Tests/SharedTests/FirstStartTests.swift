@@ -322,7 +322,7 @@ struct FirstStartTests {
 
     // MARK: - QueuedStart lifecycle
 
-    @Test @MainActor func queuedStartGatesOnKeyWatchAndAutoAndTracksFullDraft() throws {
+    @Test @MainActor func queuedStartChecksKeysInEveryModeAndTracksFullDraft() throws {
         let download = try Made.download("d1", repo: "org/qwen-9b", name: "Qwen3.5 9B", state: "running", [
             "variant": "4bit",
         ])
@@ -376,16 +376,12 @@ struct FirstStartTests {
         #expect(keys.hasStopped)
         keys.leave(secretDraft.text)
 
-        // Auto mode waits for confirmation after the key gate passes.
+        // Auto needs only the key check. Bypass must still stop at that check.
+        secretDraft.mode = .bypass
+        #expect(QueuedStart.arm(download: download, draft: secretDraft, keys: KeyWatch()) == .needsKeyReview)
         secretDraft.mode = .auto
-        #expect(QueuedStart.arm(download: download, draft: secretDraft, keys: keys) == .needsAutoConfirmation)
-        guard case let .armed(queued) = QueuedStart.arm(
-            download: download,
-            draft: secretDraft,
-            keys: keys,
-            autoConfirmed: true
-        ) else {
-            Issue.record("expected armed QueuedStart after key review and Auto confirmation")
+        guard case let .armed(queued) = QueuedStart.arm(download: download, draft: secretDraft, keys: keys) else {
+            Issue.record("expected Auto to arm after key review")
             return
         }
         #expect(queued.downloadID == "d1")

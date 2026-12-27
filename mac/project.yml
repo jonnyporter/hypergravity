@@ -145,7 +145,8 @@ targets:
       - path: ../ios/HypergravityWidgets/LimitsWidget.swift
       - path: ../ios/HypergravityWidgets/CustomAgentWidget.swift
       - path: ../ios/HypergravityWidgets/WidgetIntents.swift
-      - path: ../ios/HypergravityWidgets/LiveMark.swift
+      - path: ../shared/Design/LiveMark.swift
+      - path: ../shared/Design/MarkBody.swift
       - path: ../shared/Notifications/LiveState.swift
       - path: ../shared/Notifications/PushModels.swift
       - path: ../shared/Networking/Noise.swift

@@ -239,8 +239,8 @@ import XCTest
             WindowFit(size: CGSize(width: 466, height: 678)),
             WindowFit(size: CGSize(width: 669, height: 951)),
             WindowFit(size: CGSize(width: 951, height: 669)),
-            WindowFit(size: CGSize(width: 951, height: 669), bent: true),
-            WindowFit(size: CGSize(width: 669, height: 951), bent: true),
+            WindowFit.halfOpen(CGSize(width: 951, height: 669)),
+            WindowFit.halfOpen(CGSize(width: 669, height: 951)),
             WindowFit(size: CGSize(width: 669, height: 951), largeText: true),
             WindowFit(size: CGSize(width: 320, height: 568))
         ] {
@@ -264,7 +264,7 @@ import XCTest
             // A list beside the detail, or a keyboard below it, has its own guides.
             let index = hasIndex ? fold.sidebar.map { $0 + fold.gap } : nil
             start = Int(index ?? fold.pageWidth.map { fold.size.width - $0 } ?? 0)
-            top = fold.across && !hasIndex && page != "terminal" ? Int(fold.size.height - (fold.pageHeight ?? 0)) : 0
+            top = fold.across && !hasIndex && page != "terminal" ? Int(fold.size.height - (fold.below ?? 0)) : 0
             inset = Int(Sized.side) + max(0, (image.pixelsWide - start - Int(ScreenWidth.column)) / 2)
         } else {
             start = 0
@@ -334,6 +334,56 @@ import XCTest
                 let image = try XCTUnwrap(icon.image(dark: dark), icon.picture(dark: dark))
                 XCTAssertEqual(image.width, image.height)
                 XCTAssertGreaterThanOrEqual(image.width, 216)
+            }
+        }
+    }
+
+    func testModes() throws {
+        guard let destination = ProcessInfo.processInfo.environment["HG_PICTURE_BOOK"] else { return }
+        try Self.registerFonts()
+        for mode in AgentMode.allCases {
+            for width: CGFloat in [320, 440, 540] {
+                let mac = width == 540
+                let choice = ModeChoice(mode: mode, bypassModes: true, agent: AgentInfo(id: "codex", name: "Codex"),
+                                        approvesFiles: .constant(false),
+                                        sandbox: .constant(.workspace)) { _ in }
+                let page = VStack(alignment: .leading, spacing: 18) {
+                    SessionHeading(title: "Delivery dates", mode: mode).type(.bar).lineLimit(1)
+                    Rule()
+                    if mac {
+                        choice.options(close: {}).frame(width: 340)
+                        MessageBox(prompt: "Message the agent", text: .constant(""), pictures: .constant([]),
+                                   onSend: {}) {
+                            choice
+                            Text("Codex").type(.macNote).foregroundStyle(HG.muted)
+                        } actions: { Text("Send").foregroundStyle(HG.accentText) }
+                        .environment(WindowModel())
+                    } else {
+                        ReachPicker(mode: mode, bypassModes: true) { _ in }
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("Message the agent").type(.body).foregroundStyle(HG.dim)
+                            HStack(spacing: 16) {
+                                PhoneModeLabel(mode: mode)
+                                Text("Codex").foregroundStyle(HG.muted)
+                                Spacer()
+                                Text("Send").foregroundStyle(HG.accentText)
+                            }.type(.small)
+                        }
+                        .padding(14)
+                        .background(HG.raised, in: RoundedRectangle(cornerRadius: Space.cardRadius))
+                    }
+                }
+                .padding(20).frame(width: width).background(HG.background).environment(\.colorScheme, .dark)
+                let host = NSHostingView(rootView: page)
+                host.appearance = NSAppearance(named: .darkAqua)
+                host.frame = NSRect(origin: .zero, size: host.fittingSize)
+                host.layoutSubtreeIfNeeded()
+                let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: image)
+                XCTAssertEqual(host.bounds.width, width)
+                let name = (mac ? "mac" : "phone-\(Int(width))") + "-\(mode.rawValue).png"
+                let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: destination).appendingPathComponent(name))
             }
         }
     }
@@ -717,7 +767,8 @@ import XCTest
             ("inner-wide", 951, 669), ("bent", 951, 669), ("bent-tall", 669, 951)
         ] : [("390", 390, 844), ("1000", 1000, 640), ("1440", 1440, 900)]
         for (label, width, height) in sizes {
-            let fit = WindowFit(size: CGSize(width: width, height: height), bent: label.hasPrefix("bent"))
+            let size = CGSize(width: width, height: height)
+            let fit = label.hasPrefix("bent") ? WindowFit.halfOpen(size) : WindowFit(size: size)
             var groups = [("shared", shared), ("questions", confirmations), ("tools", tools)]
             if duo { groups.append(("reading", reading)) }
             if !duo && width != 390 {
@@ -876,6 +927,16 @@ private struct NativeSwatch: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 
+private extension WindowFit {
+    /// A display that opens like a book: its fold stands upright in a wide window, and lies level
+    /// once the phone is turned.
+    static func halfOpen(_ size: CGSize) -> WindowFit {
+        WindowFit(size: size, fold: size.width > size.height
+            ? CGRect(x: size.width / 2 - 20, y: 0, width: 40, height: size.height)
+            : CGRect(x: 0, y: size.height / 2 - 20, width: size.width, height: 40))
+    }
+}
+
 /// The panels are shared views. The phone host itself needs UIKit.
 private struct PhoneSample: View {
     let page: AnyView
@@ -887,7 +948,7 @@ private struct PhoneSample: View {
         switch title {
         case "terminal":
             VStack(spacing: 0) {
-                ScrollView { page }.frame(maxHeight: fit.pageHeight)
+                ScrollView { page }.frame(maxHeight: fit.above)
                 if fit.across { Spacer(minLength: fit.gap) }
                 TerminalKeyBar(model: .constant(TerminalKeyBarModel()), onAction: { _ in })
             }
@@ -922,7 +983,7 @@ private struct PhoneSample: View {
     private var conversation: some View {
         VStack(spacing: 0) {
             ScrollView { page.frame(maxWidth: ScreenWidth.column) }
-                .frame(maxHeight: fit.pageHeight)
+                .frame(maxHeight: fit.above)
             if fit.across { Spacer(minLength: fit.gap) }
             HStack {
                 if title == "answer" {

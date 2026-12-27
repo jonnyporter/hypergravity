@@ -51,6 +51,8 @@ final class AppState: ObservableObject {
     var sessionGroups: SessionGroups {
         groupCache.groups(order: listOrder) { SessionGroups(sessions, order: listOrder, projects: projects) }
     }
+    private let launchStore = LaunchListStore()
+    @Published private(set) var launchList: LaunchList?
     @Published private(set) var hasLoadedSessions = false
     @Published private(set) var listOrder: ListOrder
     /// Archived session count reported by the helper; `nil` on older helpers without organization support.
@@ -211,6 +213,8 @@ final class AppState: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.lastMode = AgentMode.lastChoice(in: defaults)
+        self.bypassDefault = defaults.string(forKey: "BypassDefault")
         self.listOrder = defaults.string(forKey: Key.listOrder).flatMap(ListOrder.init) ?? .state
         #if os(iOS)
         let store = NotificationPreferenceStore(
@@ -233,6 +237,7 @@ final class AppState: ObservableObject {
                 let client = APIClient(config: saved)
                 let work = ModelsWork(client, device: .phone)
                 self.connectionConfig = saved
+                launchList = launchStore.read(serverID: saved.serverID)
                 self.apiClient = client
                 self.modelsWork = work
                 observeModelsWork(work)
@@ -484,6 +489,41 @@ final class AppState: ObservableObject {
 
     var remotePlaces: [PlaceInfo] {
         PlacesScreenState.remotePlaces(from: places)
+    }
+
+    @Published private(set) var lastMode: AgentMode {
+        didSet { defaults.set(lastMode.rawValue, forKey: "LastMode") }
+    }
+
+    @Published private var bypassDefault: String? {
+        didSet { defaults.set(bypassDefault, forKey: "BypassDefault") }
+    }
+    @Published private(set) var startModeProblem: String?
+
+    var startMode: AgentMode {
+        offersBypass ? lastMode.starting(on: serverStatus, approved: bypassDefault) : lastMode
+    }
+
+    func setStartMode(_ mode: AgentMode) async {
+        guard mode != startMode else { return }
+        startModeProblem = nil
+        if mode != .bypass {
+            bypassDefault = nil
+            lastMode = mode
+            return
+        }
+        guard offersBypass, let status = serverStatus, let client = apiClient else { return }
+        let generation = pairingGeneration
+        do {
+            let id = try await status.confirmBypassDefault(using: client, worker: suggestedWorker, folder: nil)
+            guard generation == pairingGeneration, apiClient === client, offersBypass,
+                  serverStatus?.serverID == id else { return }
+            bypassDefault = id
+        } catch { startModeProblem = message(for: error) }
+    }
+
+    var offersBypass: Bool {
+        serverStatus?.bypassModes == true && deviceRights == .all
     }
 
     var deviceRights: DeviceRights {
@@ -807,6 +847,9 @@ final class AppState: ObservableObject {
         observeModelsWork(work)
         if let previous = self.connectionConfig, previous.serverID != updated.serverID || previous.token != updated.token {
             MessageDrafts.shared.erase()
+            bypassDefault = nil
+            launchStore.clear()
+            launchList = nil
             Outbox.shared.forget(serverID: previous.serverID)
         }
         self.connectionConfig = updated
@@ -923,6 +966,9 @@ final class AppState: ObservableObject {
 
     private func disconnectAndUnpair() {
         MessageDrafts.shared.erase()
+        bypassDefault = nil
+        launchStore.clear()
+        launchList = nil
         Outbox.shared.forget(serverID: connectionConfig?.serverID)
         pairingGeneration += 1
         refreshTask?.cancel()
@@ -2624,11 +2670,12 @@ final class AppState: ObservableObject {
             repos: repositories.ids(in: workspacePath),
             placeID: worker.isOnThisMac ? nil : worker.placeID
         )
-        let created = try await client.createSession(req)
+        let created = try await client.createSession(req, bypassDefault: startMode == .bypass ? bypassDefault : nil)
         guard pairingGeneration == expectedGeneration, apiClient === client else {
             throw CancellationError()
         }
         savedCount += 1
+        lastMode = lastMode.remembered(after: agentMode, in: workspacePath)
         confirmedSessions.removeAll { $0.id == created.id }
         confirmedSessions.insert(created, at: 0)
         applyConfirmedSessions()
@@ -2689,6 +2736,9 @@ final class AppState: ObservableObject {
             applyDeleteNotices(displaced)
             scheduleUndoExpiry()
         }
+        if let agentMode, updated.agentMode == agentMode {
+            lastMode = lastMode.remembered(after: agentMode, in: updated.workspacePath)
+        }
         upsertLocalSession(updated)
         return updated
     }
@@ -2699,6 +2749,7 @@ final class AppState: ObservableObject {
         guard listOrder != order else { return }
         listOrder = order
         defaults.set(order.rawValue, forKey: Key.listOrder)
+        if hasLoadedSessions { saveLaunchList() }
     }
 
     func session(id: String) -> SessionSummary? {
@@ -2960,6 +3011,8 @@ final class AppState: ObservableObject {
     /// Merges late `kept`/`note` fields from a helper `session_purged` event into the active undo
     /// entry, or displays them immediately when the undo window no longer holds that session.
     func applySessionPurged(sessionID: String, kept: String?, note: String?) {
+        launchStore.forget(sessionID)
+        if launchList?.rows.contains(where: { $0.id == sessionID }) == true { launchList = nil }
         listUndo.updateDeleteNotice(sessionID: sessionID, kept: kept, note: note)
         let isHeld = listUndo.current?.sessionID == sessionID || undoingSessionIDs[sessionID, default: 0] > 0
         if !isHeld && session(id: sessionID) == nil {
@@ -3172,8 +3225,10 @@ final class AppState: ObservableObject {
     }
 
     private func applySessionsSnapshot(_ reply: SessionsResponse, startedSavedCount: Int) {
-        if !hasLoadedSessions { hasLoadedSessions = true }
         guard startedSavedCount == savedCount else { return }
+        let first = !hasLoadedSessions
+        hasLoadedSessions = true
+        launchList = nil
         let new = reply.sessions
         let newIDs = Set(new.map(\.id))
         MessageDrafts.shared.reconcile(newIDs, archived: reply.archivedCount, client: apiClient)
@@ -3206,6 +3261,7 @@ final class AppState: ObservableObject {
         }
         confirmedSessions = new
         applyConfirmedSessions()
+        if first { saveLaunchList() }
     }
 
     private func applyConfirmedSessions() {
@@ -3227,7 +3283,13 @@ final class AppState: ObservableObject {
             }
             #endif
             sessions = shown
+            if hasLoadedSessions { saveLaunchList() }
         }
+    }
+
+    private func saveLaunchList() {
+        guard let serverID = connectionConfig?.serverID else { return }
+        launchStore.save(LaunchList(serverID: serverID, groups: sessionGroups))
     }
 
     private func upsertArchivedSession(_ summary: SessionSummary) {

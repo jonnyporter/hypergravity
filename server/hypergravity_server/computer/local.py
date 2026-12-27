@@ -41,6 +41,9 @@ class _AskInConversation:
 
     async def decide(self, question: Question) -> Said:
         runner, call = self._runner, self._call
+        session = await runner.db.get_session(self._session)
+        if session and session.bypass and not await runner.is_rule_session(self._session):
+            return Said("", "approve")
         if await runner.is_rule_session(self._session) or runner.tainted_by(self._session):
             forbidden = {"approve_always"}
             if await runner.is_rule_session(self._session):

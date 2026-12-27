@@ -742,6 +742,7 @@ class SessionSummary(BaseModel):
         return self.model_copy(update={
             "reasoning_effort": worker.effort or self.reasoning_effort,
             "agent_id": worker.agent_id, "model_id": worker.model_id, "worker": worker, "fast": False,
+            "bypass": self.bypass and self.agent_id == worker.agent_id,
         })
 
     id: str
@@ -770,6 +771,7 @@ class SessionSummary(BaseModel):
     reasoning_effort: ReasoningEffort = "medium"
     fast: StrictBool = False
     agent_mode: AgentMode = "agent"
+    bypass: StrictBool = False
     sandbox_policy: SandboxPolicy = "workspace"
     context_length: int = 32768
     auto_approve: bool = False
@@ -833,6 +835,7 @@ class CreateSessionRequest(BaseModel):
     reasoning_effort: ReasoningEffort = "medium"
     fast: StrictBool = False
     agent_mode: AgentMode = "agent"
+    bypass: StrictBool = False
     sandbox_policy: SandboxPolicy = "workspace"
     context_length: ContextLength = 0
     auto_approve: bool = False
@@ -904,6 +907,7 @@ class UpdateSessionRequest(BaseModel):
     reasoning_effort: ReasoningEffort | None = None
     fast: StrictBool | None = None
     agent_mode: AgentMode | None = None
+    bypass: StrictBool | None = None
     sandbox_policy: SandboxPolicy | None = None
     context_length: ContextLength | None = None
     auto_approve: bool | None = None

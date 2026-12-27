@@ -4446,7 +4446,9 @@ def joined_clash(path: str, start: int, ours: int, theirs: int, sha: str, undone
 SURE_MODE = _i.Word("SURE_MODE", "Commands and sends will follow your session mode again.")  # words: draft
 CLAUDE_UNVERIFIED = _i.Word("CLAUDE_UNVERIFIED", "Your Mac couldn’t verify Claude Code’s signature. Try updating the Claude app.")  # words: draft
 
+SURE_BYPASS = _i.Word("SURE_BYPASS", "The agent can read what you can read on this Mac and change files outside this folder without asking.")  # words: draft
 SURE_ACTIONS = {
+    "bypass": _i.Word("sure.actions.bypass", "Turn on Bypass"),  # words: draft
     "incoming": _i.Word("sure.actions.incoming", "Merge new changes into this copy"),  # words: draft
     "restore_mode": _i.Word("sure.actions.restore_mode", "Restore session mode"),  # words: draft
     "all_edits": _i.Word("sure.actions.all_edits", "Allow all file changes in this session"),  # words: draft

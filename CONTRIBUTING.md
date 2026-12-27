@@ -65,3 +65,8 @@ for new routes in rights.py and cover both allowed and refused requests.
 Changes written with AI are welcome. You are responsible for every line,
 including its origin and license. Read the diff and tell us what you ran,
 what passed and what you could not try. We do not accept changes that weaken a test.
+
+## License
+
+Hypergravity is under the [Apache License 2.0](LICENSE). What you contribute comes under the same license.
+Name code from others in [NOTICE](NOTICE) and keep its license with it.

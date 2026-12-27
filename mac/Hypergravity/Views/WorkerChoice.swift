@@ -20,7 +20,7 @@ struct WorkerChoice: View {
 
     var body: some View {
         ChoiceButton(
-            choice: .worker, title: worker.map(app.name) ?? Copy.Screen.labelNoModel,
+            choice: .worker, title: worker.map(app.name) ?? (app.hasOverview ? Copy.Screen.labelNoModel : Copy.Box.worker),
             short: worker.flatMap { $0.shortName(models: app.models, agents: app.agents) }, label: Copy.Box.worker, width: 400
         ) { close in
             VStack(alignment: .leading, spacing: 20) {

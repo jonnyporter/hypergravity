@@ -111,6 +111,23 @@ def test_swift_calls_the_reviewing_client() -> None:
             name, number = site.split(":")
             source = (ROOT / name).read_text()
             line = int(number)
+            if name == "shared/Networking/WidgetClient.swift":
+                # This target has no session editor. Its two PATCH bodies have exactly one field each.
+                assert route == "PATCH /api/sessions/{}"
+                before = "\n".join(source.splitlines()[:line - 1]).rsplit("    func ", 1)[-1]
+                choice = {"pinSession": ("pinned", "Bool"), "snoozeSession": ("later", "String")}
+                field, kind = choice[before.split("(")[0]]
+                assert f"struct Body: Encodable {{ let {field}: {kind} }}" in " ".join(before.split())
+                assert before.endswith(f"let body = try JSONEncoder().encode(Body({field}: {field}))\n"
+                                       "        do {\n            let response = try await transport.send(")
+                assert source.splitlines()[line + 1].strip() == "body: body,"
+                continue
+            if name == queue and "case let .sessionLater(" in source.splitlines()[line - 1]:
+                assert route == "PATCH /api/sessions/{}"
+                assert "client.updateSession(id: id, request: .init(later: later))" in (
+                    ROOT / "shared/Speaking/DecisionsModel.swift"
+                ).read_text()
+                continue
             if name == queue and "case let .sessionDo(" in source.splitlines()[line - 1]:
                 # A voice destination. DecisionsModel performs the send below.
                 assert route == "POST /api/sessions/{}/do"

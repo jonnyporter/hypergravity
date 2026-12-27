@@ -295,7 +295,7 @@ struct WorkFactTests {
     @Test func boxesGoOnToTheNextLine() {
         let sizes = [CGSize(width: 60, height: 20), CGSize(width: 80, height: 20), CGSize(width: 100, height: 24)]
         let wide = Flow.places(sizes, in: 400, spacing: 16, lineSpacing: 0)
-        #expect(wide.points == [CGPoint(x: 0, y: 0), CGPoint(x: 76, y: 0), CGPoint(x: 172, y: 0)])
+        #expect(wide.points == [CGPoint(x: 0, y: 2), CGPoint(x: 76, y: 2), CGPoint(x: 172, y: 0)])
         #expect(wide.size == CGSize(width: 272, height: 24))
         let narrow = Flow.places(sizes, in: 170, spacing: 16, lineSpacing: 2)
         #expect(narrow.points == [CGPoint(x: 0, y: 0), CGPoint(x: 76, y: 0), CGPoint(x: 0, y: 22)])

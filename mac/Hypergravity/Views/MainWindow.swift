@@ -135,8 +135,17 @@ struct MainWindow: View {
                 PlainPage(title: Copy.Screen.labelSessionDeleted, text: Copy.Screen.labelNothingToShow)
             } else {
                 VStack(spacing: 0) {
-                    TopBar(hasRule: false) { Spacer() }
-                    OpeningSession()
+                    TopBar {
+                        Text(verbatim: app.launchList?.rows.first { $0.id == id }?.title ?? Copy.Screen.labelSession)
+                            .type(.macBar).foregroundStyle(HG.ink).lineLimit(1)
+                        Spacer()
+                    }
+                    if let notice = HelperNotice(app.supervisor.state) {
+                        NoticeView(notice: notice).padding(24)
+                        Spacer()
+                    } else {
+                        OpeningSession(step: .current(app))
+                    }
                 }
             }
         case let .project(path):

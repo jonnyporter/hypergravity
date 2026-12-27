@@ -50,12 +50,14 @@ final class Desk: NSObject {
 
     /// The main window, made when it is not there. A session of its own stays where it is.
     @discardableResult
-    func openMain() -> WindowModel {
+    func openMain(showing id: String? = nil) -> WindowModel {
         if let shown = find(.main), let model = shown.model {
+            if let id { model.show(id) }
             front(shown)
             return model
         }
         let model = WindowModel()
+        if let id { model.show(id) }
         let window = makeWindow(
             MainWindow(window: model), title: Copy.Screen.labelHypergravity,
             size: NSSize(width: 1180, height: 760), least: NSSize(width: 720, height: 480), saved: Copy.Screen.labelMain
@@ -69,7 +71,7 @@ final class Desk: NSObject {
         if let shown = find(.session(id)) {
             front(shown)
         } else {
-            openMain().show(id)
+            openMain(showing: id)
         }
     }
 
@@ -197,7 +199,7 @@ final class Desk: NSObject {
             window.titleVisibility = .visible
             window.styleMask.remove(.fullSizeContentView)
         }
-        window.center()
+        window.center(over: windows.last { $0.model != nil && $0.window.isVisible && !$0.window.isMiniaturized }?.window)
         open(Shown(kind: kind, window: window, model: nil))
     }
 
@@ -278,6 +280,29 @@ extension Desk: NSWindowDelegate {
         guard let shown = shown(note), let model = shown.model else { return }
         model.isFullScreen = isFull
         shown.window.toolbar?.isVisible = !isFull
+    }
+}
+
+extension NSWindow {
+    /// In the middle of the app's window, or of the screen when there is none.
+    ///
+    /// A window that takes its size from what is in it has none before that was laid out. Placed
+    /// earlier, it grows out of the middle to the right.
+    func center(over other: NSWindow?) {
+        if let view = contentViewController?.view {
+            view.layoutSubtreeIfNeeded()
+            let size = view.fittingSize
+            if size.width > 0, size.height > 0 { setContentSize(size) }
+        }
+        guard let space = (other?.screen ?? NSScreen.main)?.visibleFrame else { return center() }
+        setFrame(Self.middle(of: other?.frame ?? space, for: frame.size, within: space), display: false)
+    }
+
+    static func middle(of base: NSRect, for size: NSSize, within space: NSRect) -> NSRect {
+        let x = max(space.minX, min(base.midX - size.width / 2, space.maxX - size.width))
+        // The title bar stays in reach, also where the window is higher than the screen.
+        let y = min(max(space.minY, base.midY - size.height / 2), space.maxY - size.height)
+        return NSRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
     }
 }
 

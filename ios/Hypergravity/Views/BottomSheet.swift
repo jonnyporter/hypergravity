@@ -46,19 +46,3 @@ struct SheetText: View {
             .padding(.top, 12)
     }
 }
-
-/// Before it may work without asking.
-struct AutoSheet: View {
-    let sandbox: SandboxPolicy
-    let folder: String?
-    let onTurnOn: () -> Void
-    /// Where the sheet has something to go back to. Otherwise it closes.
-    var onCancel: (() -> Void)?
-
-    var body: some View {
-        let place = folder.map(PathWords.short) ?? Copy.Screen.labelTheFolderYouChoose
-        SureLocal(Sure(title: Copy.Screen.labelTurnOnAuto, action: Copy.Screen.labelTurnOnAuto2,
-                       facts: [sandbox.autoNotice, place], undo: Copy.Sure.changeBack,
-                       reversible: false, destructive: false), cancel: onCancel, submit: onTurnOn)
-    }
-}

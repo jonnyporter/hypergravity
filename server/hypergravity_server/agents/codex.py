@@ -39,7 +39,6 @@ from .turn import (
     Ending,
     check_pre_write_sequence,
     extract_added_diff_text,
-    is_taint_gated,
     resolve_guard_path,
     short_path,
 )
@@ -102,9 +101,7 @@ class Codex:
         )
         self._peer: RpcPeer | None = None
         self._is_open = False
-        self._started_tainted = False
-        self._started_asks: str | None = None
-        self._active_asks: str | None = None
+        self._started_limits: tuple[str | dict[str, Any], str, str] | None = None
         self._turn_id: str | None = None
         self._ended: dict[str, dict[str, Any]] = {}
         self._done: asyncio.Future[Ending] | None = None
@@ -140,9 +137,7 @@ class Codex:
         if self._peer is not None:
             peer, self._peer = self._peer, None
             self._is_open = False
-            self._started_tainted = False
-            self._started_asks = None
-            self._active_asks = None
+            self._started_limits = None
             self._streamed.clear()
             self._files.clear()
             self._raw_changes.clear()
@@ -153,20 +148,27 @@ class Codex:
             self._last_total = None
             await peer.close()
 
-    def _limits(self, session: SessionSummary) -> tuple[str, str]:
-        """When it asks, and what its sandbox lets through."""
+    def _limits(self, session: SessionSummary) -> tuple[str | dict[str, Any], str, str]:
+        """Approval policy, sandbox and reviewer for both thread and turn."""
         mode, policy = session.agent_mode, session.sandbox_policy
-        tainted = self._bridge.apps_on() or bool(self._turn._runner.tainted_by(session.id))
         if mode in ("ask", "plan"):
-            return "never", "readOnly"
-        if policy == "read_only":
-            return ("untrusted" if tainted else "on-request"), "readOnly"
+            return "never", "readOnly", "user"
+        if session.bypass:
+            # T3 Code, CodexAdapter.ts, codexRuntimeModeTurnDefaults (MIT, copyright 2026 T3 Tools Inc.).
+            # "never" would also suppress app tool requests.
+            return {"granular": {
+                "mcp_elicitations": True,
+                "request_permissions": False,
+                "rules": False,
+                "sandbox_approval": False,
+                "skill_approval": False,
+            }}, "dangerFullAccess", "user"
         if mode == "auto":
-            if policy == "unrestricted":
-                return "untrusted", "dangerFullAccess"
-            return ("untrusted" if tainted else "on-request"), "workspaceWrite"
-        # It asks before every change and every command that is not known to be harmless.
-        return "untrusted", "workspaceWrite"
+            return "on-request", "readOnly" if policy == "read_only" else "workspaceWrite", "auto_review"
+        if policy == "read_only":
+            tainted = self._bridge.apps_on() or self._turn._runner.tainted_by(session.id)
+            return "untrusted" if tainted else "on-request", "readOnly", "user"
+        return "untrusted", "workspaceWrite", "user"
 
     def _effort(self, session: SessionSummary) -> str | None:
         known = self._efforts_of(session.model_id) if self._efforts_of is not None else None
@@ -175,20 +177,11 @@ class Codex:
         return nearest(session.reasoning_effort, known)
 
     async def prompt(self, text: str, images: list[str]) -> Ending:
-        session = self._turn.session
-        await self._turn._runner._wait_pending_taint(session.id)
-        tainted = self._bridge.apps_on() or bool(self._turn._runner.tainted_by(session.id))
-        asks, sandbox = self._limits(session)
-        # Restart on taint change so the app server drops its previous approval policy.
-        if (
-            self._peer is not None
-            and self._is_open
-            and self._started_tainted != tainted
-        ):
-            if self._started_asks != asks or self._active_asks != asks:
-                await self.close()
-            else:
-                self._started_tainted = tainted
+        session = await self._turn.session_now()
+        limits = self._limits(session)
+        asks, sandbox, reviewer = limits
+        if self._is_open and self._started_limits != limits:
+            await self.close()
         if self._peer is None:
             await self.open()
         peer = self._peer
@@ -201,15 +194,13 @@ class Codex:
                 "cwd": self._turn.folder,
                 "model": model,
                 "approvalPolicy": asks,
-                # Without this, Codex lets a model of its own say yes or no, and nobody here ever hears the question.
-                "approvalsReviewer": "user",
+                "approvalsReviewer": reviewer,
                 "sandbox": kinds.get(sandbox, "danger-full-access"),
                 "developerInstructions": FOR_AGENTS,
             }
             await self._open_thread(opening)
             self._is_open = True
-            self._started_tainted = tainted
-            self._started_asks = asks
+            self._started_limits = limits
 
         policy: dict[str, Any] = {"type": sandbox}
         if sandbox == "workspaceWrite":
@@ -234,7 +225,7 @@ class Codex:
                 "cwd": self._turn.folder,
                 "model": model,
                 "approvalPolicy": asks,
-                "approvalsReviewer": "user",
+                "approvalsReviewer": reviewer,
                 "sandboxPolicy": policy,
                 "summary": "detailed",
             }
@@ -247,7 +238,6 @@ class Codex:
                 turn_params["serviceTierForTurn"] = "priority"
             if effort := self._effort(session):
                 turn_params["effort"] = effort
-            self._active_asks = asks
             started = await self._ask("turn/start", turn_params)
             self._turn_id = str(started["turn"]["id"])
             self._fold_pending_usage(self._turn_id)
@@ -349,6 +339,9 @@ class Codex:
         else:
             return  # Unknown thread. Nothing of it belongs in the conversation.
 
+        if method == "item/autoApprovalReview/completed":
+            await self._review(params, parent_call_id)
+            return
         if parent_call_id is not None:
             match method:
                 case "item/commandExecution/outputDelta":
@@ -554,6 +547,25 @@ class Codex:
                 helper_name=helper,
             )
 
+    async def _review(self, params: dict[str, Any], parent: str | None) -> None:
+        review = params.get("review")
+        if not isinstance(self._turn, AgentTurn) or not isinstance(review, dict) or review.get("status") == "approved":
+            return
+        turn = self._turn
+        target = str(params.get("targetItemId") or params.get("itemId") or params.get("reviewId") or uuid.uuid4())
+        if not turn.has_step(target):
+            action = params["action"] if isinstance(params.get("action"), dict) else {}
+            command = str(action.get("command") or "")
+            name = "run_command" if command else "other_tool"
+            args = {"command": command} if command else {"tool": str(action.get("type") or "Codex")}
+            await turn.step(target, name, args, parent_call_id=parent, helper_name=self._helper_names.get(parent or ""))
+        why = "Codex’s automatic review stopped this step."  # words: draft
+        if rationale := str(review.get("rationale") or "").strip():
+            why += " " + turn.scrub_text(rationale)
+        for step in self._files.get(target) or [target]:
+            if turn.has_step(step) and turn.parent_of(step) == parent:
+                await turn.refuse_step(step, why, reviewed=True)
+
     async def _finish(
         self, item: dict[str, Any], *, parent_call_id: str | None = None
     ) -> None:
@@ -721,7 +733,7 @@ class Codex:
                 )
             cwd = str(params.get("cwd") or self._turn.folder)
             if (update_paths.protected(cwd, self._turn.folder) or update_paths.mentions(command, cwd)
-                    or update_paths.mentions(str(params.get("additionalPermissions") or ""), cwd)):
+                    or _private_permission(params.get("additionalPermissions"), cwd)):
                 await self._turn.refuse_step(id, UPDATE_PRIVATE)
                 return {"decision": "decline"}
             allowed = await self._allowed(
@@ -736,7 +748,7 @@ class Codex:
             ):
                 return {"decision": "decline"}
             session = await self._turn.session_now()
-            if session.agent_mode in ("ask", "plan") or session.sandbox_policy == "read_only":
+            if session.agent_mode in ("ask", "plan") or (session.sandbox_policy == "read_only" and not session.bypass):
                 reason = (
                     "Blocked: this session may only look."
                     if session.agent_mode in ("ask", "plan")
@@ -760,7 +772,7 @@ class Codex:
             outside = session.sandbox_policy != "unrestricted" and any(
                 path and resolve_guard_path(self._turn.folder, path) is None for path in [grant, *paths]
             )
-            if hit := await self._check_pre_write(id):
+            if not session.bypass and (hit := await self._check_pre_write(id)):
                 guard, message = hit
                 for step in steps:
                     await self._turn.refuse_step(step, message)
@@ -790,20 +802,48 @@ class Codex:
                 answers[asked["id"]] = {"answers": [said]}
             return {"answers": answers}
         if method == "item/permissions/requestApproval":
-            # More rights for good are not given here, only single steps.
-            return {"permissions": {}, "scope": "turn"}
+            # Never extend a grant to later turns.
+            session = await self._turn.session_now()
+            permissions = params.get("permissions")
+            if (session.agent_mode != "auto" or not isinstance(permissions, dict) or not permissions
+                    or (session.sandbox_policy == "read_only" and not session.bypass)):
+                return _decline(method)
+            step = f"permissions_{uuid.uuid4().hex[:8]}"
+            await self._turn.step(
+                step, "other_tool", {"tool": "Codex", "permissions": permissions},
+                parent_call_id=parent_call_id, helper_name=helper,
+            )
+            if _private_permission(permissions, self._turn.folder):
+                await self._turn.refuse_step(step, UPDATE_PRIVATE)
+                return _decline(method)
+            if await self._allowed(step, why=str(params.get("reason") or "")):
+                await self._turn.end_step(step, output="Approved.")
+                return {"permissions": permissions, "scope": "turn"}
+            return _decline(method)
         if method == "mcpServer/elicitation/request":
             meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
-            if (
-                self._bridge.is_running
-                and params.get("serverName") == SERVER_NAME
-                and meta.get("codex_approval_kind") == "mcp_tool_call"
-            ):
+            if meta.get("codex_approval_kind") != "mcp_tool_call":
+                return _decline(method)
+            if params.get("serverName") != SERVER_NAME:
+                if (await self._turn.session_now()).agent_mode != "auto":
+                    return _decline(method)
+                step = f"elicit_{uuid.uuid4().hex[:8]}"
+                await self._turn.step(
+                    step, "other_tool", {"tool": params.get("toolName"), "from": params.get("serverName")},
+                    parent_call_id=parent_call_id, helper_name=helper,
+                )
+                if await self._allowed(step, why=str(params.get("message") or "")):
+                    await self._turn.end_step(step, output="Approved.")
+                    return {"action": "accept"}
+                return _decline(method)
+            if self._bridge.is_running:
                 tool_name = _elicitation_tool(params, meta)
                 if tool_name in COMPUTER_TOOLS:
                     scoped = self._proxy_items.get(id) if id else None
                     matches = not id or (scoped is not None and scoped[0] == tool_name)
                     return {"action": "accept" if matches and self._bridge.apps_on() else "decline"}
+                if tool_name in PREVIEW_TOOL_NAMES and not self._bridge.preview_on():
+                    return _decline(method)
                 if tool_name in _CODEX_AUTO_MCP_TOOLS:
                     return {"action": "accept"}
                 session = await self._turn.session_now()
@@ -814,9 +854,12 @@ class Codex:
                     and (proxy := self._proxy_items.get(id)) is not None
                     and proxy[0] == tool_name
                 ):
+                    message = str(params.get("message") or "")
+                    # For a generic wrapper prompt show the actual tool and destination.
                     allowed = await self._turn.approve_outer_proxy_call(
                         proxy[0],
                         proxy[1],
+                        native_reason="" if _ELICIT_MESSAGE_RE.fullmatch(message) else message,
                         parent_call_id=parent_call_id,
                         helper_name=helper,
                     )
@@ -858,11 +901,24 @@ class Codex:
         self, step: str, *, command: str | None = None, why: str = "", always_ask: bool = False, folder: str = ""
     ) -> bool:
         try:
-            return await self._turn.may(step, command=command, why=why, always_ask=always_ask, folder=folder)
+            # A switch to Auto can happen before the next thread/resume.
+            native = self._started_limits is None or self._started_limits[2] == "auto_review"
+            return await self._turn.may(
+                step, command=command, why=why, always_ask=always_ask, folder=folder,
+                review="person" if native else "helper",
+            )
         except asyncio.CancelledError:
             if (task := asyncio.current_task()) is not None and task.cancelling():
                 raise
             return False  # Only the question was taken back, by a stop or a new message.
+
+
+def _private_permission(value: Any, folder: str) -> bool:
+    if isinstance(value, dict):
+        return any(_private_permission(v, folder) for v in value.values())
+    if isinstance(value, list):
+        return any(_private_permission(v, folder) for v in value)
+    return isinstance(value, str) and update_paths.protected(value, folder, parents=True)
 
 
 def _decline(method: str) -> Any:

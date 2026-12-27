@@ -96,7 +96,7 @@ struct ChangeRange<Pending: View>: View {
                         }
                     }.padding()
                 }
-                .frame(maxWidth: fit.pageWidth, maxHeight: fit.pageHeight)
+                .frame(maxWidth: fit.pageWidth, maxHeight: fit.below)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .id(selected)
                 .task(id: selected) {

@@ -556,14 +556,19 @@ async def test_antigravity_at_work_reads_new_options_after_model_switch(desk: De
     live_session = await desk.session("antigravity", model_id="default", reasoning_effort="max")
     turn = AgentTurn(desk.runner, live_session, "live-run")
     driver = await desk.runner.agents.driver("antigravity", turn, None)
+
+    async def chosen(model: str) -> None:
+        await desk.runner.db.update_session(live_session.id, model_id=model)
+        turn.begins(live_session.model_copy(update={"model_id": model}))
+
     await driver.open()
     try:
         assert (await driver.prompt("first", [])).outcome == "completed"
-        turn.begins(live_session.model_copy(update={"model_id": "brisk"}))
+        await chosen("brisk")
         assert (await driver.prompt("second", [])).outcome == "completed"
-        turn.begins(live_session.model_copy(update={"model_id": "orchestrator"}))
+        await chosen("orchestrator")
         assert (await driver.prompt("third", [])).outcome == "completed"
-        turn.begins(live_session.model_copy(update={"model_id": "default"}))
+        await chosen("default")
         assert (await driver.prompt("fourth", [])).outcome == "completed"
     finally:
         await driver.close()

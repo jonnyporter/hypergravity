@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isQuitting = false
 
     func applicationWillFinishLaunching(_ note: Notification) {
+        // Signed copies must finish update recovery before touching helper data.
+        if Bundle.main.object(forInfoDictionaryKey: "HGUpdateKeys") == nil { desk.app.start() }
         menu.install(in: .shared)
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
     }
@@ -33,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func start(login: Bool) {
+        desk.app.start()
         NotificationCenter.default.addObserver(
             self, selector: #selector(languageChanged(_:)), name: AppLanguage.changed, object: nil
         )
@@ -42,7 +45,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         notifier.start()
         presence.start()
-        desk.app.start()
         statusItem.follow()
         desk.onLeftAlone = { [weak self] in self?.statusItem.introduce() }
         quick.follow()

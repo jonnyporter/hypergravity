@@ -24,6 +24,7 @@ import sys
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,33 @@ def told(name: str, otherwise: str = "") -> str:
     """What a test has put there for it."""
     file = HERE / name
     return file.read_text().strip() if file.exists() else otherwise
+
+
+def in_command() -> None:
+    note(command_started=True)
+    for _ in range(1000):
+        if (HERE / "finish").exists():
+            note(command_finished=True)
+            return
+        time.sleep(0.01)
+    raise TimeoutError("No reply during the test command")
+
+
+def trials(mode: str, request: Callable[[str, str], bool] | None = None) -> None:
+    """Replay a recorded review or send a real permission request. Never run these commands."""
+    if not (table := told("trials")):
+        return
+    asked, allowed = [], []
+    for index, (command, escalated) in enumerate(json.loads(table)):
+        if request is None:
+            continue
+        if mode == "bypassPermissions" or (mode == "auto" and not escalated):
+            allowed.append(command)
+        else:
+            asked.append(command)
+            if request(f"trial{index}", command):
+                allowed.append(command)
+    note(trials={"mode": mode, "asked": asked, "allowed": allowed})
 
 
 def signs_in() -> bool:
@@ -163,6 +191,7 @@ def ask_permission(server: dict[str, Any], name: str, given: dict[str, Any], id:
 
 OPTIONS = (
     "--input-format --output-format --include-partial-messages --verbose --permission-mode "
+    "--allow-dangerously-skip-permissions "
     "--mcp-config --setting-sources --settings --effort --disallowedTools --model --resume --append-system-prompt"
 ).split()
 
@@ -333,6 +362,12 @@ def claude() -> None:
     if "--mcp-config" not in args:
         return _claude_init_probe(gone)
     note(args=args, env=sorted(os.environ))
+    requested = args[args.index("--permission-mode") + 1]
+    if requested == "bypassPermissions" and requested in gone:
+        sys.exit("disableBypassPermissionsMode prevents this mode")
+    if requested == "auto" and requested in gone:
+        sys.exit("invalid --permission-mode auto")
+    actual = told("claude-mode", requested)
     resumed = args[args.index("--resume") + 1] if "--resume" in args else None
     if resumed == "forgotten":
         sys.exit("No conversation found with session ID: forgotten")
@@ -380,7 +415,7 @@ def claude() -> None:
             continue
         text = message["message"]["content"][0]["text"]
         note(prompt=text, blocks=[b["type"] for b in message["message"]["content"]])
-        out({"type": "system", "subtype": "init", "session_id": session})
+        out({"type": "system", "subtype": "init", "session_id": session, "permissionMode": actual})
         count += 1
         word = text.rsplit("\n", 1)[-1]
         if word == "measure" and (HERE / "measure").exists():
@@ -426,6 +461,23 @@ def claude() -> None:
                 result("task", "done")
             else:
                 result(step, folder, answer["behavior"] != "allow")
+        def permission(id: str, command: str) -> bool:
+            given = {"command": command, "description": "Claude needs a decision."}
+            assistant(id, {"type": "tool_use", "id": id, "name": "Bash", "input": given})
+            answer = ask_permission(server, "Bash", given, id)
+            result(id, answer["behavior"], answer["behavior"] != "allow")
+            return answer["behavior"] == "allow"
+
+        if word == "working":
+            assistant("work", {"type": "tool_use", "id": "work", "name": "Bash", "input": {"command": "npm test"}})
+            in_command()
+            result("work", "ok")
+        trials(actual, permission)
+        if word.startswith("check "):
+            given = {"command": word.removeprefix("check "), "description": "Claude needs a decision."}
+            assistant(f"m{count}a", {"type": "tool_use", "id": f"c{count}", "name": "Bash", "input": given})
+            answer = ask_permission(server, "Bash", given, f"c{count}")
+            result(f"c{count}", answer["behavior"], answer["behavior"] != "allow")
         if word.startswith("run "):
             given = {"command": word.removeprefix("run ")}
             assistant(f"m{count}a", {"type": "tool_use", "id": f"c{count}", "name": "Bash", "input": given})
@@ -443,7 +495,8 @@ def claude() -> None:
             file = FILE if word == "write" else ".git/hooks/post-commit"
             given = {"file_path": str(Path(os.getcwd(), file)), "content": "new\n"}
             assistant(f"m{count}a", {"type": "tool_use", "id": "t1", "name": "Write", "input": given})
-            if ask_permission(server, "Write", given, "t1")["behavior"] == "allow":
+            if (word == "write" and actual in ("auto", "bypassPermissions") or
+                    ask_permission(server, "Write", given, "t1")["behavior"] == "allow"):
                 write_file()
                 result("t1", "File created")
             else:
@@ -540,7 +593,7 @@ def codex() -> None:
         error = None if signs_in() else "access_denied"
         line.tell("account/login/completed", loginId="login-1", success=not error, error=error)
 
-    def turn(line: Line, word: str) -> None:
+    def turn(line: Line, word: str, params: dict[str, Any]) -> None:
         def item(moment: str, **what: Any) -> None:
             line.tell(f"item/{moment}", threadId=thread, turnId="turn-1", item=what)
 
@@ -583,15 +636,50 @@ def codex() -> None:
                 path = str(Path.cwd().parent / ("elsewhere.txt" if word == "outside" else "AGENTS.md"))
             change = {"path": path, "kind": {"type": "add"}, "diff": "new\n"}
             item("started", type="fileChange", id="f1", changes=[change], status="inProgress")
-            said = line.ask(
-                "item/fileChange/requestApproval", threadId=thread, turnId="turn-1", itemId="f1"
-            )
-            allowed = said["decision"] == "accept"
+            native = params.get("approvalsReviewer") == "auto_review" and params["sandboxPolicy"]["type"] == "workspaceWrite"
+            if word == "write" and native:
+                allowed = True
+            else:
+                said = line.ask(
+                    "item/fileChange/requestApproval", threadId=thread, turnId="turn-1", itemId="f1"
+                )
+                allowed = said["decision"] == "accept"
             note(file_allowed=allowed)
             if allowed and word in ("write", "trap"):
                 write_file()
             status = "completed" if allowed else "declined"
             item("completed", type="fileChange", id="f1", changes=[change], status=status)
+        def permission(id: str, command: str) -> bool:
+            call = {"id": id, "type": "commandExecution", "command": command, "commandActions": []}
+            item("started", **call, status="inProgress")
+            reply = line.ask("item/commandExecution/requestApproval", threadId=thread, turnId="turn-1",
+                             itemId=id, command=command, cwd=os.getcwd(), reason="Codex needs a decision.")
+            allowed = reply["decision"] == "accept"
+            item("completed", **call, status="completed" if allowed else "declined")
+            return allowed
+
+        if word == "working":
+            call = {"id": "work", "type": "commandExecution", "command": "npm test", "commandActions": []}
+            item("started", **call, status="inProgress")
+            in_command()
+            item("completed", **call, status="completed", exitCode=0)
+        reviewer = params.get("approvalsReviewer")
+        trials("auto" if reviewer == "auto_review" else params["sandboxPolicy"]["type"], permission)
+        if word.startswith("review "):
+            status = word.split()[1]
+            command = {"type": "commandExecution", "id": "c3", "command": told("command", "npm ci"), "commandActions": []}
+            item("started", **command, status="inProgress")
+            common = {"targetItemId": "c3", "threadId": thread, "turnId": "turn-1",
+                      "action": {"type": "command", "command": command["command"], "cwd": os.getcwd()}}
+            line.tell("item/autoApprovalReview/started", **common)
+            line.tell("guardianWarning", threadId=thread, message="Internal warning")
+            result = {"status": status, "riskLevel": "medium", "userAuthorization": "unknown",
+                      "rationale": "Would remove a shared folder."}
+            if word.endswith(" late"):
+                item("completed", **command, status="declined")
+            line.tell("item/autoApprovalReview/completed", **common, review=result)
+            if not word.endswith(" late"):
+                item("completed", **command, status="completed" if status == "approved" else "declined")
         if word == "leave":
             text = told("command", "git status --short")
             command = {"type": "commandExecution", "id": "c2", "command": text, "commandActions": []}
@@ -735,9 +823,9 @@ def codex() -> None:
             word = params["input"][0]["text"].rsplit("\n", 1)[-1]
             line.stopped.clear()
             if word == "quick":
-                turn(line, word)
+                turn(line, word, params)
             else:
-                threading.Timer(0.05, turn, (line, word)).start()
+                threading.Timer(0.05, turn, (line, word, params)).start()
             return {"turn": {"id": "turn-1"}}
         if method == "turn/interrupt":
             line.stopped.set()
@@ -781,6 +869,7 @@ def _run_acp(
     fail_config_file: str | None = None,
 ) -> None:
     ours: dict[str, Any] | None = None
+    mode = "default"
     current_model = "neon"
     current_thought: str | None = "high"
 
@@ -814,7 +903,7 @@ def _run_acp(
         return choices
 
     def handle(line: Line, method: str, params: dict[str, Any]) -> Any:
-        nonlocal ours, current_model, current_thought
+        nonlocal ours, current_model, current_thought, mode
 
         def update(kind_of_update: str, **what: Any) -> None:
             line.tell("session/update", sessionId=session, update={"sessionUpdate": kind_of_update, **what})
@@ -861,6 +950,8 @@ def _run_acp(
             known = ("default", "accept-edits", *(() if "auto" in gone else ("auto",)), "plan")
             if session.startswith("fx-"):
                 known = ("ask", "auto", "full-access")
+            if offered := told("acp-modes"):
+                known = tuple(offered.split())
             if "safe-modes" in gone:
                 return {"sessionId": session, "modes": {"currentModeId": "auto", "availableModes": [{"id": "auto"}]}}
             modes = [{"id": id} for id in known]
@@ -897,6 +988,9 @@ def _run_acp(
             line.stopped.set()
         if method == "session/set_mode":
             note(mode=params["modeId"])
+            if params["modeId"] == told("reject-mode"):
+                return {"code": -32602, "message": "Mode unavailable"}
+            mode = params["modeId"]
         if method != "session/prompt":
             return {}
         line.stopped.clear()
@@ -922,14 +1016,26 @@ def _run_acp(
                 {"optionId": "always", "name": "Always", "kind": "allow_always"},
                 {"optionId": "no", "name": "Reject", "kind": "reject_once"},
             ]
-            said = line.ask(
-                "session/request_permission", sessionId=session, toolCall=call, options=choices
-            )
-            allowed = said["outcome"].get("optionId") == "yes"
+            if mode == "auto" and word == "write":
+                allowed = True
+            else:
+                said = line.ask(
+                    "session/request_permission", sessionId=session, toolCall=call, options=choices
+                )
+                allowed = said["outcome"].get("optionId") == "yes"
             note(file_allowed=allowed)
             if allowed:
                 write_file()
             update("tool_call_update", toolCallId="w1", status="completed" if allowed else "failed")
+        def permission(id: str, command: str) -> bool:
+            call = {"toolCallId": id, "kind": "execute", "title": command, "rawInput": {"CommandLine": command}}
+            choices = [{"optionId": "yes", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]
+            reply = line.ask("session/request_permission", sessionId=session, toolCall=call, options=choices)
+            allowed = reply["outcome"].get("optionId") == "yes"
+            update("tool_call_update", toolCallId=id, status="completed" if allowed else "failed")
+            return allowed
+
+        trials(mode, permission)
         if word == "leave":
             # As the real one asks: the command under a name of its own, and no folder.
             text = told("command", "git status --short")
@@ -940,7 +1046,10 @@ def _run_acp(
             update("tool_call", **call, status="pending")
             choices = [{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
                        {"optionId": "no", "name": "Deny", "kind": "reject_once"}]
-            said = line.ask("session/request_permission", sessionId=session, toolCall=call, options=choices)
+            review = {"mode": mode, "decision": "escalated", "trigger": told("trigger", "default_fallback"),
+                      "reason": "Review needs a decision."}
+            said = line.ask("session/request_permission", sessionId=session, toolCall=call, options=choices,
+                            _meta={"antigravity": {"autoReview": review}})
             allowed = said["outcome"].get("optionId") == "yes"
             note(command_allowed=allowed)
             update("tool_call_update", toolCallId="c1", status="completed" if allowed else "failed")
@@ -1008,7 +1117,7 @@ def acp_agent(expected_args: tuple[str, ...]) -> None:
 
 note(started=sys.argv[1:], env_items=dict(os.environ))
 if NAME in ("pi", "muse") and sys.argv[1:] == ["--version"]:
-    print("1.4.0")
+    print(told(f"version-{NAME}", "1.4.7"))
 elif NAME == "pi":
     assert sys.argv[1:] == ["--mode", "rpc", "--no-session", "--no-approve", "--no-extensions", "--no-tools"]
     request = json.loads(sys.stdin.readline())
@@ -1025,11 +1134,13 @@ elif NAME == "pi":
         out(dict(type="response", command="set_model", id=request["id"], success=True))
         request = json.loads(sys.stdin.readline())
     assert request["type"] == "prompt" and "hello" in request["message"]
+    trials("no-tools")
     out(dict(type="response", command="prompt", id=request["id"], success=True))
     out(dict(type="message_end", message=dict(role="assistant", content=[dict(type="text", text="Fruit")])))
     out(dict(type="agent_end", messages=[], willRetry=False))
 elif NAME == "muse":
-    assert sys.argv[1:] == ["serve", "--disable-shell", "--disable-write", "--no-session-log"]
+    assert sys.argv[1:] in (["serve", "--disable-shell", "--disable-write", "--no-session-log"],
+                            ["serve", "--no-session-log"])
     assert "META_API_KEY" not in os.environ
     for method in ("initialize", "session/start", "turn/start"):
         request = json.loads(sys.stdin.readline())
@@ -1044,10 +1155,39 @@ elif NAME == "muse":
             result = {"schema": {"version": 1}, "grantedCapabilities": []}
         elif method == "session/start":
             assert params.get("modelId", "a") == "a"
-            assert params["permissionProfile"] == ":ask-me" and params["approvalMode"] == "promptUnmatched"
+            assert params["approvalMode"] in ("promptUnmatched", "allowAll")
+            note(muse_start=params, muse_args=sys.argv[1:])
+            if params.get("permissionProfile") == ":auto-review" and told("gone") == "profile":
+                out(dict(jsonrpc="2.0", id=request["id"], error={"code": -1, "message": "profile unavailable"}))
+                request = json.loads(sys.stdin.readline())
+                assert request["method"] == "session/start"
+                params = request["params"]
+                assert params["permissionProfile"] == ":ask-me"
+                note(muse_start=params, muse_args=sys.argv[1:])
+            review = "auto" if params.get("permissionProfile") == ":auto-review" else params["approvalMode"]
             result = {"session": {"sessionId": params["sessionId"]}}
         else:
             assert "hello" in params["displayText"]
+            def permission(id: str, command: str) -> bool:
+                requirement = {"sourceIndex": 0}
+                data = {"approvalId": id, "sessionId": params["sessionId"], "currentRequirementId": requirement,
+                        "reviewerReason": "Muse needs a decision.", "subject": {"kind": "shell", "command": command},
+                        "availableChoices": [
+                            {"decision": "approvedForSession", "scope": "session", "choiceId": "always"},
+                            {"decision": "approved", "scope": "once", "choiceId": "once"},
+                            {"decision": "denied", "scope": "once", "choiceId": "no"},
+                        ]}
+                out(dict(jsonrpc="2.0", method="approval/requested", params=data))
+                response = json.loads(sys.stdin.readline())
+                assert response["method"] == "approval/decide"
+                assert response["params"]["requirementId"] == requirement
+                assert response["params"]["sessionId"] == params["sessionId"]
+                note(muse_decision=response["params"]["choiceId"])
+                return response["params"]["choiceId"] == "once"
+
+            if command := told("command"):
+                permission("one", command)
+            trials(review, permission if "--disable-shell" not in sys.argv else None)
             result = {"turnId": "one"}
         out(dict(jsonrpc="2.0", id=request["id"], result=result))
     out(dict(jsonrpc="2.0", method="item/completed", params={"item": {"kind": "agentMessage", "text": "Fruit"}}))

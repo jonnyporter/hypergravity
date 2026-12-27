@@ -117,6 +117,11 @@ private struct GeneralPage: View {
     var body: some View {
         @Bindable var preferences = app.preferences
         PageScroll {
+            MacLabel(Copy.Freely.startsIn).padding(.bottom, 6)
+            ReachPicker(mode: app.startMode, bypassModes: app.status?.bypassModes == true, label: Copy.Freely.startsIn) { mode in
+                Task { await app.setStartMode(mode) }
+            }
+            .padding(.bottom, 14)
             OpenAtStartRow(hasRule: false)
             SwitchRow(title: Copy.Screen.nextPrompt, isOn: $suggests)
             SwitchRow(title: MacWords.staysInMenuBar, note: MacWords.staysInMenuBarNote, isOn: $preferences.showsMenuBarItem)

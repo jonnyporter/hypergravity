@@ -551,6 +551,7 @@ class PlaceRegistry:
         self._refresh_timeout = refresh_timeout
 
         self._cache: dict[str, _PlaceCache] = {}
+        self._initial: asyncio.Task[None] | None = None
         self._refresh_tasks: dict[str, asyncio.Task[None]] = {}
         self._place_gen: dict[str, int] = {}
         self._peer_clients: dict[str, MacClient] = {}
@@ -577,8 +578,12 @@ class PlaceRegistry:
                 missing=list(record.missing),
                 preflight=record.last_preflight,
             )
-        with suppress(Exception):
-            await asyncio.wait_for(self._refresh_this_mac(), timeout=1.5)
+        self._schedule_refresh(THIS_MAC_ID, lambda _: self._refresh_this_mac(), outer_timeout=1.5)
+        self._initial = self._refresh_tasks[THIS_MAC_ID]
+
+    async def _wait_for_local(self) -> None:
+        if self._initial and not self._initial.done():
+            await asyncio.shield(self._initial)
 
     async def close(self) -> None:
         self._closed = True
@@ -842,6 +847,7 @@ class PlaceRegistry:
     # ------------------------------------------------------------ reading
 
     async def list_places(self, *, refresh: bool = True) -> list[dict[str, Any]]:
+        await self._wait_for_local()
         if refresh and not self._closed:
             self._schedule_refresh(THIS_MAC_ID, lambda _gen: self._refresh_this_mac())
             for peer_id in self.peers.all():
@@ -856,6 +862,7 @@ class PlaceRegistry:
         return places
 
     async def get_place(self, place_id: str, *, refresh: bool = False) -> dict[str, Any] | None:
+        await self._wait_for_local()
         if place_id == THIS_MAC_ID:
             if refresh and not self._closed:
                 self._schedule_refresh(THIS_MAC_ID, lambda _gen: self._refresh_this_mac())

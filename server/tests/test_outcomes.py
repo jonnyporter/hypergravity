@@ -233,7 +233,7 @@ async def test_codex_passes_usage_to_outcomes(tmp_path: Path) -> None:
     )
     turn = AgentTurn(runner, session, "run-codex-1")
     driver = Codex("codex", {}, turn, "thread-1")
-    driver._is_open = True
+    driver._is_open, driver._started_limits = True, driver._limits(driver._turn.session)
 
     class _FakePeer:
         def __init__(self, handler: Callable[[Codex, str], Any]) -> None:
@@ -1103,7 +1103,7 @@ async def test_codex_usage_edge_cases(tmp_path: Path) -> None:
 
     # Case C: first turn on resumed thread with total-only update records None.
     driver = Codex("codex", {}, AgentTurn(runner, session, "r-edge-c"), "thread-1")
-    driver._is_open = True
+    driver._is_open, driver._started_limits = True, driver._limits(driver._turn.session)
 
     async def _start_case_c(codex: Codex) -> dict[str, Any]:
         async def emit() -> None:
@@ -1330,7 +1330,7 @@ async def test_record_ending_survives_cancel_without_stopping_process(
     entered.clear()
     release.clear()
     codex = Codex("codex", {}, AgentTurn(runner, session, "r-cancel-codex"), "thread-c")
-    codex._is_open = True
+    codex._is_open, codex._started_limits = True, codex._limits(codex._turn.session)
     interrupted_codex = False
 
     async def fake_interrupt() -> None:

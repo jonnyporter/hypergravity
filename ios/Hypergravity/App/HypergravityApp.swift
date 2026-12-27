@@ -82,6 +82,7 @@ struct HypergravityApp: App {
                     get: { linkError != nil },
                     set: { if !$0 { linkError = nil } }
                 )) {}
+                .modifier(PhonePage())
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
@@ -166,7 +167,7 @@ struct HypergravityApp: App {
     }
 
     private func prepare(_ prompt: PreparedPrompt) {
-        let draft = NewSessionDraft()
+        let draft = NewSessionDraft(mode: .agent)
         draft.folder = prompt.folder ?? openDraft?.folder
         draft.prompt = prompt.text
         draft.source = prompt.source
@@ -258,25 +259,37 @@ struct HypergravityApp: App {
 }
 
 private struct WindowReader: ViewModifier {
+    private struct Room: Equatable {
+        var size = CGSize.zero
+        var fold: CGRect?
+    }
+
     @Environment(\.dynamicTypeSize) private var type
-    @State private var size = CGSize.zero
-    @State private var bent = false
+    @State private var room = Room()
 
     func body(content: Content) -> some View {
         content
-            .environment(\.windowFit, WindowFit(size: size, bent: bent, largeText: type.isAccessibilitySize))
+            .environment(\.windowFit, WindowFit(size: room.size, fold: room.fold, largeText: type.isAccessibilitySize))
             .background {
                 Color.clear
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                    .onGeometryChange(for: Room.self) { place in
+                        var room = Room(size: place.size)
+                        if #available(iOS 27.1, *) {
+                            // Only a partly closed display has one.
+                            room.fold = place.reservedRegions(kind: .division).first?.frame
+                        }
+                        return room
+                    } action: { room = $0 }
                     .ignoresSafeArea(.keyboard)
             }
-            .background {
-                if #available(iOS 27.1, *) {
-                    Color.clear.onHingeChange { _, context in
-                        bent = context.hinge?.status == .partiallyOpen
-                    }
-                }
-            }
+    }
+}
+
+private struct PhonePage: ViewModifier {
+    @State private var page = ConfirmationPage()
+
+    func body(content: Content) -> some View {
+        content.environment(\.confirmationPage, page)
     }
 }
 

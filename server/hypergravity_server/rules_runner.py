@@ -929,9 +929,9 @@ class RulesRunner:
 
         if self._agent is not None:
             existing = await self._agent.db.get_session(session_id)
+            mode = "auto" if spec.may_do.mode == "agent" else spec.may_do.mode
+            policy = "read_only" if mode in ("ask", "plan") else "workspace"
             if existing is None:
-                mode = spec.may_do.mode
-                policy = "read_only" if mode in ("ask", "plan") else "workspace"
                 created = await self._agent.db.create_session(
                     title=spec.name,
                     workspace_path=work_folder,
@@ -946,6 +946,8 @@ class RulesRunner:
                 )
                 if self._keeper is not None:
                     await self._keeper.created(created)
+            else:
+                await self._agent.db.update_session(session_id, agent_mode=mode, bypass=False, sandbox_policy=policy)
             self._mark_rule_session(session_id)
             if self._keeper is not None and prior_tainted:
                 for source in prior_tainted:

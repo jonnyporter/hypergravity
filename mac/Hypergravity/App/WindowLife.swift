@@ -35,6 +35,7 @@ private struct WindowLife: ViewModifier {
     @Environment(AppModel.self) private var app
 
     @State private var window: NSWindow?
+    @State private var page = ConfirmationPage()
     @State private var isVisible = false
     @State private var isDisplayAwake = true
     @State private var isInFront = NSApplication.shared.isActive
@@ -44,11 +45,13 @@ private struct WindowLife: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .environment(\.confirmationPage, page)
             .environment(\.scenePhase, isVisible ? .active : .background)
             .environment(\.isInFront, isPanel || isInFront)
             .background(WindowReader { found in
                 window = found
                 if let found {
+                    page.register(found)
                     found.backgroundColor = NSColor(HG.background)
                     found.appearance = NSAppearance(named: .darkAqua)
                     onWindow(found)

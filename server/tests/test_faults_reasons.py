@@ -46,14 +46,20 @@ def _turn() -> Any:
         sandbox_policy="workspace",
         model_id="default",
         reasoning_effort="medium",
+        bypass=False,
     )
     runner = SimpleNamespace(
         tainted_by=lambda _sid: [],
         _wait_pending_taint=_no_wait,
     )
+
+    async def session_now() -> Any:
+        return session
+
     return SimpleNamespace(
         _runner=runner,
         session=session,
+        session_now=session_now,
         has_spoken=False,
         folder=".",
         close_prompt=lambda: None,

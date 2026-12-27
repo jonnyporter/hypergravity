@@ -703,7 +703,7 @@ enum Copy {
     // MARK: - The message box
 
     /// The box has three choices, in plain words below the field: how freely it works, who works,
-    /// and where. These four stand below the line on which one chooses how freely. Only one of
+    /// and where. These five stand below the line on which one chooses how freely. Only one of
     /// them shows, for the stop that is chosen. They have to say what the agent does by itself and
     /// what it asks for first, so that nobody has to try it out. Longest each: 80.
     enum Freely {
@@ -715,8 +715,19 @@ enum Copy {
         static var agent: String { tr("Freely.agent", "Works on your project. Asks before editing files or running commands.") }
         /// The stop "Agent", with `asksForFiles` turned off.
         static var agentWithFiles: String { tr("Freely.agentWithFiles", "Edits files without asking. Asks before running commands.") }
-        /// The stop "Auto". Choosing it leads to a question of its own.
-        static var auto: String { tr("Freely.auto", "Edits files and runs commands without asking.") }
+        /// The stop "Auto".
+        static var auto: String { tr("Freely.auto", "Works on its own with automatic review.") } // words: draft
+        static func unknown(_ mode: String, bypass: Bool) -> String {
+            bypass ? tr("Freely.unknown", "Unknown mode “{1}”. Use Ask, Plan, Agent, Auto, or Bypass.", mode) // words: draft
+                : Screen.labelUnknownModeUseAskPlanAgentOr(mode)
+        }
+        static var defaultTitle: String { tr("Freely.defaultTitle", "Start new sessions in Bypass?") } // words: draft
+        static var defaultScope: String { tr("Freely.defaultScope", "This applies to every agent and folder you choose on this device. New sessions will start without asking again.") } // words: draft
+        static var startsIn: String { tr("Freely.startsIn", "New sessions start in") } // words: draft
+        static var bypassLabel: String { tr("Freely.bypassLabel", "Bypass") } // words: draft
+        static var bypass: String { tr("Freely.bypass", "Works without asking and can read anything you can.") } // words: draft
+        static func review(_ name: String) -> String { tr("Freely.reviewer", "{1} reviews each step. Hypergravity takes over if needed.", name) } // words: draft
+        static var pi: String { tr("Freely.pi", "Pi has no permission checks.") } // words: draft
 
         /// Where: a switch below that line, on for every new session. When: only the stop "Agent"
         /// uses it. While it is off, files are changed without a question, and commands are still
@@ -2761,6 +2772,24 @@ enum Copy {
     }
 
     // MARK: - First start
+
+    enum Opening {
+        static var settings: String { tr("Opening.settings", "Reading settings") } // words: draft
+        static var waitSettings: String { tr("Opening.waitSettings", "Waiting for the settings file") } // words: draft
+        static var checking: String { tr("Opening.checking", "Checking for a running helper") } // words: draft
+        static var waitCheck: String { tr("Opening.waitCheck", "Waiting for the helper to answer") } // words: draft
+        static var launching: String { tr("Opening.launching", "Starting the helper") } // words: draft
+        static var waitLaunch: String { tr("Opening.waitLaunch", "Waiting for macOS to start the helper") } // words: draft
+        static var waiting: String { tr("Opening.waiting", "Connecting to the helper") } // words: draft
+        static var waitHelper: String { tr("Opening.waitHelper", "Waiting for the helper to finish starting") } // words: draft
+        static var retrying: String { tr("Opening.retrying", "The helper stopped. Trying again.") } // words: draft
+        static var work: String { tr("Opening.work", "Reading work") } // words: draft
+        static var waitWork: String { tr("Opening.waitWork", "Waiting for the helper to send your work") } // words: draft
+        static var waitModels: String { tr("Opening.waitModels", "Waiting for agents and models on this Mac") } // words: draft
+        static var waitSession: String { tr("Opening.waitSession", "Waiting for the session to connect") } // words: draft
+        static var history: String { tr("Opening.history", "Reading the conversation") } // words: draft
+        static var waitHistory: String { tr("Opening.waitHistory", "Waiting for the conversation history") } // words: draft
+    }
 
     enum FirstStart {
         static var noRecentFolders: String { tr("FirstStart.noRecentFolders", "No recent folders found. Choose one or ask without a project.") } // words: draft
@@ -11735,6 +11764,7 @@ extension Copy {
 
 extension Copy {
     enum Sure {
+        static var bypass: String { tr("Sure.bypass", "Turn on Bypass") }  // words: draft
         static func moreInTest(_ count: Int) -> String {
             trPlural("Sure.moreInTest", count, "{1} more change in this test", "{1} more changes in this test", "\(CountWords.number(count))") // words: draft
         }

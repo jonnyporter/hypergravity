@@ -18,8 +18,14 @@ MODES = {
     "ask": _i.Word("hyg.MODES", "answers without changing files"),
     "plan": _i.Word("hyg.MODES.2", "plans without changing files"),
     "agent": _i.Word("hyg.MODES.3", "asks before editing files or running commands"),
-    "auto": _i.Word("hyg.MODES.4", "still asks about risky steps"),  # words: draft
+    "auto": _i.Word("hyg.MODES.4", "uses automatic review"),  # words: draft
 }
+
+
+BYPASS_TERMINAL = _i.Word("hyg.bypass.terminal", "Bypass requires a person in a foreground terminal.")  # words: draft
+BYPASS_CONFIRM = _i.Word("hyg.bypass.confirm", "Type yes to turn on Bypass.")  # words: draft
+BYPASS_OLD = _i.Word("hyg.bypass.old", "Update Hypergravity on this Mac to use Bypass.")  # words: draft
+BYPASS_ON = _i.Word("hyg.bypass.on", "Bypass: works without asking and can write outside the project.")  # words: draft
 
 
 # They let text be read in another order than it is written.

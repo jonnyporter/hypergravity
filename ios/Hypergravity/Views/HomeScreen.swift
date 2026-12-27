@@ -29,6 +29,20 @@ struct HomeScreen: View {
             }
             if let issue = appState.connectionIssue, !appState.isConnected {
                 OfflineHome(issue: issue)
+            } else if let list = appState.launchList, !list.rows.isEmpty {
+                Text(Copy.Terminal.connecting).foregroundStyle(HG.muted)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(list.rows) { row in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: row.title).lineLimit(1)
+                                if let folder = row.folder {
+                                    Text(verbatim: folder).font(.footnote).foregroundStyle(HG.muted).lineLimit(1)
+                                }
+                            }
+                        }
+                    }.padding()
+                }
             } else if !hasLoadedHome {
                 LoadingHome(isCovered: !isOnTop)
             } else if hasNoSessionsAtAll {
@@ -91,7 +105,7 @@ struct HomeScreen: View {
                             Button(Copy.Screen.labelSearch) { showsSearch = true } // words: draft
                                 .buttonStyle(.quiet(HG.muted, .small, alignment: .trailing))
                                 .accessibilityLabel(Copy.Screen.labelSearchSessions) // words: draft
-                            PlusButton(label: Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft())) }
+                            PlusButton(label: Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft(mode: appState.startMode))) }
                         }
                     }
                 }
@@ -269,7 +283,7 @@ private struct BusyHome: View {
                 }
             }
             .frame(maxWidth: ScreenWidth.column - 2 * Space.side)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
             .listRowInsets(EdgeInsets(top: 0, leading: Space.side, bottom: 0, trailing: Space.side))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
@@ -694,8 +708,7 @@ private struct BusyHome: View {
         .padding(.leading, 16)
         .padding(.trailing, 14)
         .frame(minHeight: 44)
-        .background { RoundedRectangle(cornerRadius: 12).fill(HG.raised) }
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(HG.rule, lineWidth: 1) }
+        .raisedCard(radius: 12)
         .padding(.horizontal, Space.side)
         .padding(.vertical, 6)
         .frame(maxWidth: ScreenWidth.column)
@@ -733,8 +746,7 @@ private struct BusyHome: View {
         .padding(.leading, 16)
         .padding(.trailing, 4)
         .padding(.vertical, 4)
-        .background { RoundedRectangle(cornerRadius: Space.cardRadius).fill(HG.raised) }
-        .overlay { RoundedRectangle(cornerRadius: Space.cardRadius).strokeBorder(HG.rule, lineWidth: 1) }
+        .raisedCard(held: appState.listUndo.isUndoing)
         .padding(.horizontal, Space.side)
         .padding(.bottom, 10)
         .frame(maxWidth: ScreenWidth.column)
@@ -2127,15 +2139,17 @@ private struct MacHero: View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
             : AnyLayout(HStackLayout(spacing: 16))
+        let now = appState.modelsWork != nil ? appState.modelsWork?.now : appState.serverStatus?.model
         layout {
             MemoryHole(
                 share: MemoryShare(status: appState.serverStatus, models: appState.models),
-                state: state,
+                state: appState.isConnected ? state : .idle,
                 size: 88,
                 touch: .turn,
                 isCovered: isCovered,
                 onTap: { navigator.open(.mac) }
             )
+            .modelFlow(appState.isConnected ? now : nil)
             Button { navigator.open(.mac) } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(Copy.List.yourMac(MacWords.kind(appState.connectionConfig?.macName ?? "")))
@@ -2284,17 +2298,10 @@ private struct EmptyHome: View {
     @State private var keys = KeyWatch()
 
     @State private var hasChosenMode = false
-    @State private var hasConfirmedAuto = false
     @State private var showsReach = false
-    @State private var pendingAutoAction: PendingAutoAction?
     @State private var isStarting = false
     @State private var problem: String?
     @FocusState private var isTyping: Bool
-
-    private enum PendingAutoAction {
-        case start
-        case arm
-    }
 
     private var work: ModelsWork? { appState.modelsWork }
 
@@ -2477,12 +2484,16 @@ private struct EmptyHome: View {
                 syncDownloadsAndQueuedStart()
             }
         }
+        .onChange(of: appState.startMode, initial: true) { _, mode in
+            if !hasChosenMode, queuedStart == nil, draft.folder != ConversationDisplay.questionFolder {
+                draft.mode = mode
+            }
+        }
         .onChange(of: currentQueuedDraft) { _, _ in
             disarmIfChanged()
         }
         .onChange(of: draft.folder) { oldPath, newPath in
             guard oldPath != newPath else { return }
-            hasConfirmedAuto = false
             disarmIfChanged()
             if let path = newPath {
                 if !suggestedFolders.contains(where: { $0.path == path }) {
@@ -2490,10 +2501,6 @@ private struct EmptyHome: View {
                 }
                 loadStarters(for: path)
             }
-        }
-        .onChange(of: draft.sandbox) { oldPolicy, newPolicy in
-            guard oldPolicy != newPolicy else { return }
-            hasConfirmedAuto = false
         }
         .onChange(of: draft.worker) { _, newWorker in
             if newWorker != nil {
@@ -2523,34 +2530,9 @@ private struct EmptyHome: View {
                 onChooseMode: { mode in
                     draft.mode = mode
                     hasChosenMode = true
-                    if mode != .auto { hasConfirmedAuto = false }
-                },
-                onConfirmAuto: {
-                    hasConfirmedAuto = true
-                    hasChosenMode = true
-                    draft.mode = .auto
                 }
             )
             .environmentObject(navigator)
-        }
-        .sheet(isPresented: Binding(
-            get: { pendingAutoAction != nil },
-            set: { if !$0 { pendingAutoAction = nil } }
-        )) {
-            AutoSheet(sandbox: draft.sandbox, folder: draft.folder) {
-                let action = pendingAutoAction
-                pendingAutoAction = nil
-                hasConfirmedAuto = true
-                hasChosenMode = true
-                draft.mode = .auto
-                if action == .arm {
-                    armSelectedDownload(autoConfirmed: true)
-                } else if action == .start {
-                    startReadyWorker(autoConfirmed: true)
-                }
-            } onCancel: {
-                pendingAutoAction = nil
-            }
         }
     }
 
@@ -3033,7 +3015,7 @@ private struct EmptyHome: View {
                     keys: keys,
                     env: PhoneFiles.of(client).env(.project(folder))
                 ) {
-                    primaryTapped(autoConfirmed: hasConfirmedAuto)
+                    primaryTapped()
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
@@ -3066,8 +3048,8 @@ private struct EmptyHome: View {
             .padding(.horizontal, 16)
             .padding(.top, 14)
             .padding(.bottom, 12)
-            .background { RoundedRectangle(cornerRadius: 18).fill(HG.raised) }
             .clipShape(RoundedRectangle(cornerRadius: 18))
+            .raisedCard(radius: 18, held: isTyping)
         }
     }
 
@@ -3181,11 +3163,7 @@ private struct EmptyHome: View {
             isTyping = false
             showsReach = true
         } label: {
-            HStack(spacing: 6) {
-                Text(draft.mode.label)
-                Chevron(direction: .down, width: 7, lineWidth: 1.5)
-            }
-            .fixedSize()
+            PhoneModeLabel(mode: draft.mode)
         }
         .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
         .accessibilityLabel(Copy.Screen.labelAgentMode("\(draft.mode.label)"))
@@ -3211,7 +3189,7 @@ private struct EmptyHome: View {
     private var primaryButton: some View {
         let title = isStarting ? Copy.Screen.labelStarting : (isQueueMode ? Copy.FirstStart.startWhenReady : Copy.Screen.labelStart)
         return Button(title) {
-            primaryTapped(autoConfirmed: hasConfirmedAuto)
+            primaryTapped()
         }
         .buttonStyle(.pill(firstAction == .start ? .filled : .outlined, height: 44, fillsWidth: false))
         .fixedSize()
@@ -3295,16 +3273,16 @@ private struct EmptyHome: View {
         }
     }
 
-    private func primaryTapped(autoConfirmed: Bool) {
+    private func primaryTapped() {
         guard canTapPrimary else { return }
         if isQueueMode {
-            armSelectedDownload(autoConfirmed: autoConfirmed)
+            armSelectedDownload()
         } else {
-            startReadyWorker(autoConfirmed: autoConfirmed)
+            startReadyWorker()
         }
     }
 
-    private func armSelectedDownload(autoConfirmed: Bool) {
+    private func armSelectedDownload() {
         guard let dl = selectedDownload else {
             selectedDownloadID = nil
             return
@@ -3312,8 +3290,7 @@ private struct EmptyHome: View {
         switch QueuedStart.arm(
             download: dl,
             draft: currentQueuedDraft,
-            keys: keys,
-            autoConfirmed: autoConfirmed
+            keys: keys
         ) {
         case let .armed(armed):
             queuedStart = armed
@@ -3322,8 +3299,6 @@ private struct EmptyHome: View {
             syncDownloadsAndQueuedStart()
         case .needsKeyReview:
             break
-        case .needsAutoConfirmation:
-            pendingAutoAction = .arm
         case .emptyDraft:
             break
         case .unavailableDownload:
@@ -3331,20 +3306,10 @@ private struct EmptyHome: View {
         }
     }
 
-    private func startReadyWorker(autoConfirmed: Bool) {
+    private func startReadyWorker() {
         guard let worker = activeReadyWorker, !isStarting else { return }
         let snapshot = currentQueuedDraft
         guard snapshot.hasContent, !snapshot.folder.isEmpty else { return }
-        if snapshot.mode == .auto && !autoConfirmed {
-            // Read without calling maySend so a key already allowed via Send anyway survives Auto confirmation.
-            keys.read(snapshot.text)
-            if keys.found != nil {
-                _ = keys.maySend(snapshot.text)
-                return
-            }
-            pendingAutoAction = .start
-            return
-        }
         guard keys.maySend(snapshot.text) else { return }
         isTyping = false
         startSession(worker: worker, draft: snapshot)
@@ -3580,45 +3545,37 @@ private struct EmptyReachSheet: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject var draft: NewSessionDraft
     let onChooseMode: (AgentMode) -> Void
-    let onConfirmAuto: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var asksForAuto = false
 
     var body: some View {
-        if asksForAuto {
-            AutoSheet(sandbox: draft.sandbox, folder: draft.folder) {
-                onConfirmAuto()
-            } onCancel: {
-                asksForAuto = false
+        BottomSheet(title: Copy.Screen.labelModeAndAccess) {
+            ReachPicker(mode: draft.mode, bypassModes: appState.offersBypass,
+                        asksForFiles: !draft.approvesEverything) { mode in
+                guard mode != draft.mode else { return }
+                onChooseMode(mode)
             }
-        } else {
-            BottomSheet(title: Copy.Screen.labelModeAndAccess) {
-                ReachPicker(mode: draft.mode, asksForFiles: !draft.approvesEverything) { mode in
-                    guard mode != draft.mode else { return }
-                    if mode == .auto { asksForAuto = true } else { onChooseMode(mode) }
+            .padding(.top, 20)
+            .disabled(draft.folder == ConversationDisplay.questionFolder)
+            FreelyChoices(
+                mode: draft.mode,
+                agent: (draft.worker ?? appState.suggestedWorker)?.modeAgent(in: appState.agents),
+                approvesFiles: $draft.approvesEverything,
+                sandbox: $draft.sandbox
+            )
+            .padding(.top, 16)
+            if draft.folder != ConversationDisplay.questionFolder {
+                SessionRepositoryMenu(client: appState.apiClient, path: draft.folder, selection: $draft.repositories)
+                Toggle(isOn: $draft.ownCopy) {
+                    RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote)
                 }
-                .padding(.top, 20)
-                .disabled(draft.folder == ConversationDisplay.questionFolder)
-                FreelyChoices(
-                    mode: draft.mode,
-                    approvesFiles: $draft.approvesEverything,
-                    sandbox: $draft.sandbox
-                )
+                .toggleStyle(SwitchStyle())
+                .padding(.vertical, 12)
+                .overlay(alignment: .top) { Rule() }
+            }
+            Button(Copy.Screen.labelDone) { dismiss() }
+                .buttonStyle(.pill(.outlined))
                 .padding(.top, 16)
-                if draft.folder != ConversationDisplay.questionFolder {
-                    SessionRepositoryMenu(client: appState.apiClient, path: draft.folder, selection: $draft.repositories)
-                    Toggle(isOn: $draft.ownCopy) {
-                        RowText(title: ChoiceWords.ownCopy, note: ChoiceWords.ownCopyNote)
-                    }
-                    .toggleStyle(SwitchStyle())
-                    .padding(.vertical, 12)
-                    .overlay(alignment: .top) { Rule() }
-                }
-                Button(Copy.Screen.labelDone) { dismiss() }
-                    .buttonStyle(.pill(.outlined))
-                    .padding(.top, 16)
-            }
         }
     }
 }

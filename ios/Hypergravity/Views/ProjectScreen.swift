@@ -62,7 +62,7 @@ private struct ProjectScreenBody: View {
             ProjectBar(title: work.picture?.name ?? PathWords.name(path), path: path) {
                 if work.capabilities.projects, !work.isFolderMissing, offlineIssue == nil {
                     Button(Copy.Project.newSession) {
-                        let draft = NewSessionDraft()
+                        let draft = NewSessionDraft(mode: appState.startMode)
                         draft.folder = work.picture?.path ?? path
                         navigator.open(.newSession(draft))
                     }

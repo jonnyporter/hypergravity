@@ -70,7 +70,8 @@ hyg, Hypergravity in Terminal
 Session options
   -a, --agent NAME     agent ID from hyg agents, or mac (model on this Mac)
   -m, --model NAME     choose a model, part of the name is enough
-      --mode MODE      ask, plan, agent (asks first), or auto (can still ask)
+      --mode MODE      ask, plan, agent, auto or bypass
+  hyg mode MODE [SESSION]        change mode, type yes in Terminal for bypass
       --copy           work in a separate copy on a new Git branch
       --edits          edit files without asking, still ask before commands
       --speed fast     request Fast for this session, standard to turn off
@@ -232,7 +233,7 @@ def _session_choices(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("words", nargs="*")
     parser.add_argument("-a", "--agent", type=c.agent_choice)
     parser.add_argument("-m", "--model")
-    parser.add_argument("--mode", choices=list(c.MODES))
+    parser.add_argument("--mode", choices=[*c.MODES, "bypass"])
     parser.add_argument("--copy", action="store_true")
     parser.add_argument("--edits", action="store_true")
     parser.add_argument("--effort")
@@ -288,6 +289,9 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
         parser.set_defaults(mode=mode)
         if mode == "ask":
             parser.add_argument("--no-project", action="store_true")
+    mode_parser = add("mode", c.change_mode)
+    mode_parser.add_argument("mode", choices=[*c.MODES, "bypass"])
+    mode_parser.add_argument("session", nargs="*")
     go = add("go", c.go)
     _session_choices(go)
     go.add_argument("-s", "--session", nargs=1)
@@ -506,6 +510,8 @@ def read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
     if yes:
         argv = [arg for arg in argv[:end] if arg != "--yes"] + argv[end:]
     name, args, command = _read(argv)
+    if yes and name == "mode" and args.mode == "bypass":
+        raise HygProblem(hyg_words.BYPASS_TERMINAL)
     if yes and (not argv or name in (*_STARTS, "go")):
         raise HygProblem(hyg_words.SURE_TERMINAL)
     args.yes = yes
@@ -569,6 +575,8 @@ def _read(argv: list[str]) -> tuple[str, argparse.Namespace, Action]:
 async def _do(args: argparse.Namespace, command: c.Command, screen: Screen) -> int:
     keyboard = Keyboard.find() if screen.err.isatty() else None
     try:
+        if getattr(args, "mode", None) == "bypass" and (keyboard is None or not sys.stdin.isatty()):
+            raise HygProblem(hyg_words.BYPASS_TERMINAL)
         from . import doctor, widget
 
         key = os.environ.get("HYPERGRAVITY_WIDGET_TOKEN")
@@ -854,6 +862,8 @@ def _main(argv: list[str]) -> int:
         return asyncio.run(updates.ask(screen))
     try:
         name, args, command = read(argv)
+        if getattr(args, "mode", None) == "bypass" and not sys.stdin.isatty():
+            raise HygProblem(hyg_words.BYPASS_TERMINAL)
         if name in (*_STARTS, "go") and not (name == "go" and getattr(args, "clean", False)):
             piped = c.piped_in()
             if name in _STARTS and not args.text and not piped:

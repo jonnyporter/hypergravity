@@ -51,7 +51,8 @@ extension WorkPlace {
     }
 }
 
-/// Side by side from the left, and on to the next line where there is no room.
+/// Side by side from the left, and on to the next line where there is no room. In a line,
+/// a lower box stands at the middle of the highest one.
 struct Flow: Layout {
     var spacing: CGFloat = 16
     var lineSpacing: CGFloat = 0
@@ -60,8 +61,14 @@ struct Flow: Layout {
     static func places(_ sizes: [CGSize], in width: CGFloat, spacing: CGFloat, lineSpacing: CGFloat) -> (points: [CGPoint], size: CGSize) {
         var points: [CGPoint] = []
         var (x, y, lineHeight, widest) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
+        var first = 0
+        func center() {
+            for index in first..<points.count { points[index].y += (lineHeight - sizes[index].height) / 2 }
+            first = points.count
+        }
         for size in sizes {
             if x > 0, x + size.width > width + 0.5 {
+                center()
                 (x, y) = (0, y + lineHeight + lineSpacing)
                 lineHeight = 0
             }
@@ -70,6 +77,7 @@ struct Flow: Layout {
             x += size.width + spacing
             lineHeight = max(lineHeight, size.height)
         }
+        center()
         return (points, CGSize(width: widest, height: y + lineHeight))
     }
 

@@ -12,7 +12,6 @@ struct NewSessionScreen: View {
     @State private var folders: [String] = []
     @State private var suggestedFolders: [SuggestedFolder] = []
     @State private var hasLoadedFolders = false
-    @State private var asksForAuto = false
     @State private var isStarting = false
     @State private var problem: String?
 
@@ -82,13 +81,11 @@ struct NewSessionScreen: View {
                         .padding(.top, 18)
                         .padding(.bottom, 8)
                         .overlay(alignment: .top) { Rule() }
-                    // It stays on Auto while the sheet asks, and goes back if the answer is no.
-                    let mode = asksForAuto ? .auto : draft.mode
-                    ReachPicker(mode: mode, asksForFiles: !draft.approvesEverything) { mode in
-                        if mode == .auto, draft.mode != .auto { asksForAuto = true } else { draft.mode = mode }
-                    }
-                    .disabled(draft.folder == ConversationDisplay.questionFolder)
-                    FreelyChoices(mode: mode, approvesFiles: $draft.approvesEverything, sandbox: $draft.sandbox)
+                    ReachPicker(mode: draft.mode, bypassModes: appState.offersBypass,
+                                asksForFiles: !draft.approvesEverything) { draft.mode = $0 }
+                        .disabled(draft.folder == ConversationDisplay.questionFolder)
+                    FreelyChoices(mode: draft.mode, agent: worker?.modeAgent(in: appState.agents),
+                                  approvesFiles: $draft.approvesEverything, sandbox: $draft.sandbox)
                         .padding(.top, 14)
                     if draft.source == nil { promptBox.padding(.top, 18) }
                 }
@@ -104,7 +101,7 @@ struct NewSessionScreen: View {
         }
         .screen()
         .disabled(isStarting)
-        .onChange(of: asksForAuto || navigator.path.last != .newSession(draft)) { _, covered in
+        .onChange(of: navigator.path.last != .newSession(draft)) { _, covered in
             if covered { draft.voice.cancelAll() }
         }
         .task { await findFolders() }
@@ -114,9 +111,6 @@ struct NewSessionScreen: View {
         }
         .onAppear {
             if let folder = draft.folder, folder != ConversationDisplay.questionFolder, !folders.contains(folder) { folders = Array(([folder] + folders).prefix(4)) }
-        }
-        .sheet(isPresented: $asksForAuto) {
-            AutoSheet(sandbox: draft.sandbox, folder: draft.folder) { draft.mode = .auto }
         }
     }
 
@@ -149,7 +143,7 @@ struct NewSessionScreen: View {
             VoiceMicControls(voice: draft.voice, draft: $draft.prompt, acceptsAudio: acceptsAudio, source: source)
         }
         .padding(14)
-        .background { RoundedRectangle(cornerRadius: 18).fill(HG.raised) }
+        .raisedCard(radius: 18)
     }
 
     private var currentModels: [ModelInfo] { appState.modelsWork?.rows ?? appState.models }

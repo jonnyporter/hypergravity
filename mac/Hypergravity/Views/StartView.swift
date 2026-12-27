@@ -19,12 +19,18 @@ struct StartView: View {
         let selectedFolder = window.new.folder ?? app.suggestedFolder
         let selectedDownload = window.selectedDownload(in: app)
         let worker = window.new.worker ?? app.suggestedWorker
-        let layout = app.firstStartLayout
+        let waiting = app.firstStartLayout == .loading
+        let layout = waiting && app.returning ? FirstStartState.Layout.returning : app.firstStartLayout
         let notice = HelperNotice(app.supervisor.state)
         let canSend = window.canSendFromStart(app: app)
 
         VStack(spacing: 0) {
-            TopBar(hasRule: false) { Spacer() }
+            TopBar(hasRule: false) {
+                Spacer()
+                if waiting, layout == .returning, notice == nil {
+                    OpeningLine(step: .current(app))
+                }
+            }
             if let source = window.preparedSource {
                 HStack {
                     Text(source).foregroundStyle(HG.muted)
@@ -37,8 +43,8 @@ struct StartView: View {
             }
             if let notice {
                 GeometryReader { proxy in
-                    let size = min(620, max(160, min(proxy.size.height, proxy.size.width)))
-                    QuietHole(size: size * 0.6)
+                    let size = min(280, max(96, min(proxy.size.height, proxy.size.width)))
+                    OpeningHole(size: size)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 NoticeView(notice: notice)
@@ -46,11 +52,12 @@ struct StartView: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, 24)
             } else if layout == .loading {
-                Text(Copy.FirstStart.loadingWork).type(.macRow).foregroundStyle(HG.muted)
                 GeometryReader { proxy in
-                    let size = min(420, max(160, min(proxy.size.height, proxy.size.width)))
-                    QuietHole(size: size * 0.6)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    VStack(spacing: 8) {
+                        OpeningHole(size: max(96, min(280, proxy.size.height - 100, proxy.size.width)))
+                        OpeningLine(step: .current(app))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
                 ScrollView {
@@ -62,8 +69,8 @@ struct StartView: View {
                             whoSection(worker: worker)
                             whereSection(selectedFolder: selectedFolder)
                         }
-                        if let selectedFolder, selectedFolder != ConversationDisplay.questionFolder, !starters.isEmpty {
-                            startersSection
+                        if waiting || (selectedFolder != nil && selectedFolder != ConversationDisplay.questionFolder && !starters.isEmpty) {
+                            startersSection.disabled(waiting)
                         }
                         if importEntry.showsLink {
                             importLinkSection
@@ -81,8 +88,9 @@ struct StartView: View {
                     selectedFolder: selectedFolder,
                     selectedDownload: selectedDownload,
                     worker: worker,
-                    canSend: canSend
+                    canSend: canSend && !waiting
                 )
+                .disabled(waiting)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,13 +108,19 @@ struct StartView: View {
                 window.new.folder = selectedFolder
                 if selectedFolder == nil && window.new.text.isEmpty { window.selectDraft(nil) }
             }
-            if window.new.text.isEmpty && selectedFolder != ConversationDisplay.questionFolder { window.new.mode = app.preferences.lastMode }
+            if window.new.text.isEmpty && selectedFolder != ConversationDisplay.questionFolder { window.new.mode = app.startMode }
             voice.updateSystem(.live(client: app.client))
             voice.attachPlaybackListener()
             window.syncQueuedStartWatch(with: app.modelsWork)
             advanceQueuedStartIfPossible()
             syncSelectedDownloadWorker()
             window.focus()
+        }
+        .onChange(of: app.startMode) { _, mode in
+            if !hasChosenMode, window.queuedStart == nil, window.new.text.isEmpty,
+               window.new.pictures.isEmpty, selectedFolder != ConversationDisplay.questionFolder {
+                window.new.mode = mode
+            }
         }
         .onChange(of: app.connectionGeneration) { _, _ in
             voice.updateSystem(.live(client: app.client))
@@ -146,17 +160,6 @@ struct StartView: View {
         .onChange(of: window.new.worker) { _, _ in
             window.disarmQueuedStartIfNeeded(fallbackFolder: selectedFolder)
         }
-        .onChange(of: window.ask) { old, next in
-            if case .auto(nil) = old, next == nil {
-                if let dlID = window.takePendingAutoDownloadID(ifConfirmed: true),
-                   let download = app.modelsWork?.download(id: dlID),
-                   window.queuedStart == nil {
-                    _ = window.armQueuedStart(download: download, app: app)
-                } else {
-                    window.clearPendingAutoDownload()
-                }
-            }
-        }
         .onChange(of: app.modelsWork?.downloads) { _, _ in
             advanceQueuedStartIfPossible()
             syncSelectedDownloadWorker()
@@ -177,7 +180,9 @@ struct StartView: View {
     @ViewBuilder
     private func hole(for layout: FirstStartState.Layout) -> some View {
         let size: CGFloat = layout == .fullSetup ? 54 : 280
-        if app.isConnected || app.status != nil {
+        if layout == .returning && app.firstStartLayout == .loading {
+            OpeningHole(size: size)
+        } else if app.isConnected || app.status != nil {
             BlackHoleView(state: .opening, size: size, framing: .open, touch: .turnAndRipple)
         } else {
             QuietHole(size: size * 0.6)
@@ -619,7 +624,7 @@ struct StartView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             ReachHint()
-            if showsModelNotice { ModelNotice() }
+            if showsModelNotice && app.hasOverview { ModelNotice() }
             if let problem = app.problem {
                 ProblemLine(text: problem) { app.problem = nil }
             } else if let news = app.news {
@@ -659,13 +664,10 @@ struct StartView: View {
                 acceptsAudio: selectedDownload == nil && worker?.acceptsAudio(agents: app.agents, models: app.models) == true,
                 onSend: { window.send(now: false, app) }
             ) {
-                ModeChoice(mode: window.new.mode, approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in
+                ModeChoice(mode: window.new.mode, bypassModes: app.status?.bypassModes == true,
+                           agent: worker?.modeAgent(in: app.agents), approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in
                     hasChosenMode = true
-                    if mode == .auto {
-                        window.ask = .auto(nil)
-                    } else {
-                        window.new.mode = mode
-                    }
+                    window.new.mode = mode
                 }
                 .disabled(selectedFolder == ConversationDisplay.questionFolder)
                 WorkerChoice(worker: worker, effort: $window.new.effort, context: $window.new.contextLength) {
@@ -910,7 +912,7 @@ struct NoticeView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(20)
-        .background { RoundedRectangle(cornerRadius: Space.cardRadius).fill(HG.raised) }
+        .raisedCard()
     }
 
     private func perform(_ action: HelperNotice.Action) {

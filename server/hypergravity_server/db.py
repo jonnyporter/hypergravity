@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     model_id TEXT NOT NULL,
     reasoning_effort TEXT NOT NULL DEFAULT 'medium',
     agent_mode TEXT NOT NULL DEFAULT 'agent',
+    bypass INTEGER NOT NULL DEFAULT 0,
     sandbox_policy TEXT NOT NULL DEFAULT 'workspace',
     context_length INTEGER NOT NULL DEFAULT 32768,
     auto_approve INTEGER NOT NULL DEFAULT 0,
@@ -670,6 +671,7 @@ _SESSION_MIGRATIONS: list[tuple[str, str]] = [
     ("title_key", "TEXT"),
     ("fast", "INTEGER NOT NULL DEFAULT 0"),
     ("agent_mode", "TEXT NOT NULL DEFAULT 'agent'"),
+    ("bypass", "INTEGER NOT NULL DEFAULT 0"),
     ("sandbox_policy", "TEXT NOT NULL DEFAULT 'workspace'"),
     ("context_length", "INTEGER NOT NULL DEFAULT 32768"),
     ("plan_steps_json", "TEXT NOT NULL DEFAULT '[]'"),
@@ -1609,6 +1611,7 @@ class Database:
             reasoning_effort=row["reasoning_effort"],
             fast=bool(row["fast"]),
             agent_mode=row["agent_mode"] or "agent",
+            bypass=row["agent_mode"] == "auto" and bool(row["bypass"]),
             sandbox_policy=row["sandbox_policy"] or "workspace",
             context_length=int(row["context_length"]),
             auto_approve=bool(row["auto_approve"]),
@@ -1792,6 +1795,7 @@ class Database:
         reasoning_effort: ReasoningEffort = "medium",
         fast: bool = False,
         agent_mode: AgentMode = "agent",
+        bypass: bool = False,
         sandbox_policy: SandboxPolicy = "workspace",
         context_length: int = 0,
         auto_approve: bool = False,
@@ -1825,11 +1829,11 @@ class Database:
                         """
                         INSERT INTO sessions (
                             id, title, title_key, workspace_path, agent_id, copy_of, model_id,
-                            reasoning_effort, fast, agent_mode, sandbox_policy, context_length,
+                            reasoning_effort, fast, agent_mode, bypass, sandbox_policy, context_length,
                             auto_approve, plan_steps_json, current_focus,
                             created_at, updated_at, agent_refs_json,
                             imported_from, imported_summary, imported_source_path
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             sid,
@@ -1842,6 +1846,7 @@ class Database:
                             reasoning_effort,
                             int(fast),
                             agent_mode,
+                            int(agent_mode == "auto" and bypass),
                             sandbox_policy,
                             int(context_length),
                             int(auto_approve),
@@ -1991,6 +1996,14 @@ class Database:
 
         await self._run_write(_op)
 
+    async def unattended_or_handed_over(self, sid: str) -> bool:
+        async with self._connect() as conn:
+            return bool(await conn.execute_fetchall(
+                """SELECT 1 FROM rule_runs WHERE session_id = ? AND owner_kind IN ('night', 'rule')
+                   UNION ALL SELECT 1 FROM messages WHERE session_id = ? AND role = 'user'
+                   AND json_extract(asked_json, '$.do') = 'hand_over' LIMIT 1""", (sid, sid)
+            ))
+
     async def update_session(
         self, session_id: str, **updates: Any
     ) -> SessionSummary | None:
@@ -2001,6 +2014,7 @@ class Database:
             "reasoning_effort",
             "fast",
             "agent_mode",
+            "bypass",
             "sandbox_policy",
             "context_length",
             "auto_approve",
@@ -2022,7 +2036,7 @@ class Database:
             elif k in _NULLABLE_FIELDS:
                 fields[k] = v
             elif k in allowed and v is not None:
-                if k in ("auto_approve", "pinned", "context_length"):
+                if k in ("auto_approve", "bypass", "pinned", "context_length"):
                     fields[k] = int(v)
                 else:
                     fields[k] = v
@@ -2051,6 +2065,11 @@ class Database:
                         await conn.execute("ROLLBACK")
                         return None
 
+                    # An explicit choice from an older client means ordinary Auto, too.
+                    if fields.get("agent_mode", existing["agent_mode"]) != "auto" and fields.get("bypass"):
+                        raise ValueError("Bypass requires Auto.")
+                    if "agent_mode" in fields or fields.get("agent_id", existing["agent_id"]) != existing["agent_id"]:
+                        fields.setdefault("bypass", 0)
                     if not fields:
                         await conn.execute("ROLLBACK")
                         return await self._find_session(conn, session_id)

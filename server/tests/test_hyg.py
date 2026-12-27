@@ -252,7 +252,7 @@ def test_the_answer_alone_goes_to_the_output(home: Home) -> None:
     done = home.hyg(home.folder("answer"), "what is this")
     assert done.returncode == 0, done.stderr
     assert done.stdout == "You wrote: what is this\n"
-    assert "Muse Glimmer 1.5 30B. Agent: asks before" in done.stderr
+    assert "Muse Glimmer 1.5 30B. Auto: uses automatic review" in done.stderr
     assert "Done" in done.stderr
     assert "\x1b" not in done.stdout + done.stderr
 
@@ -266,7 +266,7 @@ def test_what_is_piped_in_goes_along(home: Home) -> None:
 
 def test_approve_a_change_with_a_key(home: Home) -> None:
     folder = home.folder("change")
-    there = home.terminal(folder, "[edit days.py]")
+    there = home.terminal(folder, "--mode", "agent", "[edit days.py]")
     there.sees("Read target file")
     there.sees("Edit days.py?")
     there.sees('+    day = row.get("date")')
@@ -293,7 +293,7 @@ def test_approve_a_change_with_a_key(home: Home) -> None:
 
 def test_say_no_to_a_command(home: Home) -> None:
     folder = home.folder("refuse")
-    there = home.terminal(folder, "[run touch made.txt]")
+    there = home.terminal(folder, "--mode", "agent", "[run touch made.txt]")
     there.sees("Run this command?")
     there.sees("touch made.txt")
     there.press("a")  # Not offered for commands.
@@ -305,7 +305,7 @@ def test_say_no_to_a_command(home: Home) -> None:
 
 def test_say_no_and_why(home: Home) -> None:
     folder = home.folder("reason")
-    there = home.terminal(folder, "[run touch made.txt]")
+    there = home.terminal(folder, "--mode", "agent", "[run touch made.txt]")
     there.sees("Run this command?")
     there.press("r")
     there.sees("What should the agent do instead?")
@@ -323,7 +323,7 @@ def test_say_no_and_why(home: Home) -> None:
 
 def test_a_key_that_came_too_early_does_not_count(home: Home) -> None:
     folder = home.folder("early")
-    there = home.terminal(folder, "[run touch made.txt]")
+    there = home.terminal(folder, "--mode", "agent", "[run touch made.txt]")
     there.sees("Run this command?")
     there.type("y")
     there.look(1)
@@ -337,14 +337,98 @@ def test_a_key_that_came_too_early_does_not_count(home: Home) -> None:
     assert (folder / "made.txt").exists()
 
 
-def test_auto_explains_that_some_steps_still_need_permission(home: Home) -> None:
+def test_auto_explains_automatic_review(home: Home) -> None:
     repo = home.folder("Auto")
     help_text = home.hyg(repo, "--help")
     assert help_text.returncode == 0
-    assert "auto (can still ask)" in help_text.stdout
+    assert "agent, auto or bypass" in help_text.stdout
     done = home.hyg(repo, "--mode", "auto", "hello")
     assert done.returncode == 0
-    assert "Auto: still asks about risky steps" in done.stderr
+    assert "Auto: uses automatic review" in done.stderr
+
+
+def test_saved_bypass_is_only_for_new_sessions_on_this_mac(home: Home) -> None:
+    import plistlib
+
+    folder = home.folder("saved-bypass")
+    path = home.root / "Library/Preferences/net.oovra.hypergravity.mac.plist"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    server = home.api("GET", "/api/status")["server_id"]
+    try:
+        path.write_bytes(plistlib.dumps({"BypassDefault": "another", "LastMode": "plan"}))
+        assert home.hyg(folder, "hello").returncode == 0
+        assert home.last()["agent_mode"] == "plan"
+        path.write_bytes(plistlib.dumps({"BypassDefault": server}))
+        assert home.hyg(folder, "hello", given="yes\n").returncode != 0
+        start = home.terminal(folder, "hello")
+        start.sees("Bypass: works without asking")
+        assert start.ends() == 0 and "Type yes" not in start.text
+        assert home.last()["bypass"]
+        assert home.hyg(folder, "--mode", "auto", "hello").returncode == 0
+        assert not home.last()["bypass"]
+        explicit = home.terminal(folder, "mode", "bypass")
+        explicit.sees("Type yes")
+        explicit.press("no\r")
+        assert explicit.ends() != 0 and not home.last()["bypass"]
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_bypass_requires_a_terminal_and_a_written_yes(home: Home) -> None:
+    folder = home.folder("Bypass")
+    before = home.api("GET", "/api/sessions")["sessions"]
+    refused = home.hyg(folder, "--mode", "bypass", "hello", given="yes\n")
+    assert refused.returncode and "terminal" in refused.stderr
+    assert home.api("GET", "/api/sessions")["sessions"] == before
+
+    declined = home.terminal(folder, "--mode", "bypass", "hello")
+    declined.sees("Type yes")
+    declined.press("y\r")
+    assert declined.ends() != 0
+    assert home.api("GET", "/api/sessions")["sessions"] == before
+
+    start = home.terminal(folder, "--mode", "bypass", "hello")
+    start.sees(str(folder.resolve()))
+    start.sees("Type yes")
+    start.press("yes\r")
+    start.sees("Bypass: works without asking")
+    assert start.ends() == 0
+    assert start.text.count("Type yes") == 1
+    session = home.last()
+    assert session["agent_mode"] == "auto" and session["bypass"]
+    path = f"/api/sessions/{session['id']}"
+    assert home.hyg(folder, "mode", "auto").returncode == 0
+    assert not home.api("GET", path)["session"]["bypass"]
+    for flags in ([], ["--yes"]):
+        refused = home.hyg(folder, "mode", "bypass", *flags, given="yes\n")
+        assert refused.returncode and "terminal" in refused.stderr
+        assert not home.api("GET", path)["session"]["bypass"]
+    change = home.terminal(folder, "mode", "bypass")
+    change.sees("Type yes")
+    change.press("yes\r")
+    assert change.ends() == 0
+    assert change.text.count("Type yes") == 1
+    assert home.api("GET", path)["session"]["bypass"]
+    assert home.hyg(folder, "mode", "plan", session["id"]).returncode == 0
+    assert home.api("GET", path)["session"]["agent_mode"] == "plan"
+    assert not home.api("GET", path)["session"]["bypass"]
+
+
+@pytest.mark.parametrize("mode", ["auto", "bypass"])
+def test_mode_resumes_waiting_edit(home: Home, mode: str) -> None:
+    folder = home.folder(f"pending-{mode}")
+    work = home.terminal(folder, "--mode", "agent", "[edit days.py]")
+    work.sees("Edit days.py?")
+    session = home.last()
+    switch = home.terminal(folder, "mode", mode)
+    if mode == "bypass":
+        switch.sees("Type yes")
+        switch.press("yes\r")
+    assert switch.ends() == 0
+    work.sees("Changed days.py")
+    assert work.ends() == 0
+    assert 'row.get("date")' in (folder / "days.py").read_text()
+    assert not home.api("GET", f"/api/sessions/{session['id']}")["pending_approvals"]
 
 
 def test_a_command_cannot_hide_behind_escape_codes(home: Home) -> None:
@@ -352,7 +436,7 @@ def test_a_command_cannot_hide_behind_escape_codes(home: Home) -> None:
     command = "echo safe\u202e\x1b[2K\x1b[1Atouch bad.txt"
     state["scripts"] = {"hide it": [{"tools": [{"name": "run_command", "arguments": {"command": command}}]}]}
     home.state.write_text(json.dumps(state))
-    there = home.terminal(home.folder("hidden"), "hide it")
+    there = home.terminal(home.folder("hidden"), "--mode", "agent", "hide it")
     there.sees("echo safe\\u202e\\u001b[2K\\u001b[1Atouch bad.txt")
     there.press("n")
     assert there.ends() == 0
@@ -362,7 +446,7 @@ def test_an_answer_from_the_phone_ends_the_question(home: Home) -> None:
     folder = home.folder("phone")
     # Inside another macOS sandbox the helper must refuse shell commands.
     can_run = sys.platform != "darwin" or tools._probe_sandbox_exec()
-    there = home.terminal(folder, "[edit days.py]")
+    there = home.terminal(folder, "--mode", "agent", "[edit days.py]")
     there.sees("Edit days.py?")
     waiting = home.api("GET", f"/api/sessions/{home.last()['id']}")["pending_approvals"][0]
     home.api("POST", f"/api/approvals/{waiting['id']}", json={"decision": "approve"})
@@ -371,7 +455,7 @@ def test_an_answer_from_the_phone_ends_the_question(home: Home) -> None:
     assert there.ends() == 0
     assert 'row.get("date")' in (folder / "days.py").read_text()
 
-    there = home.terminal(folder, "[run touch made.txt]")
+    there = home.terminal(folder, "--mode", "agent", "[run touch made.txt]")
     there.sees("Run this command?")
     waiting = home.api("GET", f"/api/sessions/{home.last()['id']}")["pending_approvals"][0]
     home.api("POST", f"/api/approvals/{waiting['id']}", json={"decision": "approve"})
@@ -381,7 +465,7 @@ def test_an_answer_from_the_phone_ends_the_question(home: Home) -> None:
     assert (folder / "made.txt").exists() == can_run
 
     # Also while the command still runs.
-    there = home.terminal(folder, "[run sleep 4]")
+    there = home.terminal(folder, "--mode", "agent", "[run sleep 4]")
     there.sees("Run this command?")
     waiting = home.api("GET", f"/api/sessions/{home.last()['id']}")["pending_approvals"][0]
     home.api("POST", f"/api/approvals/{waiting['id']}", json={"decision": "approve"})
@@ -392,7 +476,7 @@ def test_an_answer_from_the_phone_ends_the_question(home: Home) -> None:
 
 def test_a_stop_from_the_phone_is_no_answer(home: Home) -> None:
     folder = home.folder("phone-stops")
-    there = home.terminal(folder, "[run touch made.txt]")
+    there = home.terminal(folder, "--mode", "agent", "[run touch made.txt]")
     there.sees("Run this command?")
     assert home.hyg(folder, "stop").returncode == 0
     there.sees("touch made.txt, stopped")

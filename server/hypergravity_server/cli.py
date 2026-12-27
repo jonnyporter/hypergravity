@@ -317,7 +317,7 @@ def _serve(
     committed = threading.Event() if trial else None
     app = create_app(
         config=cfg, network=network, callers=Callers.when_possible(cfg.port, started_by_app=args.app_owned),
-        mac_app_secret=_app_secret(args.app_owned), update_committed=committed,
+        warm_routes=args.app_owned, mac_app_secret=_app_secret(args.app_owned), update_committed=committed,
     )
     app.state.started_by = STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL
 

@@ -157,7 +157,7 @@ struct SessionSearchScreen: View {
                 .type(.small)
                 .foregroundStyle(color)
                 .frame(maxWidth: ScreenWidth.column - 2 * Space.side, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
                 .padding(.horizontal, Space.side)
                 .padding(.vertical, 10)
             Rule()
@@ -216,7 +216,6 @@ struct SessionSearchScreen: View {
                     Text(empty)
                         .type(.body)
                         .foregroundStyle(HG.muted)
-                        .frame(maxWidth: ScreenWidth.column - 2 * Space.side, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 24)
                 }
@@ -226,7 +225,7 @@ struct SessionSearchScreen: View {
             }
             .padding(.horizontal, Space.side)
             .frame(maxWidth: ScreenWidth.column, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
             Spacer(minLength: 0)
         } else {
             ScrollView {

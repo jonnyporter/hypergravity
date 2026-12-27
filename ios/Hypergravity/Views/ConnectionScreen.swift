@@ -58,13 +58,20 @@ struct ConnectionScreen: View {
                     link(Copy.Screen.labelAddressAndKeys, address, to: .byHand)
                     link(NotificationCopy.title, notificationsNote, to: .notifications)
                     link(Copy.PhoneLocal.screenTitle, phoneLocalNote, to: .phoneEndpoints)
-                    Toggle(Copy.Screen.nextPrompt, isOn: $suggests).toggleStyle(.switch)
                     Button { showsWidgets = true } label: {
                         LinkRowLabel(title: GlanceCopy.privacyHeading, note: widgetsNote)
                     }
                     .buttonStyle(.row)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
+                    SectionLabel(Copy.Screen.labelGeneral).padding(.top, 20).padding(.bottom, 8)
+                    Text(Copy.Freely.startsIn).type(.row).foregroundStyle(HG.ink)
+                    ReachPicker(mode: appState.startMode, bypassModes: appState.offersBypass, label: Copy.Freely.startsIn) { mode in
+                        Task { await appState.setStartMode(mode) }
+                    }
+                    .padding(.bottom, 14)
+                    if let problem = appState.startModeProblem { ProblemText(problem) }
+                    Toggle(Copy.Screen.nextPrompt, isOn: $suggests).toggleStyle(.switch)
                     SectionLabel(Copy.MovingIn.preferencesHeading).padding(.top, 20).padding(.bottom, 8)
                     link(Copy.Screen.labelColors, Copy.Screen.labelAccentBlackHoleChangedLines, to: .colors)
                     if AppLanguage.shared.available.count > 1 {

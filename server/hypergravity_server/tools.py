@@ -2520,6 +2520,7 @@ def command_profile(
     workspace: Path | None = None,
     *,
     is_alone: bool = False,
+    bypass: bool = False,
     is_rule_run: bool = False,
     read_only_paths: Sequence[str | Path] = (),
     git_paths: Sequence[str | Path] = (),
@@ -2543,10 +2544,14 @@ def command_profile(
     protect = settings is not None or update_paths.required()
     if (settings and settings.st_nlink > 1) or (protect and not _probe_sandbox_exec()):
         raise WorkspaceSecurityError("This Mac can’t protect its pairing key, so the command didn’t run.")
+    if bypass and not is_rule_run:
+        return "(version 1)\n(allow default)\n" + _key_rules() if protect else None
     effective_policy = "workspace" if is_rule_run and policy == "unrestricted" else policy
     if not is_shell_sandbox_enabled(effective_policy):
         if is_rule_run:
             raise WorkspaceSecurityError("Command didn’t run because this Mac can’t restrict rule commands.")  # words: draft
+        if effective_policy == "read_only":
+            raise WorkspaceSecurityError("This Mac can’t keep the command read-only.")  # words: draft
         if read_only_paths:
             if is_shell_sandbox_enabled("workspace"):
                 return _build_sandbox_profile(
@@ -2717,6 +2722,7 @@ async def run_command_detailed(
     on_output_delta: OutputDeltaCallback | None = None,
     sandbox_policy: str = "workspace",
     is_alone: bool = False,
+    bypass: bool = False,
     is_rule_run: bool = False,
     read_only_paths: Sequence[str | Path] = (),
     git_paths: Sequence[str | Path] = (),
@@ -2735,6 +2741,7 @@ async def run_command_detailed(
         sandbox_policy,
         root,
         is_alone=is_alone,
+        bypass=bypass,
         is_rule_run=is_rule_run,
         read_only_paths=read_only_paths,
         git_paths=git_paths,
@@ -2836,6 +2843,8 @@ async def run_command_detailed(
     stdout = "".join(stdout_parts)
     stderr = "".join(stderr_parts)
     parts: list[str] = [f"exit_code: {exit_code}"]
+    if profile and exit_code and sandbox_policy != "unrestricted" and "Operation not permitted" in stderr:
+        parts.append(f"The command may have reached the {sandbox_policy} sandbox limit.")  # words: draft
     if stdout:
         parts.append(f"stdout:\n{stdout}")
     if stderr:
@@ -2931,6 +2940,7 @@ async def execute_tool_detailed(
     is_cancelled: Callable[[], bool] | None = None,
     sandbox_policy: str = "workspace",
     is_alone: bool = False,
+    bypass: bool = False,
     is_rule_run: bool = False,
     guard_settings: GuardSettings | None = None,
     read_only_paths: Sequence[str | Path] = (),
@@ -3039,6 +3049,7 @@ async def execute_tool_detailed(
             on_output_delta=on_output_delta,
             sandbox_policy=sandbox_policy,
             is_alone=is_alone,
+            bypass=bypass,
             is_rule_run=is_rule_run,
             read_only_paths=read_only_paths,
             git_paths=git_paths,

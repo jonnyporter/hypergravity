@@ -39,7 +39,6 @@ from pydantic import BaseModel, ValidationError
 
 from . import __version__, branch_store, branches, disk_space, update_activity, words
 from . import i18n
-from .actions_api import register_actions_routes
 from .agent import (
     MAX_WS_FRAME_BYTES,
     AgentRunner,
@@ -51,11 +50,9 @@ from .agent import (
 )
 from .agents import LOCAL_AGENT
 from .agents.leftovers import remove_leftovers
-from .agents_api import register_agent_routes
 from .before import Before, RoomBefore
 from .callers import Callers
 from .clients import is_this_mac
-from .computer.api import register_computer_routes
 from .computer.computer import Computer
 from .config import (
     DEFAULT_WORKSPACE,
@@ -73,7 +70,6 @@ from .config import (
 )
 from .db import Database, utc_now
 from .devices import Devices
-from .docs.api import register_docs_routes
 from .docs.tools import attach_doc_diffs
 from .door import Door
 from .engine import Engine
@@ -85,11 +81,7 @@ from .files.finding import Finder
 from .files.keys import Keys
 from .files.losses import Losses
 from .files.pages import Files
-from .first_start import register_first_start_routes
-from .git_api import register_git_routes
 from .glance import WidgetScrubber
-from .glance_api import register_glance_routes
-from .imports.api import register_import_routes
 from .imports.store import ImportStore
 from .guests import Guests, register_guest_routes
 from .git_work import (
@@ -102,10 +94,8 @@ from .git_work import (
     why_keep_copy,
 )
 from .lmstudio import LMStudioClient
-from .localmodels.routes import register_model_routes
 from .localmodels.service import models_for
 from .local_api import register_local_routes, register_overview_routes, require_this_mac
-from .keys_api import register_keys_routes
 from .model_memory import ModelMemory
 from .models import (
     WorkerChoice,
@@ -130,12 +120,10 @@ from .night_power import PowerProbe
 from .night_runner import NightRunner
 from .night_store import NightStore
 from .pairing import identity, new_pairing_code, pairing_places
-from .phone_import import register_phone_import_routes
 from .preview import proof as preview_proof
 from .preview.api import register_preview_routes
 from .preview.browser_tools import browser_commands
 from .preview.simulators import SimulatorConflictError, SimulatorInputError, SimulatorService
-from .places.api import register_places_routes
 from .places.move import MoveManager
 from .places.registry import PlaceRegistry
 from .places.tunnels import TunnelManager
@@ -161,8 +149,7 @@ from .rules_runner import RulesRunner
 from .rules_store import RulesStore
 from .rules_triggers import RulesTriggers
 from .search import SearchIndex, register_search_routes
-from .speaking_api import register_speaking_routes
-from .sure.api import register_sure_routes
+from .sure.api import Confirm, register_sure_routes
 from .terminal import TerminalManager
 from .terminal_api import TerminalSocketHub, register_terminal_routes
 from .tools import (
@@ -176,8 +163,6 @@ from .tools_store import ToolsStore
 from .work_api import register_work_routes
 from .host_api import register_host_routes
 from .host_keys import keys as host_keys
-from .project_api import register_project_routes
-from .workers_api import register_worker_routes
 from .work_keeper import WorkKeeper
 from . import change_ranges, doctor, git_multi, git_run, git_work, storage, work_multi_api
 from .work import RepoRecord
@@ -595,6 +580,22 @@ def _no_folder(path: Path, typed: str) -> str:
     return f"Not a folder: {typed}." if path.exists() else f"Folder doesn’t exist: {typed}."
 
 
+class WaitForRoutes:
+    def __init__(self, app: ASGIApp, ready: Callable[[], asyncio.Task[None]]) -> None:
+        self.app = app
+        self.ready = ready
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            task = self.ready()
+            early = scope.get("method") == "GET" and scope["path"] in {
+                "/health", "/api/sessions", "/api/projects", "/api/pending",
+            }
+            if not early or task.done():
+                await asyncio.shield(task)
+        await self.app(scope, receive, send)
+
+
 class ReaderLanguage:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -615,6 +616,7 @@ async def dispatch_ws_client_event(
     rights: str | None,
     websocket: Any | None = None,
     is_phone: bool = False,
+    change_mode: Callable[[UpdateSessionRequest, str | None], Awaitable[None]] | None = None,
 ) -> None:
     """Does what came over the WebSocket of a session."""
     if not isinstance(payload, dict):
@@ -845,6 +847,20 @@ async def dispatch_ws_client_event(
                     or f"Question rejected: {question_id}",
                 }
             )
+    elif msg_type == "set_mode":
+        if not has_rights(rights, "all") or change_mode is None:
+            await deny()
+            return
+        try:
+            mode = payload.get("agent_mode")
+            bypass = payload.get("bypass")
+            code = payload.get("code")
+            if (mode is None and bypass is None) or (code is not None and (not isinstance(code, str) or not code.isascii())):
+                raise ValueError()
+            await change_mode(UpdateSessionRequest(agent_mode=mode, bypass=bypass), code)
+        except (ValueError, Confirm, HTTPException) as exc:
+            message = exc.detail if isinstance(exc, HTTPException) else words.SURE_NEEDS_YES if isinstance(exc, Confirm) else words.NOT_OFFERED
+            await send_json({"type": "error", "message": message})
     elif msg_type == "load_model":
         if not has_rights(rights, "all"):
             await deny()
@@ -1054,6 +1070,7 @@ def create_app(
     mac_app_secret: str | None = None,
     update_committed: threading.Event | None = None,
     simulators: SimulatorService | None = None,
+    warm_routes: bool = False,
 ) -> FastAPI:
     """The helper. What serves it over HTTP must listen on 127.0.0.1 alone. Phones come in through
     `network` and the relay, and only over their own channel (door.py). `callers` sends away
@@ -1400,6 +1417,8 @@ def create_app(
         try:
             yield
         finally:
+            if warming:
+                await asyncio.gather(warming, return_exceptions=True)
             logging.getLogger(__package__).removeHandler(diagnostics)
             sampling.cancel()
             await asyncio.gather(sampling, return_exceptions=True)
@@ -1532,7 +1551,8 @@ def create_app(
                 return
         if not token_matches(token, connection.app.state.config.token):
             raise HTTPException(status_code=401, detail="Unauthorized")
-        if callers and (problem := await callers.problem(*(connection.client or ("", 0)))):
+        peer = connection.app.state.callers
+        if peer and (problem := await peer.problem(*(connection.client or ("", 0)))):
             raise HTTPException(status_code=403, detail=problem)
         connection.scope[MAC_VERIFIED_SCOPE_KEY] = True
 
@@ -1549,41 +1569,84 @@ def create_app(
     all_guards = [Depends(require_auth), allow("all")]
     mac_guards = [Depends(require_auth), Depends(require_this_mac), allow("mac_only")]
 
+    def more_routes(app: FastAPI) -> None:
+        from .actions_api import register_actions_routes
+        from .agents_api import register_agent_routes
+        from .computer.api import register_computer_routes
+        from .docs.api import register_docs_routes
+        from .first_start import register_first_start_routes
+        from .git_api import register_git_routes
+        from .glance_api import register_glance_routes
+        from .imports.api import register_import_routes
+        from .keys_api import register_keys_routes
+        from .localmodels.routes import register_model_routes
+        from .phone_import import register_phone_import_routes
+        from .places.api import register_places_routes
+        from .project_api import register_project_routes
+        from .speaking_api import register_speaking_routes
+        from .workers_api import register_worker_routes
+
+        register_actions_routes(app, require_auth)
+        register_agent_routes(app, require_auth, require_this_mac)
+        register_computer_routes(app, require_auth)
+        register_docs_routes(app, require_auth)
+        register_first_start_routes(app, require_auth)
+        register_git_routes(app, require_auth)
+        register_glance_routes(app, require_auth)
+        register_model_routes(app, require_auth, require_this_mac)
+        register_keys_routes(app, require_auth, require_this_mac)
+        register_phone_import_routes(app, require_auth)
+        register_places_routes(app, require_auth, require_this_mac, socket_is_allowed)
+        register_speaking_routes(app, require_auth)
+        register_worker_routes(app, require_auth, require_this_mac)
+        register_project_routes(app, require_auth)
+        register_import_routes(
+            app,
+            require_auth,
+            require_this_mac,
+            default_model_of=default_model_of,
+            as_it_is_now=_as_it_is_now,
+        )
+
+    async def prepare_routes() -> None:
+        # Build privately. Only the event loop publishes the verified table.
+        def build() -> FastAPI:
+            extra = FastAPI(openapi_url=None)
+            extra.state = app.state
+            more_routes(extra)
+            verify_route_scopes(extra)
+            return extra
+
+        extra = await asyncio.to_thread(build)
+        app.router.routes = [*extra.routes, *app.routes]
+
+    warming: asyncio.Task[None] | None = None
+
+    def warm() -> asyncio.Task[None]:
+        nonlocal warming
+        if warming is None:
+            warming = asyncio.create_task(prepare_routes())
+        return warming
+
+    if warm_routes:
+        app.add_middleware(WaitForRoutes, ready=warm)
+    else:
+        more_routes(app)
+
     register_local_routes(app, require_auth)
     register_overview_routes(app, require_auth)
-    register_computer_routes(app, require_auth)
     register_search_routes(app, require_auth)
     register_sure_routes(app, require_auth)
-    register_speaking_routes(app, require_auth)
-    register_phone_import_routes(app, require_auth)
-    register_git_routes(app, require_auth)
-    register_agent_routes(app, require_auth, require_this_mac)
-    register_worker_routes(app, require_auth, require_this_mac)
     register_work_routes(app, require_auth)
     work_multi_api.register_multi_routes(app, require_auth)
-    register_project_routes(app, require_auth)
     close_host_sign_ins = register_host_routes(app, require_auth)
     register_preview_routes(app, require_auth, require_this_mac, socket_is_allowed)
     register_file_routes(app, require_auth, socket_is_allowed)
-    register_docs_routes(app, require_auth)
-    register_model_routes(app, require_auth, require_this_mac)
     register_tools_routes(app, require_auth, require_this_mac)
-    register_keys_routes(app, require_auth, require_this_mac)
-    register_first_start_routes(app, require_auth)
-    register_glance_routes(app, require_auth)
     register_night_routes(app, require_auth, require_this_mac)
     register_rules_routes(app, require_auth, require_this_mac)
-    register_import_routes(
-        app,
-        require_auth,
-        require_this_mac,
-        default_model_of=default_model_of,
-        as_it_is_now=_as_it_is_now,
-    )
-    register_places_routes(app, require_auth, require_this_mac, socket_is_allowed)
     register_terminal_routes(app, require_auth)
     register_guest_routes(app, require_auth)
-    register_actions_routes(app, require_auth)
 
     @app.get("/health", dependencies=[allow("public")])
     async def health(request: Request) -> dict[str, str]:
@@ -1688,6 +1751,7 @@ def create_app(
         night_runner: NightRunner | None = getattr(request.app.state, "night_runner", None)
         return {
             "hostname": get_hostname(),
+            "bypass_modes": True,
             "server_id": cfg.server_id,
             "lan_url": lan_url,
             "tailscale_url": tailscale_url,
@@ -1818,6 +1882,8 @@ def create_app(
         database: Database = request.app.state.db
 
         session_id = str(uuid.uuid4())
+        if body.bypass:
+            await request.app.state.sure.guard(request, again=True)
         if body.fast:
             catalog = request.app.state.agent.agents
             await catalog.settled()
@@ -1889,6 +1955,7 @@ def create_app(
                 reasoning_effort=body.reasoning_effort,
                 fast=body.fast,
                 agent_mode=body.agent_mode,
+                bypass=body.bypass,
                 sandbox_policy=body.sandbox_policy,
                 context_length=body.context_length,
                 auto_approve=body.auto_approve,
@@ -1979,6 +2046,8 @@ def create_app(
             if lock_reason := work.move_lock_reason(session_id):
                 raise HTTPException(status_code=409, detail=lock_reason)
 
+            if body.bypass:
+                await request.app.state.sure.guard(request, again=True)
             updates = body.model_dump(exclude_none=True)
             later_changed = "later" in updates
             if later_changed:
@@ -2016,6 +2085,7 @@ def create_app(
                 updates["workspace_path"] = resolved_ws
                 if resolved_ws != existing.workspace_path:
                     workspace_changed = True
+                    updates.setdefault("bypass", False)
                     # Never carry implicit session auto-approve across workspace changes (H04).
                     if "auto_approve" not in updates:
                         updates["auto_approve"] = False
@@ -2086,6 +2156,10 @@ def create_app(
                     model_or_agent_changed=model_or_agent_changed,
                 )
 
+            if (existing.agent_mode, existing.bypass) != (updated.agent_mode, updated.bypass):
+                if not existing.bypass:
+                    await agent.mode_changed(updated)
+                work.tell(session_id)
             shown = _as_it_is_now(updated, request)
             if later_primed:
                 if updated.later_until is not None:
@@ -2448,6 +2522,24 @@ def create_app(
 
         live_sockets: set[WebSocket] = websocket.app.state.live_sockets
         live_sockets.add(websocket)
+
+        async def change_mode(change: UpdateSessionRequest, code: str | None) -> None:
+            # A socket spends the one-use code for the very same PATCH.
+            data = change.model_dump_json(exclude_none=True).encode()
+
+            async def receive() -> dict[str, Any]:
+                return {"type": "http.request", "body": data}
+
+            headers = [(k, v) for k, v in websocket.scope["headers"] if k != b"x-hypergravity-code"]
+            if code:
+                headers.append((b"x-hypergravity-code", code.encode("ascii")))
+            route = next(r for r in app.routes if r.endpoint is update_session)
+            request = Request({**websocket.scope, "type": "http", "method": "PATCH", "route": route,
+                               "state": {}, "headers": headers, "query_string": b""}, receive)
+            require_rights(request, "all")
+            await app.state.sure.guard(request)
+            await update_session(session_id, change, request)
+
         try:
             shown = i18n.CURRENT_LOCALE.get() if "accept-language" in websocket.headers else None
             if shown:
@@ -2491,6 +2583,7 @@ def create_app(
                     send_json=websocket.send_json,
                     rights=caller_rights(websocket),
                     websocket=websocket,
+                    change_mode=change_mode,
                     is_phone="phone" in websocket.scope or "guest" in websocket.scope,
                 )
         except (WebSocketDisconnect, WebSocketDisconnected):

@@ -8,7 +8,8 @@ final class NewSessionDraft: ObservableObject, Hashable {
     @Published var prompt = "" { didSet { save() } }
     @Published var pictures: [String] = [] { didSet { save() } }
 
-    init() {
+    init(mode: AgentMode = .auto) {
+        self.mode = mode
         let saved = MessageDrafts.shared[MessageDrafts.project(nil)]
         prompt = saved?.text ?? ""
         pictures = saved?.pictures ?? []
@@ -36,7 +37,7 @@ final class NewSessionDraft: ObservableObject, Hashable {
         }
     }
     lazy var voice = VoiceControlsModel()
-    @Published var mode: AgentMode = .agent
+    @Published var mode: AgentMode
     /// `nil` follows whatever is ready.
     @Published var worker: Worker?
     @Published var ownCopy = false

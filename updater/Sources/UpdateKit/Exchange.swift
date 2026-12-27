@@ -48,7 +48,10 @@ struct Exchange {
         try checkUpdate(old.volume == parent.volume && new.volume == old.volume, .access)
     }
 
-    func prepare(_ release: UpdateRelease?, now: Date = Date()) throws -> PreparedUpdate {
+    func prepare(
+        _ release: UpdateRelease?, now: Date = Date(),
+        warm: (Process) -> Void = { HelperWarmup.run($0) }
+    ) throws -> PreparedUpdate {
         let state = try storage.state()
         try checkUpdate(state.pending == nil, .busy)
         try storage.folder.releaseReserve()
@@ -77,6 +80,9 @@ struct Exchange {
                 try UpdateArchive.ditto(["--clone", app.path, destination.url.path])
                 try destination.check()
                 try checkUpdate(try BundleSeal(destination) == seal, .changed)
+                // Warm the actual files to be exchanged, with a disposable home.
+                let home = try dir.child("unpack", create: false).child("warm")
+                warm(HelperWarmup.process(in: destination.url, home: home.url))
             } catch {
                 try? shelf.discard(slot.rawValue)
                 throw error

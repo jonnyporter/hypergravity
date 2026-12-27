@@ -85,7 +85,7 @@ struct StartSessionIntent: AppIntent {
         let resolved = PreparedPrompt(project: project, prompt: prompt, from: nil, paths: app.projects.map(\.path))
         guard let path = resolved.folder,
               case let .success(request) = IntentPolicy.validateStart(project: path, prompt: prompt, mode: mode.rawValue),
-              let selected = AgentMode(rawValue: request.mode.rawValue), selected != .auto,
+              let selected = AgentMode(rawValue: request.mode.rawValue), selected.wire != .auto,
               KeyFinder.keys(in: request.prompt).isEmpty, KeyFinder.keys(in: path).isEmpty else { throw ShortcutProblem(GlanceCopy.intentNeedsScreen) }
         guard let worker = app.suggestedWorker, AppModel.isWorkerStartable(worker, models: app.models, agents: app.agents)
         else { throw ShortcutProblem(GlanceCopy.intentNoAgent) }

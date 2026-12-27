@@ -97,10 +97,11 @@ async def test_session_migration_adds_org_columns_without_exposing_deleted_at(
     conn = sqlite3.connect(db_path)
     cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
     conn.close()
-    assert {"pinned", "later_until", "archived_at", "deleted_at"} <= cols
+    assert {"pinned", "later_until", "archived_at", "deleted_at", "bypass"} <= cols
 
     found = await db.get_session("old-1")
     assert found is not None
+    assert found.bypass is False
     assert found.pinned is False
     assert found.later_until is None
     assert found.archived_at is None

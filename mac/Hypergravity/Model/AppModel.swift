@@ -405,9 +405,23 @@ final class AppModel {
         return name
     }
 
+    private let launchStore = LaunchListStore()
+    private(set) var launchList: LaunchList?
+    private(set) var returning = false
+
+    #if HG_TESTING
+    func showLaunchListForTesting(_ list: LaunchList) {
+        launchList = list
+        returning = true
+    }
+    #endif
+
     func start() {
         guard loop == nil else { return }
-        supervisor.start()
+        supervisor.onChange = { [weak self] in self?.refresh() }
+        if supervisor.running == nil { supervisor.start() }
+        launchList = launchStore.read(serverID: supervisor.readSettings()?.serverID)
+        returning = launchList != nil
         activityTask = Task { [weak self] in
             while !Task.isCancelled, let delay = await self?.readActivity() {
                 try? await Task.sleep(for: delay)
@@ -467,7 +481,8 @@ final class AppModel {
 
     private func lookAndPlan() async -> Double? {
         await look()
-        guard supervisor.running != nil, isConnected else { return 0.3 }
+        guard supervisor.running != nil else { return nil }
+        guard isConnected else { return 0.3 }
         if visibleWindows > 0, loading != nil { return 0.4 }
         let isWorking = sessions.contains { $0.isActive || $0.isWaiting }
         return Self.nextRead(visible: visibleWindows > 0, working: isWorking,
@@ -501,6 +516,9 @@ final class AppModel {
         #endif
         guard let client else { return }
         let savedCount = savedCount
+        let visible = visibleWindows > 0
+        if visible { scheduleProjectsRefresh(client, running: running) }
+        async let overview: Void = visible ? lookAtModels(client) : ()
         do {
             async let sessionsReply = client.fetchSessionsList()
             async let pending = pending(client)
@@ -526,16 +544,18 @@ final class AppModel {
             nextNightCheck = Date().addingTimeInterval(20)
             Task { await refreshNight() }
         }
-        if visibleWindows > 0 {
-            scheduleProjectsRefresh(client, running: running)
-            await lookAtModels(client)
-        }
+        await overview
         // Its person stands there with the phone.
         if hadPhonesBefore { await lookForPhones() }
     }
 
     private func connect(_ running: HelperSupervisor.Running) async {
         guard let settings = supervisor.readSettings() else { return }
+        if let launchList, launchList.serverID != running.serverID {
+            self.launchList = nil
+            returning = false
+            launchStore.clear()
+        }
         let config = settings.connection(port: running.port)
         #if HYPERGRAVITY_WIDGETS
         glanceWriter.connect(.init(macName: config.macName, loopbackPort: running.port,
@@ -730,7 +750,11 @@ final class AppModel {
         }
         confirmed = new
         showSessions()
-        if !hasSessions { hasSessions = true }
+        if !hasSessions {
+            hasSessions = true
+            launchList = nil
+            if connected != nil { saveLaunchList() }
+        }
         onNotificationSnapshot(new, rawApprovals, pending.questions, isAfterLoss)
         updateKeepAwake()
         for id in toVerify {
@@ -762,11 +786,19 @@ final class AppModel {
         let sorted = groupCache.groups(order: preferences.listOrder, kept: kept) {
             SessionGroups(shown, kept: kept, order: preferences.listOrder, projects: projects)
         }
-        if groups != sorted { groups = sorted }
+        if groups != sorted {
+            groups = sorted
+            if hasSessions, connected != nil { saveLaunchList() }
+        }
         // Reconcile queued merges even when neither ProjectView nor ProjectSidePanel is mounted.
         for work in projectWorks.values where work.isMerging {
             work.syncSessions(shown)
         }
+    }
+
+    private func saveLaunchList() {
+        guard let connected, supervisor.running == connected else { return launchStore.clear() }
+        launchStore.save(LaunchList(serverID: connected.serverID, groups: groups))
     }
 
     func setListOrder(_ order: ListOrder) {
@@ -2417,6 +2449,25 @@ final class AppModel {
 
     // MARK: - Sessions
 
+    var startMode: AgentMode {
+        preferences.lastMode.starting(on: status, approved: preferences.bypassDefault)
+    }
+
+    func setStartMode(_ mode: AgentMode) async {
+        guard mode != startMode else { return }
+        if mode != .bypass {
+            preferences.bypassDefault = nil
+            preferences.lastMode = mode
+            return
+        }
+        guard let status, let client else { return }
+        do {
+            let id = try await status.confirmBypassDefault(using: client, worker: suggestedWorker, folder: suggestedFolder)
+            guard self.client === client, self.status?.serverID == id else { return }
+            preferences.bypassDefault = id
+        } catch { say(error) }
+    }
+
     /// Starts a session and sends its first message. `nil` when it did not work, with the
     /// reason in `problem`.
     /// - Parameter isQuick: a quick question leaves the choices for the next session alone.
@@ -2457,10 +2508,10 @@ final class AppModel {
                 contextLength: new.contextLength,
                 autoApprove: new.approvesAll,
                 repos: new.repositories.ids(in: folder)
-            ))
+            ), bypassDefault: startMode == .bypass ? preferences.bypassDefault : nil)
             if !isQuick && folder != ConversationDisplay.questionFolder {
                 preferences.used(folder: folder)
-                preferences.lastMode = new.mode == .auto ? .agent : new.mode
+                preferences.lastMode = preferences.lastMode.remembered(after: new.mode, in: folder)
             }
             savedCount += 1
             replace(session)
@@ -2501,7 +2552,10 @@ final class AppModel {
             if let client {
                 do {
                     let session = try await client.updateSession(id: id, request: UpdateSessionRequest(change))
-                    _ = self.applySessionSaveReply(session, without: number, deleteGeneration: deleteGen)
+                    if self.applySessionSaveReply(session, without: number, deleteGeneration: deleteGen),
+                       let mode = change.mode, mode == session.agentMode {
+                        preferences.lastMode = preferences.lastMode.remembered(after: mode, in: session.workspacePath)
+                    }
                 } catch {
                     if self.deleteGenerations[id, default: 0] == deleteGen {
                         self.say(error)
@@ -2691,6 +2745,8 @@ final class AppModel {
     /// Merges late `kept`/`note` fields from a helper `session_purged` event into the active undo entry,
     /// or displays them immediately when the undo window is no longer holding that session.
     func applySessionPurged(sessionID: String, kept: String?, note: String?) {
+        launchStore.forget(sessionID)
+        if launchList?.rows.contains(where: { $0.id == sessionID }) == true { launchList = nil }
         listUndo.updateDeleteNotice(sessionID: sessionID, kept: kept, note: note)
         let isHeld = listUndo.current?.sessionID == sessionID || undoingSessionIDs[sessionID, default: 0] > 0
         if !isHeld && session(sessionID) == nil {
@@ -3420,7 +3476,7 @@ struct NewSession: Equatable {
     var worker: Worker?
     var ownCopy = false
     var repositories = SessionRepositories()
-    var mode: AgentMode = .agent
+    var mode: AgentMode = .auto
     var effort: ReasoningEffort = .medium
     var sandbox: SandboxPolicy = .workspace
     var contextLength = 0

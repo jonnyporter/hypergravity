@@ -49,12 +49,16 @@ async def dispatch(agent: Any, session: Any, run: str, message: Any, tool: Any, 
         current = await agent.db.get_session(sid)
         if not current or current.workspace_path != session.workspace_path:
             raise BrowserCommandError(words.OPEN_MAC_VIEW)
+        if current.bypass:
+            return "auto"
         return "ask" if current.sandbox_policy == "read_only" else current.agent_mode
 
     async def signed_in(_):
         return await keeper._is_sign_in_active(session)
 
     async def approve(_, __, arguments, policy):
+        if await mode(sid) == "auto":
+            return "approve" if await context() == view else "reject"
         approval = ApprovalRequest(
             id=str(uuid.uuid4()), session_id=sid, tool_call_id=tool.id, tool_name=name,
             summary=agent.nets.out_of(sid, policy.summary),

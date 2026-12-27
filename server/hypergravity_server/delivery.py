@@ -16,9 +16,13 @@ from .models import WorkerChoice
 async def stamp(conn: aiosqlite.Connection, sid: str) -> str | None:
     rows = await conn.execute_fetchall(
         """SELECT id, created_at, coalesce(copy_of, workspace_path), agent_id, model_id, agent_mode,
-           sandbox_policy, auto_approve, history_revision FROM sessions WHERE id = ? AND deleted_at IS NULL""", (sid,)
+           sandbox_policy, auto_approve, history_revision, bypass FROM sessions WHERE id = ? AND deleted_at IS NULL""", (sid,)
     )
-    return hashlib.sha256(json.dumps(tuple(rows[0])).encode()).hexdigest() if rows else None
+    if not rows:
+        return None
+    # Keep existing outbox stamps valid for ordinary sessions.
+    fields = tuple(rows[0])
+    return hashlib.sha256(json.dumps(fields if fields[-1] else fields[:-1]).encode()).hexdigest()
 
 
 class PictureMessage(BaseModel):

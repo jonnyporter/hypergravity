@@ -7,7 +7,7 @@ extension WindowModel {
         startVoice.removeClip()
         ask = nil
         let folder = prompt.folder ?? (prompt.warning == nil ? new.folder : nil)
-        new = NewSession(text: prompt.text, folder: folder)
+        new = NewSession(text: prompt.text, folder: folder, mode: .agent)
         preparedSource = prompt.source
         startNew(folder: folder)
         keys.read(prompt.text)

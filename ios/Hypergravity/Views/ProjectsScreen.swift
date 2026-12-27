@@ -87,7 +87,7 @@ struct ProjectsScreen: View {
                                 .type(.small)
                                 .foregroundStyle(HG.muted)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Button(Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft())) }
+                            Button(Copy.Screen.labelNewSession) { navigator.open(.newSession(NewSessionDraft(mode: appState.startMode))) }
                                 .buttonStyle(.pill(.filled, height: 48, fillsWidth: false))
                                 .padding(.top, 8)
                         }

@@ -11,6 +11,8 @@ from functools import cache
 from pathlib import Path
 from unicodedata import normalize
 
+from .config import get_config_path, get_db_path
+
 
 def bundle() -> Path | None:
     path = Path(sys.executable).resolve()
@@ -56,20 +58,34 @@ def contains(folder: Path) -> bool:
     return any(prefix.startswith(parent) for prefix in _prefixes())
 
 
+@cache
+def _settings(config: Path, database: Path) -> tuple[str, ...]:
+    paths = (config, config.with_name("mcp-token"), config.with_name("mcp.json"), database.parent / "computer")
+    return tuple({_name(p).rstrip("/") + "/" for path in paths for p in (path, path.resolve())})
+
+
 def protected(name: str, folder: str, *, parents: bool = False) -> bool:
     if not name:
         return False
     try:
         path = Path(folder) / os.path.expanduser(name)
-        return any(private(p) or (parents and contains(p)) for p in (path, path.resolve()))
+        settings = _settings(get_config_path(), get_db_path())
+        for p in (path, path.resolve()):
+            key = _name(os.path.normpath(p)).rstrip("/") + "/"
+            if private(p) or key.startswith(settings):
+                return True
+            if parents and (contains(p) or any(place.startswith(key) for place in settings)):
+                return True
+        return False
     except (OSError, ValueError, RuntimeError):
         return True
 
 
 @cache
-def _embedded() -> re.Pattern[str]:
+def _embedded(settings: tuple[str, ...]) -> re.Pattern[str]:
     """A literal in a script or in a provider's list of requested permissions."""
-    paths = "|".join(re.escape(_name(path)) for path in roots())
+    names = [_name(path) for path in roots()] + [name.rstrip("/") for name in settings]
+    paths = "|".join(map(re.escape, names))
     slots = "|".join(re.escape(_name(path)) for path in shelves())
     return re.compile(rf"""(?:^|[\s"'(=<>;:|])(?:(?:{paths})(?=$|[/\s"');|])|{slots})""")
 
@@ -79,7 +95,7 @@ def mentions(command: str, folder: str) -> bool:
     home = str(Path.home())
     text = command.replace("${HOME}", home).replace("$HOME", home).replace("~/", home + "/")
     literal = _name(text.replace("\\", ""))
-    if _embedded().search(literal):
+    if _embedded(_settings(get_config_path(), get_db_path())).search(literal):
         return True
     shell = shlex.shlex(text, posix=True, punctuation_chars=True)
     shell.whitespace_split = True

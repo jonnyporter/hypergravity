@@ -857,13 +857,15 @@ struct MacScreen: View {
     @ViewBuilder
     private var memory: some View {
         let share = MemoryShare(status: appState.serverStatus, models: rows)
+        let state = appState.sessions.first(where: \.isActive)?.activeState ?? .idle
         MemoryHole(
             share: share,
-            state: BlackHoleState(appState.sessions.first(where: \.isActive)?.activeState ?? .idle),
+            state: appState.isConnected ? BlackHoleState(state) : .idle,
             size: 250, lineWidth: 5, gap: 3,
             touch: .turnAndRipple,
             isCovered: !isOnTop
         )
+        .modelFlow(appState.isConnected ? currentNow : nil)
         .padding(.top, 8)
         if appState.isLegacyLoad, let load = appState.load {
             VStack(spacing: 6) {
@@ -1506,7 +1508,7 @@ struct LoadingPage: View {
         ScreenPage {
             Group {
                 if problem == nil {
-                    LoadingHole(progress: progress, size: 300, isCovered: isCovered)
+                    ModelLoadingHole(progress: progress, size: 300, isCovered: isCovered)
                 } else {
                     QuietHole(size: 300)
                 }

@@ -686,9 +686,10 @@ for line in sys.stdin:
 
 async def test_knows_every_word_claude_code_is_started_with(desk: Desk) -> None:  # noqa: F811
     used: set[str] = set()
-    for mode in ("agent", "auto", "ask", "plan"):
+    for mode in ("agent", "auto", "ask", "plan", "bypass"):
         for policy in ("workspace", "read_only"):
-            session = await desk.session("claude", agent_mode=mode, sandbox_policy=policy, model_id="opus")
+            session = await desk.session("claude", agent_mode="auto" if mode == "bypass" else mode,
+                                         bypass=mode == "bypass", sandbox_policy=policy, model_id="opus")
             arguments = ClaudeCode("claude", {}, AgentTurn(desk.runner, session, "ref"), "ref")._arguments(session)
             used |= {word for word in arguments if word.startswith("--")}
             assert arguments[arguments.index("--permission-mode") + 1] in checks.CLAUDE_MODES

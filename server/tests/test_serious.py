@@ -160,10 +160,13 @@ async def test_auto_needs_a_person(rig: Rig, provider: str, monkeypatch: pytest.
     session = await rig.session(agent_id=provider, agent_mode="auto", sandbox_policy="unrestricted")
     runner = rig.desk.runner
     command = "git push origin main"
-    await rig.projects.change(rig.keeper.project_of(session), always_allowed=[command])
     args = {"command": command}
 
-    async def never_run(*args: Any, **kwargs: Any) -> None:
+    consent = False
+
+    async def never_run(*args: Any, **kwargs: Any) -> Any:
+        if consent:
+            return agent.ToolExecutionResult(output="ok")
         pytest.fail("ran before consent")
 
     monkeypatch.setattr(agent, "execute_tool_detailed", never_run)
@@ -179,9 +182,10 @@ async def test_auto_needs_a_person(rig: Rig, provider: str, monkeypatch: pytest.
         tasks.create_task(step)
         await rig.desk.until(lambda: rig.desk.event("approval_required"), "approval")
         approval, = await runner.db.list_pending_approvals(session.id)
-        assert approval.serious and not rig.keeper._may_always(session.id, approval)
-        assert (await runner.resolve_approval(approval.id, "approve_always")).status == "invalid"
-        assert (await runner.resolve_approval(approval.id, "reject")).ok
+        assert not approval.serious and rig.keeper._may_always(session.id, approval)
+        consent = True
+        assert (await runner.resolve_approval(approval.id, "approve_always")).ok
+        assert runner.is_always_allowed(session, command)
 
 
 @pytest.mark.parametrize("provider", ["local", "claude", "codex", "antigravity"])
@@ -190,13 +194,18 @@ async def test_auto_commands(rig: Rig, provider: str, tmp_path: Path, monkeypatc
     session = await rig.session(root, agent_id=provider, agent_mode="auto", sandbox_policy="unrestricted")
     project(root)
     runner = rig.desk.runner
+    expected = [c for c in SERIOUS if c.startswith((
+            "git push --force", "git push . HEAD:main", "gh pr merge", "npm publish", "cargo publish",
+            "twine upload", "python -m twine", "docker push", "firebase deploy", "vercel --prod",
+            "fly deploy", "npm run deploy", "kubectl apply", "terraform apply", "kill", "pkill",
+        ))]
     executed = []
 
     class Asked(Exception):
         pass
 
     def question(approval: Any, **kwargs: Any) -> None:
-        assert approval.serious
+        assert not approval.serious
         raise Asked
 
     async def fake_exec(workspace: Any, name: str, args: dict[str, Any], **kwargs: Any) -> Any:
@@ -218,11 +227,11 @@ async def test_auto_commands(rig: Rig, provider: str, tmp_path: Path, monkeypatc
                 await turn.step("step", "run_command", args)
                 assert await turn.may("step", command=command), command
         except Asked:
-            assert command in SERIOUS, command
+            assert command in expected, command
         else:
-            assert command in ORDINARY, command
+            assert command not in expected, command
     if provider == "local":
-        assert executed == ORDINARY
+        assert executed == [c for c in ORDINARY + SERIOUS if c not in expected]
 
 
 @pytest.mark.parametrize(("command", "allowed"), [("rm -rf dist && pytest", False), ("npm test", True)])

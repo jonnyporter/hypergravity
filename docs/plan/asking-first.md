@@ -61,6 +61,7 @@ The table records the starting points on the common branch. “Some” means tha
 | Pair with all rights or replace pairing key | Mac settings, places, hyg | Some | Ask before making the invitation |
 | Change device access or terminal rights, remove device, disconnect | Device settings on Mac, connection on phone | Some | Ask with device |
 | Start or end guest link | Guest share, places, hyg | Some | Ask with session or link |
+| Turn on Bypass | Session picker or `hyg mode bypass` | Ask | Show the session, agent, folder and Mac. Require full rights. In Terminal type `yes`. |
 | Restore session mode after reading outside text | Conversation on both, hyg | Some | Ask with the sources |
 | Replace or clear an endpoint key | Settings, hyg | Some | Ask with the endpoint name and keep the value private |
 | Trust hook, allow all file changes in a session, always allow, allow site or remove lasting permission | Approval card, Work, project permissions, hyg | Some | Ask with permission |
@@ -89,20 +90,12 @@ The code is 18 random bytes encoded for a header. It refers to keyed digests in 
 
 ## Commands from agents
 
-Before this change, the following paths could run a serious command without a question.
-The same limits apply to moving another branch, pushing, changing a pull request,
-publishing, deploying, losing files and stopping a process.
+These decisions apply to actions a person starts. Agent permissions follow [Modes](modes.md).
+Agent still checks commands and saved permissions. Auto uses the agent’s own automatic
+review where available. A question that reaches the person carries the agent’s reason.
+The fallback reviewer checks visible shell effects, including a forced push or a transfer
+of a file after an outside read. It does not predict the contents of project scripts.
+Bypass answers permission requests automatically. Provider limits can still apply.
 
-| Agent | Ask | Plan | Agent | Auto |
-| --- | --- | --- | --- | --- |
-| Local | Execution blocked | Execution blocked | Exact saved commands | Any command within the sandbox |
-| Claude Code | Bash disabled | Provider planning rules, helper denies requests | Provider grants or saved commands | Sandboxed Bash and unrestricted callbacks |
-| Codex | Read-only sandbox | Read-only sandbox | Provider trusted commands or saved commands | Workspace sandbox or unrestricted execution |
-| Antigravity | Provider controls execution, helper denies requests | Provider planning rules, helper denies requests | Provider grants or saved commands | Provider Auto or accept-edits, unrestricted callbacks |
-
-The helper now checks local commands and all command permission requests it receives
-before Auto or a saved permission can apply. A serious command gets a single decision.
-Codex also uses the untrusted command policy in unrestricted Auto. A provider's own
-sandbox, trusted commands and pre-existing grants can still skip the callback.
-These checks inspect commands without executing them. They cannot predict arbitrary
-program behavior, generated code or changes to a script after inspection.
+Turning on Bypass uses `POST /api/sure` for the session create or update. A script cannot
+substitute `--yes` for typing `yes` at a terminal. Leaving Bypass needs no approval.

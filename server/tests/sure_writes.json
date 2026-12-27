@@ -1,4 +1,6 @@
 {
+  "POST /api/sessions": {"agent_mode": "auto", "bypass": true},
+  "PATCH /api/sessions/one": {"agent_mode": "auto", "bypass": true},
   "POST /api/doctor": {"action": "processes", "confirm": true},
   "POST /api/storage": {"kind": "kept", "confirm": true},
   "POST /api/agents/one/install": {},

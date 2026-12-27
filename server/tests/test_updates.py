@@ -287,14 +287,14 @@ async def test_provider_requests_stop_before_auto_or_a_question(tmp_path: Path, 
     assert update_paths.mentions('cat "$HOME/.hypergravity/updates/state"', str(tmp_path))
     assert not update_paths.mentions("ls build/Hypergravity.app", str(tmp_path))
     assert not update_paths.mentions(f"ls {tmp_path}/build/Applications/Hypergravity.app", str(tmp_path))
-    session = SimpleNamespace(agent_mode="auto", sandbox_policy="unrestricted", workspace_path=str(tmp_path / "build"), id="s")
+    session = SimpleNamespace(agent_mode="auto", bypass=False, sandbox_policy="unrestricted", workspace_path=str(tmp_path / "build"), id="s")
     turn = SimpleNamespace(folder=str(tmp_path), step=AsyncMock(), has_step=lambda _: True, parent_of=lambda _: None,
                            may=AsyncMock(return_value=True), refuse_step=AsyncMock(), session_now=AsyncMock(return_value=session),
                            _runner=SimpleNamespace(tainted_by=lambda _: []))
     codex = Codex("codex", {}, turn, "thread")
-    assert codex._limits(session) == ("untrusted", "dangerFullAccess")
-    home = SimpleNamespace(agent_mode="auto", sandbox_policy="workspace", workspace_path=str(tmp_path), id="s")
-    assert codex._limits(home) == ("on-request", "workspaceWrite")
+    assert codex._limits(session) == ("on-request", "workspaceWrite", "auto_review")
+    home = SimpleNamespace(agent_mode="auto", bypass=False, sandbox_policy="workspace", workspace_path=str(tmp_path), id="s")
+    assert codex._limits(home) == ("on-request", "workspaceWrite", "auto_review")
     for command in ("touch alias/new", "cat ~/.hypergravity/updates/state", f"mv ok '{app}'"):
         reply = await codex._answer("item/commandExecution/requestApproval", {"itemId": "a", "command": command})
         assert reply == {"decision": "decline"}

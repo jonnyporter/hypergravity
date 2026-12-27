@@ -11,6 +11,12 @@ case ${1:-} in
 esac
 mkdir -p "$HG_PICTURE_BOOK"
 if [[ ${1:-} == --readme ]]; then export HG_README=1; fi
+if [[ ${1:-} == --modes ]]; then
+    export HG_PICTURE_BOOK="$PWD/../pictures"
+    bash mac/run-tests.sh PictureBookTests/testModes ModelTests/testSessionModes
+    test -s "$HG_PICTURE_BOOK/phone-320-bypass.png"
+    exit 0
+fi
 if [[ ${1:-} == --duo ]]; then
     bash mac/run-tests.sh PictureBookTests/testResizeKeepsDetail PictureBookTests/testDuoPages
     test -s "$HG_PICTURE_BOOK/sheet-reading-bent.png"

@@ -6,12 +6,14 @@ struct ModeChoice: View {
     /// The session's connection, for the switch of work in other apps. A new session has none yet.
     var computer: SessionSocket? = nil
     let mode: AgentMode
+    var bypassModes = false
+    var agent: AgentInfo?
     @Binding var approvesFiles: Bool
     @Binding var sandbox: SandboxPolicy
     let onChoose: (AgentMode) -> Void
 
     var body: some View {
-        ChoiceButton(choice: .mode, title: mode.label, label: Copy.Screen.labelAgentMode2, width: 380) { close in
+        ChoiceButton(choice: .mode, title: mode.label, label: Copy.Screen.labelAgentMode2, color: mode == .bypass ? HG.bad : HG.muted, width: 380) { close in
             options(close: close)
         }
     }
@@ -20,9 +22,8 @@ struct ModeChoice: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 10) {
                 MacLabel(Copy.Screen.labelAgentMode2)
-                ReachPicker(mode: mode, asksForFiles: !approvesFiles) { chosen in
-                    // Auto asks first, and the question needs the room.
-                    if chosen == .auto { close() }
+                ReachPicker(mode: mode, bypassModes: bypassModes, asksForFiles: !approvesFiles) { chosen in
+                    if chosen == .bypass { close() }
                     onChoose(chosen)
                 }
                 Toggle(isOn: Binding(get: { !approvesFiles }, set: { approvesFiles = !$0 })) {
@@ -45,12 +46,17 @@ struct ModeChoice: View {
                     }
                 }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                MacLabel(Copy.Screen.labelWhereCommandsCanWrite)
-                VStack(spacing: 0) {
-                    ForEach(SandboxPolicy.allCases) { policy in
-                        MacChoiceRow(title: policy.title, note: policy.note, isOn: sandbox == policy, hasRule: policy != .workspace) {
-                            sandbox = policy
+            if let note = mode.reviewNote(for: agent) {
+                Text(note).type(.macNote).foregroundStyle(HG.muted)
+            }
+            if mode.showsSandbox(for: agent) {
+                VStack(alignment: .leading, spacing: 6) {
+                    MacLabel(Copy.Screen.labelWhereCommandsCanWrite)
+                    VStack(spacing: 0) {
+                        ForEach(SandboxPolicy.allCases) { policy in
+                            MacChoiceRow(title: policy.title, note: policy.note, isOn: sandbox == policy, hasRule: policy != .workspace) {
+                                sandbox = policy
+                            }
                         }
                     }
                 }

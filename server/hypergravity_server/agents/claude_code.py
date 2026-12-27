@@ -11,7 +11,7 @@ import tempfile
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .. import update_paths
 from ..computer.tools import COMPUTER_TOOLS
@@ -92,6 +92,8 @@ class ClaudeCode:
         self._config: str | None = None
         self._process: AgentProcess | None = None
         self._started_with: list[str] = []
+        self._actual_mode: str | None = None
+        self._without_auto = False
         self._todo: dict[str, PlanStep] = {}
         self._streamed: set[str] = set()
         self._commands: dict[str, tuple[str, str]] = {}
@@ -118,6 +120,7 @@ class ClaudeCode:
 
     def _reset_process_state(self) -> None:
         self._commands.clear()
+        self._actual_mode = None
         self._streamed.clear()
         self._drafts.clear()
         self._child_parents.clear()
@@ -179,16 +182,12 @@ class ClaudeCode:
                 ],
             },
         }
-        if mode == "auto" and policy == "workspace":
-            settings["sandbox"] = {
-                "enabled": True,
-                "filesystem": {"denyRead": deny_paths, "denyWrite": updates},
-                "autoAllowBashIfSandboxed": (
-                    not self._bridge.apps_on() and not self._turn._runner.tainted_by(session.id)
-                ),
-            }
-        # Changes of files come here in every mode, and `may` settles them.
         permission = "plan" if mode == "plan" else "default"
+        if mode == "auto":
+            if session.bypass:
+                permission = "bypassPermissions"
+            elif not self._without_auto:
+                permission = "auto"
         words = [
             "-p",
             "--input-format", "stream-json",
@@ -202,6 +201,8 @@ class ClaudeCode:
             "--mcp-config", self._config or "",
             "--settings", json.dumps(settings),
         ]  # fmt: skip
+        if permission == "bypassPermissions":
+            words.append("--allow-dangerously-skip-permissions")
         if effort := self._effort(session):
             words += ["--effort", effort]
         disallowed: list[str] = []
@@ -219,9 +220,10 @@ class ClaudeCode:
                 "WebSearch", "WebFetch",
                 *(f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS),
             ]
-        elif policy == "read_only":
+        elif policy == "read_only" and not session.bypass:
             disallowed = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
-        # Kept out of `--settings` so the sandbox still lets programs read `.env`.
+            if mode == "auto":
+                disallowed.append("Bash")
         disallowed += for_claude_code(claude_config_folder(self._env), found)
         if disallowed:
             words += ["--disallowedTools", ",".join(disallowed)]
@@ -247,9 +249,26 @@ class ClaudeCode:
         except (TimeoutError, GitProblem, OSError):
             return []
 
+    def _disabled(self, key: str) -> bool:
+        # We start with empty setting sources. Honour the person's explicit opt-outs.
+        try:
+            data = json.loads((claude_config_folder(self._env) / "settings.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(data, dict):
+            return False
+        return any(isinstance(source, dict) and source.get(key) in ("disable", True)
+                   for source in (data, data.get("permissions")))
+
     async def prompt(self, text: str, images: list[str]) -> Ending:
-        await self._turn._runner._wait_pending_taint(self._turn.session.id)
-        arguments = self._arguments(self._turn.session, await self._key_file_names())
+        found = await self._key_file_names()
+        session = await self._turn.session_now()
+        if session.bypass and self._disabled("disableBypassPermissionsMode"):
+            await self._use_auto()
+            session = await self._turn.session_now()
+        if session.agent_mode == "auto" and not session.bypass and self._disabled("disableAutoMode"):
+            self._without_auto = True
+        arguments = self._arguments(session, found)
         if self._process is not None and (
             arguments != self._started_with or not self._process.is_running
         ):
@@ -272,8 +291,8 @@ class ClaudeCode:
             })
         self._commands.clear()
         process = self._process
-        text = self._bridge.with_apps(text)
-        content: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []
+        prompt = self._bridge.with_apps(text)
+        content: list[dict[str, Any]] = [{"type": "text", "text": prompt}] if prompt else []
         for url in images:
             if match := re.match(r"data:([\w/+.-]+);base64,(.*)", url, re.S):
                 source = {"type": "base64", "media_type": match[1], "data": match[2]}
@@ -287,8 +306,11 @@ class ClaudeCode:
         )
         self._last_model = None
         ending: Ending | None = None
+        started = False
         try:
             while (message := await process.read()) is not None:
+                if message.get("type") in ("system", "assistant", "stream_event", "user"):
+                    started = True
                 if ending := await self._take(message):
                     break
         except asyncio.CancelledError:
@@ -304,10 +326,28 @@ class ClaudeCode:
         self._process = None
         await process.stop()
         detail = process.last_error()
+        # Only retry an option rejected at launch, never a prompt that may have done work.
+        if not started and session.agent_mode == "auto":
+            if session.bypass and re.search("bypassPermissions|skip-permissions|bypass permissions", detail, re.I):
+                await self._use_auto()
+                return await self.prompt(text, images)
+            if not session.bypass and not self._without_auto and re.search("permission-mode|disableAutoMode", detail):
+                self._without_auto = True
+                return await self.prompt(text, images)
         if self.ref and "No conversation found" in detail:
             raise SessionGone
         opening = "Claude Code stopped unexpectedly."  # words: draft
         raise AgentProblem(program_failed(opening, detail, empty=opening))
+
+    async def _use_auto(self) -> None:
+        session = await self._turn.session_now()
+        if not session.bypass:
+            return
+        runner = self._turn._runner
+        await runner.db.update_session(session.id, bypass=False)
+        if runner.keeper:
+            runner.keeper.tell(session.id)
+        await self._turn.say("Claude Code has Bypass turned off on this Mac. Using Auto.\n\n")  # words: draft
 
     # What it says
 
@@ -349,6 +389,9 @@ class ClaudeCode:
         subtype = message.get("subtype")
         if subtype == "init":
             self.ref = message.get("session_id") or self.ref
+            self._actual_mode = str(message.get("permissionMode") or message.get("permission_mode") or "")
+            if "--allow-dangerously-skip-permissions" in self._started_with and self._actual_mode != "bypassPermissions":
+                await self._use_auto()
             await self._turn.status("thinking", "Thinking")
         elif subtype == "api_retry":
             await self._turn.status(
@@ -800,8 +843,8 @@ class ClaudeCode:
             await self._note_step(id, name, given, parent_call_id=parent_id)
             await self._turn.refuse_step(id, UPDATE_PRIVATE)
             return no(UPDATE_PRIVATE)
-        if name in ("Write", "Edit", "MultiEdit"):
-            session = await self._turn.session_now()
+        session = await self._turn.session_now()
+        if name in ("Write", "Edit", "MultiEdit") and not session.bypass:
             if session.agent_mode in ("ask", "plan") or session.sandbox_policy == "read_only":
                 await self._note_step(id, name, given, parent_call_id=parent_id)
                 reason = (
@@ -821,7 +864,14 @@ class ClaudeCode:
         command = str(given.get("command") or "") if name == "Bash" else None
         observed = self._commands.pop(id, None)
         folder = observed[1] if observed and command == observed[0] else ""
-        if await self._turn.may(id, command=command, why=str(given.get("description") or ""), folder=folder):
+        # Native Auto, and Claude's critical-folder exception in Bypass, expressly ask a person.
+        review: Literal["person", "critical", "helper"] = "helper"
+        if self._actual_mode == "bypassPermissions":
+            review = "critical"
+        elif self._actual_mode == "auto":
+            review = "person"
+        if await self._turn.may(id, command=command, why=str(given.get("description") or ""),
+                                folder=folder, review=review):
             return allowed
         if self._turn.session.agent_mode in ("ask", "plan"):
             return no(_LOOK_ONLY)

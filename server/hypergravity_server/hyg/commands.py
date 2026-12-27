@@ -26,7 +26,7 @@ from .. import i18n
 from . import words as hyg_words
 from .confirm import NotConfirmed, Review
 from .follow import DONE, FAILED, Follower, mark_of, proof_of
-from .mac import HygProblem, Mac, NeedsYes, open_app
+from .mac import APP_ID, HygProblem, Mac, NeedsYes, open_app
 from .screen import Keyboard, Screen
 from .words import (
     MODES,
@@ -608,9 +608,59 @@ def _require_effort(model_name: str, available: list[str], effort: str, shown: s
     raise HygProblem(i18n.t("hyg.commands._require_effort", "{model_name} doesn’t support “{shown}” effort. Available: {value3}.", model_name=model_name, shown=shown, value3=', '.join(available)))
 
 
+def new_mode() -> tuple[str, str]:
+    """Read the last choice from the Mac app. A missing preference means Auto."""
+    import plistlib
+
+    path = Path.home() / "Library/Preferences" / f"{APP_ID}.plist"
+    try:
+        with path.open("rb") as stream:
+            prefs = plistlib.load(stream)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return "auto", ""
+    if not isinstance(prefs, dict):
+        return "auto", ""
+    mode, approved = prefs.get("LastMode"), prefs.get("BypassDefault")
+    return (
+        mode if isinstance(mode, str) and mode in MODES else "auto",
+        approved if isinstance(approved, str) else "",
+    )
+
+
+async def mode_fields(
+    desk: Desk, mode: str, session: dict[str, Any] | None = None, *, approved: str = "",
+) -> dict[str, Any]:
+    if approved and session is None:
+        status = await desk.mac.get("/api/status")
+        if status.get("bypass_modes") is True and status.get("server_id") == approved:
+            mode = "bypass"
+    if mode != "bypass":
+        fields: dict[str, Any] = {"agent_mode": mode}
+        if session and session.get("bypass"):
+            fields["bypass"] = False
+        return fields
+    if desk.keyboard is None:
+        raise HygProblem(hyg_words.BYPASS_TERMINAL)
+    if session and session.get("bypass"):
+        return {}
+    if not approved and (await desk.mac.get("/api/status")).get("bypass_modes") is not True:
+        raise HygProblem(hyg_words.BYPASS_OLD)
+    return {"agent_mode": "auto", "bypass": True}
+
+
+async def change_mode(desk: Desk) -> int:
+    session = await desk.session()
+    if changes := await mode_fields(desk, desk.args.mode, session):
+        session = await desk.mac.patch(f"/api/sessions/{session['id']}", changes)
+    await introduce(desk, session)
+    return DONE
+
+
 async def begin(desk: Desk) -> dict[str, Any]:
     """A new session in this folder, with what was chosen on the command line."""
     args, mac = desk.args, desk.mac
+    mode, approved = (args.mode, "") if args.mode else new_mode()
+    fields = await mode_fields(desk, mode, approved=approved)
     sessions = await desk.sessions()
     agent, model = await choose_worker(mac, resolve_agent_id(args.agent), args.model, sessions)
     if args.effort is not None:
@@ -618,7 +668,7 @@ async def begin(desk: Desk) -> dict[str, Any]:
     body = {
         "workspace_path": "hypergravity://question" if getattr(args, "no_project", False) else str(desk.folder),
         "agent_id": agent,
-        "agent_mode": args.mode or "agent",
+        **fields,
         "own_copy": args.copy,
         "auto_approve": args.edits,
     }
@@ -628,7 +678,8 @@ async def begin(desk: Desk) -> dict[str, Any]:
         body["reasoning_effort"] = args.effort
     if getattr(args, "speed", None):
         body["fast"] = args.speed == "fast"
-    session = await mac.post("/api/sessions", body, limit=120)
+    options = {"extensions": {"bypass_default": True}} if approved and fields.get("bypass") else {}
+    session = await mac.post("/api/sessions", body, limit=120, **options)
     if not args.json:
         await introduce(desk, session)
     return session
@@ -636,6 +687,9 @@ async def begin(desk: Desk) -> dict[str, Any]:
 
 async def introduce(desk: Desk, session: dict[str, Any]) -> None:
     worker = await worker_name(desk.mac, session)
+    if session.get("bypass"):
+        desk.screen.say(desk.screen.bad(f"{short_id(session)}  {place_of(session)}. {worker}. {hyg_words.BYPASS_ON}"))
+        return
     mode = session["agent_mode"]
     desk.screen.say(desk.screen.dim(f"{short_id(session)}  {place_of(session)}. {worker}. {mode.capitalize()}: {hyg_words.MODES[mode]}."))
 
@@ -747,7 +801,7 @@ async def go(desk: Desk) -> int:
         if model:
             changes["model_id"] = model
     if args.mode:
-        changes["agent_mode"] = args.mode
+        changes.update(await mode_fields(desk, args.mode, session))
     if args.effort is not None:
         target_agent = changes.get("agent_id", session["agent_id"])
         switched_agent = target_agent != session["agent_id"]

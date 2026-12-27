@@ -48,6 +48,13 @@ class GuardSettings(BaseModel):
     min_free_disk_gb: float = Field(default=2.0, ge=0.5, le=50.0)
     max_run_disk_drop_gb: float = Field(default=5.0, ge=1.0, le=100.0)
 
+    _allow_empty: bool = False
+
+    def allowing_empty_files(self) -> GuardSettings:
+        settings = self.model_copy()
+        settings._allow_empty = True
+        return settings
+
 
 class FileEmptiedError(ValueError):
     """Raised before a local write truncates a large file to empty or nearly empty."""
@@ -98,6 +105,8 @@ def check_file_emptied(
 ) -> Guard | None:
     """Return a `file_emptied` guard when overwriting `old_data` with `new_data` wipes a large file."""
     cfg = settings or GuardSettings()
+    if cfg._allow_empty:
+        return None
     old_bytes = len(old_data)
     new_bytes = len(new_data)
     old_lines = len(old_data.splitlines())

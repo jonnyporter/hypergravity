@@ -641,7 +641,14 @@ async def test_describe_and_call_tool_scope_blocking_wrapping_and_scrubbing(
     assert off_tc.status == "error"
     assert fake_a.calls == []
 
-    # Default mode="ask" requires approval even in auto mode; approval keeps emails and IDs
+    # Auto can use an enabled tool. Agent still shows an approval with emails and IDs
+    auto_call, _ = await rig.run_call(session_a, "call_tool", {"server": "Linear", "tool": "list_issues"})
+    assert auto_call.status == "completed" and len(fake_a.calls) == 1
+    assert rig.desk.event("approval_required") is None
+    fake_a.calls.clear()
+    session_a = await rig.session(proj_a, agent_mode="agent")
+    await rig.desk.runner.nets.begin(session_a.id, str(proj_a))
+    # The approval keeps emails and IDs
     # readable while redacting known .env and MCP secrets.
     call_arguments = {
         "limit": 2,
