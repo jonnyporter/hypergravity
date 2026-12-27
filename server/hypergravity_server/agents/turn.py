@@ -1350,10 +1350,10 @@ class AgentTurn:
                 return True
             if tool.name == "run_command" and self._runner.is_always_allowed(session, command):
                 return True
-            # In Auto a command may leave the agent's sandbox without a question when nothing is at stake in it.
+            # In Agent only project reads qualify. Auto admits other low-risk work.
             if (
                 folder and not start_tainted and tool.name == "run_command"
-                and session.agent_mode == "auto" and session.sandbox_policy == "workspace"
+                and session.agent_mode in ("agent", "auto") and session.sandbox_policy == "workspace"
                 and await self._runner.calm_command(session, command, folder)
                 and not self._runner.tainted_by(session.id)
             ):

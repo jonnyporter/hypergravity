@@ -772,7 +772,8 @@ class ClaudeCode:
                 return no(message)
         await self._note_step(id, name, given, parent_call_id=parent_id)
         command = str(given.get("command") or "") if name == "Bash" else None
-        if await self._turn.may(id, command=command, why=str(given.get("description") or "")):
+        folder = str(given.get("cwd") or "") if self._turn.session.agent_mode == "agent" else ""
+        if await self._turn.may(id, command=command, why=str(given.get("description") or ""), folder=folder):
             return allowed
         if self._turn.session.agent_mode in ("ask", "plan"):
             return no(_LOOK_ONLY)

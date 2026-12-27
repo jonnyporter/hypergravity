@@ -726,7 +726,11 @@ class AcpAgent:
             given = self._in_our_words(self._steps[id])[1]
             command = str(given.get("command") or "") if name == "run_command" else None
             try:
-                allowed = await self._turn.may(id, command=command, why="")
+                raw = step_data.get("rawInput")
+                folder = ""
+                if session.agent_mode == "agent" and isinstance(raw, dict) and raw.get("command") == command:
+                    folder = str(raw.get("cwd") or "")
+                allowed = await self._turn.may(id, command=command, why="", folder=folder)
             except asyncio.CancelledError:
                 if (task := asyncio.current_task()) is not None and task.cancelling():
                     raise

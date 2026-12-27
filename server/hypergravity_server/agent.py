@@ -2554,7 +2554,12 @@ class AgentRunner:
             project, place = Path(os.path.realpath(session.workspace_path)), Path(os.path.realpath(folder))
             if not place.is_relative_to(project):
                 return False
-            return not judge(Step(command=command, folder=place, project=project), ()).needs_yes
+            verdict = judge(Step(command=command, folder=place, project=project), ())
+            if verdict.needs_yes or session.agent_mode == "auto":
+                return not verdict.needs_yes
+            from .stakes.policy import project_read
+
+            return Path(folder).is_absolute() and project_read(command, verdict, project)
 
         return await asyncio.to_thread(look)
 

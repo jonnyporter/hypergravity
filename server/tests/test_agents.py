@@ -247,6 +247,22 @@ async def test_a_command_of_codex_leaves_its_sandbox_in_auto(desk: Desk, command
     assert desk.notes("answer")[-1] == {"decision": "decline" if asks else "accept"}
 
 
+@pytest.mark.parametrize("command,asks", [
+    ("cat fruit.py", False), ("head fruit.py | wc -l", False), ("ls -la", False),
+    ("cat .env", True), ("cat ../other", True), ("cat fruit.py > copy", True),
+    ("cat fruit.py && touch new", True), ("npm ci", True),
+])
+async def test_agent_only_skips_questions_for_project_reads(desk: Desk, command: str, asks: bool) -> None:
+    (desk.notes_file.parent / "command").write_text(command)
+    session = await desk.session("codex", agent_mode="agent", sandbox_policy="workspace")
+    await desk.runner.handle_user_message(session.id, "leave")
+    if asks:
+        asked = (await desk.until(lambda: desk.event("approval_required"), "a question"))["approval"]
+        await desk.runner.resolve_approval(asked["id"], "reject")
+    assert await desk.done(session) == "completed"
+    assert desk.notes("answer")[-1] == {"decision": "decline" if asks else "accept"}
+
+
 async def test_antigravity_works_in_its_own_auto(desk: Desk) -> None:
     session = await desk.session("antigravity", agent_mode="auto")
     assert await desk.says(session, "again") == "completed"
