@@ -1624,11 +1624,11 @@ class WorkReviewer:
                 logger.warning("Could not save failed review for %s (%s)", run.session_id, type(exc).__name__)
 
     async def _call_local_model(
-        self, session: SessionSummary, model_id: str, prompt_text: str
+        self, session: SessionSummary, model_id: str, prompt_text: str, *, system: str | None = None
     ) -> str:
         await self._agent.lmstudio.look_for(model_id)
         messages = [
-            {"role": "system", "content": _REVIEW_SYSTEM_PROMPT},
+            {"role": "system", "content": system or _REVIEW_SYSTEM_PROMPT},
             {"role": "user", "content": prompt_text},
         ]
         conv_id = f"review-{session.id}-{uuid.uuid4().hex[:8]}"
@@ -1672,11 +1672,14 @@ class WorkReviewer:
         prompt_text: str,
         *,
         scrub: Callable[[str], str] | None = None,
+        model_id: str = "default",
+        effort: str | None = None,
     ) -> str:
         review_session = session.model_copy(
             update={
+                **({"reasoning_effort": effort} if effort else {}),
                 "agent_id": target_agent_id,
-                "model_id": "default",
+                "model_id": model_id,
                 "agent_mode": "ask",
                 "bypass": False,
                 "sandbox_policy": "read_only",

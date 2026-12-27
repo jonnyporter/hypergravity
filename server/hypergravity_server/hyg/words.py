@@ -862,7 +862,9 @@ HELP_EXT = _i.Word("hyg.HELP_EXT", """\
                        --goal TEXT, --clear-failed ID, --revision N
                        --decision TEXT, --boundary TEXT (replace whole list)
   hyg review           show test issues, read-first places, and notes
-                       --run starts a second-agent review""")
+                       --run starts a second-agent review
+  hyg asked            is everything there that you asked for, --run checks it
+                       --finish sends what is missing, --fine N sets one aside""")
 
 # Labels and messages for `hyg agreed`.
 AGREED_GOAL = _i.Word("hyg.AGREED_GOAL", "Goal")  # words: draft
@@ -1769,3 +1771,41 @@ def update_size(size: str) -> str:
 
 def update_check(current: str) -> str:
     return _i.t("hyg.update_check", "Check for updates to Hypergravity {current}?", current=current)  # words: draft
+
+# `hyg asked`: the finished work held against what the person asked for.
+ASKED_ALL_THERE = _i.Word("hyg.ASKED_ALL_THERE", "Everything you asked for is there")  # words: draft
+ASKED_SETTLED = _i.Word("hyg.ASKED_SETTLED", "Nothing left to finish")  # words: draft
+ASKED_UNCLEAR = _i.Word("hyg.ASKED_UNCLEAR", "Not everything could be checked")  # words: draft
+ASKED_NO_POINTS = _i.Word("hyg.ASKED_NO_POINTS", "No clear points to check")  # words: draft
+ASKED_STALE = _i.Word("hyg.ASKED_STALE", "This is from before the latest changes. Run hyg asked --run to look again.")  # words: draft
+ASKED_EXTRA = _i.Word("hyg.ASKED_EXTRA", "Changed although you did not ask")  # words: draft
+ASKED_IN_THE_ANSWER = _i.Word("hyg.ASKED_IN_THE_ANSWER", "in the answer")  # words: draft
+ASKED_NOT_YET = _i.Word("hyg.ASKED_NOT_YET", "Not checked yet. No agent or model is ready to check it.")  # words: draft
+ASKED_SLOW = _i.Word("hyg.ASKED_SLOW", "Checking is taking long. Run hyg asked again in a while.")  # words: draft
+ASKED_NO_SUCH_POINT = _i.Word("hyg.ASKED_NO_SUCH_POINT", "There is no point with that number.")  # words: draft
+ASKED_FINISH_INTRO = _i.Word("hyg.ASKED_FINISH_INTRO", "These things I asked for are not done yet. Please finish them.")  # words: draft
+ASKED_FINISH_SEND = _i.Word("hyg.ASKED_FINISH_SEND", "Send this message?")  # words: draft
+
+
+def asked_missing(missing: int, total: int) -> str:
+    return _i.tn("hyg.asked_missing", total, {"one": "{missing} of {n} point is missing", "other": "{missing} of {n} points are missing"}, missing=missing)  # words: draft
+
+
+def asked_not_yet(name: str) -> str:
+    return _i.t("hyg.asked_not_yet", "Not checked yet. hyg asked --run reads it with {name}.", name=name)  # words: draft
+
+
+def asked_reading(name: str) -> str:
+    return _i.t("hyg.asked_reading", "Reading with {name}", name=name)  # words: draft
+
+
+def asked_mark(answer: str) -> str:
+    if answer == "done":
+        return _i.t("hyg.asked_done", "done")  # words: draft
+    if answer == "partly":
+        return _i.t("hyg.asked_partly", "partly")  # words: draft
+    if answer == "missing":
+        return _i.t("hyg.asked_missing_mark", "missing")  # words: draft
+    if answer == "aside":
+        return _i.t("hyg.asked_aside", "fine like this")  # words: draft
+    return _i.t("hyg.asked_unsure", "can't tell")  # words: draft

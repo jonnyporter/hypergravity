@@ -312,6 +312,8 @@ class ServerConfig:
     # first phone is paired (before.py).
     before: dict[str, str] | None = field(default=None, repr=False)
     workers: dict[str, Any] = field(default_factory=default_worker_settings)
+    # Whether finished work is held against the request: off, when it costs nothing, or always.
+    check_finished_work: str = "free"
 
     def lan_url(self) -> str:
         ip = get_lan_ip()
@@ -485,6 +487,9 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
     }
     before = _kept_from_before(data.get("before"))
     workers = normalize_worker_settings(data.get("workers"))
+    check_finished_work = str(data.get("check_finished_work") or "free")
+    if check_finished_work not in ("off", "free", "always"):
+        check_finished_work = "free"
     cfg = ServerConfig(
         token=token,
         server_id=server_id,
@@ -501,6 +506,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         devices=devices,
         before=before,
         workers=workers,
+        check_finished_work=check_finished_work,
     )
 
     if dirty or not path.exists():
@@ -527,6 +533,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
             devices=devices,
             before=before,
             workers=workers,
+            check_finished_work=check_finished_work,
         )
         save_config(persisted, path)
     else:

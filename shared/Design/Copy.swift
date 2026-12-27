@@ -3056,6 +3056,78 @@ enum Copy {
         static var conflict: String { tr("Agreed.conflict", "Updated elsewhere. Reload to review the latest version before saving.") }
     }
 
+    /// The finished work held against what the person asked for.
+    enum Finished {
+        // words: draft
+        static var allThere: String { tr("Finished.allThere", "Everything you asked for is there") }
+        // words: draft
+        static var settled: String { tr("Finished.settled", "Nothing left to finish") }
+        // words: draft
+        static func missing(_ missing: Int, of total: Int) -> String {
+            total == 1
+                ? tr("Finished.missingOne", "The one thing you asked for is missing")
+                : tr("Finished.missing", "{1} of {2} points are missing", "\(CountWords.number(missing))", "\(CountWords.number(total))")
+        }
+        // words: draft
+        static var unclear: String { tr("Finished.unclear", "Not everything could be checked") }
+        // words: draft
+        static var noPoints: String { tr("Finished.noPoints", "No clear points to check") }
+        // words: draft
+        static var notChecked: String { tr("Finished.notChecked", "Not yet checked against what you asked") }
+        // words: draft
+        static var failed: String { tr("Finished.failed", "The work could not be checked.") }
+        // words: draft
+        static func reading(_ name: String) -> String { tr("Finished.reading", "Checking with {1}", "\(name)") }
+        // words: draft
+        static func reads(_ name: String) -> String { tr("Finished.reads", "Reads with {1}", "\(name)") }
+        // words: draft
+        static var check: String { tr("Finished.check", "Check it") }
+        // words: draft
+        static var again: String { tr("Finished.again", "Look again") }
+        // words: draft
+        static var stale: String { tr("Finished.stale", "From before the latest changes") }
+        // words: draft
+        static var shown: String { tr("Finished.shown", "Shown") }
+        // words: draft
+        static var hidden: String { tr("Finished.hidden", "Hidden") }
+        // words: draft
+        static var finish: String { tr("Finished.finish", "Finish what’s missing") }
+        // words: draft
+        static var finishIntro: String { tr("Finished.finishIntro", "These things I asked for are not done yet. Please finish them.") }
+        // words: draft
+        static var fine: String { tr("Finished.fine", "Fine like this") }
+        // words: draft
+        static var bringBack: String { tr("Finished.bringBack", "Count it again") }
+        // words: draft
+        static var yourWords: String { tr("Finished.yourWords", "What you asked for") }
+        // words: draft
+        static var code: String { tr("Finished.code", "What to look at in the code") }
+        // words: draft
+        static var extra: String { tr("Finished.extra", "Changed although you did not ask") }
+        // words: draft
+        static var inTheAnswer: String { tr("Finished.inTheAnswer", "In the answer") }
+        // words: draft
+        static var done: String { tr("Finished.done", "Done") }
+        // words: draft
+        static var partly: String { tr("Finished.partly", "Partly there") }
+        // words: draft
+        static var isMissing: String { tr("Finished.isMissing", "Missing") }
+        // words: draft
+        static var unsure: String { tr("Finished.unsure", "Can’t tell") }
+        // words: draft
+        static var setAside: String { tr("Finished.setAside", "Fine like this") }
+        // words: draft
+        static var setting: String { tr("Finished.setting", "Check finished work") }
+        // words: draft
+        static var settingWhy: String { tr("Finished.settingWhy", "Reads what you asked for next to what was made. Free means a model that is already loaded on this Mac.") }
+        // words: draft
+        static var settingOff: String { tr("Finished.settingOff", "Off") }
+        // words: draft
+        static var settingFree: String { tr("Finished.settingFree", "When it’s free") }
+        // words: draft
+        static var settingAlways: String { tr("Finished.settingAlways", "Always") }
+    }
+
     enum Review {
         // words: draft
         static func readFirst(first: Int, total: Int) -> String {

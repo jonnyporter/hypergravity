@@ -1729,6 +1729,11 @@ REVIEW_EMPTY_REPLY: Sentence = _i.Word("REVIEW_EMPTY_REPLY", "The reviewer retur
 # A newer review request or cancel arrived before this review started.
 # words: draft
 REVIEW_SUPERSEDED: Sentence = _i.Word("REVIEW_SUPERSEDED", "This review was replaced or stopped before it started.")
+ASKED_NOTHING_ASKED: Sentence = _i.Word("ASKED_NOTHING_ASKED", "There is no request to check against yet.")  # words: draft
+ASKED_NO_MODEL: Sentence = _i.Word("ASKED_NO_MODEL", "No agent or model is ready to check this.")  # words: draft
+ASKED_FAILED: Sentence = _i.Word("ASKED_FAILED", "The work could not be checked.")  # words: draft
+ASKED_TIMED_OUT: Sentence = _i.Word("ASKED_TIMED_OUT", "Checking took too long. Try again.")  # words: draft
+ASKED_UNREADABLE: Sentence = _i.Word("ASKED_UNREADABLE", "The answer could not be read. Try again.")  # words: draft
 
 
 # ------------------------------------------------------ custom endpoints

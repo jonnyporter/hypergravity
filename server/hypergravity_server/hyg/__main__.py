@@ -280,7 +280,7 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
         return made
 
     from . import actions, decisions, docs, files, imports, keys, link, mcp, move, night, places
-    from . import doctor, preview, proof, rules, setup, share, space, terminal, week, widget, work, workers
+    from . import asked as asked_cmd, doctor, preview, proof, rules, setup, share, space, terminal, week, widget, work, workers
     from . import limits
 
     for mode in _STARTS[1:]:
@@ -419,7 +419,11 @@ def _parsers(*, basic: bool = False) -> dict[str, tuple[argparse.ArgumentParser,
     agreed.add_argument("--revision", type=int)
     review = add("review", work.review, on_session=True)
     review.add_argument("--run", action="store_true")
-    for name in ("check", "clash", "fix", "land", "clean-up", "project", "running", "agreed", "review"):
+    asked = add("asked", asked_cmd.asked, on_session=True)
+    asked.add_argument("--run", action="store_true")
+    asked.add_argument("--finish", action="store_true")
+    asked.add_argument("--fine", type=int, metavar="N")
+    for name in ("check", "clash", "fix", "land", "clean-up", "project", "running", "agreed", "review", "asked"):
         made[name][0].add_argument("--json", action="store_true")
     add("status", c.status)
     agents = add("agents", c.agents)
@@ -593,7 +597,7 @@ async def _do(args: argparse.Namespace, command: c.Command, screen: Screen) -> i
             screen.status(None)
             # Keep a script's refusal to one line, including commands with local previews.
             if keyboard or getattr(args, "yes", False) or getattr(args, "operation", "") in (
-                *_STARTS, "go", "watch", "get", "agents", "terminal", "fix", "review", "ls",
+                *_STARTS, "go", "watch", "get", "agents", "terminal", "fix", "review", "asked", "ls",
             ):
                 return await command(c.Desk(mac, screen, keyboard, args))
             notes = io.StringIO()

@@ -2740,6 +2740,7 @@ enum ServerEvent: Decodable, Sendable {
     case workUpdated(Work)
     case conversationChanged
     case reviewUpdated(ChangeReview)
+    case askedUpdated(AskedCheck?)
     case guestSuggestion(GuestSuggestion)
     case checkOutput(check: String, text: String)
     case downloadUpdated(ModelDownload)
@@ -2776,7 +2777,7 @@ enum ServerEvent: Decodable, Sendable {
         case questionID = "question_id"
         case outcome
         case lastRun = "last_run"
-        case work, check, text, download, review, suggestion
+        case work, check, text, download, review, suggestion, asked
         case computer, step, name
     }
 
@@ -2880,6 +2881,8 @@ enum ServerEvent: Decodable, Sendable {
             self = .conversationChanged
         case "review_updated":
             self = .reviewUpdated(try c.decode(ChangeReview.self, forKey: .review))
+        case "asked_updated":
+            self = .askedUpdated(try c.decodeIfPresent(AskedCheck.self, forKey: .asked))
         case "check_output":
             let check = try c.decodeIfPresent(String.self, forKey: .check) ?? ""
             self = .checkOutput(check: check, text: try c.decodeIfPresent(String.self, forKey: .text) ?? "")

@@ -134,6 +134,7 @@
 		4FF93A192DD025DCCC93203C /* Navigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1BC7FE8642D1EB2E2127D80 /* Navigator.swift */; };
 		506F66158CBFF50DF722B5F7 /* ToolsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2D56FF38EA861F7C17ED770 /* ToolsScreen.swift */; };
 		51AF6B99287D42C0497EBD5B /* ToolsCalls.swift in Sources */ = {isa = PBXBuildFile; fileRef = CECC6EA0F93CF56460918C39 /* ToolsCalls.swift */; };
+		51E28FEB49D73CA29B90FB99 /* AskedCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3327081844C0A5505026DE6 /* AskedCheck.swift */; };
 		5301CB8970954D6027561550 /* GlanceSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EDBFC9C3E3A89DBB2711FB7 /* GlanceSnapshot.swift */; };
 		547BED0AC04DD40AED680DC9 /* RulesScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA27936FCDFC53C79DD4AAD9 /* RulesScreen.swift */; };
 		54E84711739F5EDAEA879552 /* CommitScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A66ED524852B4C0643C24734 /* CommitScreen.swift */; };
@@ -653,6 +654,7 @@
 		A1F093CF0B76C2D913D6B62E /* MathView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathView.swift; sourceTree = "<group>"; };
 		A22E705622B1BF35DD91AE5A /* CustomAgentWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomAgentWidget.swift; sourceTree = "<group>"; };
 		A2D576F1AEE7ED872415A66D /* TerminalSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSocket.swift; sourceTree = "<group>"; };
+		A3327081844C0A5505026DE6 /* AskedCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskedCheck.swift; sourceTree = "<group>"; };
 		A3AF66C726321DC771A4E735 /* AppIcon-Default.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon-Default.png"; sourceTree = "<group>"; };
 		A3D20D46E91AE7C8B09B55F0 /* AppleModelRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleModelRunner.swift; sourceTree = "<group>"; };
 		A434581E030E3009CBA12E1D /* HypergravityIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HypergravityIntents.swift; sourceTree = "<group>"; };
@@ -973,6 +975,7 @@
 				468F06E5F7E3D49E81E849E5 /* Agents.swift */,
 				237D515847D800D93FEA389B /* AgreedWork.swift */,
 				E79E7C8A30B739BDC7EBAB16 /* Asked.swift */,
+				A3327081844C0A5505026DE6 /* AskedCheck.swift */,
 				D767425345157988873A5287 /* CheckOutput.swift */,
 				DD54260B8ECA697A007C8709 /* ChecksWork.swift */,
 				2868078EE2C77DBD70909A0B /* ClashWork.swift */,
@@ -1657,6 +1660,7 @@
 				331F9E60E8633183C5C2EB4A /* ApprovalBox.swift in Sources */,
 				4691A2987F87282B81BADA43 /* ArchivePreviewView.swift in Sources */,
 				CC73AEA66A20937255E8BEE4 /* Asked.swift in Sources */,
+				51E28FEB49D73CA29B90FB99 /* AskedCheck.swift in Sources */,
 				A53D2E131B9B37055EAD33E6 /* AudioRecorder.swift in Sources */,
 				90BE827B831ED13D2729CFCB /* AudioStops.swift in Sources */,
 				F71E6C0A331470FDBA8042FA /* BlackHolePace.swift in Sources */,

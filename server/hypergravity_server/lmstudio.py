@@ -636,6 +636,11 @@ class LMStudioClient:
     async def forget(self, conversation: str) -> None:
         """A session was deleted."""
 
+    @property
+    def is_busy(self) -> bool:
+        """Whether somebody is waiting for a model of this Mac right now."""
+        return self._active_inferences > 0 or self._pending_model_change
+
     def cancel_load(self) -> bool:
         """Stop the model that is being loaded. Returns whether there was one to stop."""
         process = self._load_process

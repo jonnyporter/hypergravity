@@ -49,3 +49,6 @@ DELETE sessions/{}/preview/proxy/{}/{}
 PATCH sessions/{}/preview/proxy/{}/{}
 POST preview/sign-in sessions/{}/browser/result sessions/{}/preview/proxy/{}/{} sessions/{}/proof
 PUT sessions/{}/preview/proxy/{}/{}
+# Holding finished work against the request. It reads only, can be stopped, and a point set aside can be counted again.
+DELETE sessions/{}/asked
+POST sessions/{}/asked sessions/{}/asked/fine

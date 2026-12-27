@@ -185,6 +185,11 @@ final class SessionSocket: ObservableObject {
     @Published private(set) var work: Work?
     /// Latest second-agent review pushed over the socket.
     @Published private(set) var review: ChangeReview?
+    /// The finished work held against what was asked, and who would read it.
+    @Published private(set) var asked: AskedAnswer?
+    func take(_ answer: AskedAnswer?) {
+        if asked != answer { asked = answer }
+    }
     /// It has just stopped working, and what comes next is not said yet.
     @Published private(set) var isSettling = false
     /// What running checks print. Apart, so that only who shows it draws again.
@@ -2274,6 +2279,9 @@ final class SessionSocket: ObservableObject {
         case let .reviewUpdated(new):
             if review != new { review = new }
             onReviewUpdated?(new)
+
+        case let .askedUpdated(new):
+            take(AskedAnswer(asked: new, with: asked?.with))
 
         case let .checkOutput(check, text):
             checkOutput.add(text, to: check)
