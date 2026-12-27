@@ -28,13 +28,12 @@ struct CodeBlock: View {
             .padding(.horizontal, 14)
             .padding(.vertical, Sized.codeHead)
             Rule()
-            ScrollView(.horizontal) {
+            Sideways {
                 Text(CodeText.colored(code, .named(language)))
                     .type(.monoSmall)
                     .textSelection(.enabled)
                     .padding(14)
             }
-            .scrollIndicators(.hidden)
         }
         .codeSurface()
     }
@@ -63,7 +62,7 @@ struct OutputBox: View {
                     .padding(.horizontal, 14)
                 Rule()
             }
-            ScrollView(.horizontal) {
+            Sideways {
                 Text(FileSpot.linked(shown))
                     .type(.monoSmall)
                     .foregroundStyle(isBad ? HG.bad : HG.ink)
@@ -73,7 +72,6 @@ struct OutputBox: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
             }
-            .scrollIndicators(.hidden)
             .defaultScrollAnchor(.leading)
         }
         .codeSurface()

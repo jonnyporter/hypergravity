@@ -139,9 +139,12 @@ struct ComposerReferences: View {
                                         Text(verbatim: row.title).lineLimit(1)
                                     }
                                     Spacer()
+                                    #if os(macOS)
+                                    // The phone has no such keys to press.
                                     if row.worker != nil && index < 9 {
                                         Text(verbatim: "⌥⌘" + String(index + 1)).type(Sized.note)
                                     }
+                                    #endif
                                 }
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
