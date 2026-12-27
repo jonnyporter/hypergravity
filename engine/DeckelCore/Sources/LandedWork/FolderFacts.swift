@@ -543,6 +543,10 @@ extension LandedWorkService {
             } else if existing.kind == .renamed, entry.kind == .deleted {
                 (combined.added, combined.removed) = (sum(existing.added, entry.added), sum(existing.removed, entry.removed))
                 combined.isCommitted = existing.isCommitted && entry.isCommitted
+            } else if existing.kind == entry.kind, existing.oldPath == entry.oldPath {
+                // A file added or renamed before taking in the target can occur in
+                // both ranges. The lines the target did not hold come off below.
+                (combined.added, combined.removed) = (sum(existing.added, entry.added), sum(existing.removed, entry.removed))
             } else if preferEntry {
                 combined = entry
             }
@@ -779,7 +783,13 @@ extension LandedSurvey {
             let worst = perCommit.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
             result.lostIn = lost.first { $0.later?.oid == worst && worst != nil }?.later?.summary
             result.changed = changes.reduce(0) { $0 + ($1.change.isTakenBack ? 0 : $1.change.changed) }
-            let ordered = lost + open + others.filter { $0.status == .unclear || $0.status == .changedLater }
+            // A change that never arrived is still open, even alongside a real loss.
+            let outstanding = open.map { change in
+                var change = change
+                if change.status == .missing { change.status = .neverMerged }
+                return change
+            }
+            let ordered = lost + outstanding + others.filter { $0.status == .unclear || $0.status == .changedLater }
             result.findings = ordered.enumerated().map { finding($1, source: source, place: source.name, number: $0) }
             for counts in await run.uncounted.values { uncounted.merge(counts, uniquingKeysWith: +) }
             held = await run.heldPaths

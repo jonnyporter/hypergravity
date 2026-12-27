@@ -102,3 +102,5 @@ Part operations (in EngineKit, not yet in DeckelCore)
   EngineKitTests/PartsTests.swift      new
 
   FolderFacts.swift                 Recover the start of a landed copy for piece details from branch creation.
+  FolderFacts.swift, LandedSurvey.swift  Follow recorded target merges and keep open changes out of loss counts.
+  LandedPath.swift                  Follow a move from take-in only if the target had that order.
