@@ -12,7 +12,8 @@ final class AnswerDraft: ObservableObject {
     func turn(to question: UserQuestion) {
         guard question.id != questionID else { return }
         questionID = question.id
-        (choice, words, didFail) = (nil, "", false)
+        // With one button to press nothing has to be chosen first.
+        (choice, words, didFail) = (question.onlyAnswer == nil ? nil : 0, "", false)
     }
 
     /// What would be sent, or `nil` while there is nothing yet.
@@ -30,6 +31,9 @@ extension UserQuestion {
     var choices: [String] {
         options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
+
+    /// The one thing that can be said to it. The button says it by itself, with nothing to choose before.
+    var onlyAnswer: String? { !allowCustom && choices.count == 1 ? choices[0] : nil }
 }
 
 /// A question it cannot go on without, on a screen of its own. Nothing is sent before the
@@ -48,7 +52,7 @@ struct QuestionView: View {
         VStack(alignment: .leading, spacing: 0) {
             QuestionForm(question: question, draft: draft)
             if fillsHeight { Spacer(minLength: 0) }
-            Button(Copy.Screen.labelSendAnswer) {
+            Button(question.onlyAnswer ?? Copy.Screen.labelSendAnswer) {
                 guard let answer = draft.answer(to: question) else { return }
                 Task { draft.didFail = await !onAnswer(answer) }
             }
@@ -98,7 +102,7 @@ struct QuestionForm: View {
                     .accessibilityAddTraits(.isHeader)
             }
 
-            ForEach(Array(options.enumerated()), id: \.offset) { index, option in
+            ForEach(Array((question.onlyAnswer == nil ? options : []).enumerated()), id: \.offset) { index, option in
                 ChoiceRow(title: option, isOn: draft.choice == index && draft.words.isEmpty, minHeight: isCompact ? 36 : 60) {
                     draft.choice = index
                     draft.words = ""

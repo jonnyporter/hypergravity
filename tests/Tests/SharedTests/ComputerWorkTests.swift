@@ -2,6 +2,30 @@ import XCTest
 @testable import Shared
 
 final class ComputerWorkTests: XCTestCase {
+    func testWhatIsAnsweredInTheConversation() throws {
+        func question(_ kind: String, _ more: String = "") throws -> ComputerQuestion {
+            try XCTUnwrap(ComputerQuestion(json: #"{"kind":""# + kind + #"","title":"Use Notes?","choices":[]"# + more + "}"))
+        }
+        XCTAssertTrue(try question("app").fitsInConversation)
+        XCTAssertTrue(try question("clipboard").fitsInConversation)
+        XCTAssertFalse(try question("clipboard", #","read":"It has read a page.""#).fitsInConversation)
+        XCTAssertFalse(try question("step").fitsInConversation)
+        XCTAssertFalse(try question("site").fitsInConversation)
+    }
+
+    func testASingleAnswerIsTheButton() {
+        func question(_ options: [String], _ allowCustom: Bool) -> UserQuestion {
+            UserQuestion(id: "q", sessionID: "s", toolCallID: "t", question: "Ready?", options: options, allowCustom: allowCustom)
+        }
+        let one = question(["Go on"], false)
+        XCTAssertEqual(one.onlyAnswer, "Go on")
+        XCTAssertNil(question(["Go on"], true).onlyAnswer)
+        XCTAssertNil(question(["Yes", "No"], false).onlyAnswer)
+        let row = WorkRow(nil, now: WorkRow.Now(run: .waiting(.answer), question: one))
+        XCTAssertEqual(row?.next?.title, "Go on")
+        XCTAssertEqual(QuickQuestionAnswers.options(from: one, work: nil), [])
+    }
+
     func testAppChoicesExcludeAlreadyAllowedAndInvalidIDs() throws {
         let allowed = try decode(ComputerAllowed.self, #"{"what":"app.one"}"#)
         let app = ComputerApp(id: "app.two", name: "Two")
@@ -80,6 +104,9 @@ final class ComputerWorkTests: XCTestCase {
         {"is_there":true,"text":"","permissions":[{"name":"accessibility","is_given":true,"is_needed":true,"title":"A","text":"t"},
          {"name":"screen","is_given":false,"is_needed":false,"title":"S","text":"u"}]}
         """)
+        // A helper from before the switch for the whole Mac says nothing about it.
+        XCTAssertNil(about.isOn)
+        XCTAssertEqual(try decode(ComputerAbout.self, #"{"is_there":true,"is_on":false,"permissions":[]}"#).isOn, false)
         let on = try decode(ComputerState.self, #"{"is_there":true,"is_on":true}"#)
         let off = try decode(ComputerState.self, #"{"is_there":true,"is_on":false}"#)
         XCTAssertEqual(ComputerSwitch(about: nil, state: on), .hidden)

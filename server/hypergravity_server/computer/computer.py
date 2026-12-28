@@ -17,7 +17,7 @@ from .allowed import Allowed, Until
 from .desk import Desk
 from .hands import Hands, HandsProblem
 from .record import clean
-from .tools import PROMPT, definitions
+from .tools import PROMPT, WAY_IN, definitions
 
 logger = logging.getLogger(__name__)
 
@@ -69,13 +69,20 @@ class Computer:
     def is_on(self, session: str) -> bool:
         return self.hands.is_there and self.allowed.is_on(session)
 
+    def is_used(self, session: str) -> bool:
+        """Whether it has worked in an app, or a person has switched it on for this session alone."""
+        return self.is_on(session) and (self.allowed.chosen(session) is True or self.desk(session).record.count > 0)
+
     def definitions(self, session: str, *, can_see: bool) -> list[dict[str, Any]]:
-        """The tools for a session. One that may not use apps does not even see them."""
-        return definitions(can_see=can_see) if self.is_on(session) else []
+        """The tools for a session. One that may not use apps does not even see them, and one that has used none yet
+        only sees the way in: all of them are a long text for a model on this Mac."""
+        if not self.is_on(session):
+            return []
+        return definitions(can_see=can_see) if self.is_used(session) else list(WAY_IN)
 
     def prompt(self, session: str) -> str:
         """What a model has to know about them, for the end of its instructions."""
-        return f"\n\n{PROMPT}" if self.is_on(session) else ""
+        return f"\n\n{PROMPT}" if self.is_used(session) else ""
 
     def desk(self, session: str) -> Desk:
         if (desk := self._desks.get(session)) is None:
@@ -151,6 +158,19 @@ class Computer:
         if (desk := self._desks.get(session)) is not None:
             desk.switch(is_on)
         self.changed(session)
+
+    def switch_here(self, is_on: bool) -> None:
+        """The same for this whole Mac. Off ends all work in apps at once."""
+        before = {session: self.allowed.is_on(session) for session in self._desks}
+        self.allowed.switch_here(is_on)
+        for session, desk in self._desks.items():
+            if (now := self.allowed.is_on(session)) != before[session]:
+                desk.switch(now)
+                self.changed(session)
+
+    def keep_out(self, *sessions: str) -> None:
+        """Sessions that the app itself made: rules, night work, races, parts of a plan and helping agents."""
+        self.allowed.keep_out(sessions)
 
     def allow(self, session: str, project: str, app: dict[str, Any], until: Until) -> None:
         self.allowed.allow(session, project, app["id"], app["name"], until)

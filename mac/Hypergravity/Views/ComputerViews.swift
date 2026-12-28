@@ -21,7 +21,9 @@ struct ComputerSwitchRows: View {
                     toggle(isOn, note: (isOn ? "" : Copy.Computer.before + " ") + permission.text)
                     Button(Copy.Computer.openSettings, action: onSetUp).buttonStyle(.macQuiet())
                 default:
-                    toggle(value.isOn, note: value.isOn ? Copy.Computer.switchOn : Copy.Computer.before)
+                    // What it could do has to be said where a yes is asked for. With the whole Mac on nothing is.
+                    let off = socket.computer.about?.isOn == true ? Copy.Computer.switchOff : Copy.Computer.before
+                    toggle(value.isOn, note: value.isOn ? Copy.Computer.switchOn : off)
                 }
             }
         }
@@ -245,20 +247,15 @@ struct ComputerStrip: View {
 
     var body: some View {
         let covered = app.activeApps.contains { $0.session == socket.sessionID }
-        if let state = socket.computer.state, state.waitsFor == .permission || (!covered && (state.appAtWork != nil || state.waitsFor != nil)) {
+        // What macOS has to allow stands with its button in the question above the message box.
+        if let state = socket.computer.state, !covered, state.waitsFor != .permission, state.appAtWork != nil || state.waitsFor != nil {
             HStack(spacing: 10) {
                 Text(verbatim: state.now.isEmpty ? state.app?.name ?? "" : state.now)
                     .type(.macNote)
                     .foregroundStyle(HG.muted)
                     .lineLimit(2)
                 Spacer(minLength: 8)
-                if state.waitsFor == .permission {
-                    Button(Copy.Computer.allow) { Task { await socket.askForComputerPermission("accessibility") } }
-                        .buttonStyle(.macQuiet(HG.ink))
-                }
-                if !covered {
-                    IconButton(.stop, Copy.Computer.stop, color: HG.ink) { Task { await socket.stopGeneration() } }
-                }
+                IconButton(.stop, Copy.Computer.stop, color: HG.ink) { Task { await socket.stopGeneration() } }
             }
             .accessibilityElement(children: .contain)
         }
@@ -337,6 +334,20 @@ struct ComputerGrantRows: View {
     }
 }
 
+/// The switch for the whole Mac. An older helper only knows the one of each session.
+struct ComputerEverywhere: View {
+    let about: ComputerAbout
+    let onTurn: (Bool) -> Void
+
+    var body: some View {
+        if let isOn = about.isOn {
+            SwitchRow(title: Copy.Computer.switchName, note: isOn ? Copy.Computer.onHere : Copy.Computer.offHere,
+                      hasRule: false, isOn: Binding(get: { isOn }, set: onTurn))
+                .accessibilityIdentifier("computer.everywhere")
+        }
+    }
+}
+
 struct ComputerPermissions: View {
     let permissions: [ComputerPermission]
     let onAsk: (String) -> Void
@@ -344,6 +355,7 @@ struct ComputerPermissions: View {
     var body: some View {
         // One filled button: the first permission that is still missing.
         let first = permissions.first { !$0.isGiven }?.name
+        MacLabel(Copy.Computer.fromMacOS).padding(.top, 20).padding(.bottom, 2)
         ForEach(permissions) { permission in
             HStack(spacing: 12) {
                 MacRowText(title: permission.title, note: permission.text, noteLines: nil)
@@ -368,6 +380,8 @@ struct ComputerSettingsPage: View {
     @State private var legacy = false
     @State private var problem: String?
     @State private var isOlder = false
+    /// macOS asks once by itself. After that the same button leads to its settings.
+    @State private var asked: Set<String> = []
 
     var body: some View {
         PageScroll {
@@ -385,7 +399,10 @@ struct ComputerSettingsPage: View {
                 if !about.isThere {
                     Text(verbatim: about.text).type(.macRow).foregroundStyle(HG.muted)
                 } else {
-                    ComputerPermissions(permissions: about.permissions) { name in Task { await ask(name) } }
+                    ComputerEverywhere(about: about) { isOn in Task { await turn(isOn) } }
+                    if about.isOn != false {
+                        ComputerPermissions(permissions: about.permissions) { name in Task { await ask(name) } }
+                    }
                 }
             }
             if let grants {
@@ -437,8 +454,21 @@ struct ComputerSettingsPage: View {
         }
     }
 
+    private func turn(_ isOn: Bool) async {
+        guard let client = app.client else { return }
+        do {
+            about = try await client.setComputer(isOn: isOn)
+            problem = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
     private func ask(_ name: String) async {
         guard let client = app.client else { return }
+        guard asked.insert(name).inserted else { return Outside.openComputerPermission(name) }
         do {
             about = try await client.askForComputerPermission(name)
         } catch {

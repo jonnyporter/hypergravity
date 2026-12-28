@@ -378,7 +378,7 @@ class Theatre:
         match do:
             case "permissions":
                 play = self.plays(do)
-                return {"accessibility": True, "screen": play.get("screen", True), "is_own": True, "system": "27.2.0"}
+                return {"accessibility": play.get("accessibility", True), "screen": play.get("screen", True), "is_own": True, "system": "27.2.0"}
             case "apps":
                 search = str(question.get("search", "")).casefold()
                 return {

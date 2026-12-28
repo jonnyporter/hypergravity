@@ -1390,6 +1390,7 @@ class Groups:
                 sandbox_policy=group.sandbox_policy,
             )
             session_created = True
+            self._agent.without_apps(sid)
             await self._keeper.created(session)
             record = self._keeper.record_of(sid)
             if record is not None:

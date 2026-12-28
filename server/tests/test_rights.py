@@ -215,6 +215,7 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/computer/grants": "mac_only",
     "POST /api/computer/revoke": "mac_only",
     "GET /api/computer": "look",
+    "PATCH /api/computer": "all",
     "POST /api/computer/permissions": "mac_only",
     "GET /api/computer/apps": "look",
     "GET /api/sessions/{session_id}/computer": "look",
@@ -471,7 +472,7 @@ async def test_computer_rights_on_paired_phones(tmp_path: Path) -> None:
         for level in ("look", "answer", "all"):
             _, phone = await _pair_with(mac, port, rights=level)
             try:
-                assert (await phone.get(path)).json()["is_on"] is False
+                assert (await phone.get(path)).json()["is_on"] is True
                 assert (await phone.get(path + "/pictures/1-before.jpg")).status == 200
                 assert (await phone.request("POST", "/api/computer/permissions", json={"ask": "screen"})).status == 403
                 for route in ("active", "grants"):
@@ -483,8 +484,9 @@ async def test_computer_rights_on_paired_phones(tmp_path: Path) -> None:
                 assert preview.status == (200 if level == "all" else 403)
                 close = {"method": "DELETE", "path": "/api/terminals/one"}
                 assert (await phone.request("POST", "/api/sure", json=close)).status == 403
-                switch = await phone.request("PATCH", path, json={"is_on": True})
-                assert switch.status == (200 if level == "all" else 403)
+                for switched in (path, "/api/computer"):
+                    switch = await phone.request("PATCH", switched, json={"is_on": True})
+                    assert switch.status == (200 if level == "all" else 403)
                 answer = await phone.request("POST", "/api/approvals/missing", json={"decision": "approve"})
                 assert answer.status == (403 if level == "look" else 404)
             finally:

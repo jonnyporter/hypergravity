@@ -438,6 +438,10 @@ final class ChatModel: ObservableObject, Hashable {
     /// The row above the message field.
     var row: WorkRow? {
         let approval = need?.approval
+        // Its buttons stand with it in the conversation.
+        if approval.flatMap(ComputerQuestion.init)?.fitsInConversation == true {
+            return WorkRow(mark: .waiting, line: Copy.Screen.labelWaitingForYourAnswer)
+        }
         return WorkRow(work, now: WorkRow.Now(
             run: runState, approval: approval, question: need?.question, steps: planSteps, isInReach: isInReach,
             isInSight: approval.map { ApprovalText($0).canAllow($0, isInSight: boxInSight == $0.id) } ?? false,

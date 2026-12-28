@@ -42,6 +42,18 @@ This belongs to the [the design notes](../contracts.md). It is built beside step
 | A locked Mac rests | When the screen is locked or another person is signed in, the task waits |
 | Everything is on record | Each step with time, app, what was pressed, and the picture before and after. It stays on this Mac and can be deleted. Pictures are kept for a week |
 
+## Who may
+
+Decided on December 27, 2026, after the owner had asked twice whether it was there at all: it was, behind a switch in every session.
+
+- **Every session may, without switching anything on.** One switch on the settings page "Other apps" turns it off for the whole Mac, and that ends all work in apps at once and takes back every switch of a single session. A session has a switch of its own for the other case.
+- **Work that nobody watches may not:** rules, night work, races, parts of a plan and helping agents. A person can switch it on in such a session. The helper writes down "off" for them when it makes them.
+- **A file with these choices that can't be read allows nothing.**
+- **A model on this Mac only sees `list_apps` and `app_look` at first.** All tools and their instructions are about 2,000 tokens. They come once the session has used an app, or when a person has switched it on there.
+- **The first time, macOS has to allow it.** The helper brings up the question of macOS by itself, and the task goes on by itself as soon as it is allowed there. "Go on" is only for the case that this isn't noticed.
+- **Bypass asks for two things:** which app it may use, once for each, and every step that sends, buys, deletes, publishes or gives access. It asks for nothing else: no site, no folder, no clipboard, no button without a name.
+- **"Always here" in work without a project** holds for all work without a project, because each of these has a new folder.
+
 ## How the hands work
 
 Always the shortest way that exists, in this order:
@@ -65,7 +77,7 @@ hyg -----+      questions, record, stakes         +-- the mark on the window, th
 - `hands/` is a small Swift program inside the Mac app, as an app of its own with its own name and its own permissions: Accessibility, and Screen Recording for pictures. Without the second one it works from words alone. So nothing else in Hypergravity, and no agent in a terminal, ever has these permissions. It speaks JSON lines with the helper, knows nothing about models, and refuses every app that the helper did not allow for this session.
 - `server/hypergravity_server/computer/` decides: which app is allowed, what is written down, and what the models read. What the hands say comes as data, and the helper makes the short lines out of it.
 - `server/hypergravity_server/stakes` is the judge for everything an agent wants to do, also for commands in the terminal.
-- Tools for the workers, the same for all: `list_apps`, `app_look`, `app_press`, `app_write`, `app_choose` (a menu by its path), `app_scroll`, `app_drag`, `app_keys`, `app_wait`, `app_script`, `app_picture` for models that see, `hand_over` for what only the person can do, and `work_list`. Our own models get them directly, the others over MCP on this Mac, with a key for each session. A session in which nobody switched this on doesn't have them at all.
+- Tools for the workers, the same for all: `list_apps`, `app_look`, `app_press`, `app_write`, `app_choose` (a menu by its path), `app_scroll`, `app_drag`, `app_keys`, `app_wait`, `app_script`, `app_picture` for models that see, `hand_over` for what only the person can do, and `work_list`. Our own models get them directly, the others over MCP on this Mac, with a key for each session. A session that may not use apps doesn't have them at all.
 - The app needs a signature that stays the same between versions. Otherwise macOS forgets the permission with every update. See "The click in macOS".
 
 ### Routines
@@ -265,10 +277,11 @@ What the Mac app, the iPhone and `hyg` get from the helper, and what they send. 
 | `GET /api/computer/grants` | Mac only. Every lasting permission | grants with owner (project path or session id), project, title and allowed |
 | `POST /api/computer/revoke` | Mac only. Take back one by owner, until and what | Same as grants |
 | `GET /api/computer` | Can agents work in other apps here, and what does macOS allow | See below |
+| `PATCH /api/computer` with `{"is_on": true}` | The switch for the whole Mac. Off ends all work in apps at once. On asks first (`asking-first.md`) | The same |
 | `POST /api/computer/permissions` with `{"ask": "accessibility"}` or `"screen"` | Brings up the question of macOS. Only from this Mac, otherwise 403 | The same |
 | `GET /api/computer/apps?search=num` | The apps that can be used. Without `search` those that run, with it also others on this Mac | `{"apps": [{"id": "com.example.expenses", "name": "Expenses", "is_running": true}]}` |
 | `GET /api/sessions/{id}/computer?last=200` | Everything beside a session. `last`: how many steps, 0 to 2,000 | The state, `allowed` and `steps` |
-| `PATCH /api/sessions/{id}/computer` with `{"is_on": true}` | The switch of the session. Off ends the work in apps at once, also a script and a question that waits | The state and `allowed` |
+| `PATCH /api/sessions/{id}/computer` with `{"is_on": true}` | The switch of this session alone. It asks first only while the switch for the whole Mac is off. Off ends the work in apps at once, also a script and a question that waits | The state and `allowed` |
 | `PUT /api/sessions/{id}/computer/allowed/{app id}` with `{"until": "session"}` or `"project"` | Allows an app before anybody asks. 404 when it is not there or never offered | The same |
 | `DELETE /api/sessions/{id}/computer/allowed/{what}` | Takes a yes back, however long it was meant for. `what` is percent encoded. A step under way there ends, and the agent does not ask for it again before the next message | The same |
 | `GET /api/sessions/{id}/computer/pictures/{name}` | A picture of a step or a question | JPEG, or 404 when it is not there yet or not any more |
@@ -279,9 +292,9 @@ When the person switches it off, an open question goes away with `approval_cance
 `GET /api/computer`. When `is_there` is false, `text` says why and `permissions` is empty.
 
 ```json
-{"is_there": true, "text": "", "permissions": [
-  {"name": "accessibility", "is_given": true, "is_needed": true, "title": "Work in other apps", "text": "macOS calls this Accessibility. Without it no agent can use another app."},
-  {"name": "screen", "is_given": false, "is_needed": false, "title": "See windows of other apps", "text": "macOS calls this Screen Recording. Without it there are no pictures, only words."}]}
+{"is_there": true, "is_on": true, "text": "", "permissions": [
+  {"name": "accessibility", "is_given": true, "is_needed": true, "title": "Use your apps", "text": "macOS calls this Accessibility. Without it no agent can use another app."},
+  {"name": "screen", "is_given": false, "is_needed": false, "title": "See their windows", "text": "macOS calls this Screen Recording. Without it there are no pictures, only words."}]}
 ```
 
 ### The state
@@ -297,7 +310,7 @@ When the person switches it off, an open question goes away with `approval_cance
 | Field | What it is |
 | --- | --- |
 | `is_there` | The part that works in apps is installed. If not, nothing of this is shown but the `text` of `GET /api/computer` |
-| `is_on` | The switch of this session. Off until somebody switches it on, and then the agent does not even know that it could |
+| `is_on` | Whether this session may use apps, as "Who may" above says. If not, the agent does not even know that it could |
 | `is_working` | True from the first step in an app until the work on the message is over |
 | `app` | The app it works in, or worked in last. `null` before the first one |
 | `now` | One line about this moment. The title of the question when it waits for one. Empty when nothing goes on |
@@ -339,7 +352,7 @@ A screen shows a button for each of `choices`, in this order, and sends its `dec
 
 | `kind` | It asks | `approve` | `approve_session` | `approve_always` |
 | --- | --- | --- | --- | --- |
-| `app` | May it use this app | Until the work on this message is over | In this session | In every session of this project folder |
+| `app` | May it use this app | Only where nothing may last longer, "This time" | In this session, and the button says "Allow" | In every session of this project folder |
 | `typing` | May it type in this app, after it has read something from outside in another one | The same | The same | |
 | `clipboard` | May it copy, cut and paste | The same | The same | |
 | `files` | May it open files of a folder that is not in the project, in this app | The same | The same | |
@@ -367,6 +380,10 @@ A screen shows a button for each of `choices`, in this order, and sends its `dec
 | `writes` | `step` | The whole text that would be typed, with its lines. It can be long |
 | `read`, `read_texts` | all but `app` | Only when the session has read something that somebody else wrote. The sentence, and the three newest places with the beginning of what stood there. The list can be empty when it was a picture. It is shown as a quotation: plain text, no links, no pictures |
 
+A question for an app has three buttons, because four took too long to read: "Allow" (`approve_session`), "Always here" (`approve_always`) and "Don't allow". Where a yes may not last, because text from others was read or a rule is at work, the longer ones are gone and "This time" (`approve`) takes their place if nothing else is left. There is always one yes.
+
+The Mac shows every question with its buttons in the conversation. The phone does that for `app`, `clipboard` and `typing` without text from others. Everything that is sent, run or was read from others opens a page of its own there, where the buttons stand below all of it.
+
 After a yes to a `step` the helper looks again. If the button, the window or what goes out with it is not the same any more, a second question comes for the same `tool_call_id`, and its `text` begins with "The window has changed since you were asked." Nothing was done until then.
 
 ### Waiting for the person
@@ -379,7 +396,7 @@ When only the person can go on, it is a `UserQuestion`, in `question_required`, 
               "options": ["Go on"], "allow_custom": false, "purpose": "computer_continue", "created_at": "2026-12-25T20:21:04Z"}}
 ```
 
-There is one button and no text field. The helper marks the question with `purpose` set to `computer_continue`. An older helper may omit it. For an app step with no purpose, the single fixed option "Go on" still counts. Send the exact option in the question, in its original language.
+There is one button and no text field, and the button says the option itself. While macOS has to allow something first, the Mac leads to its settings with a filled button, and "Go on" is the quiet one, because the work goes on by itself after that. The helper marks the question with `purpose` set to `computer_continue`. An older helper may omit it. For an app step with no purpose, the single fixed option "Go on" still counts. Send the exact option in the question, in its original language.
 
 Use `POST /api/questions/{question id}` with `{"answer": "Go on"}` or send `{"type": "question_answer", "question_id": "q1", "answer": "Go on"}` for this example. The agent looks at the window again and goes on from there. `waits_for` says which of the four it is.
 
@@ -387,7 +404,7 @@ Use `POST /api/questions/{question id}` with `{"answer": "Go on"}` or send `{"ty
 
 | When | `waits_for` | What comes | It goes on |
 | --- | --- | --- | --- |
-| It wants an app for the first time | `yes` | Question `app`, four buttons | With the answer |
+| It wants an app for the first time | `yes` | Question `app`, three buttons | With the answer |
 | It wants to act on a new site in a page | `yes` | Question `site`, with the site, its address when known, the window title and what it has read | With the answer |
 | A step can't be taken back, or nobody knows what it does | `yes` | Question `step`: the picture with `frame` marked in it, `fields` when there is no picture, what it has read | With the answer, hours later too |
 | It wants to copy, cut or paste | `yes` | Question `clipboard` | With the answer |
@@ -397,7 +414,7 @@ Use `POST /api/questions/{question id}` with `{"answer": "Go on"}` or send `{"ty
 | The person clicks or types in the window it works in | `person` | `question_required` | With "Go on" |
 | Only the person can do something: a code, a sign in | `hand_over` | `question_required` with the words of the agent in quotes. The mark on the window is gone meanwhile | With "Go on" |
 | Somebody types a password, in any app | `password` | First only `now`, without a button. After a minute `question_required` | By itself, later with "Go on" |
-| macOS does not allow it yet | `permission` | `question_required`. On this Mac a second button beside it: `POST /api/computer/permissions` with `accessibility` | With "Go on" |
+| macOS does not allow it yet | `permission` | `question_required`. On this Mac a second button beside it: `POST /api/computer/permissions` with `accessibility` | By itself, as soon as macOS allows it. Or with "Go on" |
 | The Mac is locked | `unlock` | Only `now`, without a button | By itself when somebody unlocks it |
 | The person stops it with the keys, on the mark or in the menu bar | `null` | The same as Stop in the conversation: `status` with `idle`, and `outcome` `stopped` in `last_run` | With the next message |
 | The person takes a yes back, or switches it off | `null` | `computer_changed`, and for the switch the end of an open question. The agent is told and does without | |
@@ -441,11 +458,11 @@ The agent gives the items once and then says for each how it went. The helper co
 
 ### Other agents
 
-Claude Code, Codex and Antigravity get these tools on the same private MCP connection as `ask_for_key`. A call belongs to the running prompt and session. Switching off withdraws access, including questions that are still open. The helper asks, judges and records each step once. Only `app_picture` returns a picture to the agent. A public MCP client gets none of these tools.
+Claude Code, Codex and Antigravity get these tools on the same private MCP connection as `ask_for_key`, all of them from the start, because a list that changes later restarts one of them and never reaches the others. What the tools are for stands in the `instructions` of the connection, and how to work with them comes with the first look of each run. A call belongs to the running prompt and session. Switching off withdraws access, including questions that are still open. The helper asks, judges and records each step once. Only `app_picture` returns a picture to the agent. A public MCP client gets none of these tools.
 
 ### In a terminal
 
-Run `hyg computer` to check this Mac. Use `--ask accessibility` or `--ask screen` on the Mac to ask for that permission. Use `--apps [NAME]` to see app IDs.
+Run `hyg computer` to check this Mac. Use `--ask accessibility` or `--ask screen` on the Mac to ask for that permission. Use `--apps [NAME]` to see app IDs, and `--all --off` or `--all --on` for the switch of the whole Mac.
 
 Run `hyg computer SESSION` to see what is allowed, the last 200 steps, the work list and the open questions. Use `--last N` for up to 2000 steps. Pictures stay out of the terminal. The same command takes one of these options.
 
@@ -497,7 +514,7 @@ For scripts the hands aren't used. They run as a part of the app, so macOS asks 
 
 ### What can still go wrong
 
-- **A program without a sandbox that runs as the same person** can do what the person can. It can't use the hands directly, but it can read the key of the helper and answer its questions. Commands that a model runs in the sandbox of the helper can't read the key. So a session that works in apps should not also run commands without the sandbox.
+- **A program without a sandbox that runs as the same person** can do what the person can. It can't use the hands directly, but it can read the key of the helper and answer its questions. Commands that a model runs in the sandbox of the helper can't read the key. A session in Bypass runs its commands without the sandbox, so there this is the word of the agent and no wall.
 - **An app that comes to the front** has the keyboard for some hundredths of a second, until the person's app has it back. A key that is pressed in this moment can go to the wrong place.
 - **A password in a running text**, such as in a mail or in the column of a table, is not recognised. Only fields and texts beside a word that says so are.
 - **Banks have an app each**, so the list of what is never offered can't be complete. The question for the app is what protects then.
@@ -530,7 +547,7 @@ Pages are work like apps. The app gets its own browser: visible, with its own si
 - **The hands are an app of their own** with permissions of their own, not a part of Hypergravity.
 - **Routines come only from tasks that worked**, and a model writes no notes about apps.
 - **Stop is also in the menu bar and on Control and Escape**, because Escape doesn't arrive while a password field has the keyboard.
-- **A session that uses apps has 200 turns** instead of 25. A form of twenty fields needs more than 25.
+- **On by default since December 27, 2026.** Before, a person had to find a switch in each session. Nothing is open because of it: macOS asks once, and each app is asked for.
 - **New:** `hand_over`, the work list, the mark a yes is tied to, and scripts that run at once when they only read.
 
 ## Where this comes from

@@ -1227,6 +1227,8 @@ def create_app(
         computer = app.state.computer = agent.computer = Computer(database.db_path.parent / "computer")
         computer.broadcast, computer.stop_session = broadcaster.broadcast, agent.stop
         computer.scrub = agent.nets.out_of
+        # Also those from before work in apps was on for everybody.
+        computer.keep_out(*await database.unattended())
         computer.start()
         places = PlaceRegistry(config=cfg, lmstudio=lm_client, database=database)
         await places.start()

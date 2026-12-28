@@ -48,5 +48,8 @@ import Testing
         // Windows of the app itself are no strangers, and one that is not on the screen can't be used.
         #expect(!Stage.isCovered(20, at: CGPoint(x: 25, y: 10), in: [window(21, of: 2), window(20, of: 2)]))
         #expect(Stage.isCovered(99, at: .zero, in: list))
+        // A clear window over the whole screen covers nothing where a click goes through it.
+        #expect(!Stage.isCovered(20, at: CGPoint(x: 75, y: 10), in: list) { _ in 2 })
+        #expect(Stage.isCovered(20, at: CGPoint(x: 75, y: 10), in: list) { _ in 1 })
     }
 }

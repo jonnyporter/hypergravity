@@ -2697,8 +2697,14 @@ class AgentRunner:
     def mark_rule_session(self, session_id: str) -> None:
         """Marks a session as owned by a rule so auto/always_allow bypasses never apply."""
         self._rule_sessions.add(session_id)
+        self.without_apps(session_id)
         if self.keeper is not None:
             self.keeper.mark_rule_session(session_id)
+
+    def without_apps(self, session_id: str) -> None:
+        """Nobody sits in front of this one, so it may only work in other apps when a person switches it on there."""
+        if self.computer is not None:
+            self.computer.keep_out(session_id)
 
     async def is_rule_session(self, session_id: str) -> bool:
         if session_id in self._rule_sessions:

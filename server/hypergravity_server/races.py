@@ -700,6 +700,8 @@ class Races:
                     sandbox_policy=body.sandbox_policy,
                 )
                 created_sessions.add(sid)
+                # Several would do the same thing in the same app.
+                self._agent.without_apps(sid)
                 await self._keeper.created(session)
                 await self._agent.nets.begin(sid, copy_path, canonical)
                 entries.append(

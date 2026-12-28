@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..db import utc_now
 from ..models import ApprovalRequest, ChatMessage, SessionSummary, ToolCallItem, UserQuestion
-from .asking import Question
+from .asking import Question, needs_person, only_now
 from .desk import Project, Refusal, Said
 from .tools import checked
 
@@ -42,13 +42,11 @@ class _AskInConversation:
     async def decide(self, question: Question) -> Said:
         runner, call = self._runner, self._call
         session = await runner.db.get_session(self._session)
-        if session and session.bypass and not await runner.is_rule_session(self._session):
+        if session and session.bypass and not await runner.is_rule_session(self._session) and not needs_person(question):
             return Said("", "approve")
-        if await runner.is_rule_session(self._session) or runner.tainted_by(self._session):
-            forbidden = {"approve_always"}
-            if await runner.is_rule_session(self._session):
-                forbidden.add("approve_session")
-            question = {**question, "choices": [c for c in question["choices"] if c["decision"] not in forbidden]}
+        is_rule = await runner.is_rule_session(self._session)
+        if is_rule or runner.tainted_by(self._session):
+            question = only_now(question, keeps_session=not is_rule)
         approval = ApprovalRequest(
             id=str(uuid.uuid4()),
             session_id=self._session,
@@ -108,6 +106,10 @@ class _AskInConversation:
         await self.show()
 
     async def say(self, line: str) -> None:
+        if self._call.status == "waiting_answer":
+            # The question went away by itself.
+            self._call.status = "running"
+            await self.show()
         await self._runner._set_status_and_broadcast(self._session, "running_tool", line)
 
 

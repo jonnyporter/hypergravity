@@ -54,9 +54,12 @@ struct Stage: Sendable {
         return now[..<place].contains { $0.pid == pid && $0.frame.intersects(top.frame) }
     }
 
-    /// Whether another app lies over this place of a window.
-    static func isCovered(_ window: CGWindowID, at point: CGPoint, in windows: [ScreenWindow]) -> Bool {
+    /// Whether another app lies over this place of a window. Notification Center, the Dock and some programs keep a clear
+    /// window over the whole screen, so when there is one, `app` tells which app a click there reaches. As long as that
+    /// is not known, the place is covered.
+    static func isCovered(_ window: CGWindowID, at point: CGPoint, in windows: [ScreenWindow], app: (CGPoint) -> pid_t? = { _ in nil }) -> Bool {
         guard let place = windows.firstIndex(where: { $0.id == window }) else { return true }
-        return windows[..<place].contains { $0.pid != windows[place].pid && $0.frame.contains(point) }
+        let own = windows[place].pid
+        return windows[..<place].contains { $0.pid != own && $0.frame.contains(point) } && app(point) != own
     }
 }

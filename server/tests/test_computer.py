@@ -10,6 +10,7 @@ import json
 import re
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -152,8 +153,7 @@ async def test_the_person_is_asked_before_the_first_look(work: Work) -> None:
         "kind": "app", "app": {"id": TEST_APP, "name": "Hands Test"}, "tool": "Hands Test", "title": "Use Hands Test?",
         "text": words.USE_APP,
         "choices": [
-            {"decision": "approve", "words": words.ONCE},
-            {"decision": "approve_session", "words": words.FOR_THE_TASK},
+            {"decision": "approve_session", "words": words.ALLOW},
             {"decision": "approve_always", "words": words.IN_THE_PROJECT},
             {"decision": "reject", "words": words.NO},
         ],
@@ -163,6 +163,16 @@ async def test_the_person_is_asked_before_the_first_look(work: Work) -> None:
     assert order.index("allow") < order.index("look")
     await work.look()
     assert len(work.person.questions) == 1 and len(work.stage.asked("allow")) == 1
+
+
+def test_there_is_always_a_yes() -> None:
+    def decisions(question: dict[str, Any], keeps_session: bool) -> list[str]:
+        return [choice["decision"] for choice in asking.only_now(question, keeps_session=keeps_session)["choices"]]
+
+    app = asking.use_app(App("com.example.notes", "Notes"))
+    assert decisions(app, True) == ["approve_session", "reject"] and decisions(app, False) == ["approve", "reject"]
+    clipboard = asking.use_clipboard(App("com.example.notes", "Notes"), [])
+    assert decisions(clipboard, True) == ["approve", "approve_session", "reject"] and decisions(clipboard, False) == ["approve", "reject"]
 
 
 async def test_a_no_holds_until_the_next_message(work: Work) -> None:
@@ -713,6 +723,39 @@ async def test_macos_has_to_allow_it_once(work: Work) -> None:
     assert work.person.waits == [words.NEEDS_PERMISSION] * 3
     assert (done.status, done.why) == ("BLOCKED", "no_permission")
     assert (await work.look()).status == "OK"
+
+
+async def test_it_goes_on_by_itself_once_macos_allows_it(work: Work, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(desk_module, "_LOOK_AGAIN", 0.01)
+    never = asyncio.Event()
+    work.person.meanwhile = lambda asked: never.wait() if asked == words.NEEDS_PERMISSION else None
+    work.stage.play("look", error="no_permission", text="macOS has not allowed this yet.")
+    for _ in range(3):
+        work.stage.play("permissions", accessibility=False)
+    done = await work.look()
+    # Nobody answered. It brought up the question of macOS once, and saw that somebody had said yes there.
+    assert done.status == "OK" and not never.is_set() and work.person.waits == [words.NEEDS_PERMISSION]
+    assert [asked.get("ask") for asked in work.stage.asked("permissions")] == ["accessibility", None, None, None]
+    assert work.state["waits_for"] is None and work.person.lines[-1] == words.looks_at("Hands Test")
+
+
+async def test_a_stop_ends_the_wait_for_macos(work: Work) -> None:
+    never = asyncio.Event()
+    work.person.meanwhile = lambda asked: never.wait() if asked == words.NEEDS_PERMISSION else None
+    work.stage.play("look", error="no_permission", text="macOS has not allowed this yet.")
+    task = asyncio.create_task(work.look())
+    await until(lambda: work.state["waits_for"] == "permission")
+    work.computer.switch_here(False)
+    done = await asyncio.wait_for(task, 5)
+    assert (done.status, done.why) == ("BLOCKED", "not_allowed") and work.state["waits_for"] is None
+
+
+def test_always_holds_for_all_work_without_a_project() -> None:
+    def home(folder: str, *, without_project: bool) -> str:
+        session = SimpleNamespace(workspace_path=folder, copy_of=None, without_project=without_project)
+        return Project.of(session).home  # type: ignore[arg-type]
+
+    assert home("/work/one", without_project=True) == home("/work/two", without_project=True) != home("/work/one", without_project=False)
 
 
 async def test_passwords_are_for_the_person(work: Work) -> None:
@@ -1802,7 +1845,7 @@ async def test_a_deleted_session_leaves_nothing(work: Work) -> None:
     folder = work.computer.folder / "a"
     assert folder.is_dir()
     await work.computer.forget("a")
-    assert not folder.exists() and not work.computer.is_on("a") and work.stage.asked("forbid")
+    assert not folder.exists() and work.computer.allowed.chosen("a") is None and work.stage.asked("forbid")
 
 
 async def test_two_calls_at_once_come_one_after_the_other(work: Work) -> None:

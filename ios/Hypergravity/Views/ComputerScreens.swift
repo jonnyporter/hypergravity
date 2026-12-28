@@ -140,7 +140,6 @@ struct ComputerCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Space.side)
     }
 
     private func words(_ text: String) -> some View {

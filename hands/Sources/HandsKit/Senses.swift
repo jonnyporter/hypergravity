@@ -23,6 +23,8 @@ protocol Senses: Sendable {
     var front: pid_t? { get }
     /// The windows on the screen, from the front to the back.
     var windows: [ScreenWindow] { get }
+    /// The app that a click at this place of the screen reaches. `nil` when macOS doesn't say.
+    func app(at point: CGPoint) -> pid_t?
 }
 
 /// What the window server knows about a window. Its title and what is in it are never asked for.
@@ -70,5 +72,15 @@ struct RealSenses: Senses {
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0.01 else { return nil }
             return ScreenWindow(id: id, pid: pid, level: window[kCGWindowLayer as String] as? Int ?? 0, frame: frame)
         }
+    }
+
+    func app(at point: CGPoint) -> pid_t? {
+        var found: AXUIElement?, window: CFTypeRef?, pid: pid_t = 0
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &found) == .success,
+              let found else { return nil }
+        // A page in a window can be a program of its own, so its window says whose it is.
+        let holder = AXUIElementCopyAttributeValue(found, kAXWindowAttribute as CFString, &window) == .success ? window : nil
+        let owner = holder.map { $0 as! AXUIElement } ?? found
+        return AXUIElementGetPid(owner, &pid) == .success ? pid : nil
     }
 }

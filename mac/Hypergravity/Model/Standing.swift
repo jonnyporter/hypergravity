@@ -36,6 +36,11 @@ struct Standing {
         ))
         // The card of work in another app has its own buttons, so no second row asks the same.
         if approval.flatMap(ComputerQuestion.init) != nil { row = nil }
+        // It goes on by itself once macOS allows it, so the filled button is the way to that.
+        if socket.computer.state?.waitsFor == .permission, case var .step(step)? = row?.next, step.action == .answer {
+            step.isQuiet = true
+            row?.next = .step(step)
+        }
         if app.activeApps.contains(where: { $0.session == session.id }) {
             if row?.next?.action == .stop { row?.next = nil }
             row?.also.removeAll { $0.action == .stop }

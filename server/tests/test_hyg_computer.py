@@ -51,7 +51,7 @@ class Terminal:
             data = {"pending_approvals": [approval(asking.use_app(APP))], "pending_questions": [WAIT],
                     "messages": [{"tool_calls": [{"id": "who", "name": "hand_over"}]}]}
         elif path in ("/api/computer", "/api/computer/permissions"):
-            data = {"is_there": True, "permissions": [{"name": "accessibility", "text": "Let it read.", "is_needed": True}]}
+            data = {"is_there": True, "is_on": True, "permissions": [{"name": "accessibility", "text": "Let it read.", "is_needed": True}]}
         elif path == "/api/computer/apps":
             data = {"apps": [APP.as_data()]}
         elif path in (PATH, PATH + "/allowed/" + APP.id, PATH + "/allowed/" + GRANT):
@@ -79,7 +79,11 @@ async def terminal() -> AsyncIterator[Terminal]:
 
 async def test_permissions_and_switch(terminal: Terminal) -> None:
     assert "hyg computer" in HELP
-    assert "accessibility  needed" in await terminal.run()
+    shown = await terminal.run()
+    assert "accessibility  needed" in shown and "On" in shown.splitlines()[0]
+    for switch in ("--on", "--off"):
+        await terminal.run("--all", switch)
+        assert terminal.sent[-1] == ("PATCH", "/api/computer", {"is_on": switch == "--on"})
     assert await terminal.run("--ask", "screen")
     assert terminal.sent[-1] == ("POST", "/api/computer/permissions", {"ask": "screen"})
     assert "Invoices" in await terminal.run("--apps", "In")
@@ -115,7 +119,7 @@ async def test_go_on_answers_with_the_option_in_the_question(terminal: Terminal,
 
 @pytest.mark.parametrize("args", [
     ["--answer", "other", "approve"], ["--answer", "ask1", "approve_hook"], ["--answer", "q1", "go-on"],
-    ["--go-on", "ask1"], ["--on", "--off"], ["--project"], ["--allow", ".."], ["--last", "2001"], ["--ask", "screen"],
+    ["--go-on", "ask1"], ["--on", "--off"], ["--all"], ["--all", "--on"], ["--project"], ["--allow", ".."], ["--last", "2001"], ["--ask", "screen"],
 ])
 async def test_a_mistake_grants_nothing(terminal: Terminal, args: list[str]) -> None:
     with pytest.raises(HygProblem):

@@ -46,6 +46,7 @@ _ROUTES = {
     "GET /api/computer/grants": _HERE,
     "POST /api/computer/revoke": _HERE,
     "GET /api/computer": 200,
+    "PATCH /api/computer": 422,
     "POST /api/computer/permissions": _HERE,
     "GET /api/computer/apps": 503,
     "GET /api/sessions/{session_id}/computer": 404,

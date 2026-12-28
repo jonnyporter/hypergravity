@@ -19,6 +19,7 @@ from starlette.datastructures import QueryParams
 from starlette.routing import Match
 
 from .. import git_work, words
+from ..computer.tools import COMPUTER_TOOLS
 from ..git_run import GitProblem
 from ..rights import allow, caller_rights, require_rights, route_scopes
 from ..terminal_api import require_terminal_access
@@ -132,6 +133,12 @@ class Confirmations:
             record = request.app.state.work.record_of(session.id)
             target = record and record.target or await git_work._main_branch(session.workspace_path)
             kind = "commit" if branch and branch == target else None
+        if kind == "apps" and "session_id" in params and request.app.state.computer.allowed.is_on_here:
+            # Only back to what holds for every session. Which app it may use is asked in any case.
+            kind = None
+        if kind == "all_edits" and (asked := await request.app.state.db.get_approval(params["approval_id"])):
+            # For an app this is the plain yes to the question that is on the screen, and it ends with the session.
+            kind = None if asked["tool_name"] in COMPUTER_TOOLS else kind
         if kind == "external":
             row = await request.app.state.db.get_external_mcp_request(params["id"])
             kind = "merge" if row and row["kind"] == "bring_in" else None

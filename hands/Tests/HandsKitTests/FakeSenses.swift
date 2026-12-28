@@ -38,6 +38,7 @@ final class FakeSenses: Senses, @unchecked Sendable {
     var idle: Double { now.idle }
     var sinceClick: Double { now.sinceClick }
     var pointer: CGPoint { now.pointer }
+    func app(at point: CGPoint) -> pid_t? { nil }
     var isEscapeDown: Bool { now.isEscapeDown }
     var isCommandDown: Bool { now.isCommandDown }
     var isLocked: Bool { now.isLocked }

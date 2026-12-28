@@ -50,6 +50,9 @@ USE_APP: Sentence = "It can read its windows and work in them. It asks again bef
 # The answers, in this order. The first holds until the work on this message is over, the second as long as the session
 # is there, the third for every session in the same project folder, and the person can take it back in the settings.
 ONCE: Button = "This time"
+# In place of the first two in the question for an app, because three buttons are quicker to read than four. It holds as long
+# as the session is there.
+ALLOW: Button = "Allow"
 FOR_THE_TASK: Button = "In this session"
 IN_THE_PROJECT: Button = "Always here"
 NO: Button = "Don't allow"
@@ -219,9 +222,10 @@ def please_do(app: str, what: str) -> Sentence:
 # macOS keeps all keys for a password field while somebody types in it, in any app. The agent waited for a minute.
 PASSWORD_IS_TYPED: Sentence = "A password field is in use, so macOS lets nobody else type. Leave the field, then go on."
 
-# macOS has not allowed it to work in other apps yet. The screen leads to the place in the settings of macOS. This
+# macOS has not allowed it to work in other apps yet. macOS shows its own question on the Mac at the same moment, and a
+# button beside this one leads to the switch in the settings. The work goes on by itself as soon as it is switched on. This
 # happens once, the first time an agent uses an app.
-NEEDS_PERMISSION: Sentence = "macOS has to allow Hypergravity Hands to work in other apps. Switch it on in the settings, then go on."
+NEEDS_PERMISSION: Sentence = "To work in your apps, Hypergravity Hands needs a yes from macOS once. Switch it on in the settings of your Mac."
 
 # ---------------------------------------------------------------- what it does right now, beside the session
 
@@ -303,9 +307,13 @@ def may(kind: str, name: str) -> Line:
 # The two switches of macOS, with a button beside each that brings up the question of macOS. The first one is needed for
 # everything, the second only for pictures.
 PERMISSIONS: dict[str, tuple[Line, Sentence]] = {
-    "accessibility": ("Work in other apps", "macOS calls this Accessibility. Without it no agent can use another app."),
-    "screen": ("See windows of other apps", "macOS calls this Screen Recording. Without it there are no pictures, only words."),
+    "accessibility": ("Use your apps", "macOS calls this Accessibility. Without it no agent can use another app."),
+    "screen": ("See their windows", "macOS calls this Screen Recording. Without it there are no pictures, only words."),
 }
+
+# In the list of everything that is always allowed, in place of a project folder: what was said in work that belongs to no
+# project. It holds for all such work. 40 characters at most.
+WITHOUT_PROJECT: Line = "Work without a project"  # words: draft
 
 # When somebody wants to see the window it works in, and there is none right now.
 NO_WINDOW: Sentence = "It works in no window right now."

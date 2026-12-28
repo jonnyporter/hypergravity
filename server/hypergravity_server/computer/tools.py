@@ -38,8 +38,10 @@ _LIST_APPS = _tool(
 )
 _LOOK = _tool(
     "app_look",
-    "See a window of an app as a list of numbered things, as it is right now. Starts the app in the background if needed. "
-    "Without app it is the window you used last. Look again when you are not sure; after a step you are told what changed.",
+    "Work in an app on this Mac, such as Notes, Numbers or Mail: see one of its windows as a list of numbered things, as it is "
+    "right now. For when the person names an app or wants what only an app can do, instead of osascript or a screenshot. "
+    "Starts the app in the background if needed. Without app it is the window you used last. Look again when you are not "
+    "sure; after a step you are told what changed.",
     app=(str, "The name of the app, such as Numbers."),
     window=(int, "The number of another window of this app."),
     file=(str, "Open this file in the app first. A path in the project, or a whole path."),
@@ -139,6 +141,8 @@ _WORK_LIST = _tool(
 DEFINITIONS = [
     _LIST_APPS, _LOOK, _PRESS, _WRITE, _CHOOSE, _SCROLL, _KEYS, _DRAG, _WAIT, _SCRIPT, _PICTURE, _HAND_OVER, _WORK_LIST,
 ]  # fmt: skip
+# Enough to begin with. The others come with the first look.
+WAY_IN = (_LIST_APPS, _LOOK)
 COMPUTER_TOOLS = frozenset(tool["function"]["name"] for tool in DEFINITIONS)
 # What each step is called in the record and in the language of the hands.
 STEPS = {

@@ -4623,6 +4623,8 @@ SURE_UNDO = {
     "copy": _i.Word("sure.undo.copy", "The conversation won’t be deleted. The copy can’t be restored here."),  # words: draft
 }
 
+# The same switch for the whole Mac, on the settings page.
+SURE_APPS_HERE = _i.Word("SURE_APPS_HERE", "You can turn this off in Settings.")  # words: draft
 SURE_NO_UNDO = _i.Word("SURE_NO_UNDO", "This can’t be undone.")  # words: draft
 SURE_UNDO_SESSION = _i.Word("SURE_UNDO_SESSION", "Use “Undo” before the session is deleted.")  # words: draft
 SURE_CHANGED = _i.Word("SURE_CHANGED", "The action or its target changed. Review the new details.")  # words: draft

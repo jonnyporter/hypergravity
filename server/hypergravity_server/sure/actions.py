@@ -98,7 +98,7 @@ CONDITIONAL = {
     "POST /api/rules/pause-all", "POST /api/agents/mcp/requests/{id}",
     "POST /api/sessions/{session_id}/do", "POST /api/approvals/{approval_id}",
     "POST /api/sessions/{session_id}/request/{action}", "POST /api/sessions/{session_id}/git/commit",
-    "PATCH /api/sessions/{session_id}/computer", "PATCH /api/project", "POST /api/pairing",
+    "PATCH /api/sessions/{session_id}/computer", "PATCH /api/computer", "PATCH /api/project", "POST /api/pairing",
     "POST /api/rules", "POST /api/rules/{rule_id}/enable", "POST /api/models/downloads/{id}",
     "POST /api/sessions/{session_id}/checks", "POST /api/sessions/{session_id}/setup/retry",
     "POST /api/project/actions/{action_id}/run", "POST /api/project/actions",

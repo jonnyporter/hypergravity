@@ -246,6 +246,7 @@ class Helping:
                 sandbox_policy=session.sandbox_policy,
                 helper_of=session.id,
             )
+            runner.without_apps(helper.id)
             help = Help(id=helper.id, asked_by=session.id, who=who, folder=session.workspace_path, reads_only=reads_only)
             help.answer = asyncio.create_task(self._see_through(help, _message(task, reads_only), session))
             self._helps[help.id] = help

@@ -7,11 +7,12 @@ import Testing
         "com.apple.keychainaccess", "com.apple.Passwords", "com.1password.1password", "com.bitwarden.desktop", "com.apple.Terminal",
         "com.googlecode.iterm2", "com.mitchellh.ghostty", "com.apple.dt.Xcode", "com.microsoft.VSCode", "com.jetbrains.intellij",
         "com.apple.ScriptEditor2", "com.apple.shortcuts", "net.oovra.hypergravity.mac", "net.oovra.hypergravity.hands", "net.oovra.deckel",
-        "com.apple.loginwindow", "com.apple.SecurityAgent", "com.apple.dock",
+        "com.apple.loginwindow", "com.apple.SecurityAgent", "com.apple.dock", "com.anthropic.claudefordesktop", "com.openai.codex",
+        "com.google.antigravity", "ai.elementlabs.lmstudio",
     ])
     func neverOffers(_ id: String) { #expect(Rules.isNever(id: id)) }
 
-    @Test(arguments: ["First National Bank", "My Wallet", "PayPal", "Company Authenticator", "Password Safe"])
+    @Test(arguments: ["First National Bank", "My Wallet", "PayPal", "Company Authenticator", "Password Safe", "Some Terminal", "Claude", "OpenCode"])
     func neverOffersByName(_ name: String) { #expect(Rules.isNever(id: "com.example.app", name: name)) }
 
     @Test(arguments: [("com.apple.mail", "Mail"), ("com.apple.iWork.Numbers", "Numbers"), ("com.example.food", "Foodbanking"), ("com.apple.finder", "Finder")])

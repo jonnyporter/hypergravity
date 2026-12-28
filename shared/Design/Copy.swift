@@ -726,7 +726,7 @@ enum Copy {
         static var startsIn: String { tr("Freely.startsIn", "New sessions start in") } // words: draft
         static var confirmLabel: String { tr("Freely.confirmLabel", "Confirm") } // words: draft
         static var bypassLabel: String { tr("Freely.bypassLabel", "Bypass") } // words: draft
-        static var bypass: String { tr("Freely.bypass", "Works without asking and can read anything you can.") } // words: draft
+        static var bypass: String { tr("Freely.bypass", "Works without asking and can read anything you can. In other apps it asks which one, and before it sends or deletes.") } // words: draft
         static func review(_ name: String) -> String { tr("Freely.reviewer", "{1} reviews each step. Hypergravity takes over if needed.", name) } // words: draft
         static var pi: String { tr("Freely.pi", "Pi has no permission checks.") } // words: draft
 
@@ -5391,6 +5391,15 @@ enum Copy {
         static var stopAll: String { tr("Computer.stopAll", "Stop all") } // words: draft
         static var switchName: String { tr("Computer.switchName", "Work in other apps") }
         // words: draft
+        /// Where: below the switch for the whole Mac, on the settings page “Other apps”. When: it is on, as it is from the start.
+        static var onHere: String { tr("Computer.onHere", "Agents can work in your apps in every session. They ask before they use an app.") }
+        // words: draft
+        /// Where: above the two permissions of macOS on the same page. Longest: 30.
+        static var fromMacOS: String { tr("Computer.fromMacOS", "What macOS allows") }
+        // words: draft
+        /// Where: the same place, while it is off.
+        static var offHere: String { tr("Computer.offHere", "Agents can’t see or use your apps.") }
+        // words: draft
         static var switchOff: String { tr("Computer.switchOff", "The agent can’t see or use your apps.") }
         // words: draft
         static var switchOn: String { tr("Computer.switchOn", "The agent can work in apps you allow. It asks before each one.") }
@@ -5453,6 +5462,9 @@ enum Copy {
         static var allow: String { tr("Computer.allow", "Allow") }
         // words: draft
         static var openSettings: String { tr("Computer.openSettings", "Set up") }
+        // words: draft
+        /// Where: button on the Mac, below “To work in your apps, Hypergravity Hands needs a yes from macOS once.” Longest: 28.
+        static var macSettings: String { tr("Computer.macSettings", "Open Mac settings") }
         // words: draft
         static var always: String { tr("Computer.always", "Always allowed") }
         // words: draft
@@ -11981,6 +11993,8 @@ extension Copy {
         /// Where: the same place when nothing goes on there yet, above up to three ideas. Longest: 40.
         static var ideas: String { tr("StartPage.ideas", "Ideas to start with") }  // words: draft
         /// Where: starting points without a project, and what they write into the box. Some texts end where the person goes on.
+        static var app: String { tr("StartPage.app", "Work in an app") }  // words: draft
+        static var appText: String { tr("StartPage.appText", "Open Notes and") + " " }  // words: draft
         static var document: String { tr("StartPage.document", "Write a document") }  // words: draft
         static var documentText: String { tr("StartPage.documentText", "Write a document about") + " " }  // words: draft
         static var table: String { tr("StartPage.table", "Make a table") }  // words: draft

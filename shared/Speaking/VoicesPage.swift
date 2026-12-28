@@ -86,7 +86,16 @@ struct VoicesFoot: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let problem = voices.problem ?? voices.now?.why { WorkProblem(text: problem) }
+            if let problem = voices.problem {
+                WorkProblem(text: problem)
+            } else if let why = voices.now?.why {
+                // That this Mac can't have them is a fact, and nothing went wrong.
+                if voices.now?.state == .unavailable {
+                    Text(why).type(Sized.note).foregroundStyle(HG.muted).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    WorkProblem(text: why)
+                }
+            }
             switch voices.now?.state {
             case .missing: get
             case .coming: coming

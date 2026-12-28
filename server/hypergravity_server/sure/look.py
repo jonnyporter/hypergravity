@@ -323,6 +323,9 @@ async def look(
         view.leftovers = await asyncio.to_thread(CommandRegistry.shared().leftovers)
         view.seen.append(view.leftovers)
         view.facts.append(words.LEFT_COMMANDS)
+    if kind == "apps" and "session_id" not in path:
+        view.subject = _short(get_hostname())
+        view.undo = words.SURE_APPS_HERE
     if kind == "states":
         view.facts.append(words.READ_AGAIN)
     if kind == "pack_git":
@@ -611,11 +614,12 @@ async def look(
         view.afterwards = words.SURE_AFTER_COPY
         view.facts.append(view.afterwards)
     specific = path.get("what") or (body.get("model_id") if kind == "model" else None)
-    if kind == "revoke_app" and body.get("owner"):
+    # Without an owner in it, it is the route of one session. An empty one is the work without a project.
+    if kind == "revoke_app" and "owner" in body:
         specific = body.get("what")
         owner, until = str(body["owner"]), str(body.get("until"))
         session = await state.db.get_session(owner, include_deleted=True) if until != "project" else None
-        view.facts.append(_short(session.title if session else owner))
+        view.facts.append(_short(session.title if session else owner or computer_words.WITHOUT_PROJECT))
         duration = {"run": computer_words.ONCE, "session": computer_words.FOR_THE_TASK,
                     "project": computer_words.IN_THE_PROJECT}
         view.facts.append(duration.get(until, ""))
