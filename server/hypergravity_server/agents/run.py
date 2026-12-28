@@ -513,6 +513,8 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         )
         if is_handover_turn:
             body = scrub(body)
+        if new and (note := turn.apps_note()):
+            body = f"{body}\n\n({note})"
 
         def _full(earlier: str) -> str:
             return "\n\n".join(part for part in (agreed_text, earlier + body) if part)

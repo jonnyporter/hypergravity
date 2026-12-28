@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tomllib
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -12,8 +13,9 @@ from support.fake_hands import Stage
 from test_agents import EVERYONE, Desk, desk  # noqa: F401
 
 from hypergravity_server import tools
+from hypergravity_server.agents import codex
 from hypergravity_server.agents.bridge import PermissionBridge
-from hypergravity_server.agents.turn import AgentTurn
+from hypergravity_server.agents.turn import AgentTurn, _steers_apps
 from hypergravity_server.computer.computer import Computer
 from hypergravity_server.computer.hands import Hands
 from hypergravity_server.computer.tools import COMPUTER_TOOLS, PROMPT
@@ -208,3 +210,43 @@ async def test_only_the_desk_may_use_apps_and_mail_makes_uploads_ask(desk: Desk,
         assert not await wait
     finally:
         rt.active_run_id = None
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
+async def test_an_agent_learns_with_the_message_that_it_got_the_mac(desk: Desk, stage: Stage, agent: str) -> None:
+    computer = desk.runner.computer
+    assert computer is not None
+    session = await desk.session(agent)
+
+    def told() -> str:
+        return json.dumps(desk.notes("prompt") + desk.notes("params"))
+
+    computer.take_over(session.id, "com.example.form")
+    assert await desk.says(session, "Fill this in") == "completed"
+    assert "The person gave you this Mac" in told() and "In front now: com.example.form" in told()
+    # It was given for one message.
+    before = told().count("The person gave you this Mac")
+    assert await desk.says(session, "And now the next one") == "completed"
+    assert told().count("The person gave you this Mac") == before
+
+
+async def test_codex_comes_without_its_own_way_into_apps(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[list[str]] = []
+
+    async def start(args: list[str], **_: object) -> None:
+        started.append(args)
+        raise OSError
+
+    monkeypatch.setattr(codex.AgentProcess, "start", start)
+    with pytest.raises(OSError):
+        await codex.start_codex("/codex", {}, "/", None, None)
+    assert started[0][:3] == ["/codex", "app-server", "-c"]
+    off = tomllib.loads(started[0][3])["plugins"]
+    assert off and all(plugin == {"enabled": False} for plugin in off.values())
+
+
+@pytest.mark.parametrize(("server", "tool", "steers"), [
+    ("cua_repl", "js", True), ("computer-use", "left_click", True), (None, "computer", True), ("notes", "js", False),
+])
+def test_an_agents_own_way_into_apps_is_known(server: str | None, tool: str, steers: bool) -> None:
+    assert _steers_apps(server, tool) is steers

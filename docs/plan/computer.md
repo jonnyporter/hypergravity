@@ -254,7 +254,8 @@ The second way to work in apps. A person presses the shortcut (Option, Shift and
 - The hands bring the window to the front before a step, and take the pointer to the thing in less than a tenth of a second, so that the person sees where the work goes on. The step itself is still done by name where that is possible, because that is quicker and never misses.
 - The person has the Mac back as soon as they move the pointer a little (24 points within 0.6 seconds), click, or press a key. The step waits, and goes on after "Go on". Escape ends the work. What they do to press a button of Hypergravity's own does not count: after each answer their hand first has to rest. A hand that goes on moving for 2.5 seconds means it.
 - What the hands do with the pointer is never taken for the person, because macOS counts only what comes from a device.
-- `app_look` without an app shows what the person had in front when they asked.
+- `app_look` without an app shows what the person had in front when they asked. That the Mac was given away, and what was in front, stands with the message itself: an agent reads what a server of tools says about itself once, or not at all.
+- There is one way into apps in a session. Codex brings one of its own, which it approves by itself. It is left out when Hypergravity starts Codex, without a change to the person's settings, because what they chose for an app and the apps that stay closed would not hold there.
 - As long as the switch is off or macOS does not allow it yet, the small window says so and has the one button that helps, in place of the field.
 
 ## The language of the hands

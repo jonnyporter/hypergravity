@@ -946,8 +946,9 @@ struct FileRow: View {
                         Text(verbatim: isOpen ? file.path : file.fileName)
                             .type(.mono)
                             .foregroundStyle(HG.ink)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .truncationMode(isOpen ? .head : .middle)
                         if !isOpen {
                             Text(reasonText ?? note(diff))
                                 .type(.label)
