@@ -38,6 +38,7 @@ struct HomeScreen: View {
             }
         }
         .screen()
+        .modifier(CloudList(client: appState.apiClient, visible: isOnTop))
         .task(id: scenePhase == .active && isOnTop) {
             guard scenePhase == .active, isOnTop else { return }
             if !hasLoadedHome {
@@ -241,6 +242,10 @@ private struct BusyHome: View {
                     .buttonStyle(.quiet(HG.accentText, .body, alignment: .leading))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                PhoneCloudRows(excluding: groups.compactMap { group in
+                    if case let .project(path) = group.kind { return path }
+                    return nil
+                })
                 ForEach(groups) { group in
                     groupSection(
                         group,
@@ -331,6 +336,7 @@ private struct BusyHome: View {
             .padding(.bottom, isCollapsed ? 0 : 8)
 
         if !isCollapsed {
+            if case let .project(path) = group.kind { PhoneCloudRows(folder: path) }
             ForEach(Array(entries.enumerated()), id: \.element.id) { _, entry in
                 entryRows(entry, firstActionableID: firstActionableID)
             }
@@ -2374,6 +2380,21 @@ private struct LoadingHome: View {
     }
 }
 
+private struct PhoneCloudRows: View {
+    @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var navigator: Navigator
+    @EnvironmentObject private var tipJar: TipJarManager
+    var folder: String?
+    var excluding: [String] = []
+
+    var body: some View {
+        CloudRows(client: app.apiClient, folder: folder, excluding: excluding) { session in
+            navigator.openSession(session, in: app, tipJar: tipJar)
+            Task { await app.refreshSessions() }
+        }
+    }
+}
+
 // MARK: - Without sessions
 
 /// The box to write in is the home screen until there is a list.
@@ -2388,6 +2409,7 @@ private struct EmptyHome: View {
         FirstMessage(draft: first.open, isOnTop: isOnTop, typesAtOnce: false) {
             VStack(alignment: .leading, spacing: 0) {
                 HomeMacCheck()
+                PhoneCloudRows()
                 if RulesPhoneEntry.showsInEmptyHome(isSupported: appState.supportsRules, overview: appState.rulesOverview) {
                     HomeRulesRow(summary: appState.rulesSummary, hasBottomRule: true) { navigator.open(.rules) }
                 }

@@ -44,6 +44,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
     /// Where documents go before their message. An older helper takes none, and gets their names.
     var documents: (any GivenService)? = nil
     /// What a model on this Mac gets ready for while the words are typed.
+    var textOnly = false
     var coming: ComingMessage? = nil
     let onSend: () -> Void
     @ViewBuilder let choices: Choices
@@ -253,7 +254,9 @@ struct MessageBox<Choices: View, Actions: View>: View {
 
     private var footerActions: some View {
         HStack(spacing: 4) {
-            IconButton(.attach, Copy.Box.attach) { chooseFiles() }
+            IconButton(.attach, textOnly ? Copy.Cloud.textOnly : Copy.Box.attach) {
+                if textOnly { problem = Copy.Cloud.textOnly } else { chooseFiles() }
+            }
             if let attachments { captureButton(attachments) }
             if let voice {
                 VoiceMicControl(
@@ -403,6 +406,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
     // MARK: - Pictures and files
 
     private func add(_ data: [Data]) {
+        guard !textOnly else { problem = Copy.Cloud.textOnly; return }
         Task {
             for picture in data {
                 guard pictures.count < Self.mostPictures else {
@@ -425,6 +429,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
 
     /// Pictures and documents are attached. Of a folder, and of what lies where the agent works, the name goes into the text.
     private func add(files: [URL]) {
+        guard !textOnly else { problem = Copy.Cloud.textOnly; return }
         var names: [String] = [], given: [GivenFile] = []
         let room = GivenFile.most - PastedDraft(text).given.count
         problem = nil

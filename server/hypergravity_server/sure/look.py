@@ -328,6 +328,12 @@ async def look(
         view.facts.extend([view.subject, _short(get_hostname()), words.SURE_CONTROL if body.get("mode") == "control" else words.SURE_SEE])
         view.seen.append((row.get("rights"), row.get("kind"), state.screen.version(device)))
         view.undo = words.SURE_SCREEN_END
+    if route == "/api/cloud/push":
+        folder = body.get("folder")
+        if not isinstance(folder, str) or not os.path.isabs(folder):
+            raise HTTPException(422, words.SURE_UNAVAILABLE)
+        view.facts.append(_short(Path(folder).name))
+        await _tree(os.path.realpath(folder), view)
     if kind == "stop_left":
         view.leftovers = await asyncio.to_thread(CommandRegistry.shared().leftovers)
         view.seen.append(view.leftovers)

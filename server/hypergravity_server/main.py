@@ -1622,6 +1622,7 @@ def create_app(
         from .localmodels.routes import register_model_routes
         from .phone_import import register_phone_import_routes
         from .places.api import register_places_routes
+        from .places.cloud import register_cloud_routes
         from .project_api import register_project_routes
         from .screen import register_screen_routes
         from .speaking_api import register_speaking_routes
@@ -1640,6 +1641,7 @@ def create_app(
         register_model_routes(app, require_auth, require_this_mac)
         register_keys_routes(app, require_auth, require_this_mac)
         register_phone_import_routes(app, require_auth)
+        register_cloud_routes(app, require_auth)
         register_places_routes(app, require_auth, require_this_mac, socket_is_allowed)
         register_speaking_routes(app, require_auth)
         register_voice_routes(app, require_auth)

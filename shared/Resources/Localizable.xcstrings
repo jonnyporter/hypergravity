@@ -57318,6 +57318,534 @@
           }
         }
       }
+    },
+    "Cloud.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac"
+          }
+        }
+      }
+    },
+    "Cloud.cloud": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude’s cloud"
+          }
+        }
+      }
+    },
+    "Cloud.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Claude’s cloud for this project?"
+          }
+        }
+      }
+    },
+    "Cloud.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start in cloud"
+          }
+        }
+      }
+    },
+    "Cloud.privacy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anthropic receives your messages and repository and branch names. Claude can read pushed code and uses your plan and cloud permissions."
+          }
+        }
+      }
+    },
+    "Cloud.stay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local edits and unpushed commits stay on this Mac."
+          }
+        }
+      }
+    },
+    "Cloud.history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its history holds a file that may contain keys."
+          }
+        }
+      }
+    },
+    "Cloud.missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Push this branch to GitHub first."
+          }
+        }
+      }
+    },
+    "Cloud.check": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t check this branch. Check GitHub access on the Mac."
+          }
+        }
+      }
+    },
+    "Cloud.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking GitHub…"
+          }
+        }
+      }
+    },
+    "Cloud.starting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting in Claude’s cloud…"
+          }
+        }
+      }
+    },
+    "Cloud.textOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude’s cloud takes text only. Remove attachments or choose This Mac."
+          }
+        }
+      }
+    },
+    "Cloud.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the project and your Claude sign-in."
+          }
+        }
+      }
+    },
+    "Cloud.offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t refresh cloud sessions. Trying again."
+          }
+        }
+      }
+    },
+    "Cloud.uncertain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude may have started. Check its page before sending again."
+          }
+        }
+      }
+    },
+    "Cloud.unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check GitHub"
+          }
+        }
+      }
+    },
+    "Cloud.home": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brought home"
+          }
+        }
+      }
+    },
+    "Cloud.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing pushed yet"
+          }
+        }
+      }
+    },
+    "Cloud.active": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Claude’s cloud"
+          }
+        }
+      }
+    },
+    "Cloud.another": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another branch"
+          }
+        }
+      }
+    },
+    "Cloud.branch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pushed branch"
+          }
+        }
+      }
+    },
+    "Cloud.bring": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bring home"
+          }
+        }
+      }
+    },
+    "Cloud.opened": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open local copy"
+          }
+        }
+      }
+    },
+    "Cloud.web": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Claude"
+          }
+        }
+      }
+    },
+    "Cloud.progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See replies or stop the session on Claude’s page."
+          }
+        }
+      }
+    },
+    "Cloud.choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the branch on Claude’s page before bringing it home."
+          }
+        }
+      }
+    },
+    "Cloud.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open the copy. Check the branch and GitHub access."
+          }
+        }
+      }
+    },
+    "Cloud.forget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget here"
+          }
+        }
+      }
+    },
+    "Cloud.forgetTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget this session here?"
+          }
+        }
+      }
+    },
+    "Cloud.forgetDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This only removes the row on this device. The session stays in Claude’s cloud."
+          }
+        }
+      }
+    },
+    "Cloud.delivery": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delivery is uncertain. Check Claude’s page before sending again."
+          }
+        }
+      }
+    },
+    "Cloud.countFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t count local changes."
+          }
+        }
+      }
+    },
+    "Cloud.follow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send a follow-up"
+          }
+        }
+      }
+    },
+    "Cloud.commit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} · last commit {2}"
+          }
+        }
+      }
+    },
+    "Cloud.branches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} branches changed"
+          }
+        }
+      }
+    },
+    "Cloud.both": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} and {2} stay on this Mac"
+          }
+        }
+      }
+    },
+    "Cloud.commits.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} commit"
+          }
+        }
+      }
+    },
+    "Cloud.commits.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} commits"
+          }
+        }
+      }
+    },
+    "Cloud.commits.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} commits"
+          }
+        }
+      }
+    },
+    "Cloud.commits.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} commits"
+          }
+        }
+      }
+    },
+    "Cloud.files.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} file"
+          }
+        }
+      }
+    },
+    "Cloud.files.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} files"
+          }
+        }
+      }
+    },
+    "Cloud.files.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} files"
+          }
+        }
+      }
+    },
+    "Cloud.files.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} files"
+          }
+        }
+      }
+    },
+    "Cloud.stays.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} stays on this Mac"
+          }
+        }
+      }
+    },
+    "Cloud.stays.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} stay on this Mac"
+          }
+        }
+      }
+    },
+    "Cloud.stays.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} stay on this Mac"
+          }
+        }
+      }
+    },
+    "Cloud.stays.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} stay on this Mac"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

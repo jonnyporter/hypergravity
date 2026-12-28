@@ -74,3 +74,5 @@ POST sessions/{}/asked sessions/{}/asked/fine
 
 # Local status report and a read of a fixed folder chosen on this Mac. Neither grants access.
 POST permissions permissions/folders
+# Explicit project consent at start, ordinary follow-ups and fetch into a new copy only.
+POST cloud/list cloud/start cloud/send cloud/bring

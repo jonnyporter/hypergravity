@@ -90,7 +90,7 @@ struct FirstMessage<More: View>: View {
     private var holeSize: CGFloat { somebody == .nobody ? 132 : min(230, max(148, (room - 330) * 0.6)) }
 
     private var acceptsAudio: Bool {
-        VoiceComposerPolicy.canRecordAudio(worker: worker, agents: appState.agents, models: models, isImportedPhoneSession: false)
+        !cloud.chosen && VoiceComposerPolicy.canRecordAudio(worker: worker, agents: appState.agents, models: models, isImportedPhoneSession: false)
     }
 
     private var source: DictationSource {
@@ -98,6 +98,7 @@ struct FirstMessage<More: View>: View {
     }
 
     private var canSend: Bool {
+        if cloud.chosen { return !draft.voice.isBusy && !isAddingPictures && cloud.canSend(draft.prompt) }
         let hasClip = draft.voice.state.attachedClip != nil
         guard !first.isStarting, !isAddingPictures, !draft.voice.isBusy, waiting == nil,
               !draft.voice.state.isAttachedClipUnsupported(acceptsAudio: acceptsAudio) else { return false }
@@ -105,8 +106,11 @@ struct FirstMessage<More: View>: View {
         return message.hasContent || hasClip && worker != nil && appState.isConnected
     }
 
+    @State private var cloud = CloudStart()
+
     var body: some View {
-        ScreenPage(fills: said == nil) {
+        let box = localBox
+        return ScreenPage(fills: said == nil) {
             VStack(alignment: .leading, spacing: 0) {
                 if let said {
                     // About where it stands in the conversation.
@@ -141,11 +145,15 @@ struct FirstMessage<More: View>: View {
         .background {
             if hasHole, let said { HoleBehind(leaves: true, isRead: HoleBehind.coversMuch(said.message)) }
         }
-        .disabled(first.isStarting)
+        .modifier(CloudPresentation(start: cloud, client: appState.apiClient, folder: folder, text: $draft.prompt) { session in
+            navigator.openSession(session, in: appState, tipJar: tipJar)
+            Task { await appState.refreshSessions() }
+        })
+        .disabled(first.isStarting || cloud.busy)
         .looksForKeys(in: draft.prompt, keys)
         .getsModelReady(
             for: ComingMessage(worker: worker, folder: folder, mode: mode, effort: draft.effort, contextLength: draft.context),
-            text: draft.prompt, client: isActive && !first.isStarting ? appState.apiClient : nil
+            text: draft.prompt, client: !cloud.chosen && isActive && !first.isStarting ? appState.apiClient : nil
         )
         .background {
             if let work = appState.modelsWork { ModelsWorkWatcher(work: work, isActive: isActive && somebody == .nobody && waiting == nil) }
@@ -187,7 +195,7 @@ struct FirstMessage<More: View>: View {
                     onShowModels: { navigator.open(.mac) }
                 ) { draft.worker = $0 }
             case .folder:
-                FolderSheet(draft: draft, folder: folder, folders: folders, hasGit: hasGit) { navigator.open(.folder(draft)) }
+                FolderSheet(draft: draft, folder: folder, folders: folders, hasGit: hasGit && !cloud.chosen) { navigator.open(.folder(draft)) }
             }
         }
     }
@@ -256,7 +264,7 @@ struct FirstMessage<More: View>: View {
     /// it stands above the keyboard.
     private var isBoxFirst: Bool { typeSize.isAccessibilitySize || heightClass == .compact }
 
-    private var box: some View {
+    private var localBox: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let notice = night.notice {
                 NoticeLine(text: notice, isProblem: night.failed) { night.notice = nil }
@@ -268,33 +276,23 @@ struct FirstMessage<More: View>: View {
             if let client = appState.apiClient {
                 KeyNotice(text: $draft.prompt, keys: keys, env: PhoneFiles.of(client).env(.project(folder)), onSend: send)
             }
-            VStack(alignment: .leading, spacing: 0) {
+            PhoneStartBox(cloud: cloud, text: said.inBox($draft.prompt), draft: $draft.prompt,
+                          focus: $isTyping, room: room, voice: draft.voice, source: source, acceptsAudio: acceptsAudio,
+                          label: first.isStarting ? Copy.Screen.labelStarting : worker == nil ? Copy.FirstStart.startWhenReady : Copy.Screen.labelStart,
+                          filled: somebody != .nobody, tonight: tonight, canSend: canSend && !night.saving,
+                          send: send, queueTonight: queueTonight) {
                 VoiceStatusStrip(voice: draft.voice, draft: $draft.prompt, acceptsAudio: acceptsAudio, source: source)
                 if !said.inBox($draft.pictures).wrappedValue.isEmpty || isAddingPictures { pictures }
                 PasteFiles(draft: said.inBox($draft.prompt))
-                field
-                chips.padding(.top, 10)
+            } choices: { level in
+                freely
+                who(level: level)
+            } ordinaryAttach: {
+                ordinaryAttach
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 12)
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .raisedCard(radius: 18, held: isTyping)
+            CloudNotice(start: cloud)
         }
         .keepsKeyboard()
-    }
-
-    private var field: some View {
-        TextField("", text: PastedDraft.field(said.inBox($draft.prompt)), prompt: Text(Copy.FirstStart.prompt).foregroundStyle(HG.dim), axis: .vertical)
-            .type(.body)
-            .foregroundStyle(HG.ink)
-            .tint(HG.accent)
-            // Above the keyboard of a low display there has to be room for what stands below it as well.
-            .lineLimit(1...(typeSize.isAccessibilitySize || room < 400 ? 3 : 6))
-            .fixedSize(horizontal: false, vertical: true)
-            .focused($isTyping)
-            .textFieldStyle(.plain)
-            .accessibilityLabel(Copy.Screen.labelMessage)
     }
 
     private func waitingLine(_ queued: QueuedStart) -> some View {
@@ -338,47 +336,9 @@ struct FirstMessage<More: View>: View {
         .padding(.bottom, 12)
     }
 
-    /// What goes along at the left, who works in the middle, and at the right what sends.
-    @ViewBuilder
-    private var chips: some View {
-        if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                // Large type takes as many lines as it needs.
-                Flow(spacing: 14) {
-                    freely
-                    who(level: true)
-                }
-                HStack(spacing: 0) {
-                    attach
-                    Spacer(minLength: 0)
-                    buttons
-                }
-            }
-        } else {
-            HStack(spacing: 0) {
-                attach.padding(.trailing, 3)
-                ViewThatFits(in: .horizontal) {
-                    names(level: true)
-                    // The level gives way first. The sheet behind the name says it too.
-                    names(level: false)
-                    names(level: false).frame(idealWidth: 100, maxWidth: .infinity, alignment: .leading)
-                }
-                Spacer(minLength: 0)
-                buttons.padding(.leading, -3)
-            }
-        }
-    }
-
-    private var attach: some View {
+    private var ordinaryAttach: some View {
         AttachButton(documents: appState.takesDocuments, seesPictures: worker?.seesPictures(models: models) != false,
                      draft: $draft.prompt, pictures: $draft.pictures, isAddingPictures: $isAddingPictures) { picturesProblem = $0 }
-    }
-
-    private func names(level: Bool) -> some View {
-        HStack(spacing: 14) {
-            freely
-            who(level: level)
-        }
     }
 
     private var freely: some View {
@@ -420,18 +380,6 @@ struct FirstMessage<More: View>: View {
         .accessibilityLabel(Copy.StartPage.work(in: name))
     }
 
-    private var buttons: some View {
-        HStack(spacing: 0) {
-            VoiceMicControls(voice: draft.voice, draft: $draft.prompt, acceptsAudio: acceptsAudio, source: source)
-            SendButton(label: first.isStarting ? Copy.Screen.labelStarting : worker == nil ? Copy.FirstStart.startWhenReady : Copy.Screen.labelStart,
-                       isFilled: somebody != .nobody, isForTonight: tonight, action: send)
-                .keyboardShortcut(.return, modifiers: .command)
-                .contextMenu { Button(Copy.Night.queueForTonight, systemImage: "moon") { queueTonight() } }
-                .disabled(!canSend || night.saving)
-        }
-        .fixedSize()
-    }
-
     private func open(_ choice: Choice) {
         isTyping = false
         self.choice = choice
@@ -451,6 +399,16 @@ struct FirstMessage<More: View>: View {
 
     private func send() {
         guard canSend, !night.saving else { return }
+        if cloud.chosen {
+            guard draft.pictures.isEmpty, draft.voice.state.attachedClip == nil else {
+                cloud.problem = Copy.Cloud.textOnly
+                return
+            }
+            let message = draft.prompt
+            guard keys.maySend(message) else { return }
+            cloud.send(message) { if draft.prompt == message { draft.prompt = "" } }
+            return
+        }
         if tonight { queueTonight(); return }
         if let worker, appState.isConnected {
             guard keys.maySend(draft.prompt) else { return }

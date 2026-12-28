@@ -29,6 +29,12 @@ from tests.test_server import MockLMStudioClient
 _HERE = 403
 _SESSION = "/api/sessions/{session_id}"
 _ROUTES = {
+    "GET /api/cloud/folders": 200,
+    "POST /api/cloud/list": 422,
+    "POST /api/cloud/push": 422,
+    "POST /api/cloud/start": 422,
+    "POST /api/cloud/send": 422,
+    "POST /api/cloud/bring": 422,
     "GET /api/project/icon": 422,
     "POST /api/project/icon": 422,
     "GET /api/snippets": 200,

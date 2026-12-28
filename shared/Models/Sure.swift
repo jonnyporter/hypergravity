@@ -202,6 +202,7 @@ struct Sure: Decodable, Equatable, Sendable {
         "POST /api/sessions/{}/git/incoming": { _, _ in Choice(action: Copy.Main.takeIn) },
         "POST /api/sessions/{}/git/bring-back": { _, _ in Choice(action: Copy.Sure.merge) },
         "POST /api/sessions/{}/git/pull-request": { _, _ in Choice(action: Copy.Sure.pull) },
+        "POST /api/cloud/push": { _, _ in Choice(action: Copy.Sure.push) },
         "POST /api/sessions/{}/git/push": { _, _ in Choice(action: Copy.Sure.push) },
         "POST /api/sessions/{}/land": { _, _ in Choice(action: Copy.Sure.merge) },
         "POST /api/sessions/{}/move": { _, _ in Choice(action: Copy.Sure.move) },

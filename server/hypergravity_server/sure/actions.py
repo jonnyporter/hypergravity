@@ -10,6 +10,7 @@ ROUTES = {
     "POST /api/sessions/{session_id}/land": "merge",
     "POST /api/sessions/{session_id}/git/incoming": "incoming",
     "POST /api/sessions/{session_id}/git/bring-back": "merge",
+    "POST /api/cloud/push": "push",
     "POST /api/sessions/{session_id}/git/push": "push",
     "POST /api/sessions/{session_id}/git/pull-request": "pull",
     "POST /api/sessions/{session_id}/clean-up": "copy",

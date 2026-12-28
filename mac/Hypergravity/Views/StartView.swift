@@ -32,9 +32,26 @@ struct StartView: View {
     private var hasLooked: Bool { app.hasSessions && app.hasOverview && app.modelsWork?.hasLoaded != false }
     private var notice: HelperNotice? { HelperNotice(app.supervisor.state) }
 
+    #if HG_TESTING
+    var bookBox = false
+    #endif
+
     var body: some View {
+        #if HG_TESTING
+        if bookBox {
+            VStack(spacing: 6) {
+                localBox(folder: folder, start: window.cloudStart)
+                CloudNotice(start: window.cloudStart)
+            }
+        } else { page }
+        #else
+        page
+        #endif
+    }
+
+    private var page: some View {
         let folder = folder
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             TopBar(hasRule: false) {
                 Spacer()
                 if !(app.hasSessions && app.hasOverview), notice == nil { OpeningLine(step: .current(app)) }
@@ -105,6 +122,20 @@ struct StartView: View {
 
     private func box(folder: String) -> some View {
         @Bindable var window = window
+        let start = window.cloudStart
+        return VStack(spacing: 6) {
+            localBox(folder: folder, start: start)
+            CloudNotice(start: start)
+        }
+        .modifier(CloudPresentation(start: start, client: app.client, folder: folder, text: $window.new.text) { session in
+            app.cacheSession(session)
+            app.refresh()
+            window.show(session.id)
+        })
+    }
+
+    private func localBox(folder: String, start: CloudStart) -> some View {
+        @Bindable var window = window
         let download = window.selectedDownload(in: app)
         let worker = window.new.worker ?? app.suggestedWorker
         let project = WithoutProject.covers(folder) ? nil : folder
@@ -118,50 +149,55 @@ struct StartView: View {
             focusRequest: window.focusRequest,
             voice: voice,
             voiceSource: .project(path: folder, workspaceName: project.map(PathWords.name)),
-            acceptsAudio: download == nil && worker?.acceptsAudio(agents: app.agents, models: app.models) == true,
+            acceptsAudio: !start.chosen && download == nil && worker?.acceptsAudio(agents: app.agents, models: app.models) == true,
+            showAudioModePicker: !start.chosen,
             dropped: dropped,
             isHeld: isOver,
             onFolder: { window.work(in: $0.path) },
             documents: app.takesDocuments,
-            coming: download == nil ? ComingMessage(
+            textOnly: start.chosen,
+            coming: !start.chosen && download == nil ? ComingMessage(
                 worker: worker, folder: folder, mode: onlyAsks ? .ask : window.new.mode,
                 effort: window.new.effort, contextLength: window.new.contextLength
             ) : nil,
             onSend: { window.send(now: false, app) }
         ) {
-            ModeChoice(mode: onlyAsks ? .ask : window.new.mode, bypassModes: app.status?.bypassModes == true,
-                       agent: worker?.modeAgent(in: app.agents), approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in
-                hasChosenMode = true
-                window.new.mode = mode
+            if !start.chosen {
+                ModeChoice(mode: onlyAsks ? .ask : window.new.mode, bypassModes: app.status?.bypassModes == true,
+                           agent: worker?.modeAgent(in: app.agents), approvesFiles: $window.new.approvesAll, sandbox: $window.new.sandbox) { mode in
+                    hasChosenMode = true
+                    window.new.mode = mode
+                }
+                .disabled(onlyAsks)
+                // While nobody can work, the page itself asks who.
+                if let worker {
+                    WorkerChoice(
+                        worker: worker, effort: $window.new.effort, context: $window.new.contextLength, isFast: $window.new.isFast,
+                        takesDownloads: true
+                    ) { window.new.worker = $0 }
+                }
             }
-            .disabled(onlyAsks)
-            // While nobody can work, the page itself asks who.
-            if let worker {
-                WorkerChoice(
-                    worker: worker, effort: $window.new.effort, context: $window.new.contextLength, isFast: $window.new.isFast,
-                    takesDownloads: true
-                ) { window.new.worker = $0 }
-            }
-            FolderChoice(folder: folder, hasGit: hasGit, ownCopy: $window.new.ownCopy, repositories: $window.new.repositories) {
-                window.work(in: $0)
-            }
+            FolderChoice(folder: folder, hasGit: hasGit && !start.chosen,
+                         ownCopy: start.chosen ? .constant(false) : $window.new.ownCopy,
+                         repositories: $window.new.repositories) { window.work(in: $0) }
+            CloudChip(start: start)
         } actions: {
             // One shape in one place. What the arrow does when nobody can work yet stands below the box.
             SendButton(
-                label: startTitle(download), keys: AppCommand.send.keys, isFilled: somebody != .nobody && notice == nil,
-                isForTonight: WindowModel.isTonight(window.new.text)
+                label: start.chosen ? Copy.Cloud.action : startTitle(download), keys: AppCommand.send.keys, isFilled: start.chosen || somebody != .nobody && notice == nil,
+                isForTonight: !start.chosen && WindowModel.isTonight(window.new.text)
             ) {
                 window.send(now: false, app)
             }
             .contextMenu {
-                if app.night != nil {
+                if !start.chosen && app.night != nil {
                     Button(Copy.Night.queueForTonight, sign: .moon) { window.queueTonight(app) }
                 }
             }
-            .disabled(!window.canSendFromStart(app: app) && !window.canWait(app))
+            .disabled(start.chosen ? !start.canSend(window.new.text) : !window.canSendFromStart(app: app) && !window.canWait(app))
         }
         .looksForKeys(in: window.new.text, window.keys)
-        .disabled(window.isStarting)
+        .disabled(window.isStarting || start.busy)
     }
 
     private func startTitle(_ download: ModelDownload?) -> String {

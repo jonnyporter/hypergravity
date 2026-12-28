@@ -273,6 +273,13 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/voices/{voice}/sample": "look",
     "POST /api/voices/speak": "look",
     "POST /api/models/reveal": "mac_only",
+    # places/cloud.py
+    "GET /api/cloud/folders": "all",
+    "POST /api/cloud/list": "all",
+    "POST /api/cloud/push": "all",
+    "POST /api/cloud/start": "all",
+    "POST /api/cloud/send": "all",
+    "POST /api/cloud/bring": "all",
     # places/api.py
     "GET /api/places": "look",
     "GET /api/places/{place_id}": "look",

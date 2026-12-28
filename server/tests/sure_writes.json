@@ -65,6 +65,7 @@
   "POST /api/project/checkpoints/one/restore": {},
   "POST /api/project/issues/one/link-pr": {},
   "POST /api/project/merge-all": {},
+  "POST /api/cloud/push": {},
   "POST /api/project/publish": {},
   "POST /api/project/space/clear": {},
   "POST /api/races/one/remove-loser": {},

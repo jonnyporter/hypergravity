@@ -292,6 +292,7 @@ final class WindowModel {
             if new.text.isEmpty { preparedSource = nil }
         }
     }
+    let cloudStart = CloudStart()
     var queuedStart: QueuedStart?
     /// Keeps the selected download's display name for vanished-download messages.
     @ObservationIgnored var lastSelectedDownloadName: String?

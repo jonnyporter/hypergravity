@@ -341,6 +341,42 @@ import XCTest
         XCTAssertGreaterThan(Sized.blockGap, Sized.itemGap)
     }
 
+    func testCloudPages() throws {
+        guard let path = ProcessInfo.processInfo.environment["HG_CLOUD_PICTURES"] else { return }
+        try Self.registerFonts()
+        let app = AppModel(preferences: Preferences(defaults: try TestDefaults.make(in: self)),
+                           login: LoginItem(keeper: .init(read: { .off }, add: {}, remove: {}, openSettings: {})))
+        app.take([], PendingWork(), archivedCount: 0)
+        app.setOverviewForTesting(models: [], agents: [AgentInfo(id: "claude", name: "Claude Code", state: .ready)])
+        for phone in [false, true] {
+            for scene in ["local-session", "ordinary", "chosen", "changes", "yes", "row", "none", "one", "several"] {
+                if phone && (scene == "ordinary" || scene == "local-session") { continue }
+                let name = (phone ? "phone-" : "mac-") + scene
+                let width: CGFloat = phone ? 375 : scene == "row" ? 300 : 660
+                let height: CGFloat = switch scene {
+                case "row": 132
+                case "ordinary", "chosen", "changes": 226
+                case "yes": 480
+                default: phone ? 750 : 630
+                }
+                let page = try Driver.cloudScene(scene, phone: phone, app: app)
+                    .padding(.horizontal, scene == "row" ? 16 : 12)
+                    .frame(width: width, height: height)
+                    .background(HG.background).environment(\.colorScheme, .dark)
+                let host = NSHostingView(rootView: page)
+                host.appearance = NSAppearance(named: .darkAqua)
+                host.frame = CGRect(x: 0, y: 0, width: width, height: height)
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(scene == "yes" ? 0.7 : 0.1))
+                host.layoutSubtreeIfNeeded()
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
+            }
+        }
+    }
+
     func testIconPictures() throws {
         for icon in DeviceIcon.allCases {
             for dark in [false, true] {

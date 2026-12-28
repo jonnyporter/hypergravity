@@ -4940,6 +4940,19 @@ def page_words() -> dict[str, str]:
     }
 
 
+# Cloud sessions
+CLOUD_UNAVAILABLE = _i.Word("cloud.unavailable", "Check the project and sign in to Claude Code again.")  # words: draft
+CLOUD_UNCERTAIN = _i.Word("cloud.uncertain", "Delivery is uncertain. Check Claude’s page before sending again.")  # words: draft
+CLOUD_IMPORT = _i.Word("cloud.import", "Check the pushed branch and GitHub access. Nothing was merged.")  # words: draft
+CLOUD_SECRET = _i.Word("cloud.secret", "Check the message and project for secrets.")  # words: draft
+CLOUD_MISSING = _i.Word("cloud.missing", "Cloud session not found.")  # words: draft
+CLOUD_PUSH = _i.Word("cloud.push", "Couldn’t push. Check GitHub access and the branch.")  # words: draft
+CLOUD_AGREE = _i.Word("cloud.agree", "Allow Claude’s cloud for this project first.")  # words: draft
+CLOUD_TASK = _i.Word("cloud.task", "Start with a task description.")  # words: draft
+CLOUD_ACCESS = _i.Word("cloud.access", "Couldn’t check GitHub. Try again.")  # words: draft
+CLOUD_BRANCH = _i.Word("cloud.branch", "Push this branch to GitHub first.")  # words: draft
+
+
 __getattr__ = _i.constants(globals())
 
 SNIPPET_REFUSED = _i.Word("snippet.refused", "Use a new name and plain text without secrets or commands.")  # words: draft

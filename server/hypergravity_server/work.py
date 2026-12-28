@@ -338,6 +338,8 @@ class WorkRecord(BaseModel):
 
     folder: str = ""
     is_copy: bool = False
+    # A pushed branch can have work to review before the first local turn.
+    imported_branch: bool = False
     # The repository the folder belongs to, and its main folder.
     root: str | None = None
     project: str | None = None
@@ -769,10 +771,11 @@ def _case(
     if session.last_run is None and session.message_count:
         # Older helpers did not write down how it ended.
         return Work(state="done", why="answered", line=words.ANSWERED)
-    if session.last_run is None and not (record.by_hand and record.facts and record.facts.files):
+    has_changes = (record.by_hand or record.imported_branch) and record.facts and record.facts.files
+    if session.last_run is None and not has_changes:
         return Work(state="done", why="new", line=words.NOTHING_ASKED)
 
-    # Without a run it is what the person has changed by hand.
+    # Without a run the changes came from the person or an imported branch.
     outcome = session.last_run.outcome if session.last_run else "completed"
     if record.limit is not None and record.limit.goes_on:
         return _waiting_for_limit(record.limit, facts)
