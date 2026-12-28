@@ -6187,7 +6187,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Custom ACP agents"
+            "value": "Run an agent program"
           }
         }
       },
@@ -6199,7 +6199,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add ACP agent"
+            "value": "Add agent program"
           }
         }
       }
@@ -6233,7 +6233,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Custom endpoints"
+            "value": "Models by web address"
           }
         }
       },
@@ -6245,7 +6245,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add endpoint"
+            "value": "Add model address"
           }
         }
       }
@@ -6602,7 +6602,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Custom endpoints"
+            "value": "Models by web address"
           }
         }
       }

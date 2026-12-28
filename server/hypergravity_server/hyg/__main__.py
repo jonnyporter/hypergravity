@@ -191,6 +191,33 @@ like a command, run: hyg run "stop the timer when the page closes".
 
 HELP = _help()
 
+
+def _guide(args: list[str]) -> str:
+    if not args:
+        return i18n.t("hyg.help.first", """\
+hyg, Hypergravity in Terminal
+
+  hyg "fix the failing test"    start work in this folder
+  hyg ask "how does it work?"   get an answer without changing files
+  hyg plan "add a search box"   make a plan before changing files
+  hyg ls                        see what needs you
+  hyg go "add a test too"       continue the last session here
+  hyg watch                     follow the current work
+  hyg stop                      stop the current run
+  hyg diff                      see what changed
+  hyg check                     run the checks
+  hyg agents                    see who can work here
+
+Choose a mode with --mode ask, plan, confirm, auto or bypass.
+Run hyg help all for every command or hyg help COMMAND for details.
+""")  # words: draft
+    if args == ["all"]:
+        return _help()
+    from .more import help_for
+    details = help_for(args)
+    return details + "\n" if details else _help()
+
+
 # These take a message.
 _STARTS = ("run", "ask", "plan")
 _OTHER_NAMES = {"list": "ls", "sessions": "ls", "mac": "status", "checks": "check", "ps": "running"}
@@ -771,7 +798,7 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         if name in ("quit", "exit"):
             return c.DONE
         if name == "help":
-            screen.say(_help())
+            screen.say(_guide(rest[0].split() if rest else []))
         elif name == "snip" and rest and not rest[0].startswith("-") and len(rest[0].split()) == 1:
             async def insert(desk: c.Desk) -> int:
                 items = await desk.mac.get("/api/snippets")
@@ -852,11 +879,7 @@ def main(argv: list[str] | None = None) -> int:
 def _main(argv: list[str]) -> int:
     screen = Screen()
     if argv and argv[0] in ("help", "-h", "--help"):
-        from .more import help_for
-        if len(argv) > 1 and (details := help_for(argv[1:])):
-            print(details)
-        else:
-            print(_help(), end="")
+        print(_guide(argv[1:]), end="")
         return c.DONE
     if argv and argv[0] in ("version", "--version", "-V"):
         from . import updates

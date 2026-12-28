@@ -665,7 +665,7 @@ async def test_argument_validation_and_help(home: DocsHome) -> None:
 
     for line in hyg_words.HELP_WITH_FILES.splitlines():
         assert len(line) <= 80, line
-    helped = home.hyg(home.root, "help")
+    helped = home.hyg(home.root, "help", "all")
     assert helped.returncode == 0
     assert "hyg doc info FILE" in helped.stdout
     assert "hyg doc read FILE [--page N | --rows A:B]" in helped.stdout

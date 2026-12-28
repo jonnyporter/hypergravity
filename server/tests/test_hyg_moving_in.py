@@ -423,7 +423,7 @@ def test_hyg_keys_end_to_end_and_help(home: MovingInHome) -> None:
     assert check_bad_json.returncode == 1
     assert json.loads(check_bad_json.stdout)["error"] == texts.KEYBINDINGS_LOAD_FAILED
 
-    helped = home.hyg(home.root, "help")
+    helped = home.hyg(home.root, "help", "all")
     assert helped.returncode == 0
     for needle in ("hyg import", "hyg keys"):
         matching = [line for line in helped.stdout.splitlines() if needle in line]

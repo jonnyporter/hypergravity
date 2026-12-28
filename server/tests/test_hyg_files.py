@@ -761,7 +761,7 @@ def test_env_and_edit_argument_parsing(home: Home) -> None:
         with pytest.raises(HygProblem, match="history"):
             read(with_value)
 
-    helped = home.hyg(home.root, "help")
+    helped = home.hyg(home.root, "help", "all")
     assert helped.returncode == 0
     for command in ("hyg edit", "hyg env", "hyg env set", "hyg env rm"):
         assert command in helped.stdout

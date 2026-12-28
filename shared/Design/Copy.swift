@@ -1115,9 +1115,9 @@ enum Copy {
 
         // words: draft
         /// Where: section heading and button in Settings, Agents. Longest: 24.
-        static var customACPHeading: String { tr("Agents.customACPHeading", "Custom ACP agents") }
+        static var customACPHeading: String { tr("Agents.customACPHeading", "Run an agent program") }
         // words: draft
-        static var addACP: String { tr("Agents.addACP", "Add ACP agent") }
+        static var addACP: String { tr("Agents.addACP", "Add agent program") }
         // words: draft
         /// Where: note in the Add ACP agent sheet. Longest: 90.
         static var acpProbeNote: String { tr("Agents.acpProbeNote", "Hypergravity runs the program once to verify ACP version 1 before saving it.") }
@@ -1126,9 +1126,9 @@ enum Copy {
 
         // words: draft
         /// Where: section heading and button in Settings, Agents. Longest: 24.
-        static var customEndpointsHeading: String { tr("Agents.customEndpointsHeading", "Custom endpoints") }
+        static var customEndpointsHeading: String { tr("Agents.customEndpointsHeading", "Models by web address") }
         // words: draft
-        static var addEndpoint: String { tr("Agents.addEndpoint", "Add endpoint") }
+        static var addEndpoint: String { tr("Agents.addEndpoint", "Add model address") }
         // words: draft
         /// Where: standing text on an endpoint row. Longest: 24.
         static var endpointKeySaved: String { tr("Agents.endpointKeySaved", "Custom, key saved") }
@@ -1208,7 +1208,7 @@ enum Copy {
         // words: draft
         static var pickerAgents: String { tr("Agents.pickerAgents", "Agents") }
         // words: draft
-        static var pickerEndpoints: String { tr("Agents.pickerEndpoints", "Custom endpoints") }
+        static var pickerEndpoints: String { tr("Agents.pickerEndpoints", "Models by web address") }
         // words: draft
         static var pickerNoMatch: String { tr("Agents.pickerNoMatch", "No matching agents or models.") }
 

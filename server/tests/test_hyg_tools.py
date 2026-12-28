@@ -636,7 +636,7 @@ def test_argument_parsing_and_help(home: ToolsHome) -> None:
         assert "secret_val_99" not in str(exc.value)
         assert "secret_pass_99" not in str(exc.value)
 
-    helped = home.hyg(home.root, "help")
+    helped = home.hyg(home.root, "help", "all")
     assert helped.returncode == 0
     for text in ("hyg tools", "hyg tools servers", "hyg tools skills"):
         assert text in helped.stdout

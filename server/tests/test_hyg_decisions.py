@@ -974,7 +974,7 @@ def test_cli_entrypoint_json_and_help(tmp_path: Path) -> None:
         assert json.loads(waiting.stdout)["count"] == 1
 
         helped = subprocess.run(
-            [sys.executable, "-m", "hypergravity_server.hyg", "help"],
+            [sys.executable, "-m", "hypergravity_server.hyg", "help", "all"],
             env=env, cwd=tmp_path, text=True, capture_output=True, timeout=20,
         )
         assert helped.returncode == 0

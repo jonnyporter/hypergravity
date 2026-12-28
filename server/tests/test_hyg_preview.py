@@ -878,7 +878,7 @@ def test_cli_entrypoint_json_exit_codes_and_help(tmp_path: Path) -> None:
         assert json.loads(stale.stdout)["status"] == "stale"
 
         helped = subprocess.run(
-            [sys.executable, "-m", "hypergravity_server.hyg", "help"],
+            [sys.executable, "-m", "hypergravity_server.hyg", "help", "all"],
             env=env, cwd=tmp_path, text=True, capture_output=True, timeout=20,
         )
         assert helped.returncode == 0
