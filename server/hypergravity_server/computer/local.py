@@ -233,7 +233,10 @@ async def do_in_apps(
         desk = computer.desk(session.id)
         if runner.keeper:
             desk.include_sources(runner.keeper.tainted_by(session.id))
-        done = await desk.do(call.name, given, ask, Project.of(session), call=call.id)
+        # Let the hands scale the window so that clicks use the same coordinates.
+        small = (call.name == "app_picture" and "thing" not in given and session.id in computer.live
+                 and runner.lmstudio.is_ours(session.model_id))
+        done = await desk.do(call.name, given, ask, Project.of(session), call=call.id, picture_limit=896 if small else 1_280)
         sentence = done.sentence
         if runner.keeper and desk.outside:
             await runner.keeper.taint(session.id, desk.outside[-1].source)

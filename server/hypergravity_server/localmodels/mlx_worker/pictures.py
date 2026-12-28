@@ -48,11 +48,19 @@ class Eyes:
         # What the template of this family writes for a picture.
         self.name = name
         tower = network.vision_tower
+        # Take the list while all layers are still visible as modules.
+        self._weights = tower.parameters()
         holder, part = next((m, n) for m in tower.modules() for n in ("layers", "blocks") if n in m)
         self._watch = Watch(holder[part])
         self._pictures: dict[int, Picture] = {}
         if way.looks_both_ways:
             _look_both_ways(network.language_model.model)
+
+    def prepare(self) -> None:
+        """Bring the weights into memory while the hands take the first picture."""
+        if self._weights:
+            mx.async_eval(self._weights)
+            self._weights = {}
 
     def look(self, messages: list[Message]) -> list[Message]:
         """The same messages, with a name for each picture. They are kept until the next time."""

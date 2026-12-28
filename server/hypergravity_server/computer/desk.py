@@ -308,7 +308,7 @@ class Desk:
 
     async def do(
         self, tool: str, given: dict[str, Any], ask: Ask, project: Project, *, call: str = "",
-        goes_on: bool | None = None, learned: int | None = None, batch: bool = False,
+        goes_on: bool | None = None, learned: int | None = None, batch: bool = False, picture_limit: int = 1_280,
     ) -> Done:
         """Does what a model asked for, and says what came of it. What goes wrong in an app is an answer too. `goes_on`: the
         next step of a plan comes at once."""
@@ -320,6 +320,7 @@ class Desk:
             self._ask, self._project = ask, project
             self._goes_on, self._in_plan = bool(goes_on), goes_on is not None
             self._batch = batch
+            self._picture_limit = picture_limit
             if not self._in_plan:
                 self._last_read = None
             if not self._computer.is_on(self.session):
@@ -656,7 +657,7 @@ class Desk:
         look = await self._use("look", window=self._window)
         if self._private(look):
             raise Refusal("secret", "This window contains private values.")
-        taken = await self._use("picture", window=self._window, thing=number, most=1_280)
+        taken = await self._use("picture", window=self._window, thing=number, most=self._picture_limit)
         if taken["mark"] != look["mark"]:
             raise _Again
         # Only the model can tell what is written in a picture.

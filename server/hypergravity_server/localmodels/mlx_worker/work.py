@@ -133,11 +133,12 @@ class Worker:
 
     def run(self) -> None:
         while (order := self._wire.next(self._brain.rest)) is not None:
-            self.do(order)
-            if order["do"] == "answer" and not self._costs.measured and not self._wire.waiting():
+            waiting_for_picture = self.do(order)
+            if order["do"] == "answer" and not waiting_for_picture and not self._costs.measured and not self._wire.waiting():
                 self._measure(order)
 
-    def do(self, order: Order) -> None:
+    def do(self, order: Order) -> bool:
+        """True while waiting for a picture. Measuring a step then can hold up its arrival."""
         try:
             if self._wire.stopped(order):
                 raise Stopped
@@ -151,13 +152,22 @@ class Worker:
             end = {"why": "unreadable"}
         except Refused as why:
             end = {"why": "refused", "text": str(why)}
+        expects_picture = end.pop("expects_picture", False)
         self._wire.say(order, event="end", held=self._kept.sizes(), **end)
+        if expects_picture and self._eyes:
+            self._eyes.prepare()
+            return True
+        return False
 
     def _measure(self, order: Order) -> None:
         """How long steps take with this model on this Mac. A matter of seconds, and any order comes first."""
         talk = self._kept.talks.get(order["conversation"])
         if talk is not None:
-            self._costs.take(self._brain.measure(talk.state, talk.tokens[: talk.state.length], self._wire.waiting))
+            tokens = talk.tokens[: talk.state.length]
+            # The writer can only repeat words, never picture positions.
+            if any(token < 0 for token in tokens[-max(Costs.SIZES):]):
+                return
+            self._costs.take(self._brain.measure(talk.state, tokens, self._wire.waiting))
 
     # --- Orders ---
 
@@ -312,6 +322,7 @@ class Worker:
             return {
                 "why": "stop" if ended else "stopped" if how.stopped() else "length",
                 "written": count, "guessed": guessed, "steps": steps,
+                "expects_picture": ended and any(name == "app_picture" for name, _ in said.calls),
             }
         except (Refused, Stopped):
             # A rejected token can leave a speculative step ahead of the text.
@@ -502,6 +513,8 @@ class Worker:
             start, stop = talk.state.length, whole(opened.tokens, stop)
             if start == stop:
                 continue
+            part = opened.tokens[start:stop]
+            picture = self._eyes is not None and min(part) < 0
 
             def told(done: int, start: int = start) -> None:
                 nonlocal said
@@ -511,10 +524,14 @@ class Worker:
                     said = time.monotonic()
                     self._wire.say(
                         order, event="reading", kept=kept, done=start + done, total=total,
-                        seconds=round(said - began, 3),
+                        seconds=round(said - began, 3), picture=picture,
                     )
 
-            first = self._brain.read(talk.state, opened.tokens[start:stop], told)
+            if picture:
+                # The first picture also brings the vision weights into memory.
+                said = 0.0
+                told(0)
+            first = self._brain.read(talk.state, part, told)
             if stop != total:
                 talk.remember(self._marks)
         return first

@@ -4845,7 +4845,10 @@ class AgentRunner:
             return
         await self.broadcaster.broadcast(session.id, {"type": "model_reading", **event.figures})
         # What is read in a moment would only flicker.
-        if event.figures["total"] >= LONG_PROMPT_TOKENS or (event.figures["seconds_left"] or 0) > 3:
+        if event.text == model_words.READING_PICTURE and share < 1:
+            if self._rt(session.id).active_detail != event.text:
+                await self._set_status_and_broadcast(session.id, "thinking", event.text)
+        elif event.figures["total"] >= LONG_PROMPT_TOKENS or (event.figures["seconds_left"] or 0) > 3:
             detail = model_words.reading(share) if share < 1 else "Thinking"
             await self._set_status_and_broadcast(session.id, "thinking", detail)
         elif self._rt(session.id).active_detail != "Thinking":

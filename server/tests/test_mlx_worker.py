@@ -26,7 +26,7 @@ from hypergravity_server.localmodels.mlx_worker.drafts import (
 from hypergravity_server.localmodels.mlx_worker.kept import places
 from hypergravity_server.localmodels.mlx_worker.prompt import Piece, Refused, Template, common, fit, shared
 from hypergravity_server.localmodels.mlx_worker.wire import Wire
-from hypergravity_server.localmodels.mlx_worker.work import Known, Worker, _asked
+from hypergravity_server.localmodels.mlx_worker.work import Known, Opened, Worker, _asked
 from hypergravity_server.models import Instructions
 from support.fake_mlx import Chat, Rule, Words
 
@@ -96,6 +96,51 @@ def helpful(text: str) -> str:
 
 BEGIN = "<|im_start|>assistant\n<think>\n"
 SYSTEM = {"role": "system", "content": "You help. " * 30}
+
+
+def test_picture_progress_precedes_the_first_vision_layer() -> None:
+    bench = Bench(helpful)
+    talk = bench.worker._kept.open("one", "A window")
+    bench.worker._eyes = object()
+    tokens = [*talk.tokens, -2, -3]
+
+    def before_reading() -> None:
+        first = json.loads(bench.said.getvalue())
+        assert first["event"] == "reading" and first["picture"] and first["done"] == 0
+
+    bench.brain.each = before_reading
+    bench.worker._read({}, Opened(talk, tokens, ()), lambda: False)
+    bench.brain.each = lambda: None
+    bench.worker._read({}, Opened(talk, [*tokens, 0], ()), lambda: False)
+    assert not json.loads(bench.said.getvalue().splitlines()[-1])["picture"]
+    talk.pieces = [Piece([*tokens, 0], "A window")]
+    bench.worker._measure({"conversation": "one"})
+    assert not bench.brain.measured
+
+
+def test_prepare_for_a_picture_only_when_the_model_asks_for_one() -> None:
+    class Eyes:
+        ready = False
+
+        def prepare(self) -> None:
+            self.ready = True
+
+    bench = Bench(lambda _: "OK.</think>\n\nOK.<|im_end|>")
+    eyes = Eyes()
+    bench.worker._eyes = eyes
+    bench.worker._eyes.look = lambda messages: messages
+    bench.worker._eyes.encode = lambda text, encode: encode(text)
+    asked = [SYSTEM, {"role": "user", "content": "What colour is it?"}]
+    bench.answer(asked)
+    assert not eyes.ready
+    bench.brain.rule = lambda _: "Look.</think>\n\n<tool_call>\n<function=app_picture>\n</function>\n</tool_call><|im_end|>"
+    tool = {"type": "function", "function": {"name": "app_picture", "parameters": {"type": "object"}}}
+    order = {"do": "answer", "conversation": "one", "messages": asked, "tools": [tool]}
+    coming = [order, None]
+    bench.wire.next = lambda _: coming.pop(0)  # type: ignore[method-assign]
+    bench.worker.run()
+    assert json.loads(bench.said.getvalue().splitlines()[-1])["why"] == "stop"
+    assert eyes.ready and not bench.brain.measured
 
 
 @pytest.mark.parametrize("sums_up", [False, True])

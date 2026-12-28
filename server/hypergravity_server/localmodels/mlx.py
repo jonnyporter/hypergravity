@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import GIB
-from ..conversation import beginnings
+from ..conversation import PictureFromTool, beginnings
 from ..lmstudio import StreamEvent, assemble_tool_calls
 from . import fit, kept, thinking, words
 from .find import Found
@@ -44,6 +44,13 @@ SILENCE = 600.0
 _FIGURES = ("kept", "read", "read_seconds", "written", "write_seconds", "guessed")
 
 Event = dict[str, Any]
+
+
+def _reading(event: Event) -> StreamEvent:
+    progress = reading(event["kept"], event["done"], event["total"], event["seconds"])
+    if event.get("picture"):
+        progress.text = words.READING_PICTURE
+    return progress
 
 
 class MlxEngine(Engine):
@@ -241,7 +248,7 @@ class MlxEngine(Engine):
             async for event in events:
                 match event["event"]:
                     case "reading":
-                        yield reading(event["kept"], event["done"], event["total"], event["seconds"])
+                        yield _reading(event)
                     case "thought":
                         yield StreamEvent(kind="reasoning_delta", text=event["text"])
                     case "text":
@@ -300,10 +307,14 @@ class MlxEngine(Engine):
         async with order as events:
             async for event in events:
                 if event["event"] == "reading":
-                    yield reading(event["kept"], event["done"], event["total"], event["seconds"])
+                    yield _reading(event)
 
     def _to_read(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, effort: str) -> Event:
         question = {"role": "user", "content": "."}
+        # Qwen can see a tool result. A new user turn would drop earlier thoughts
+        # and make it read all the steps since the person's last question again.
+        if self.found.family in ("qwen3_5", "qwen3_5_moe") and "preserve_thinking" in self._template:
+            messages = [dict(m, role="tool") if isinstance(m, PictureFromTool) else m for m in messages]
         # The worker also takes a `thought_limit`. In a real window with a hundred things 600 tokens cut
         # nearly every thought in the middle, and one call came out as text. So nobody sets it yet.
         return {

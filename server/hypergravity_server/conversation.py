@@ -104,6 +104,10 @@ _AGREED_TAG_OPEN_RE = re.compile(r"<(?=\s*/?\s*agreed\b)", re.IGNORECASE)
 Pictures = Callable[[list[ToolCallItem]], list[dict[str, Any]]]
 
 
+class PictureFromTool(dict[str, Any]):
+    """A window the model asked to see. Most templates need it as a user message."""
+
+
 def groups_of(
     history: list[ChatMessage], *, is_vision: bool = True, with_thoughts: bool = False,
     pictures: Pictures | None = None,
@@ -138,7 +142,7 @@ def groups_of(
                 for tc in msg.tool_calls
             ]
             if pictures and is_vision and msg.tool_calls:
-                results.extend(pictures(msg.tool_calls))
+                results.extend(PictureFromTool(picture) for picture in pictures(msg.tool_calls))
             groups.append([entry, *results])
         elif msg.role == "tool":
             groups.append([{"role": "tool", "content": msg.content}])

@@ -111,6 +111,7 @@ WAITING_FOR_TURN = "Waiting for another session to finish"
 MAKING_ROOM = "Unloading model in LM Studio"
 # What was read before the pause comes back from the disk.
 REMEMBERING = "Restoring conversation from disk"
+READING_PICTURE = "Reading the picture"  # words: draft
 
 
 # --- Why no model is loaded, while nobody works with one, 60 characters ------------------------
