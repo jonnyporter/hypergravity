@@ -331,8 +331,9 @@ class ClaudeCode:
             await self._process.stop()
             self._process = None
         if self.fresh_environment is not None:
-            if self._process:
-                self._turn.activate_widget(self._env)
+            turn = self._turn if isinstance(self._turn, AgentTurn) else None
+            if self._process and turn:
+                turn.activate_widget(self._env)
             else:
                 # A changed command line gets a new bridge key as well.
                 self._env = self.fresh_environment
