@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import traceback
 from collections import deque
+from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import unquote
 
@@ -86,6 +88,12 @@ def _parse_headers(raw: Any) -> list[tuple[bytes, bytes]]:
     ]
 
 
+def _where(exc: BaseException) -> str:
+    own = str(Path(__file__).parent)
+    ours = [f"{Path(f.filename).name}:{f.lineno}" for f in traceback.extract_tb(exc.__traceback__) if f.filename.startswith(own)]
+    return " < ".join(reversed(ours[-3:])) or "a library"
+
+
 class _Stream:
     """One request or one open session, as the app sees it: an ASGI connection."""
 
@@ -108,8 +116,8 @@ class _Stream:
         except PhoneLeft:
             pass
         except Exception as exc:
-            # Exceptions can quote the request, including a value from a file.
-            logger.error("A request of a phone failed: %s", type(exc).__name__)
+            # Exceptions can quote the request, including a value from a file. Where in our code says enough.
+            logger.error("A request of a phone failed: %s in %s", type(exc).__name__, _where(exc))
         finally:
             # An answer that broke off must never look like a whole one.
             self.close(BROKEN)
