@@ -843,6 +843,13 @@ class AgentCatalog:
         if busy and busy():
             raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         program, env = current.place.program, self._env_for(current, path)
+        spec = ADAPTERS.get(current.info.parent_id or id)
+        if not (os.path.isfile(program) and os.access(program, os.X_OK)):
+            # Desktop apps such as Claude swap their bundled binary slot at runtime; re-discover instead of reusing a dead path.
+            fresh = find_places(spec.program, path) if spec is not None else []
+            if fresh:
+                current.place = fresh[0]
+                program = fresh[0].program
         if isinstance(turn, AgentTurn):
             env.update(await turn.widget_environment())
             turn.program_version = (program, current.generation, current.marks, current.acp_args)

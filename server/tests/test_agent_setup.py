@@ -877,3 +877,37 @@ def test_antigravity_tells_its_limits(mac: Mac) -> None:
 )
 def test_passes_on_no_names_and_no_keys(said: str, shown: str | None) -> None:
     assert setup.in_short(said) == shown
+
+
+async def test_missing_cwd_reports_folder_not_program(tmp_path: Path) -> None:
+    from hypergravity_server.agents.process import AgentProblem, AgentProcess
+
+    gone = str(tmp_path / "deleted-folder")
+    with pytest.raises(AgentProblem, match=r"doesn’t exist"):
+        await AgentProcess.start(["/bin/echo", "hi"], cwd=gone, env={})
+
+
+async def test_catalog_driver_rediscovers_missing_cached_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hypergravity_server.agents.catalog import AgentCatalog, _Known
+    from hypergravity_server.agents.checks import AgentInfo
+    from hypergravity_server.agents.programs import Place
+
+    fresh = tmp_path / "claude"
+    fresh.write_text("#!/bin/sh\n")
+    fresh.chmod(0o755)
+    stale = str(tmp_path / "gone" / "claude")
+
+    catalog = AgentCatalog()
+    catalog._known["claude"] = _Known(
+        info=AgentInfo(id="claude", name="Claude Code", state="ready", default_model="default"),
+        place=Place(stale, "Claude"),
+    )
+    monkeypatch.setattr(
+        "hypergravity_server.agents.catalog.find_places",
+        lambda name, path: [Place(str(fresh), "Claude")],
+    )
+    driver = await catalog.driver("claude", object(), None)  # type: ignore[arg-type]
+    assert catalog._known["claude"].place == Place(str(fresh), "Claude")
+    assert driver._program == str(fresh)  # type: ignore[attr-defined]

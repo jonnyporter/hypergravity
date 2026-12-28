@@ -139,6 +139,8 @@ class AcpAgent:
         self._speaks = False
         # Outer wrapper IDs for gated proxy tools; PermissionBridge owns their step and taint.
         self._proxy_steps: set[str] = set()
+        # Tracked native subagent conversation IDs: conv_id -> (tool_call_id, label).
+        self._subagents: dict[str, tuple[str, str]] = {}
 
     async def prepare(self) -> None:
         self._peer = await start_acp(self._argv, self._name, self._env, self._turn.folder, None, None)
@@ -483,7 +485,7 @@ class AcpAgent:
         said = self._said.setdefault(id, {})
         said.update({k: v for k, v in update.items() if v is not None})
         known = self._steps[id] = _unwrapped(said)
-        matched, verified_server = self._match_our_mcp_tool(known)
+        matched, verified_server = self._match_our_mcp_tool(known, allow_bad_app_keys=True)
         if id in self._proxy_steps or (verified_server and matched in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME, *PREVIEW_TOOL_NAMES, *HELPING_TOOLS}):
             self._proxy_steps.add(id)
             if known.get("status") in ("completed", "failed"):
@@ -491,13 +493,66 @@ class AcpAgent:
                 await self._turn.status("thinking", "Thinking")
             return matched or "other_tool"
         name, arguments, diff = self._in_our_words(known)
-        await self._turn.step(id, name, arguments, diff=diff)
+        parent_id, helper_name = self._subagent_meta(known, name, arguments)
+        await self._turn.step(
+            id, name, arguments, diff=diff, parent_call_id=parent_id, helper_name=helper_name
+        )
         if known.get("status") in ("completed", "failed"):
+            output = _output(known)
+            if name == "helper" and _tool_name(known) == "invoke_subagent":
+                self._remember_subagent(id, arguments, output, known.get("rawOutput"))
             await self._turn.end_step(
-                id, output=_output(known), worked=known["status"] == "completed", diff=diff
+                id, output=output, worked=known["status"] == "completed", diff=diff
             )
             await self._turn.status("thinking", "Thinking")
         return name
+
+    def _subagent_meta(
+        self, step: dict[str, Any], name: str, arguments: dict[str, Any]
+    ) -> tuple[str | None, str | None]:
+        meta = step.get("_meta") if isinstance(step.get("_meta"), dict) else {}
+        explicit_parent = next(
+            (
+                str(v).strip()
+                for v in (
+                    step.get("parentToolCallId"),
+                    step.get("parent_call_id"),
+                    meta.get("parentToolCallId"),
+                    meta.get("parent_call_id"),
+                )
+                if isinstance(v, str) and v.strip()
+            ),
+            None,
+        )
+        if name != "helper":
+            return explicit_parent, None
+        raw_tool = _tool_name(step)
+        if raw_tool == "send_message":
+            recipient = str(arguments.get("recipient") or "").strip()
+            if tracked := self._subagents.get(recipient):
+                return explicit_parent or tracked[0], tracked[1]
+        label = str(arguments.get("role") or arguments.get("agent") or "").strip() or None
+        return explicit_parent, label
+
+    def _remember_subagent(
+        self,
+        tool_call_id: str,
+        arguments: dict[str, Any],
+        output: str | None,
+        raw_output: Any = None,
+    ) -> None:
+        conv_id: str | None = None
+        if isinstance(raw_output, dict) and isinstance(raw_output.get("conversationId"), str):
+            candidate = raw_output["conversationId"].strip()
+            if _UUID_RE.fullmatch(candidate):
+                conv_id = candidate
+        if conv_id is None and output:
+            if match := _CONVERSATION_ID_RE.search(output):
+                conv_id = match.group(1)
+        if not conv_id:
+            return
+        label = str(arguments.get("agent") or arguments.get("role") or "").strip() or "Subagent"
+        self._subagents[conv_id] = (tool_call_id, label)
 
     def _place_of(self, raw: dict[str, Any], command: str | None) -> str:
         """The folder a command runs in, "" when that is not known or the command is only the title of the step."""
@@ -541,7 +596,10 @@ class AcpAgent:
             command = next(
                 (str(given[k]) for k in ("command", "CommandLine", "cmd") if given.get(k)), title
             )
-            return "run_command", {"command": command}, None
+            arguments: dict[str, Any] = {"command": command}
+            if summary := _step_summary(given):
+                arguments["summary"] = summary
+            return "run_command", arguments, None
         if kind == "read" and path:
             return "read_file", {"path": path}, None
         if kind in ("edit", "delete", "move"):
@@ -590,12 +648,46 @@ class AcpAgent:
                     {k: given.get(k) for k in ("name", "path", "query") if given.get(k) is not None},
                     None,
                 )
+        raw_tool = _tool_name(step)
+        if raw_tool == "invoke_subagent":
+            role = str(given.get("Role") or given.get("TypeName") or "").strip()
+            model = str(given.get("Model") or "").strip()
+            prompt = str(given.get("Prompt") or "").strip()
+            if role and model and model.lower() != "inherit":
+                agent = f"{role} ({model})"
+            else:
+                agent = role or (model if model and model.lower() != "inherit" else "Subagent")
+            arguments = {"agent": agent, "task": prompt}
+            if role:
+                arguments["role"] = role
+            if model and model.lower() != "inherit":
+                arguments["model"] = model
+            return "helper", arguments, None
+        if raw_tool == "send_message":
+            recipient = str(given.get("Recipient") or "").strip()
+            message = str(given.get("Message") or "").strip()
+            tracked = self._subagents.get(recipient)
+            agent = tracked[1] if tracked else (recipient or "Subagent")
+            arguments = {"agent": agent, "task": message}
+            if recipient:
+                arguments["recipient"] = recipient
+            return "helper", arguments, None
+        if raw_tool == "manage_subagents":
+            action = str(given.get("Action") or "").strip()
+            label = f"manage subagents ({action})" if action else "manage subagents"
+            return "other_tool", {**given, "tool": label}, None
+        if raw_tool == "define_subagent":
+            defined = str(given.get("Name") or "").strip()
+            label = f"define subagent {defined}" if defined else "define subagent"
+            return "other_tool", {**given, "tool": label}, None
         return "other_tool", {**given, "tool": title or kind or "a tool"}, None
 
     def _our_mcp_tool(self, step: dict[str, Any]) -> str | None:
         return self._match_our_mcp_tool(step)[0]
 
-    def _match_our_mcp_tool(self, step: dict[str, Any]) -> tuple[str | None, bool]:
+    def _match_our_mcp_tool(
+        self, step: dict[str, Any], *, allow_bad_app_keys: bool = False
+    ) -> tuple[str | None, bool]:
         if not self._bridge.is_running or step.get("kind") not in (None, "other"):
             return None, False
         if step.get("locations") or any(
@@ -661,6 +753,15 @@ class AcpAgent:
         if matched is None:
             return None, False
         if given is not None and not (set(given) <= _OUR_MCP_ALLOWED_KEYS[matched]):
+            # Verified call_mcp_tool calls to our own app tools are validated by PermissionBridge
+            # (-32602 with allowed keys) instead of falling through to a misleading permission denial.
+            if (
+                allow_bad_app_keys
+                and verified_server
+                and matched in COMPUTER_TOOLS
+                and step.get("name") == "call_mcp_tool"
+            ):
+                return matched, verified_server
             return None, False
         return matched, verified_server
 
@@ -731,7 +832,7 @@ class AcpAgent:
         step = params.get("toolCall") or {}
         id = str(step.get("toolCallId") or "")
         name = await self._take_step(step)
-        matched, verified_server = self._match_our_mcp_tool(self._steps[id])
+        matched, verified_server = self._match_our_mcp_tool(self._steps[id], allow_bad_app_keys=True)
         review = _auto_review(params.get("_meta")) or _auto_review(self._steps[id].get("_meta"))
         native = self._set.get("mode") == "auto" and review.get("trigger") != "default_fallback"
         reason = str(review.get("reason") or review.get("rationale") or params.get("reason") or "")
@@ -816,6 +917,31 @@ def _paths_of(step: dict[str, Any]) -> list[str]:
     raw = step.get("rawInput")
     return paths + [v for k, v in (raw.items() if isinstance(raw, dict) else ()) if isinstance(v, str)
                     and (k.casefold().endswith("path") or k.casefold() in ("source", "destination", "from", "to"))]
+
+
+def _tool_name(step: dict[str, Any]) -> str:
+    for key in ("name", "title"):
+        value = step.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _step_summary(given: dict[str, Any]) -> str | None:
+    for key in ("toolSummary", "description", "summary"):
+        raw = given.get(key)
+        if not isinstance(raw, str):
+            continue
+        cleaned = " ".join(raw.split())
+        if cleaned:
+            return cleaned[:77].rstrip() + "…" if len(cleaned) > 80 else cleaned
+    return None
+
+
+_UUID_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+_CONVERSATION_ID_RE = re.compile(rf'"conversationId"\s*:\s*"({_UUID_RE.pattern})"')
 
 
 def _auto_review(meta: Any) -> dict[str, Any]:

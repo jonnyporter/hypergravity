@@ -1027,6 +1027,66 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(second.recentFolders, ["/a", "/b"])
     }
 
+    func testCommandSummariesShorteningAndSubagentPinning() {
+        let summarized = ToolCallItem(
+            id: "c1",
+            name: "run_command",
+            argumentsJSON: #"{"command":"git show 1234 && echo done","summary":"Check commit details"}"#,
+            status: .completed
+        )
+        XCTAssertTrue(StepWords.describe(summarized).plain.contains("Check commit details"))
+        XCTAssertFalse(StepWords.describe(summarized).plain.contains("echo done"))
+
+        let pending = ToolCallItem(
+            id: "c2",
+            name: "run_command",
+            argumentsJSON: #"{"command":"rm -rf build && echo ok","summary":"Clean folder"}"#,
+            status: .pendingApproval
+        )
+        XCTAssertTrue(StepWords.describe(pending).plain.contains("rm -rf build"))
+        XCTAssertFalse(StepWords.describe(pending).plain.contains("Clean folder"))
+
+        XCTAssertEqual(StepWords.shortCommand("cd /repo && git status && echo done"), "git status …")
+        XCTAssertLessThanOrEqual(StepWords.shortCommand(String(repeating: "a", count: 120)).count, 74)
+
+        let helper = ToolCallItem(
+            id: "h1",
+            name: "helper",
+            argumentsJSON: #"{"agent":"Bug Investigator (Gemini Neon)","task":"Inspect acp.py"}"#,
+            status: .running
+        )
+        XCTAssertTrue(StepWords.hasDetails(helper))
+        XCTAssertEqual(StepWords.askedTask(helper), "Inspect acp.py")
+
+        let steps = [
+            TranscriptStep(id: "s0", tools: [summarized]),
+            TranscriptStep(id: "s1", tools: [helper]),
+            TranscriptStep(id: "s2", tools: [summarized]),
+            TranscriptStep(id: "s3", tools: [summarized]),
+            TranscriptStep(id: "s4", tools: [summarized]),
+            TranscriptStep(id: "s5", tools: [summarized]),
+        ]
+        let view = ConversationDisplay.partition(steps, quiet: false, expanded: false, visible: 3)
+        XCTAssertEqual(view.hiddenCount, 2)
+        XCTAssertEqual(view.pinned.map(\.id), ["s1"])
+        XCTAssertEqual(view.shown.map(\.id), ["s3", "s4", "s5"])
+        XCTAssertEqual(WindowModel.Side.tabs(open: .changes, hasPlan: false, hasChecks: false), [.changes, .files, .env])
+        XCTAssertTrue(WindowModel.Side.tabs(open: .changes, hasPlan: false, hasChecks: false, hasAgents: true).contains(.agents))
+        XCTAssertTrue(WindowModel.Side.tabs(open: .agents, hasPlan: false, hasChecks: false, hasAgents: false).contains(.agents))
+
+        let followUp = ToolCallItem(
+            id: "m1",
+            name: "helper",
+            argumentsJSON: #"{"agent":"Bug Investigator (Gemini Neon)","task":"Check Steps.swift"}"#,
+            status: .completed,
+            parentCallID: "h1"
+        )
+        let msg = ChatMessage(id: "msg1", sessionID: "s1", role: .assistant, content: "", toolCalls: [helper, followUp])
+        let collected = AgentsPanelView.collect(from: [msg])
+        XCTAssertEqual(collected.count, 1)
+        XCTAssertEqual(collected[0].children.map(\.id), ["m1"])
+    }
+
     func testTheFirstPortCanBeChosen() {
         XCTAssertEqual(SavedSettings.firstPort([:]), 8765)
         XCTAssertEqual(SavedSettings.firstPort(["HYPERGRAVITY_PORT": "18765"]), 18765)

@@ -902,6 +902,114 @@ async def test_acp_maps_verified_proxy_tools_and_blocks_spoofing(rig: Rig, tmp_p
         await acp._bridge.close()
 
 
+async def test_acp_bad_app_keys_reach_bridge_error_and_subagents_and_summary(rig: Rig) -> None:
+    session = await rig.session(agent_id="antigravity", agent_mode="agent")
+    turn = AgentTurn(rig.desk.runner, session, "r_acp_fixes")
+    acp = AcpAgent(["agy", "acp"], "Antigravity", "Sign in", {}, turn, "agy-fixes", apps=True)
+    await acp._bridge.start()
+    try:
+        options = [
+            {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "no", "name": "Reject", "kind": "reject_once"},
+        ]
+        bad_press = {
+            "toolCallId": "press_bad",
+            "name": "call_mcp_tool",
+            "kind": "execute",
+            "title": "MCP Tool app_press",
+            "rawInput": {
+                "ServerName": SERVER_NAME,
+                "ToolName": "app_press",
+                "Arguments": {"element": "e8"},
+            },
+        }
+        # When apps are off, ACP still denies bad app_press calls.
+        assert await acp._answer(
+            "session/request_permission", {"toolCall": bad_press, "options": options}
+        ) == {"outcome": {"outcome": "selected", "optionId": "no"}}
+        assert "press_bad" not in turn._steps
+
+        # When apps are on, ACP lets the verified call_mcp_tool reach PermissionBridge,
+        # which rejects unknown keys with -32602 naming the allowed arguments without calling in_apps.
+        seen_in_apps: list[str] = []
+
+        async def _boom(name: str, args: dict[str, Any]) -> tuple[str, bool, str | None]:
+            seen_in_apps.append(name)
+            return ("should not run", True, None)
+
+        with patch.object(acp._bridge, "apps_on", return_value=True), patch.object(
+            turn, "in_apps", side_effect=_boom
+        ):
+            assert await acp._answer(
+                "session/request_permission", {"toolCall": bad_press, "options": options}
+            ) == {"outcome": {"outcome": "selected", "optionId": "yes"}}
+            _, reply = await _call_mcp(
+                acp._bridge,
+                "tools/call",
+                {"name": "app_press", "arguments": {"element": "e8"}},
+            )
+            assert reply["error"]["code"] == -32602
+            assert "element" in reply["error"]["message"] and "thing" in reply["error"]["message"]
+            assert seen_in_apps == []
+
+        # run_command keeps the exact raw command while attaching toolSummary for display.
+        await acp._take_step(
+            {
+                "toolCallId": "cmd_1",
+                "kind": "execute",
+                "status": "completed",
+                "title": "git status && echo done",
+                "rawInput": {
+                    "CommandLine": "git status && echo done",
+                    "toolSummary": "Check repository status",
+                },
+            }
+        )
+        cmd_tool = turn._steps["cmd_1"][1]
+        cmd_args = json.loads(cmd_tool.arguments_json)
+        assert cmd_args == {
+            "command": "git status && echo done",
+            "summary": "Check repository status",
+        }
+
+        # invoke_subagent maps to helper and send_message attaches under the spawning call.
+        conv_id = "7a23b4a0-9405-4c2b-baf0-c045048796a5"
+        await acp._take_step(
+            {
+                "toolCallId": "sub_1",
+                "name": "invoke_subagent",
+                "status": "completed",
+                "rawInput": {
+                    "Role": "Bug Investigator",
+                    "Model": "Gemini Neon (High)",
+                    "Prompt": "Inspect acp.py and bridge.py",
+                },
+                "rawOutput": {"conversationId": conv_id},
+            }
+        )
+        sub_tool = turn._steps["sub_1"][1]
+        sub_args = json.loads(sub_tool.arguments_json)
+        assert sub_tool.name == "helper"
+        assert sub_tool.helper_name == "Bug Investigator"
+        assert sub_args["agent"] == "Bug Investigator (Gemini Neon (High))"
+        assert sub_args["task"] == "Inspect acp.py and bridge.py"
+
+        await acp._take_step(
+            {
+                "toolCallId": "msg_1",
+                "name": "send_message",
+                "status": "completed",
+                "rawInput": {"Recipient": conv_id, "Message": "Also check Steps.swift"},
+            }
+        )
+        msg_tool = turn._steps["msg_1"][1]
+        assert msg_tool.name == "helper"
+        assert msg_tool.parent_call_id == "sub_1"
+        assert msg_tool.helper_name == "Bug Investigator (Gemini Neon (High))"
+    finally:
+        await acp._bridge.close()
+
+
 async def test_outer_wrapper_steps_single_prompt_and_no_bogus_taint(rig: Rig, tmp_path: Path) -> None:
     ask_tool = _tool_record("list_issues", desc="List issues", mode="ask")
     allow_tool = _tool_record("fast_read", desc="Fast read", mode="allow", allowed_match=True)

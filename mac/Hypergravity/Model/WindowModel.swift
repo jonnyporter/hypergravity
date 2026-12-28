@@ -43,6 +43,8 @@ final class WindowModel {
         case race
         /// Shown when an agent has a work list, or while it is open.
         case workList
+        /// Shown when collaborating agents or sub-agents are present, or while open.
+        case agents
 
         init(_ place: WorkPlace) {
             switch place {
@@ -59,7 +61,7 @@ final class WindowModel {
             case .checks: return .checks
             case .clash: return .clash
             case .main: return .main
-            case .preview, .files, .env, .plan, .request, .race, .workList: return nil
+            case .preview, .files, .env, .plan, .request, .race, .workList, .agents: return nil
             }
         }
 
@@ -78,6 +80,7 @@ final class WindowModel {
             case .request: return requestNumber.map(Copy.PullRequest.tab) ?? Copy.PullRequest.fallbackTab
             case .race: return Copy.Screen.labelRace // words: draft
             case .workList: return Copy.Computer.workList
+            case .agents: return Copy.Agents.name
             }
         }
 
@@ -94,6 +97,7 @@ final class WindowModel {
             case .request: return .request
             case .race: return .race
             case .workList: return .tasks
+            case .agents: return .talk
             }
         }
 
@@ -106,7 +110,7 @@ final class WindowModel {
             case .files: return AppCommand.files.keys
             case .env: return AppCommand.env.keys
             case .plan: return AppCommand.plan.keys
-            case .clash, .main, .request, .race, .workList: return nil
+            case .clash, .main, .request, .race, .workList, .agents: return nil
             }
         }
 
@@ -117,7 +121,7 @@ final class WindowModel {
         }
 
         /// The tabs of the panel. Changes, plan, checks, race, and pull request tabs only appear when available.
-        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasChanges: Bool = true, hasRequest: Bool = false, hasRace: Bool = false, hasPreview: Bool = false, hasWorkList: Bool = false) -> [Side] {
+        static func tabs(open: Side, hasPlan: Bool, hasChecks: Bool, hasChanges: Bool = true, hasRequest: Bool = false, hasRace: Bool = false, hasPreview: Bool = false, hasWorkList: Bool = false, hasAgents: Bool = false) -> [Side] {
             var order: [Side] = []
             if hasRequest || open == .request {
                 order.append(.request)
@@ -138,6 +142,8 @@ final class WindowModel {
                     if hasRace || open == side { order.append(side) }
                 case .workList:
                     if hasWorkList || open == side { order.append(side) }
+                case .agents:
+                    if hasAgents || open == side { order.append(side) }
                 case .clash, .main:
                     if open == side { order.append(side) }
                 case .request:
@@ -168,6 +174,7 @@ final class WindowModel {
             if oldValue != place {
                 terminal = MacTerminal()
                 linkedEnvPath = nil
+                openAgentID = nil
             }
         }
     }
@@ -175,6 +182,7 @@ final class WindowModel {
     var macPage: MacPage = .overview
     /// The panel that was asked for.
     var linkedEnvPath: String?
+    var openAgentID: String?
     var preparedSource: String?
     var side: Side? {
         didSet { if side != .env { linkedEnvPath = nil } }
@@ -522,6 +530,15 @@ final class WindowModel {
         lookAgain()
     }
 
+    func openAgent(_ id: String) {
+        if let openApproval { closedApproval = openApproval }
+        openApproval = nil
+        openAgentID = id
+        focusedArea = nil
+        side = .agents
+        lookAgain()
+    }
+
     // MARK: - Key context
 
     var activeKeyContext: KeyContext {
@@ -603,7 +620,7 @@ final class WindowModel {
             case .changes: return .changes
             case .files: return .files
             case .checks: return .checks
-            case .preview, .env, .plan, .clash, .main, .request, .race, .workList, nil: return .everywhere
+            case .preview, .env, .plan, .clash, .main, .request, .race, .workList, .agents, nil: return .everywhere
             }
         }
         return .everywhere

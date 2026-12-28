@@ -61,6 +61,7 @@ struct SidePanel: View {
     private func tabs(_ now: Standing) -> some View {
         let open = window.side ?? .changes
         let requestNumber = now.work?.request?.number ?? conversation.git.state?.pullRequest?.number
+        let hasAgents = !AgentsPanelView.collect(from: socket.messages).isEmpty || window.openAgentID != nil
         let shown = WindowModel.Side.tabs(
             open: open,
             hasPlan: !Standing.plan(session, socket).isEmpty || now.work?.group != nil,
@@ -68,7 +69,8 @@ struct SidePanel: View {
             hasChanges: WindowModel.Side.hasChanges(conversation.changes, in: session),
             hasRequest: requestNumber != nil,
             hasRace: now.work?.race != nil, hasPreview: true,
-            hasWorkList: socket.computer.workList != nil
+            hasWorkList: socket.computer.workList != nil,
+            hasAgents: hasAgents
         )
         let title = { (side: WindowModel.Side) in side.title(now.work?.main?.branch, requestNumber: requestNumber) }
         // Where it gets narrow, only the open page keeps its word.
@@ -258,6 +260,14 @@ struct SidePanel: View {
                 isQuiet: isQuiet
             )
         case .workList: ComputerWorkListPage(socket: socket)
+        case .agents:
+            AgentsPanelView(
+                messages: socket.messages,
+                client: app.client,
+                selectedID: Bindable(window).openAgentID,
+                onOpenInMain: { id in window.show(id) }
+            )
+            .id(session.id)
         case .files: FilesPage(session: session)
         case .env: EnvSide(session: session)
         case .request:
@@ -1529,5 +1539,276 @@ private struct PreviewProofPage: View {
                     problem = nil
                 } catch { if !error.isCancellation { problem = error.localizedDescription } }
             }
+    }
+}
+
+/// Collaborating agents and native sub-agents opened beside the conversation.
+struct AgentsPanelView: View {
+    struct Entry: Identifiable, Equatable {
+        let id: String
+        let helper: ToolCallItem
+        let children: [ToolCallItem]
+        let sessionID: String?
+        let title: String
+        let task: String?
+    }
+
+    let messages: [ChatMessage]
+    let client: APIClient?
+    @Binding var selectedID: String?
+    let onOpenInMain: (String) -> Void
+
+    @State private var childDetail: SessionDetail?
+    @State private var childError: String?
+    @State private var isLoadingChild = false
+
+    static func collect(from messages: [ChatMessage]) -> [Entry] {
+        let tools = messages.flatMap(\.toolCalls)
+        var childrenByParent: [String: [ToolCallItem]] = [:]
+        for tool in tools {
+            if let parent = tool.parentCallID, !parent.isEmpty, parent != tool.id {
+                childrenByParent[parent, default: []].append(tool)
+            }
+        }
+        return tools.compactMap { tool in
+            guard tool.name == "helper", tool.parentCallID == nil else { return nil }
+            let args = tool.parsedArguments
+            let sessionID = (args["session"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanSession = (sessionID?.isEmpty == false) ? sessionID : nil
+            let rawAgent = (args["agent"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = (rawAgent?.isEmpty == false ? rawAgent : tool.helperName) ?? Copy.Screen.labelOtherAgent
+            let rawTask = (args["task"] as? String ?? args["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let task = (rawTask?.isEmpty == false) ? rawTask : nil
+            return Entry(
+                id: tool.id,
+                helper: tool,
+                children: childrenByParent[tool.id] ?? [],
+                sessionID: cleanSession,
+                title: title,
+                task: task
+            )
+        }
+    }
+
+    private var entries: [Entry] {
+        Self.collect(from: messages)
+    }
+
+    private var activeEntry: Entry? {
+        guard let selectedID else { return nil }
+        return entries.first { $0.id == selectedID || $0.sessionID == selectedID }
+    }
+
+    var body: some View {
+        let list = entries
+        if let entry = activeEntry {
+            detailView(entry, showBack: list.count > 1)
+                .task(id: entry.sessionID) { await loadChild(entry.sessionID) }
+        } else if let directSession = selectedID, list.isEmpty {
+            childSessionView(sessionID: directSession, title: Copy.Agents.name, showBack: false)
+                .task(id: directSession) { await loadChild(directSession) }
+        } else if list.isEmpty {
+            Text(Copy.Screen.labelOtherAgent)
+                .type(.macRow)
+                .foregroundStyle(HG.muted)
+                .padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(list.enumerated()), id: \.element.id) { index, entry in
+                        if index > 0 { Rule() }
+                        Button { selectedID = entry.sessionID ?? entry.id } label: {
+                            HStack(alignment: .top, spacing: 10) {
+                                StatusMark(kind: StepWords.statusKind(entry.helper))
+                                    .padding(.top, 3)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(entry.title)
+                                        .type(.smallStrong)
+                                        .foregroundStyle(HG.ink)
+                                        .lineLimit(2)
+                                    if let task = entry.task {
+                                        Text(task)
+                                            .type(.small)
+                                            .foregroundStyle(HG.muted)
+                                            .lineLimit(2)
+                                    }
+                                    if !entry.children.isEmpty {
+                                        Text(entry.children.count == 1 ? "1 follow-up" : "\(entry.children.count) follow-ups")
+                                            .type(.label)
+                                            .foregroundStyle(HG.dim)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.row)
+                    }
+                }
+            }
+        }
+    }
+
+    private func detailView(_ entry: Entry, showBack: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                if showBack {
+                    IconButton(.back, Copy.Screen.labelBackToConversation) { selectedID = nil }
+                }
+                StatusMark(kind: StepWords.statusKind(entry.helper))
+                Text(entry.title)
+                    .type(.smallStrong)
+                    .foregroundStyle(HG.ink)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                if let sessionID = entry.sessionID {
+                    Button("Open in main view") { onOpenInMain(sessionID) }
+                        .buttonStyle(.macQuiet(HG.accentText, .small))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            Rule()
+
+            if let sessionID = entry.sessionID {
+                childBody(sessionID: sessionID, fallbackTask: entry.task, fallbackOutput: entry.helper.output)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let task = entry.task {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Task").type(.label).foregroundStyle(HG.dim)
+                                Text(verbatim: task)
+                                    .type(.small)
+                                    .foregroundStyle(HG.ink)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        if !entry.children.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Activity").type(.label).foregroundStyle(HG.dim)
+                                ForEach(entry.children) { child in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(StepWords.describe(child).plain)
+                                            .type(.smallStrong)
+                                            .foregroundStyle(HG.ink)
+                                        if let task = StepWords.askedTask(child) {
+                                            Text(verbatim: task)
+                                                .type(.small)
+                                                .foregroundStyle(HG.muted)
+                                                .textSelection(.enabled)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        if let out = StepWords.readableOutput(child) {
+                                            OutputBox(text: out, isRunning: child.status == .running, isBad: child.status == .error, wraps: true)
+                                        }
+                                    }
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(HG.raised, in: RoundedRectangle(cornerRadius: 8))
+                                }
+                            }
+                        }
+                        if let output = StepWords.readableOutput(entry.helper) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Result").type(.label).foregroundStyle(HG.dim)
+                                OutputBox(text: output, isRunning: entry.helper.status == .running, isBad: entry.helper.status == .error, wraps: true)
+                            }
+                        }
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func childSessionView(sessionID: String, title: String, showBack: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                if showBack {
+                    IconButton(.back, Copy.Screen.labelBackToConversation) { selectedID = nil }
+                }
+                Text(title).type(.smallStrong).foregroundStyle(HG.ink).lineLimit(1)
+                Spacer(minLength: 0)
+                Button("Open in main view") { onOpenInMain(sessionID) }
+                    .buttonStyle(.macQuiet(HG.accentText, .small))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            Rule()
+            childBody(sessionID: sessionID, fallbackTask: nil, fallbackOutput: nil)
+        }
+    }
+
+    @ViewBuilder
+    private func childBody(sessionID: String, fallbackTask: String?, fallbackOutput: String?) -> some View {
+        if isLoadingChild && childDetail?.session.id != sessionID {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        } else if let detail = childDetail, detail.session.id == sessionID {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(detail.messages) { msg in
+                        if !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(msg.role == .user ? "Task" : "Reply")
+                                    .type(.label)
+                                    .foregroundStyle(HG.dim)
+                                Text(verbatim: msg.content)
+                                    .type(.small)
+                                    .foregroundStyle(HG.ink)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(HG.raised, in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let fallbackTask {
+                        Text(verbatim: fallbackTask).type(.small).foregroundStyle(HG.ink).textSelection(.enabled)
+                    }
+                    if let fallbackOutput {
+                        OutputBox(text: fallbackOutput, isRunning: false, isBad: false, wraps: true)
+                    }
+                    if let childError {
+                        Text(childError).type(.small).foregroundStyle(HG.muted)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func loadChild(_ sessionID: String?) async {
+        childError = nil
+        guard let sessionID, let client else {
+            childDetail = nil
+            isLoadingChild = false
+            return
+        }
+        isLoadingChild = true
+        defer { isLoadingChild = false }
+        do {
+            let detail = try await client.fetchSessionDetail(id: sessionID)
+            guard !Task.isCancelled else { return }
+            childDetail = detail
+        } catch {
+            guard !Task.isCancelled else { return }
+            childError = error.localizedDescription
+        }
     }
 }

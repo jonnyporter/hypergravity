@@ -31,7 +31,7 @@ struct ConversationView: View {
     static let column: CGFloat = 720
     /// Something the person wrote, at the right.
     static let ownWidth: CGFloat = 480
-    static let defaultVisibleStepCount = 7
+    static let defaultVisibleStepCount = 3
 
     private var isWorking: Bool { socket.agentState.isActive }
 
@@ -611,7 +611,16 @@ struct ConversationView: View {
             .environment(\.inlineImageLoader, app.files.map { WorkspaceImages.loader($0.service, sessionID: session.id) })
             .environment(\.mcpAppHost, appHost)
             .environment(\.putBackStep) { [socket] id in Task { await socket.putBack(id) } }
-            .environment(\.openAskedSession) { id in openFork(id, nil) }
+            .environment(\.openAskedSession) { id in
+                if NSEvent.modifierFlags.contains(.command) {
+                    openFork(id, nil)
+                } else {
+                    window.openAgent(id)
+                }
+            }
+            .environment(\.openAgentsPanel) { id in
+                if let id { window.openAgent(id) } else { window.open(.agents) }
+            }
             .background {
                 if !isBlank, !items.isEmpty || socket.firstWords != nil {
                     HoleBehind(

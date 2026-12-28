@@ -522,8 +522,17 @@ class PermissionBridge:
                 text = "Stopped before the person answered."
             return {"result": {"content": [{"type": "text", "text": self._scrub_text(text)}]}}
         if isinstance(name, str) and name in COMPUTER_TOOLS and self._computer is not None and self.apps_on():
-            if not isinstance(params.get("arguments", {}), dict) or not asked.keys() <= APP_INPUTS[name]:
-                return {"error": {"code": -32602, "message": "Invalid arguments"}}
+            if not isinstance(params.get("arguments", {}), dict):
+                return {"error": {"code": -32602, "message": f"Invalid arguments for {name}: expected an object."}}
+            if not asked.keys() <= APP_INPUTS[name]:
+                bad = ", ".join(sorted(str(k) for k in asked.keys() - APP_INPUTS[name]))
+                allowed_keys = ", ".join(sorted(APP_INPUTS[name]))
+                return {
+                    "error": {
+                        "code": -32602,
+                        "message": f"Unknown argument(s) for {name}: {bad}. Allowed: {allowed_keys}.",
+                    }
+                }
             try:
                 text, failed, picture = await self._computer.in_apps(name, asked)
             except asyncio.CancelledError:

@@ -75,6 +75,16 @@ struct TranscriptStep: Identifiable, Equatable, Sendable {
         hasOwnDetails || !subAgents.isEmpty
     }
 
+    var isHelper: Bool {
+        tools.contains { $0.name == "helper" } || !subAgents.isEmpty
+    }
+
+    var needsAttention: Bool {
+        (tools + subAgents.flatMap(\.tools)).contains {
+            [.error, .rejected, .pendingApproval, .waitingAnswer].contains($0.status)
+        }
+    }
+
     var subAgentCount: Int { subAgents.count }
 
     var subAgentStepCount: Int { subAgents.reduce(0) { $0 + $1.tools.count } }
@@ -315,7 +325,14 @@ enum StepWords {
 
         switch tool.name {
         case "run_command":
-            return Doing(now: Copy.Transcript.labelRunning, past: Copy.Transcript.labelRan, plain: Copy.Transcript.labelRun, name: value("command").map(shortCommand), any: Copy.Transcript.labelACommand)
+            let summary = tool.status == .pendingApproval ? nil : trimmed(arguments, "summary")
+            return Doing(
+                now: Copy.Transcript.labelRunning,
+                past: Copy.Transcript.labelRan,
+                plain: Copy.Transcript.labelRun,
+                name: summary ?? value("command").map(shortCommand),
+                any: Copy.Transcript.labelACommand
+            )
         case "edit_file", "write_file":
             let isNew = tool.name == "write_file" && (tool.diffPreview.map(FileDiff.cached)?.isNewFile ?? true)
             return isNew ? Doing(now: Copy.Transcript.labelWriting, past: Copy.Transcript.labelWrote, plain: Copy.Transcript.labelWrite, name: file, any: Copy.Transcript.labelAFile)
@@ -458,12 +475,25 @@ enum StepWords {
     static func shortCommand(_ command: String) -> String {
         let lines = command.split(whereSeparator: \.isNewline).map(String.init)
         var line = (lines.first ?? command).trimmingCharacters(in: .whitespaces)
+        var trimmed = lines.count > 1
         // Only a plain change of folder goes. Anything else in front of the && stays in sight.
         if line.hasPrefix("cd "), let range = line.range(of: "&& "),
            !line[..<range.lowerBound].contains(where: { ";|&`$()<>".contains($0) }) {
             line = String(line[range.upperBound...])
         }
-        return lines.count > 1 ? line + " …" : line
+        if let chain = line.range(of: " && ") ?? line.range(of: " ; ") {
+            let head = line[..<chain.lowerBound].trimmingCharacters(in: .whitespaces)
+            if !head.isEmpty {
+                line = head
+                trimmed = true
+            }
+        }
+        let maxChars = 72
+        if line.count > maxChars {
+            line = String(line.prefix(maxChars - 1)).trimmingCharacters(in: .whitespaces)
+            trimmed = true
+        }
+        return trimmed ? line + " …" : line
     }
 
     private static func thinking(_ thoughts: [Thought]) -> StepText {
@@ -565,7 +595,7 @@ enum StepWords {
     }
 
     static func hasDetails(_ tool: ToolCallItem) -> Bool {
-        if tool.name == "run_command" || askedSession(tool) != nil { return true }
+        if tool.name == "run_command" || tool.name == "helper" { return true }
         return !(tool.diffPreview ?? "").isEmpty || !(tool.output ?? "").isEmpty
     }
 
@@ -575,7 +605,8 @@ enum StepWords {
     }
 
     static func askedTask(_ tool: ToolCallItem) -> String? {
-        askedSession(tool) == nil ? nil : trimmed(tool.parsedArguments, "task")
+        guard tool.name == "helper" else { return nil }
+        return trimmed(tool.parsedArguments, "task") ?? trimmed(tool.parsedArguments, "prompt")
     }
 
     /// The output without the lines that only the model needs.
@@ -616,6 +647,22 @@ enum ConversationDisplay {
         }
         return steps.count <= visible + 1 ? 0 : steps.count - visible
     }
+
+    /// Keeps collaborating-agent and attention-needing steps visible outside the collapsed count.
+    static func partition(
+        _ steps: [TranscriptStep],
+        quiet: Bool,
+        expanded: Bool,
+        visible: Int
+    ) -> (hiddenCount: Int, pinned: [TranscriptStep], shown: [TranscriptStep]) {
+        let rawHidden = folded(steps, quiet: quiet, expanded: expanded, visible: visible)
+        if quiet || expanded || rawHidden == 0 {
+            return (rawHidden, [], Array(steps.dropFirst(rawHidden)))
+        }
+        let earlier = steps.prefix(rawHidden)
+        let pinned = earlier.filter { $0.isHelper || $0.needsAttention }
+        return (rawHidden - pinned.count, pinned, Array(steps.dropFirst(rawHidden)))
+    }
 }
 
 /// What it did, one line per step. A tap opens the details.
@@ -625,7 +672,7 @@ struct StepList: View {
     /// How long finished steps took, by step, where it was seen.
     var seconds: [String: Double] = [:]
     /// Older steps of a long list stay behind one line until asked for.
-    var visibleCount = 7
+    var visibleCount = 3
 
     @State private var openIDs: Set<String> = []
     @State private var openSubAgentIDs: Set<String> = []
@@ -634,6 +681,7 @@ struct StepList: View {
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 34
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openAgentsPanel) private var openAgentsPanel
 
     private var stepHeight: CGFloat {
         #if os(iOS)
@@ -644,18 +692,42 @@ struct StepList: View {
     }
 
     var body: some View {
-        let hidden = ConversationDisplay.folded(steps, quiet: quiet, expanded: showsAll, visible: visibleCount)
+        let view = ConversationDisplay.partition(steps, quiet: quiet, expanded: showsAll, visible: visibleCount)
+        let agentSteps = steps.filter(\.isHelper)
         VStack(alignment: .leading, spacing: 0) {
-            if hidden > 0 {
-                Button { showsAll = true } label: {
-                    HStack(spacing: 12) {
+            if view.hiddenCount > 0 || !agentSteps.isEmpty {
+                HStack(spacing: 10) {
+                    if view.hiddenCount > 0 {
+                        Button { showsAll = true } label: {
+                            HStack(spacing: 12) {
+                                StepDot(width: markWidth)
+                                Text(quiet ? Copy.Screen.showQuietSteps : Copy.Screen.labelEarlierSteps("\(view.hiddenCount)"))
+                            }
+                        }
+                        .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
+                    } else {
                         StepDot(width: markWidth)
-                        Text(quiet ? Copy.Screen.showQuietSteps : Copy.Screen.labelEarlierSteps("\(hidden)"))
+                    }
+                    if !agentSteps.isEmpty {
+                        Button {
+                            if let openAgentsPanel {
+                                openAgentsPanel(agentSteps.first?.tools.first?.id)
+                            } else {
+                                showsAll = true
+                            }
+                        } label: {
+                            Text(agentSteps.count == 1 ? "1 agent" : "\(agentSteps.count) agents")
+                                .type(.label)
+                                .foregroundStyle(agentSteps.contains(where: \.needsAttention) ? HG.bad : HG.accentText)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(HG.raised, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
             }
-            ForEach(steps.dropFirst(hidden)) { step in
+            ForEach(view.pinned + view.shown) { step in
                 StepRow(
                     step: step,
                     seconds: seconds[step.id],
@@ -752,7 +824,7 @@ struct StepRow: View {
 
     var body: some View {
         let text = StepWords.describe(step, seconds: seconds)
-        let asks = step.tools.count == 1 && StepWords.askedSession(step.tools[0]) != nil
+        let asks = step.tools.count == 1 && step.tools[0].name == "helper"
         VStack(alignment: .leading, spacing: 0) {
             if let spot, text.code != nil {
                 HStack(spacing: 12) {
@@ -910,7 +982,7 @@ private struct StepSentence: View {
         return sentence
             .type(.small)
             .foregroundStyle(HG.ink)
-            .lineLimit(2)
+            .lineLimit(1)
             .truncationMode(.tail)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -949,6 +1021,8 @@ extension EnvironmentValues {
     @Entry var putBackStep: (@MainActor @Sendable (String) -> Void)? = nil
     /// Opens the session of an agent that this one has asked. `nil` where there is no way to it.
     @Entry var openAskedSession: (@MainActor @Sendable (String) -> Void)? = nil
+    /// Opens the collaborating agents panel, optionally focused on one helper call or session ID.
+    @Entry var openAgentsPanel: (@MainActor @Sendable (String?) -> Void)? = nil
 }
 
 /// Once a second from the start on, or only once while nobody can see it.
@@ -1029,6 +1103,7 @@ private struct ToolDetails: View {
 
     @Environment(\.putBackStep) private var putBack
     @Environment(\.openAskedSession) private var openAsked
+    @Environment(\.openAgentsPanel) private var openAgentsPanel
     @Environment(\.isMacInReach) private var isMacInReach
 
     var body: some View {
@@ -1042,6 +1117,9 @@ private struct ToolDetails: View {
                     .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
                     .disabled(!isMacInReach)
                 if !isMacInReach { Text(Copy.Screen.labelNotConnected).type(.label).foregroundStyle(HG.muted) }
+            } else if tool.name == "helper", let openAgentsPanel {
+                Button("Open in panel") { openAgentsPanel(tool.id) }
+                    .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
             }
             if let task = StepWords.askedTask(tool) {
                 Text(verbatim: task).type(.small).foregroundStyle(HG.muted)
@@ -1057,7 +1135,7 @@ private struct ToolDetails: View {
                 }
             } else if let output = StepWords.readableOutput(tool) {
                 OutputBox(text: output, isRunning: tool.status == .running,
-                          isBad: tool.status == .error && tool.name != "run_command", wraps: asked != nil)
+                          isBad: tool.status == .error && tool.name != "run_command", wraps: tool.name == "helper" || asked != nil)
             }
             if tool.kept != nil, let putBack {
                 Button(Copy.Screen.labelUndo) { putBack(tool.id) }

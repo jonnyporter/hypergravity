@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
 import signal
@@ -74,6 +75,8 @@ class AgentProcess:
                 start_new_session=True,
             )
         except OSError as exc:
+            if exc.errno == errno.ENOENT and cwd and not os.path.isdir(cwd) and os.path.isfile(argv[0]):
+                raise AgentProblem(f"The folder {cwd} doesn’t exist.") from exc
             raise AgentProblem(f"{argv[0]} couldn’t start: {exc.strerror}.") from exc
         # So that the next helper can end it if this one crashes.
         child = cls(process)
