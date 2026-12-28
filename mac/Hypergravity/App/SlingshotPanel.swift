@@ -165,6 +165,7 @@ struct SlingshotView: View {
                         .onChange(of: sling.ear.partial) { proxy.scrollTo("end", anchor: .bottom) }
                         .onChange(of: sling.approval) { proxy.scrollTo("end", anchor: .bottom) }
                         .onChange(of: issue) { proxy.scrollTo("end", anchor: .bottom) }
+                        .onChange(of: sling.drafts.count) { proxy.scrollTo("end", anchor: .bottom) }
                         .transaction { if reduceMotion { $0.disablesAnimations = true } }
                     }
                 }
@@ -204,7 +205,8 @@ struct SlingshotView: View {
                 case .checking:
                     Text(Copy.FirstStart.loadingWork).type(bodyStyle).foregroundStyle(HG.muted)
                 }
-            } else if rows.isEmpty && sling.ready && !waiting && !sling.isWorking && issue == nil && sling.ear.error == nil {
+            } else if rows.isEmpty && sling.drafts.isEmpty && sling.ready && !waiting && !sling.isWorking
+                        && issue == nil && sling.ear.error == nil {
                 Text(Copy.Slingshot.example).type(bodyStyle).foregroundStyle(HG.muted)
             }
             if sling.isOff || sling.missing != nil { setup }
@@ -212,6 +214,18 @@ struct SlingshotView: View {
                 Button(Copy.Screen.labelOpenInWindow, .outside, action: sling.openInWindow).buttonStyle(.macPill())
             }
             if let error = sling.ear.error { microphoneProblem(error) }
+            ForEach(sling.drafts, id: \.self) { words in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: words).type(bodyStyle).foregroundStyle(HG.ink)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    HStack {
+                        Button(Copy.Screen.labelOpenAsDraft) { sling.openDraft(words) }
+                            .buttonStyle(.macQuiet(HG.accentText, .macRowStrong))
+                        Spacer()
+                        IconButton(.close, Copy.Screen.labelDismiss, size: 16, color: HG.muted) { sling.dismissDraft(words) }
+                    }
+                }
+            }
             if let issue {
                 Text(verbatim: issue).type(large ? .bar : .macRow).foregroundStyle(HG.bad)
             } else if let notice = sling.notice {

@@ -330,6 +330,37 @@ final class SlingshotTests: XCTestCase {
         sling.stop()
     }
 
+    func testFailureWhileTypingKeepsBothDraftsUntilStop() async throws {
+        for live in [false, true] {
+            let helper = Helper()
+            helper.startsLive = live
+            helper.fail = true
+            let sling = try make(TestMicrophone(), helper, listen: false)
+            helper.pauseCreation = { [weak sling] in sling?.text = "Correction" }
+            sling.text = "First"
+            sling.submit()
+            await sling.session.settled()
+            XCTAssertEqual(sling.text, "Correction")
+            XCTAssertEqual(sling.drafts, ["First"])
+            let operations = helper.operations
+            sling.openDraft("First")
+            XCTAssertEqual(sling.text, "First")
+            XCTAssertEqual(sling.drafts, ["Correction"])
+            sling.openDraft("Correction")
+            XCTAssertEqual(sling.text, "Correction")
+            XCTAssertEqual(sling.drafts, ["First"])
+            XCTAssertEqual(helper.operations, operations)
+            if !live {
+                sling.dismissDraft("First")
+                XCTAssertTrue(sling.drafts.isEmpty)
+                XCTAssertEqual(sling.text, "Correction")
+            }
+            sling.stop()
+            await sling.session.settled()
+            XCTAssertTrue(sling.drafts.isEmpty && sling.text.isEmpty)
+        }
+    }
+
     func testNoLateMessageOnStopDuringStart() async throws {
         for atGrant in [true, false] {
             let helper = Helper()
@@ -629,10 +660,11 @@ extension SlingshotTests {
         let model = ModelInfo(id: "local", displayName: "Harbor 14B", state: .loading, progress: 0.42)
         let agent = AgentInfo(id: "codex", name: "Codex", state: .ready)
         for large in [false, true] {
-            for state in ["empty", "loading", "denied", "ready", "reply", "settings"] {
+            for state in ["empty", "loading", "denied", "ready", "reply", "settings", "drafts"] {
                 let mic = TestMicrophone()
                 if state == "denied" { mic.error = .microphoneDenied }
-                let sling = try make(mic, Helper(), listen: state == "denied")
+                let helper = Helper()
+                let sling = try make(mic, helper, listen: state == "denied")
                 defer { sling.stop() }
                 sling.app.setOverviewForTesting(models: state == "loading" ? [model] : [],
                     agents: ["empty", "loading"].contains(state) ? [] : [agent])
@@ -643,6 +675,15 @@ extension SlingshotTests {
                 if state == "reply" {
                     let reply = String(repeating: "TrackingNumber", count: 90) + "\nThe last receipt arrived."
                     sling.show(nil, messages: [ChatMessage(id: "1", sessionID: "room", role: .assistant, content: reply)])
+                }
+                if state == "drafts" {
+                    helper.fail = true
+                    helper.startsLive = true
+                    helper.pauseCreation = { [weak sling] in sling?.text = "Use the later date" }
+                    sling.text = "Look up the calendar invite."
+                    sling.submit()
+                    await sling.session.settled()
+                    XCTAssertEqual(sling.text, "Use the later date")
                 }
                 sling.app.preferences.hasSlingshot = true
                 let page = Group {
@@ -657,6 +698,12 @@ extension SlingshotTests {
                 view.appearance = NSAppearance(named: .darkAqua)
                 view.frame.size = view.fittingSize
                 view.layoutSubtreeIfNeeded()
+                if state == "drafts" {
+                    // The text field reports its wrapped height after layout.
+                    try await Task.sleep(for: .milliseconds(40))
+                    view.frame.size = view.fittingSize
+                    view.layoutSubtreeIfNeeded()
+                }
                 let image = try draw(view)
                 XCTAssertLessThanOrEqual(image.pixelsHigh, 1120)
                 let name = state + (large ? "-large" : "") + ".png"
