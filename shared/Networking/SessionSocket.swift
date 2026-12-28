@@ -1755,6 +1755,16 @@ final class SessionSocket: ObservableObject {
         }
     }
 
+    func moveSteer(_ id: String, to target: String, group: String, order: [String]) async {
+        guard cancellingSteerIDs.isDisjoint(with: order),
+              order == queuedSteers.filter({ $0.queueGroup == group }).map(\.id) else { return }
+        cancellingSteerIDs.formUnion(order)
+        defer { cancellingSteerIDs.subtract(order) }
+        do {
+            try await apiClient.moveSteer(sessionID: sessionID, id: id, group: group, order: order, target: target)
+        } catch { lastError = error.localizedDescription }
+    }
+
     func changeSteer(_ steer: QueuedSteer, original: String, content: String?) async -> Bool {
         guard !cancellingSteerIDs.contains(steer.id), queuedSteers.contains(steer) else { return false }
         cancellingSteerIDs.insert(steer.id)
@@ -2112,6 +2122,14 @@ final class SessionSocket: ObservableObject {
 
         case let .planUpdated(steps):
             planSteps = steps
+
+        case let .steersReordered(ids):
+            eventClock += 1
+            let current = Dictionary(queuedSteers.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            guard Set(ids).count == ids.count else { return }
+            // An earlier removal or a later arrival must survive an order update.
+            let known = Set(ids)
+            queuedSteers = ids.compactMap { current[$0] } + queuedSteers.filter { !known.contains($0.id) }
 
         case let .steerQueued(steer):
             eventClock += 1

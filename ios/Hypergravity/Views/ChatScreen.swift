@@ -1570,13 +1570,15 @@ private struct Conversation: View {
         }
         ForEach(Array(chat.socket.queuedSteers.enumerated()), id: \.element.id) { index, queued in
             if let worker = queued.worker { Text(verbatim: worker.chip).type(Sized.note) }
+            let place = queued.paused ? Copy.Screen.labelPausedMessage
+                    : index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)")
             QueuedMessage(
                 text: queued.content,
                 pictureCount: queued.imageDataURLs.count,
                 attachments: queued.attachments,
                 audio: queued.audioClips,
-                place: queued.paused ? Copy.Screen.labelPausedMessage
-                    : index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
+                place: place,
+                position: QueuePosition(socket: chat.socket, item: queued, place: place),
                 isBusy: chat.socket.cancellingSteerIDs.contains(queued.id),
                 canChange: queued.canChange && queued.mode == .queue,
                 onChange: { original, content in

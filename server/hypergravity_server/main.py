@@ -358,6 +358,12 @@ async def _purge_session(
     return kept, note
 
 
+class MoveSteerRequest(BaseModel, extra="forbid"):
+    group: Literal["turn", "following", "paused"]
+    order: list[str]
+    target: str
+
+
 class ChangeSteerRequest(BaseModel):
     original: str
     content: str | None = None
@@ -2059,10 +2065,14 @@ def create_app(
 
     @app.patch("/api/sessions/{session_id}/steers/{steer_id}", dependencies=all_guards)
     async def change_steer(
-        session_id: str, steer_id: str, body: ChangeSteerRequest, request: Request
+        session_id: str, steer_id: str, body: ChangeSteerRequest | MoveSteerRequest, request: Request
     ) -> dict[str, bool]:
         agent: AgentRunner = request.app.state.agent
-        if not await agent.change_steer(session_id, steer_id, body.original, body.content, body.interrupt):
+        if isinstance(body, MoveSteerRequest):
+            changed = await agent.move_steer(session_id, steer_id, body.group, body.order, body.target)
+        else:
+            changed = await agent.change_steer(session_id, steer_id, body.original, body.content, body.interrupt)
+        if not changed:
             raise HTTPException(status_code=409, detail="Could not change the queued message.")  # words: draft
         return {"changed": True}
 

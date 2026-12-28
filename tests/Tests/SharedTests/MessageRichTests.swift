@@ -5,6 +5,21 @@ import Testing
 
 @Suite(.serialized)
 struct MessageRichTests {
+    @MainActor @Test func queueOrderDoesNotRestoreCancelledMessagesOrLoseNewArrivals() throws {
+        let config = ConnectionConfig(macName: "Mac", lanURL: "http://127.0.0.1:19715", token: "test")
+        let socket = SessionSocket(sessionID: "s", apiClient: APIClient(config: config))
+        for id in ["a", "b", "new"] {
+            socket.handleIncomingData(try JSONSerialization.data(withJSONObject: [
+                "type": "steer_queued", "steer": ["id": id, "content": id, "queue_group": "turn"]
+            ]))
+        }
+        #expect(socket.queuedSteers.first?.queueGroup == "turn")
+        socket.handleIncomingData(try JSONSerialization.data(withJSONObject: [
+            "type": "steers_reordered", "ids": ["b", "gone", "a"]
+        ]))
+        #expect(socket.queuedSteers.map(\.content) == ["b", "a", "new"])
+    }
+
     // MARK: - SessionSocket attachments
 
     @Test func outgoingSocketEventsCarryAndCapAttachments() throws {

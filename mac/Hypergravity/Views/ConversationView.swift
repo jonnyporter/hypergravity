@@ -575,13 +575,15 @@ struct ConversationView: View {
                     }
                     ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
                         if let worker = steer.worker { Text(verbatim: worker.chip).type(Sized.note) }
+                        let place = steer.paused ? Copy.Screen.labelPausedMessage
+                                : index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)")
                         QueuedMessage(
                             text: steer.content,
                             pictureCount: steer.imageDataURLs.count,
                             attachments: steer.attachments,
                             audio: steer.audioClips,
-                            place: steer.paused ? Copy.Screen.labelPausedMessage
-                                : index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
+                            place: place,
+                            position: QueuePosition(socket: socket, item: steer, place: place),
                             isBusy: socket.cancellingSteerIDs.contains(steer.id),
                             canChange: steer.canChange && steer.mode == .queue,
                             onChange: { original, content in

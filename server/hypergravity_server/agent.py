@@ -1118,6 +1118,12 @@ class _SessionRuntime:
         return pending
 
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    saving_steers: int = 0
+    steers_saved: asyncio.Condition = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.steers_saved = asyncio.Condition(self.lock)
+
     active_run_id: str | None = None
     widget_run: str | None = None
     widget_key: str = field(default="", repr=False)
@@ -1699,15 +1705,17 @@ class AgentRunner:
         rt.take_following()
         return [steer.id for steer in waiting]
 
-    async def _keep_held(self, session_id: str) -> None:
+    async def _keep_held(self, session_id: str) -> bool:
         """So that a restart of the helper does not lose them."""
         messages = [s.model_dump(exclude={"audio_clips"}) for s in self._rt(session_id).held]
         try:
             await self.db.save_held(session_id, messages)
+            return True
         except sqlite3.IntegrityError:
             pass  # The session is gone.
         except Exception as exc:
             logger.warning("Could not keep the paused messages: %s", type(exc).__name__)
+        return False
 
     async def _say_queued(self, session_id: str, ids: list[str]) -> None:
         for steer in self.get_queued_steers(session_id):
@@ -1845,10 +1853,12 @@ class AgentRunner:
             return []
         return [
             item.model_copy(update={
+                "queue_group": group,
                 "pins": self._scrub_session_pins(session_id, rt.steer_pins.get(item.id, item.pins)),
                 "attachments": self._scrub_session_attachments(session_id, item.attachments),
             })
-            for item in (*rt.steer_queue, *rt.following, *rt.held)
+            for group, items in (("turn", rt.steer_queue), ("following", rt.following), ("paused", rt.held))
+            for item in items
         ]
 
     def _has_queued_steers(self, session_id: str) -> bool:
@@ -2259,7 +2269,9 @@ class AgentRunner:
 
     async def stop(self, session_id: str, *, outcome: RunOutcome = "stopped") -> None:
         rt = self._rt(session_id)
-        async with rt.lock:
+        async with rt.steers_saved:
+            # Once a batch leaves the queue, cancellation must not cut off its database writes.
+            await rt.steers_saved.wait_for(lambda: rt.saving_steers == 0)
             target_run_id = rt.active_run_id
             target_task = rt.active_task
             rt.stopping_run_id = target_run_id or "__stopping__"
@@ -3304,6 +3316,7 @@ class AgentRunner:
             return
 
         steer_payload = steer.model_dump()
+        steer_payload["queue_group"] = "following" if separate else "turn"
         if scrubbed_pins:
             steer_payload["pins"] = [pin.model_dump() for pin in scrubbed_pins]
         await self.broadcaster.broadcast(
@@ -3347,6 +3360,30 @@ class AgentRunner:
                 session_id,
                 {"type": "secret_cancelled", "id": sid},
             )
+
+    async def move_steer(self, session_id: str, steer_id: str, group: str, order: list[str], target: str) -> bool:
+        """Move a waiting entry without cancelling, sending or losing attachments."""
+        rt = self._runtimes.get(session_id)
+        if rt is None:
+            return False
+        async with rt.lock:
+            if self._move_lock_reason(session_id) is not None or rt.stopping_run_id is not None:
+                return False
+            items = {"turn": rt.steer_queue, "following": rt.following, "paused": rt.held}.get(group)
+            if not items or order != [item.id for item in items] or steer_id not in order or target not in order:
+                return False
+            start, end = order.index(steer_id), order.index(target)
+            if start == end or any(item.mode != "queue" for item in items[min(start, end):max(start, end) + 1]):
+                return False
+            if group == "following" and not rt.active_run_id and min(start, end) == 0:
+                return False  # The next worker may already be starting.
+            items.insert(end, items.pop(start))
+            ids = [item.id for item in (*rt.steer_queue, *rt.following, *rt.held)]
+            if group == "paused" and not await self._keep_held(session_id):
+                items.insert(start, items.pop(end))
+                return False
+        await self.broadcaster.broadcast(session_id, {"type": "steers_reordered", "ids": ids})
+        return True
 
     async def change_steer(
         self, session_id: str, steer_id: str, original: str, content: str | None, interrupt: bool
@@ -3540,6 +3577,7 @@ class AgentRunner:
                 model_rev = rt.model_revision
                 if not needs_scan and not has_audio:
                     pending = list(rt.steer_queue)
+                    rt.saving_steers += 1
                     pending_pins = {item.id: rt.steer_pins.pop(item.id, []) for item in pending}
                     rt.steer_queue.clear()
                     rt.steer_pins.clear()
@@ -3632,6 +3670,7 @@ class AgentRunner:
                                 rt.steer_pins.pop(steer.id, None)
                     else:
                         pending = all_pending
+                        rt.saving_steers += 1
                         pending_pins = {item.id: rt.steer_pins.pop(item.id, []) for item in pending}
                         rt.steer_queue.clear()
                         rt.steer_pins.clear()
@@ -3657,6 +3696,21 @@ class AgentRunner:
                 raise AgentProblem(app_words.AUDIO_UNSUPPORTED)
             break
 
+        try:
+            return await self._save_steers(
+                session_id, rt, run_id, session, pending, pending_pins, pending_audio,
+                pins_scan_failed, fresh_values, attach_comments, scrub_comment,
+            )
+        finally:
+            async with rt.steers_saved:
+                rt.saving_steers -= 1
+                rt.steers_saved.notify_all()
+
+    async def _save_steers(
+        self, session_id: str, rt: _SessionRuntime, run_id: str | None, session: SessionSummary | None,
+        pending: list[QueuedSteer], pending_pins: dict[str, list[PreviewPin]], pending_audio: dict[str, list[AudioPayload]],
+        pins_scan_failed: bool, fresh_values: Values | None, attach_comments: bool, scrub_comment: Callable[[str], str] | None,
+    ) -> list[ChatMessage]:
         applied: list[ChatMessage] = []
         drained_audio: list[AudioPayload] = []
         superseded = False

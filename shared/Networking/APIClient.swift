@@ -457,6 +457,18 @@ actor APIClient {
         try await send(method: "POST", path: "/api/sessions/\(id)/project", timeout: 15)
     }
 
+    func moveSteer(sessionID: String, id: String, group: String, order: [String], target: String) async throws {
+        struct Move: Encodable {
+            let group: String
+            let order: [String]
+            let target: String
+        }
+        let _: [String: Bool] = try await send(
+            method: "PATCH", path: "/api/sessions/\(sessionID)/steers/\(id)",
+            body: Move(group: group, order: order, target: target), timeout: 15
+        )
+    }
+
     func changeSteer(sessionID: String, id: String, original: String, content: String?) async throws {
         struct Change: Encodable {
             let original: String
