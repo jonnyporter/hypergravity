@@ -80,7 +80,7 @@ struct HelperStepsTests {
 
         let helperStep = steps[1]
         #expect(helperStep.hasDetails)
-        #expect(!helperStep.hasOwnDetails)
+        #expect(helperStep.hasOwnDetails)
         #expect(helperStep.subAgentCount == 1)
         #expect(helperStep.subAgentStepCount == 4)
         #expect(helperStep.subAgentsSummary == "1 other agent, 4 steps")
@@ -559,7 +559,7 @@ struct HelperStepsTests {
         #expect(steps.count == 4)
         #expect(steps[0].subAgents.isEmpty)
         #expect(steps[0].subAgentsSummary == nil)
-        #expect(!steps[0].hasDetails)
+        #expect(steps[0].hasDetails)
         #expect(steps[1].tools.map(\.id) == ["r0"])
         #expect(steps[2].tools.map(\.id) == ["r1"])
         #expect(steps[2].subAgentsSummary == "1 other agent, 1 step")

@@ -1173,7 +1173,9 @@ async def test_codex_spawn_without_prompt_collisions_and_user_input(helper_desk:
 
     await turn.settle("completed")
     tools = {t.id: t for m in await helper_desk.messages(session) for t in m.tool_calls}
-    assert tools["h_noprompt"].name == "helper" and json.loads(tools["h_noprompt"].arguments_json) == {"task": ""}
+    assert tools["h_noprompt"].name == "helper" and json.loads(tools["h_noprompt"].arguments_json) == {
+        "task": "", "provider": "codex", "agent": "gpt-6-luna"
+    }
     assert tools["fc1_1"].name == "run_command" and tools["fc1_1"].parent_call_id is None
     assert json.loads(tools["fc1_1"].arguments_json) == {"command": "echo parent"}
     assert tools["c_np"].parent_call_id == "h_noprompt"

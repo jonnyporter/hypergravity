@@ -449,10 +449,10 @@ final class SearchWindowTests: XCTestCase {
         XCTAssertEqual(ConversationView.transcriptItemIndex(for: "a_prose", in: items, messages: messages), 2)
         XCTAssertNil(ConversationView.transcriptItemIndex(for: "missing", in: items, messages: messages))
 
-        // Older activities beyond the default 7 visible steps expand when targeted.
+        // Older activities beyond the default 3 visible steps expand when targeted.
         let manySteps = (0..<10).map { TranscriptStep(id: "STEP_m\($0)_t\($0)") }
         let longActivity = TranscriptActivity(id: "ACTIVITY_long", steps: manySteps)
-        XCTAssertEqual(ConversationView.visibleStepCount(for: longActivity, expandedActivityIDs: []), 7)
+        XCTAssertEqual(ConversationView.visibleStepCount(for: longActivity, expandedActivityIDs: []), 3)
         XCTAssertEqual(ConversationView.visibleStepCount(for: longActivity, expandedActivityIDs: ["ACTIVITY_long"]), 10)
 
         var transcriptWindow = TranscriptWindow()

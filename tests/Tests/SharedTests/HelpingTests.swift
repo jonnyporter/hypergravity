@@ -23,7 +23,8 @@ struct HelpingTests {
         #expect(StepWords.askedSession(asked) == "s2")
         #expect(StepWords.hasDetails(asked))
         #expect(StepWords.askedSession(step(#"{"task": "Look around"}"#)) == nil)
-        #expect(!StepWords.hasDetails(step(#"{"task": "Look around"}"#)))
+        // Its whole task can be read, also without a session of its own.
+        #expect(StepWords.hasDetails(step(#"{"task": "Look around"}"#)))
     }
 
     @Test func keepsTheWholeTaskAndOnlyOpensAnExistingSession() {
@@ -33,8 +34,8 @@ struct HelpingTests {
         #expect(StepWords.askedTask(asked) == "cd Calendar && run checks\nTry February too.")
         let missing = step(#"{"task":"Look around","session":" "}"#)
         #expect(StepWords.askedSession(missing) == nil)
-        #expect(StepWords.askedTask(missing) == nil)
-        #expect(!StepWords.hasDetails(missing))
+        #expect(StepWords.askedTask(missing) == "Look around")
+        #expect(StepWords.hasDetails(missing))
         #expect(StepWords.askedTask(step(#"{"task":" ","session":"s2"}"#)) == nil)
     }
 

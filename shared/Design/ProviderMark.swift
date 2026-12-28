@@ -19,7 +19,7 @@ struct ProviderMark: View {
         if value.contains("codex") || value.contains("openai") || value.contains("gpt") {
             return "codex"
         }
-        if value == "local" || value.contains("on this mac") || value.hasPrefix("mlx") || value.hasPrefix("llama") {
+        if value == "local" || value.hasPrefix("mlx") || value.hasPrefix("llama") {
             return "local"
         }
         return value
@@ -30,7 +30,7 @@ struct ProviderMark: View {
         case "antigravity": return "Antigravity"
         case "claude": return "Claude Code"
         case "codex": return "Codex"
-        case "local": return "Local"
+        case "local": return Copy.Helpers.local
         case "opencode": return "OpenCode"
         case "kiro", "kiro-cli": return "Kiro"
         case "copilot": return "Copilot"
@@ -38,8 +38,8 @@ struct ProviderMark: View {
         case "pi": return "Pi"
         case "muse": return "Muse"
         case "fx": return "fx"
-        case "": return "Agent"
-        default: return raw ?? "Agent"
+        case "": return Copy.Helpers.agent
+        default: return raw ?? Copy.Helpers.agent
         }
     }
 
@@ -59,7 +59,7 @@ struct ProviderMark: View {
                     )
                 )
                 .frame(width: size, height: size)
-                .accessibilityLabel("Antigravity")
+                .accessibilityLabel(Self.displayName(for: id))
         case "claude":
             ClaudeBurst()
                 .stroke(
@@ -67,7 +67,7 @@ struct ProviderMark: View {
                     style: StrokeStyle(lineWidth: max(1.4, size * 0.12), lineCap: .round)
                 )
                 .frame(width: size, height: size)
-                .accessibilityLabel("Claude Code")
+                .accessibilityLabel(Self.displayName(for: id))
         case "codex":
             CodexHex()
                 .stroke(
@@ -75,10 +75,10 @@ struct ProviderMark: View {
                     style: StrokeStyle(lineWidth: max(1.3, size * 0.11), lineCap: .round, lineJoin: .round)
                 )
                 .frame(width: size, height: size)
-                .accessibilityLabel("Codex")
+                .accessibilityLabel(Self.displayName(for: id))
         case "local":
             IconView(.mac, size: size, color: HG.muted)
-                .accessibilityLabel("Local")
+                .accessibilityLabel(Self.displayName(for: id))
         default:
             IconView(.talk, size: size, color: HG.muted)
                 .accessibilityLabel(Self.displayName(for: providerID))

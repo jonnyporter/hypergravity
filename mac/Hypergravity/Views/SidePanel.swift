@@ -80,7 +80,7 @@ struct SidePanel: View {
         )
         let title = { (side: WindowModel.Side) in
             if side == .agents, activeAgents > 0 {
-                return "\(Copy.Agents.name) · \(activeAgents)"
+                return Copy.Helpers.active(activeAgents)
             }
             return side.title(now.work?.main?.branch, requestNumber: requestNumber)
         }
@@ -1757,7 +1757,7 @@ struct AgentsPanelView: View {
         swarmEntries: [Entry],
         regularEntries: [Entry]
     ) -> some View {
-        let grouped = Dictionary(grouping: swarmEntries) { $0.swarmTitle ?? "Swarm" }
+        let grouped = Dictionary(grouping: swarmEntries) { $0.swarmTitle ?? Copy.Helpers.swarm }
         let groupTitles = grouped.keys.sorted()
         return VStack(alignment: .leading, spacing: 0) {
             summaryBar(activeTotal: activeTotal, totalAgents: totalAgents, providerCounts: providerCounts)
@@ -1769,7 +1769,7 @@ struct AgentsPanelView: View {
                     }
                     if !regularEntries.isEmpty {
                         if !swarmEntries.isEmpty {
-                            Text("Agents")
+                            Text(Copy.Helpers.agents)
                                 .type(.label)
                                 .foregroundStyle(HG.dim)
                                 .padding(.horizontal, 16)
@@ -1794,7 +1794,7 @@ struct AgentsPanelView: View {
                 StatusMark(kind: groupActive > 0 ? .working : .arrived)
                 Text(title).type(.smallStrong).foregroundStyle(HG.ink)
                 Spacer(minLength: 0)
-                Text(groupActive > 0 ? "\(groupActive)/\(groupWorkers.count) working" : "\(groupWorkers.count) workers")
+                Text(groupActive > 0 ? Copy.Helpers.workingOf(groupActive, groupWorkers.count) : Copy.Helpers.workers(groupWorkers.count))
                     .type(.label)
                     .foregroundStyle(HG.muted)
             }
@@ -1819,11 +1819,11 @@ struct AgentsPanelView: View {
         HStack(spacing: 10) {
             if activeTotal > 0 {
                 StatusMark(kind: .working)
-                Text("\(activeTotal) working · \(totalAgents) total")
+                Text(Copy.Helpers.workingTotal(activeTotal, totalAgents))
                     .type(.smallStrong)
                     .foregroundStyle(HG.ink)
             } else {
-                Text(totalAgents == 1 ? "1 agent" : "\(totalAgents) agents")
+                Text(Copy.Helpers.count(totalAgents))
                     .type(.smallStrong)
                     .foregroundStyle(HG.ink)
             }
@@ -1887,12 +1887,12 @@ struct AgentsPanelView: View {
                             .type(.label)
                             .foregroundStyle(HG.dim)
                         if entry.sessionID != nil {
-                            Text("Interactive")
+                            Text(Copy.Helpers.interactive)
                                 .type(.label)
                                 .foregroundStyle(HG.accentText)
                         }
                         if !entry.children.isEmpty {
-                            Text(entry.children.count == 1 ? "· 1 follow-up" : "· \(entry.children.count) follow-ups")
+                            Text(Copy.Helpers.followUps(entry.children.count))
                                 .type(.label)
                                 .foregroundStyle(HG.dim)
                         }
@@ -1935,7 +1935,7 @@ struct AgentsPanelView: View {
                 }
                 Spacer(minLength: 0)
                 if let sessionID = entry.sessionID {
-                    Button("Open in main view") { onOpenInMain(sessionID) }
+                    Button(Copy.Helpers.openInMain) { onOpenInMain(sessionID) }
                         .buttonStyle(.macQuiet(HG.accentText, .small))
                 }
             }
@@ -1952,7 +1952,7 @@ struct AgentsPanelView: View {
                         VStack(alignment: .leading, spacing: 14) {
                             if let task = headerTask {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("Task").type(.label).foregroundStyle(HG.dim)
+                                    Text(Copy.Helpers.task).type(.label).foregroundStyle(HG.dim)
                                     Text(verbatim: task)
                                         .type(.small)
                                         .foregroundStyle(HG.ink)
@@ -1962,7 +1962,7 @@ struct AgentsPanelView: View {
                             }
                             if !entry.children.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    Text("Activity").type(.label).foregroundStyle(HG.dim)
+                                    Text(Copy.Helpers.activity).type(.label).foregroundStyle(HG.dim)
                                     ForEach(entry.children) { child in
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text(StepWords.describe(child).plain)
@@ -1987,7 +1987,7 @@ struct AgentsPanelView: View {
                             }
                             if let output = StepWords.readableOutput(entry.helper) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("Result").type(.label).foregroundStyle(HG.dim)
+                                    Text(Copy.Helpers.result).type(.label).foregroundStyle(HG.dim)
                                     OutputBox(text: output, isRunning: entry.helper.status == .running, isBad: entry.helper.status == .error, wraps: true)
                                 }
                             }
@@ -2022,12 +2022,11 @@ struct AgentsPanelView: View {
             }
         }
         return HStack(spacing: 8) {
-            TextField("Message \(targetName)…", text: $parentSteerDraft)
+            TextField(Copy.Helpers.message(targetName), text: $parentSteerDraft)
                 .textFieldStyle(.plain)
                 .type(.small)
                 .onSubmit(send)
-            Button("Send", action: send)
-                .buttonStyle(.macQuiet(HG.accentText, .small))
+            SendButton(label: Copy.Helpers.send, action: send)
                 .disabled(parentSteerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSteering)
         }
         .padding(.horizontal, 14)
@@ -2044,7 +2043,7 @@ struct AgentsPanelView: View {
                 ProviderMark(providerID: providerID, size: 15)
                 Text(title).type(.smallStrong).foregroundStyle(HG.ink).lineLimit(1)
                 Spacer(minLength: 0)
-                Button("Open in main view") { onOpenInMain(sessionID) }
+                Button(Copy.Helpers.openInMain) { onOpenInMain(sessionID) }
                     .buttonStyle(.macQuiet(HG.accentText, .small))
             }
             .padding(.horizontal, 16)
@@ -2080,7 +2079,7 @@ private struct ChildAgentChatView: View {
                     if socket.messages.isEmpty, socket.agentState.isActive {
                         HStack(spacing: 8) {
                             StatusMark(kind: .working)
-                            Text("Working…").type(.small).foregroundStyle(HG.muted)
+                            Text(Copy.Helpers.working).type(.small).foregroundStyle(HG.muted)
                         }
                         .padding(.vertical, 8)
                     }
@@ -2088,7 +2087,7 @@ private struct ChildAgentChatView: View {
                         let body = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !body.isEmpty || !msg.toolCalls.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(msg.role == .user ? "You" : "Agent")
+                                Text(msg.role == .user ? Copy.Helpers.you : Copy.Helpers.agent)
                                     .type(.label)
                                     .foregroundStyle(HG.dim)
                                 if !body.isEmpty {
@@ -2099,7 +2098,7 @@ private struct ChildAgentChatView: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 if !msg.toolCalls.isEmpty {
-                                    Text(msg.toolCalls.count == 1 ? "1 step" : "\(msg.toolCalls.count) steps")
+                                    Text(Copy.Helpers.steps(msg.toolCalls.count))
                                         .type(.label)
                                         .foregroundStyle(HG.muted)
                                 }
@@ -2117,7 +2116,7 @@ private struct ChildAgentChatView: View {
             }
             Rule()
             HStack(spacing: 8) {
-                TextField("Chat with this agent…", text: $draft)
+                TextField(Copy.Helpers.chat, text: $draft)
                     .textFieldStyle(.plain)
                     .type(.small)
                     .onSubmit(send)
@@ -2126,8 +2125,7 @@ private struct ChildAgentChatView: View {
                         Task { await socket.stopGeneration() }
                     }
                 }
-                Button(socket.agentState.canSteer ? "Queue" : "Send", action: send)
-                    .buttonStyle(.macQuiet(HG.accentText, .small))
+                SendButton(label: socket.agentState.canSteer ? Copy.Helpers.queue : Copy.Helpers.send, action: send)
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
             }
             .padding(.horizontal, 14)

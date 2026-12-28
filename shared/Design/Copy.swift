@@ -1028,6 +1028,49 @@ enum Copy {
     /// Claude Code, Codex and Antigravity. They stand where one chooses who works, and in the
     /// settings of the Mac app. Someone who is signed in to them on the Mac is ready without a
     /// click. What is wrong and what helps comes from the Mac as a sentence.
+    /// The panel beside a conversation with the agents that work for it.
+    enum Helpers {
+        static var agent: String { tr("Helpers.agent", "Agent") } // words: draft
+        static var agents: String { tr("Helpers.agents", "Agents") } // words: draft
+        static var local: String { tr("Helpers.local", "Local") } // words: draft
+        static var swarm: String { tr("Helpers.swarm", "Swarm") } // words: draft
+        static var interactive: String { tr("Helpers.interactive", "Interactive") } // words: draft
+        static var task: String { tr("Helpers.task", "Task") } // words: draft
+        static var activity: String { tr("Helpers.activity", "Activity") } // words: draft
+        static var result: String { tr("Helpers.result", "Result") } // words: draft
+        static var working: String { tr("Helpers.working", "Working…") } // words: draft
+        static var you: String { tr("Helpers.you", "You") } // words: draft
+        static var send: String { tr("Helpers.send", "Send") } // words: draft
+        static var queue: String { tr("Helpers.queue", "Queue") } // words: draft
+        static var openInMain: String { tr("Helpers.openInMain", "Open in main view") } // words: draft
+        static var openInPanel: String { tr("Helpers.openInPanel", "Open in panel") } // words: draft
+        static var chat: String { tr("Helpers.chat", "Chat with this agent…") } // words: draft
+        static func message(_ name: String) -> String { tr("Helpers.message", "Message {1}…", name) } // words: draft
+        static func active(_ count: Int) -> String { tr("Helpers.active", "Agents · {1}", CountWords.number(count)) } // words: draft
+        static func count(_ count: Int) -> String { trPlural("CountWords.agent", count, "{1} agent", "{1} agents", CountWords.number(count)) } // words: draft
+        static func steps(_ count: Int) -> String { trPlural("CountWords.step", count, "{1} step", "{1} steps", CountWords.number(count)) }
+        static func workers(_ count: Int) -> String { trPlural("CountWords.worker", count, "{1} worker", "{1} workers", CountWords.number(count)) } // words: draft
+        static func followUps(_ count: Int) -> String { trPlural("CountWords.follow_up", count, "{1} follow-up", "{1} follow-ups", CountWords.number(count)) } // words: draft
+        static func workingOf(_ working: Int, _ all: Int) -> String { tr("Helpers.workingOf", "{1}/{2} working", CountWords.number(working), CountWords.number(all)) } // words: draft
+        static func workingTotal(_ working: Int, _ all: Int) -> String { tr("Helpers.workingTotal", "{1} working · {2} total", CountWords.number(working), CountWords.number(all)) } // words: draft
+        static var starting: String { tr("Helpers.starting", "Starting") } // words: draft
+        static var started: String { tr("Helpers.started", "Started") } // words: draft
+        static var start: String { tr("Helpers.start", "start") } // words: draft
+        static var stopping: String { tr("Helpers.stopping", "Stopping") } // words: draft
+        static var stopped: String { tr("Helpers.stopped", "Stopped") } // words: draft
+        static var stop: String { tr("Helpers.stop", "stop") } // words: draft
+        static var switching: String { tr("Helpers.switching", "Switching") } // words: draft
+        static var switched: String { tr("Helpers.switched", "Switched") } // words: draft
+        static var switchTo: String { tr("Helpers.switch", "switch") } // words: draft
+        static var checking: String { tr("Helpers.checking", "Checking") } // words: draft
+        static var checked: String { tr("Helpers.checked", "Checked") } // words: draft
+        static var check: String { tr("Helpers.check", "check") } // words: draft
+        static var swarmStatus: String { tr("Helpers.swarmStatus", "swarm status") } // words: draft
+        static func swarmWorker(_ name: String) -> String { tr("Helpers.swarmWorker", "swarm worker {1}", name) } // words: draft
+        static func swarmWorkers(_ count: Int, _ name: String) -> String { tr("Helpers.swarmWorkers", "{1} {2} swarm workers", CountWords.number(count), name) } // words: draft
+        static func toModel(_ model: String) -> String { tr("Helpers.toModel", " to {1}", model) } // words: draft
+    }
+
     enum Agents {
         static func versions(_ old: String, _ new: String) -> String { tr("Agents.versions", "{1} → {2}", old, new) }  // words: draft
         static var noUpdate: String { tr("Agents.noUpdate", "No update found") }  // words: draft

@@ -330,7 +330,7 @@ enum StepWords {
                 now: Copy.Transcript.labelRunning,
                 past: Copy.Transcript.labelRan,
                 plain: Copy.Transcript.labelRun,
-                name: summary ?? value("command").map(shortCommand),
+                name: summary ?? value("command").map { tool.status == .pendingApproval ? firstLine($0) : shortCommand($0) },
                 any: Copy.Transcript.labelACommand
             )
         case "edit_file", "write_file":
@@ -431,19 +431,19 @@ enum StepWords {
         case "helper":
             if (arguments["kind"] as? String) == "swarm" {
                 let action = trimmed(arguments, "swarm_action") ?? "status"
-                let agent = trimmed(arguments, "agent") ?? "Swarm"
+                let agent = trimmed(arguments, "agent") ?? Copy.Helpers.swarm
                 let count = intArg(arguments, "worker_count") ?? 1
                 switch action {
                 case "add":
-                    let label = count > 1 ? "\(count) \(agent) swarm workers" : "swarm worker \(agent)"
-                    return Doing(now: "Starting", past: "Started", plain: "start", name: label)
+                    let label = count > 1 ? Copy.Helpers.swarmWorkers(count, agent) : Copy.Helpers.swarmWorker(agent)
+                    return Doing(now: Copy.Helpers.starting, past: Copy.Helpers.started, plain: Copy.Helpers.start, name: label)
                 case "kill":
-                    return Doing(now: "Stopping", past: "Stopped", plain: "stop", name: "swarm worker \(agent)")
+                    return Doing(now: Copy.Helpers.stopping, past: Copy.Helpers.stopped, plain: Copy.Helpers.stop, name: Copy.Helpers.swarmWorker(agent))
                 case "model":
                     let model = trimmed(arguments, "model")
-                    return Doing(now: "Switching", past: "Switched", plain: "switch", name: agent, after: model.map { " to \($0)" })
+                    return Doing(now: Copy.Helpers.switching, past: Copy.Helpers.switched, plain: Copy.Helpers.switchTo, name: agent, after: model.map(Copy.Helpers.toModel))
                 default:
-                    return Doing(now: "Checking", past: "Checked", plain: "check", name: "swarm status")
+                    return Doing(now: Copy.Helpers.checking, past: Copy.Helpers.checked, plain: Copy.Helpers.check, name: Copy.Helpers.swarmStatus)
                 }
             }
             if let agent = trimmed(arguments, "agent") {
@@ -489,6 +489,13 @@ enum StepWords {
     }
 
     /// The first line, without the change of folder that models like to put in front.
+    /// The first line as it stands, for a command that waits for a yes: nothing after an && may be missing there.
+    private static func firstLine(_ command: String) -> String {
+        let lines = command.split(whereSeparator: \.isNewline)
+        guard let first = lines.first else { return command }
+        return lines.count > 1 ? first + " …" : String(first)
+    }
+
     static func shortCommand(_ command: String) -> String {
         let lines = command.split(whereSeparator: \.isNewline).map(String.init)
         var line = (lines.first ?? command).trimmingCharacters(in: .whitespaces)
@@ -744,7 +751,7 @@ struct StepList: View {
                                 showsAll = true
                             }
                         } label: {
-                            Text(agentSteps.count == 1 ? "1 agent" : "\(agentSteps.count) agents")
+                            Text(Copy.Helpers.count(agentSteps.count))
                                 .type(.label)
                                 .foregroundStyle(agentSteps.contains(where: \.needsAttention) ? HG.bad : HG.accentText)
                                 .padding(.horizontal, 7)
@@ -1149,7 +1156,7 @@ private struct ToolDetails: View {
                     .disabled(!isMacInReach)
                 if !isMacInReach { Text(Copy.Screen.labelNotConnected).type(.label).foregroundStyle(HG.muted) }
             } else if tool.name == "helper", let openAgentsPanel {
-                Button("Open in panel") { openAgentsPanel(tool.id) }
+                Button(Copy.Helpers.openInPanel) { openAgentsPanel(tool.id) }
                     .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
             }
             if let task = StepWords.askedTask(tool) {

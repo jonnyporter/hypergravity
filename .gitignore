@@ -39,3 +39,6 @@ relay/.wrangler/
 !/vendor/get.sh
 !/vendor/one-object.sh
 !/vendor/SwiftMath/
+
+# Finished films and sounds stay on the Mac
+exports/
