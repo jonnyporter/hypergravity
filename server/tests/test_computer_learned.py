@@ -93,6 +93,17 @@ async def test_an_unmatched_example_runs_the_ordinary_plan(begin: Any, stage: St
     assert result.startswith(f"OK All {len(plan['steps'])} steps") and "The example was not used." in result
 
 
+async def test_a_missing_example_cannot_turn_a_partial_name_into_a_press(begin: Any, stage: Stage) -> None:
+    tool, plan = report("Bob", learned=True)
+    plan["steps"][1]["name"] = "Pai"
+    session = await begin(ScriptedModel((tool, plan), "Check the button."))
+    session.computer.take_over(session.id, TEST_APP)
+    await session.says("Expense report")
+    assert await session.done() == "completed"
+    assert stage.things()["Name"] == "Bob" and not stage.asked("press", "scroll", "wait_for")
+    assert len(session.model.requests) == 2 and "exact match" in session.model.told.last
+
+
 async def test_an_unmatched_example_still_asks_before_sending(begin: Any, stage: Stage) -> None:
     session = await begin(ScriptedModel(report("Bob", learned=True, send=True), "Stopped."))
     session.computer.take_over(session.id, TEST_APP)

@@ -400,7 +400,8 @@ class Desk:
                 if learned:
                     given["thing"] = self._exact_name(given.pop("name"), number - 1, shown)
                 elif name := given.pop("name", None):
-                    given["thing"] = f"e{await self._number_of(name, tool, ask, project, call)}"
+                    target = await self._number_of(name, tool, ask, project, call, exact=fallback)
+                    given["thing"] = f"e{target}"
                 done = await self.do(tool, given, ask, project, call=call, goes_on=number < len(steps),
                                      learned=number - 1 if learned else None, batch=len(steps) > 1)
                 if then and self._terms and done.before and not self._private(done.before):
@@ -428,7 +429,7 @@ class Desk:
             sentence = None
             if (then and start and done.after and not has_secret(then["say"])
                     and self._clean(then) == then and not self._private(done.after)
-                    and not proves(start, then) and proves(done.after, then)):
+                    and proves(start, then) is False and proves(done.after, then) is True):
                 sentence = then["say"]
                 if len(controls) == len(steps) and self._clean(steps) == steps:
                     self._controls = controls
@@ -450,7 +451,7 @@ class Desk:
                     return f"e{thing['n']}"
         raise Refusal("changed", "The learned step has no exact match here. Look again.")
 
-    async def _number_of(self, name: str, tool: str, ask: Ask, project: Project, call: str) -> int:
+    async def _number_of(self, name: str, tool: str, ask: Ask, project: Project, call: str, *, exact: bool) -> int:
         """The thing with this name. It may still be on its way, or out of sight."""
         # A cold start can outlast the first prompt. A named plan still needs a real window
         # before a search can give it a number. Only look at the exact running app.
@@ -468,6 +469,9 @@ class Desk:
             look = {"things": [thing for thing, _, place in self._known.values() if place == window]} if more and more[0] == "app_look" else (
                 self._told.get(window or 0))
             found = named(look, name, tool)
+            # A missing example must not turn a learned name into a guess.
+            if exact and (len(found) != 1 or found[0]["name"] != name):
+                raise Refusal("changed", "The learned step has no exact match here. Look again.")
             if len(found) == 1:
                 return int(found[0]["n"])
             if found:

@@ -83,7 +83,10 @@ async def test_pair(panel: tuple[Desk, Stage, httpx.AsyncClient], monkeypatch: p
         assert await desk.done(session) == "completed"
 
     await finish()
-    assert stage.things()["Notes"] == "Taxi"
+    form = stage.things()
+    assert [form[field] for field in ("Name", "Email", "City", "Amount", "Notes")] == [
+        "June", "jane@example.com", "Berlin", "12", "Taxi",
+    ]
     await asyncio.sleep(0.4)
     if fast:
         assert runner.early.pending(sid) and len(desk.notes("launch")) == 2
@@ -96,7 +99,8 @@ async def test_pair(panel: tuple[Desk, Stage, httpx.AsyncClient], monkeypatch: p
     assert not stage.did("sent") and "sends" in json.loads(pending[0].arguments_json)["stakes"]
     assert (await runner.resolve_approval(pending[0].id, "approve")).ok
     await finish()
-    assert len(stage.did("sent")) == 1 and stage.did("sent")[0]["name"] == "Jane"
+    [sent_form] = stage.did("sent")
+    assert sent_form["name"] == "Jane" and sent_form["to"] == "jane@example.com"
     assert len(desk.notes("closing_turn")) == (0 if style == "checked" else 2)
     rows = (computer.desk(sid).record.folder / "timing.jsonl").read_text().splitlines()
     assert len(rows) == 2
@@ -104,6 +108,9 @@ async def test_pair(panel: tuple[Desk, Stage, httpx.AsyncClient], monkeypatch: p
         row = json.loads(line)
         print("TIMING", agent, style, round, label, len(desk.notes("launch")),
               *(round_ms(row[event] - start) for event in ("prompt", "tool", "first", "last", "end")), flush=True)
+    if fast:
+        prompts = [pid for method, pid, _ in desk.notes("received") if method in ("user", "turn/start")]
+        assert prompts == desk.notes("launch")[:2] and prompts[0] != prompts[1]
     assert not (await client.post(path, json={"app": None})).json()["live"]
 
 

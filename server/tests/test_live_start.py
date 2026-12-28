@@ -177,6 +177,20 @@ async def test_codex_calls_the_hands_directly_through_the_same_question(panel: P
     assert [t.name for t in calls] == ["app_press"]
 
 
+async def test_a_checked_codex_tool_ends_the_turn_before_the_result_can_restart_it(panel: Panel) -> None:
+    desk, stage, client = panel
+    stage.play("apps", front=TEST_APP)
+    made = await client.post("/api/slingshot", json=start(desk, text="Direct form"))
+    session = SessionSummary.model_validate(made.json())
+    assert await desk.done(session) == "completed"
+    assert stage.things()["Name"] == "Jo" and stage.things()["City"] == "Oslo"
+    assert desk.notes("interrupted_plan") == [True] and desk.notes("received_result") == [False]
+    assert not desk.notes("another_turn")
+    messages = await desk.messages(session)
+    assert messages[-1].content == "The city is Oslo."
+    assert [t.name for message in messages for t in message.tool_calls] == ["app_do"]
+
+
 async def test_old_codex_can_still_use_mcp(panel: Panel) -> None:
     desk, stage, client = panel
     (desk.notes_file.parent / "gone").write_text("capabilities dynamic")
