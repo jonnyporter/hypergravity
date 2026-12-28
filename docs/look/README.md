@@ -1,6 +1,24 @@
 # How Hypergravity looks
 
-For versions on other systems. The pictures show the Mac app at 1440 x 900 with made-up projects. The code decides, the pictures only help to compare.
+**This is the current look, drawn on December 28, 2026 from the version on `main`.** Pictures in older commits, on other branches or in a copy made before that day show an older design. Don't build from them. Fetch `main` first.
+
+For versions on other systems. The pictures show the app with made-up projects, the Mac pages at 1440 x 900. The code decides, the pictures only help to compare.
+
+![The start page](pages/home.png)
+
+## What the older design still had
+
+| Older | Now |
+|---|---|
+| The words "Send" and "Dictate" in the message box | Icons: attach, microphone and an arrow in a circle |
+| The words "Search" and "Pair a device" at the foot of the sidebar | Icons: search on the left, Slingshot, phone and settings on the right |
+| An empty ring beside "This Mac" | The black hole, small |
+| A start page without the hole | The hole with its stars above the message box, no border around it |
+| No Slingshot | A Slingshot button below the message box and its icon in the sidebar |
+| Mode "Agent" | Ask, Plan, Confirm, Auto and Bypass. New sessions start in Auto |
+| Settings opened with This Mac and Models | General, Permissions, Work in other apps, Voice, Colors, Plan limits, Other computers, then the rest |
+| "Not started: ..." above a conversation | "2 of 3 done, next: ..." |
+| The word "Copy" on code | An icon |
 
 ## The black hole
 
@@ -28,4 +46,11 @@ Metal only exists on Apple systems. On Windows the shader has to be written agai
 
 ## Pages
 
-`pages/home.png` and `pages/empty.png` are the start, `pages/conversation.png`, `working.png` and `answer.png` a conversation, `changes.png`, `checks.png` and `merge.png` the way of a change into the project.
+- **Start:** `pages/home.png` with work, `pages/empty.png` the first time.
+- **Conversation:** `pages/conversation.png`, `working.png`, `answer.png`, `asking.png` when one agent asks another.
+- **A change on its way into the project:** `pages/changes.png`, `checks.png`, `merge.png`, `pull-request.png`.
+- **Slingshot:** `slingshot/ready.png`, `listening.png`, `thinking.png`, `working.png`, `answer.png`, `error.png`. The window has round corners and nothing behind them. It asks only before it sends, buys, deletes, publishes or gives access.
+- **Settings:** `pages/settings-general.png` shows all pages in their order. `pages/colors.png`, `pages/voices-ready.png`.
+- **First start:** `pages/permissions-some.png`, one permission after the other.
+- **Other computers and the cloud:** `pages/computers-add.png`, `borrowed.png`, `cloud-several.png`.
+- **iPhone:** everything in `phone/`.
