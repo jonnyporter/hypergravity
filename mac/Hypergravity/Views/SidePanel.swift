@@ -61,7 +61,13 @@ struct SidePanel: View {
     private func tabs(_ now: Standing) -> some View {
         let open = window.side ?? .changes
         let requestNumber = now.work?.request?.number ?? conversation.git.state?.pullRequest?.number
-        let hasAgents = !AgentsPanelView.collect(from: socket.messages).isEmpty || window.openAgentID != nil
+        let agentEntries = AgentsPanelView.collect(
+            from: socket.messages,
+            parentAgentID: session.agentID,
+            parentIsActive: socket.agentState.isActive
+        )
+        let activeAgents = agentEntries.reduce(0) { $0 + $1.activeCount }
+        let hasAgents = !agentEntries.isEmpty || window.openAgentID != nil
         let shown = WindowModel.Side.tabs(
             open: open,
             hasPlan: !Standing.plan(session, socket).isEmpty || now.work?.group != nil,
@@ -72,7 +78,12 @@ struct SidePanel: View {
             hasWorkList: socket.computer.workList != nil,
             hasAgents: hasAgents
         )
-        let title = { (side: WindowModel.Side) in side.title(now.work?.main?.branch, requestNumber: requestNumber) }
+        let title = { (side: WindowModel.Side) in
+            if side == .agents, activeAgents > 0 {
+                return "\(Copy.Agents.name) · \(activeAgents)"
+            }
+            return side.title(now.work?.main?.branch, requestNumber: requestNumber)
+        }
         // Where it gets narrow, only the open page keeps its word.
         return ViewThatFits(in: .horizontal) {
             tabRow(shown, open, words: true, title)
@@ -263,6 +274,9 @@ struct SidePanel: View {
         case .agents:
             AgentsPanelView(
                 messages: socket.messages,
+                parentAgentID: session.agentID,
+                parentIsActive: socket.agentState.isActive,
+                parentSocket: socket,
                 client: app.client,
                 selectedID: Bindable(window).openAgentID,
                 onOpenInMain: { id in window.show(id) }
@@ -1542,71 +1556,168 @@ private struct PreviewProofPage: View {
     }
 }
 
-/// Collaborating agents and native sub-agents opened beside the conversation.
+/// Collaborating agents, swarms, and native sub-agents opened beside the conversation.
 struct AgentsPanelView: View {
+    struct SwarmWorker: Identifiable, Equatable {
+        let id: String
+        let name: String
+        let task: String?
+        let model: String?
+        let status: StatusMark.Kind
+    }
+
     struct Entry: Identifiable, Equatable {
         let id: String
         let helper: ToolCallItem
         let children: [ToolCallItem]
         let sessionID: String?
+        let providerID: String
         let title: String
         let task: String?
+        let model: String?
+        let isSwarm: Bool
+        let swarmTitle: String?
+        let swarmWorkers: [SwarmWorker]
+
+        var activeCount: Int {
+            if isSwarm {
+                return swarmWorkers.filter { $0.status == .working }.count
+            }
+            return helper.status == .running ? 1 : 0
+        }
+
+        var totalCount: Int {
+            isSwarm ? max(1, swarmWorkers.count) : 1
+        }
+
+        var displayStatus: StatusMark.Kind {
+            if isSwarm {
+                if swarmWorkers.contains(where: { $0.status == .working }) { return .working }
+                if swarmWorkers.contains(where: { $0.status == .failed }) { return .failed }
+                if swarmWorkers.allSatisfy({ $0.status == .unfinished }) { return .unfinished }
+                return .arrived
+            }
+            return StepWords.statusKind(helper)
+        }
     }
 
     let messages: [ChatMessage]
+    let parentAgentID: String
+    let parentIsActive: Bool
+    let parentSocket: SessionSocket?
     let client: APIClient?
     @Binding var selectedID: String?
     let onOpenInMain: (String) -> Void
 
-    @State private var childDetail: SessionDetail?
-    @State private var childError: String?
-    @State private var isLoadingChild = false
+    @State private var parentSteerDraft = ""
+    @State private var isSteering = false
 
-    static func collect(from messages: [ChatMessage]) -> [Entry] {
+    static func collect(
+        from messages: [ChatMessage],
+        parentAgentID: String = "",
+        parentIsActive: Bool = false
+    ) -> [Entry] {
         let tools = messages.flatMap(\.toolCalls)
         var childrenByParent: [String: [ToolCallItem]] = [:]
+        var killedWorkers: Set<String> = []
         for tool in tools {
             if let parent = tool.parentCallID, !parent.isEmpty, parent != tool.id {
                 childrenByParent[parent, default: []].append(tool)
+            }
+            if tool.name == "helper" {
+                let args = tool.parsedArguments
+                if (args["kind"] as? String) == "swarm",
+                   (args["swarm_action"] as? String) == "kill",
+                   let target = (args["agent"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !target.isEmpty {
+                    killedWorkers.insert(target)
+                }
             }
         }
         return tools.compactMap { tool in
             guard tool.name == "helper", tool.parentCallID == nil else { return nil }
             let args = tool.parsedArguments
+            let kind = (args["kind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let swarmAction = (args["swarm_action"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if kind == "swarm", swarmAction != "add" {
+                return nil
+            }
             let sessionID = (args["session"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanSession = (sessionID?.isEmpty == false) ? sessionID : nil
             let rawAgent = (args["agent"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let title = (rawAgent?.isEmpty == false ? rawAgent : tool.helperName) ?? Copy.Screen.labelOtherAgent
             let rawTask = (args["task"] as? String ?? args["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let task = (rawTask?.isEmpty == false) ? rawTask : nil
+            let rawModel = (args["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let model = (rawModel?.isEmpty == false) ? rawModel : nil
+            let explicitProvider = StepWords.providerID(tool, fallback: nil)
+            let resolvedProvider = ProviderMark.canonicalID(for: explicitProvider ?? rawAgent ?? parentAgentID)
+            let finalProvider = resolvedProvider.isEmpty ? ProviderMark.canonicalID(for: parentAgentID) : resolvedProvider
+            let isSwarm = kind == "swarm" && swarmAction == "add"
+            let rawSwarmTitle = (args["swarm_title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let swarmTitle = (rawSwarmTitle?.isEmpty == false) ? rawSwarmTitle : nil
+            var workers: [SwarmWorker] = []
+            if isSwarm {
+                if let rawWorkers = args["swarm_workers"] as? [[String: Any]], !rawWorkers.isEmpty {
+                    workers = rawWorkers.enumerated().map { idx, item in
+                        let wname = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "\(title)-\(idx + 1)"
+                        let wtask = (item["task"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let isKilled = killedWorkers.contains(wname) || killedWorkers.contains(title)
+                        let status: StatusMark.Kind = isKilled ? .unfinished : (parentIsActive || tool.status == .running ? .working : .arrived)
+                        return SwarmWorker(
+                            id: "\(tool.id)::\(wname)",
+                            name: wname,
+                            task: (wtask?.isEmpty == false) ? wtask : task,
+                            model: model,
+                            status: status
+                        )
+                    }
+                } else {
+                    let isKilled = killedWorkers.contains(title)
+                    let status: StatusMark.Kind = isKilled ? .unfinished : (parentIsActive || tool.status == .running ? .working : .arrived)
+                    workers = [SwarmWorker(id: "\(tool.id)::\(title)", name: title, task: task, model: model, status: status)]
+                }
+            }
             return Entry(
                 id: tool.id,
                 helper: tool,
                 children: childrenByParent[tool.id] ?? [],
                 sessionID: cleanSession,
+                providerID: finalProvider,
                 title: title,
-                task: task
+                task: task,
+                model: model,
+                isSwarm: isSwarm,
+                swarmTitle: swarmTitle,
+                swarmWorkers: workers
             )
         }
     }
 
     private var entries: [Entry] {
-        Self.collect(from: messages)
+        Self.collect(from: messages, parentAgentID: parentAgentID, parentIsActive: parentIsActive)
     }
 
     private var activeEntry: Entry? {
         guard let selectedID else { return nil }
-        return entries.first { $0.id == selectedID || $0.sessionID == selectedID }
+        return entries.first { entry in
+            entry.id == selectedID
+                || entry.sessionID == selectedID
+                || entry.swarmWorkers.contains { $0.id == selectedID }
+        }
+    }
+
+    private var activeWorker: SwarmWorker? {
+        guard let selectedID, let entry = activeEntry, entry.isSwarm else { return nil }
+        return entry.swarmWorkers.first { $0.id == selectedID }
     }
 
     var body: some View {
         let list = entries
         if let entry = activeEntry {
-            detailView(entry, showBack: list.count > 1)
-                .task(id: entry.sessionID) { await loadChild(entry.sessionID) }
+            detailView(entry, worker: activeWorker, showBack: true)
         } else if let directSession = selectedID, list.isEmpty {
-            childSessionView(sessionID: directSession, title: Copy.Agents.name, showBack: false)
-                .task(id: directSession) { await loadChild(directSession) }
+            childSessionView(sessionID: directSession, title: Copy.Agents.name, providerID: parentAgentID, showBack: false)
         } else if list.isEmpty {
             Text(Copy.Screen.labelOtherAgent)
                 .type(.macRow)
@@ -1614,55 +1725,214 @@ struct AgentsPanelView: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
+            let activeTotal = list.reduce(0) { $0 + $1.activeCount }
+            let totalAgents = list.reduce(0) { $0 + $1.totalCount }
+            let providerCounts = Self.providerBreakdown(for: list)
+            let swarmEntries = list.filter(\.isSwarm)
+            let regularEntries = list.filter { !$0.isSwarm }
+            listBody(
+                activeTotal: activeTotal,
+                totalAgents: totalAgents,
+                providerCounts: providerCounts,
+                swarmEntries: swarmEntries,
+                regularEntries: regularEntries
+            )
+        }
+    }
+
+    private static func providerBreakdown(for list: [Entry]) -> [(id: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for entry in list {
+            counts[entry.providerID, default: 0] += entry.totalCount
+        }
+        return counts
+            .map { (id: $0.key, count: $0.value) }
+            .sorted { $0.count > $1.count || ($0.count == $1.count && $0.id < $1.id) }
+    }
+
+    private func listBody(
+        activeTotal: Int,
+        totalAgents: Int,
+        providerCounts: [(id: String, count: Int)],
+        swarmEntries: [Entry],
+        regularEntries: [Entry]
+    ) -> some View {
+        let grouped = Dictionary(grouping: swarmEntries) { $0.swarmTitle ?? "Swarm" }
+        let groupTitles = grouped.keys.sorted()
+        return VStack(alignment: .leading, spacing: 0) {
+            summaryBar(activeTotal: activeTotal, totalAgents: totalAgents, providerCounts: providerCounts)
+            Rule()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(list.enumerated()), id: \.element.id) { index, entry in
-                        if index > 0 { Rule() }
-                        Button { selectedID = entry.sessionID ?? entry.id } label: {
-                            HStack(alignment: .top, spacing: 10) {
-                                StatusMark(kind: StepWords.statusKind(entry.helper))
-                                    .padding(.top, 3)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(entry.title)
-                                        .type(.smallStrong)
-                                        .foregroundStyle(HG.ink)
-                                        .lineLimit(2)
-                                    if let task = entry.task {
-                                        Text(task)
-                                            .type(.small)
-                                            .foregroundStyle(HG.muted)
-                                            .lineLimit(2)
-                                    }
-                                    if !entry.children.isEmpty {
-                                        Text(entry.children.count == 1 ? "1 follow-up" : "\(entry.children.count) follow-ups")
-                                            .type(.label)
-                                            .foregroundStyle(HG.dim)
-                                    }
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .contentShape(Rectangle())
+                    ForEach(groupTitles, id: \.self) { groupTitle in
+                        swarmGroupView(title: groupTitle, entries: grouped[groupTitle] ?? [])
+                    }
+                    if !regularEntries.isEmpty {
+                        if !swarmEntries.isEmpty {
+                            Text("Agents")
+                                .type(.label)
+                                .foregroundStyle(HG.dim)
+                                .padding(.horizontal, 16)
+                                .padding(.top, 12)
+                                .padding(.bottom, 4)
                         }
-                        .buttonStyle(.row)
+                        ForEach(Array(regularEntries.enumerated()), id: \.element.id) { index, entry in
+                            if index > 0 { Rule() }
+                            entryRow(entry)
+                        }
                     }
                 }
             }
         }
     }
 
-    private func detailView(_ entry: Entry, showBack: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+    private func swarmGroupView(title: String, entries group: [Entry]) -> some View {
+        let groupWorkers = group.flatMap(\.swarmWorkers)
+        let groupActive = groupWorkers.filter { $0.status == .working }.count
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                StatusMark(kind: groupActive > 0 ? .working : .arrived)
+                Text(title).type(.smallStrong).foregroundStyle(HG.ink)
+                Spacer(minLength: 0)
+                Text(groupActive > 0 ? "\(groupActive)/\(groupWorkers.count) working" : "\(groupWorkers.count) workers")
+                    .type(.label)
+                    .foregroundStyle(HG.muted)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(HG.raised.opacity(0.6))
+            ForEach(group) { entry in
+                ForEach(entry.swarmWorkers) { worker in
+                    Rule()
+                    workerRow(entry: entry, worker: worker)
+                }
+            }
+            Rule()
+        }
+    }
+
+    private func summaryBar(
+        activeTotal: Int,
+        totalAgents: Int,
+        providerCounts: [(id: String, count: Int)]
+    ) -> some View {
+        HStack(spacing: 10) {
+            if activeTotal > 0 {
+                StatusMark(kind: .working)
+                Text("\(activeTotal) working · \(totalAgents) total")
+                    .type(.smallStrong)
+                    .foregroundStyle(HG.ink)
+            } else {
+                Text(totalAgents == 1 ? "1 agent" : "\(totalAgents) agents")
+                    .type(.smallStrong)
+                    .foregroundStyle(HG.ink)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                ForEach(providerCounts, id: \.id) { item in
+                    HStack(spacing: 4) {
+                        ProviderMark(providerID: item.id, size: 12)
+                        Text("\(item.count)")
+                            .type(.label)
+                            .foregroundStyle(HG.muted)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(HG.raised, in: Capsule())
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private func workerRow(entry: Entry, worker: SwarmWorker) -> some View {
+        Button { selectedID = worker.id } label: {
+            HStack(alignment: .top, spacing: 10) {
+                StatusMark(kind: worker.status).padding(.top, 4)
+                ProviderMark(providerID: entry.providerID, size: 15).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(worker.name).type(.smallStrong).foregroundStyle(HG.ink).lineLimit(1)
+                        Text(ProviderMark.displayName(for: entry.providerID)).type(.label).foregroundStyle(HG.dim)
+                        if let model = worker.model {
+                            Text(model).type(.label).foregroundStyle(HG.muted).lineLimit(1)
+                        }
+                    }
+                    if let task = worker.task {
+                        Text(task).type(.small).foregroundStyle(HG.muted).lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.row)
+    }
+
+    private func entryRow(_ entry: Entry) -> some View {
+        Button { selectedID = entry.sessionID ?? entry.id } label: {
+            HStack(alignment: .top, spacing: 10) {
+                StatusMark(kind: entry.displayStatus).padding(.top, 4)
+                ProviderMark(providerID: entry.providerID, size: 15).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.title)
+                        .type(.smallStrong)
+                        .foregroundStyle(HG.ink)
+                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(ProviderMark.displayName(for: entry.providerID))
+                            .type(.label)
+                            .foregroundStyle(HG.dim)
+                        if entry.sessionID != nil {
+                            Text("Interactive")
+                                .type(.label)
+                                .foregroundStyle(HG.accentText)
+                        }
+                        if !entry.children.isEmpty {
+                            Text(entry.children.count == 1 ? "· 1 follow-up" : "· \(entry.children.count) follow-ups")
+                                .type(.label)
+                                .foregroundStyle(HG.dim)
+                        }
+                    }
+                    if let task = entry.task {
+                        Text(task)
+                            .type(.small)
+                            .foregroundStyle(HG.muted)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.row)
+    }
+
+    private func detailView(_ entry: Entry, worker: SwarmWorker?, showBack: Bool) -> some View {
+        let headerTitle = worker?.name ?? entry.title
+        let headerStatus = worker?.status ?? entry.displayStatus
+        let headerTask = worker?.task ?? entry.task
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
                 if showBack {
                     IconButton(.back, Copy.Screen.labelBackToConversation) { selectedID = nil }
                 }
-                StatusMark(kind: StepWords.statusKind(entry.helper))
-                Text(entry.title)
-                    .type(.smallStrong)
-                    .foregroundStyle(HG.ink)
-                    .lineLimit(2)
+                StatusMark(kind: headerStatus)
+                ProviderMark(providerID: entry.providerID, size: 15)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(headerTitle)
+                        .type(.smallStrong)
+                        .foregroundStyle(HG.ink)
+                        .lineLimit(1)
+                    Text(ProviderMark.displayName(for: entry.providerID))
+                        .type(.label)
+                        .foregroundStyle(HG.dim)
+                }
                 Spacer(minLength: 0)
                 if let sessionID = entry.sessionID {
                     Button("Open in main view") { onOpenInMain(sessionID) }
@@ -1673,66 +1943,105 @@ struct AgentsPanelView: View {
             .padding(.vertical, 10)
             Rule()
 
-            if let sessionID = entry.sessionID {
-                childBody(sessionID: sessionID, fallbackTask: entry.task, fallbackOutput: entry.helper.output)
+            if let sessionID = entry.sessionID, let client {
+                ChildAgentChatView(sessionID: sessionID, client: client)
+                    .id(sessionID)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if let task = entry.task {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Task").type(.label).foregroundStyle(HG.dim)
-                                Text(verbatim: task)
-                                    .type(.small)
-                                    .foregroundStyle(HG.ink)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if let task = headerTask {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Task").type(.label).foregroundStyle(HG.dim)
+                                    Text(verbatim: task)
+                                        .type(.small)
+                                        .foregroundStyle(HG.ink)
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
-                        }
-                        if !entry.children.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Activity").type(.label).foregroundStyle(HG.dim)
-                                ForEach(entry.children) { child in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(StepWords.describe(child).plain)
-                                            .type(.smallStrong)
-                                            .foregroundStyle(HG.ink)
-                                        if let task = StepWords.askedTask(child) {
-                                            Text(verbatim: task)
-                                                .type(.small)
-                                                .foregroundStyle(HG.muted)
-                                                .textSelection(.enabled)
-                                                .fixedSize(horizontal: false, vertical: true)
+                            if !entry.children.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Activity").type(.label).foregroundStyle(HG.dim)
+                                    ForEach(entry.children) { child in
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(StepWords.describe(child).plain)
+                                                .type(.smallStrong)
+                                                .foregroundStyle(HG.ink)
+                                            if let task = StepWords.askedTask(child) {
+                                                Text(verbatim: task)
+                                                    .type(.small)
+                                                    .foregroundStyle(HG.muted)
+                                                    .textSelection(.enabled)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                            if let out = StepWords.readableOutput(child) {
+                                                OutputBox(text: out, isRunning: child.status == .running, isBad: child.status == .error, wraps: true)
+                                            }
                                         }
-                                        if let out = StepWords.readableOutput(child) {
-                                            OutputBox(text: out, isRunning: child.status == .running, isBad: child.status == .error, wraps: true)
-                                        }
+                                        .padding(10)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(HG.raised, in: RoundedRectangle(cornerRadius: 8))
                                     }
-                                    .padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(HG.raised, in: RoundedRectangle(cornerRadius: 8))
+                                }
+                            }
+                            if let output = StepWords.readableOutput(entry.helper) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Result").type(.label).foregroundStyle(HG.dim)
+                                    OutputBox(text: output, isRunning: entry.helper.status == .running, isBad: entry.helper.status == .error, wraps: true)
                                 }
                             }
                         }
-                        if let output = StepWords.readableOutput(entry.helper) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Result").type(.label).foregroundStyle(HG.dim)
-                                OutputBox(text: output, isRunning: entry.helper.status == .running, isBad: entry.helper.status == .error, wraps: true)
-                            }
-                        }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if let parentSocket {
+                        Rule()
+                        parentSteerComposer(entry: entry, worker: worker, parentSocket: parentSocket)
+                    }
                 }
             }
         }
     }
 
-    private func childSessionView(sessionID: String, title: String, showBack: Bool) -> some View {
+    private func parentSteerComposer(entry: Entry, worker: SwarmWorker?, parentSocket: SessionSocket) -> some View {
+        let targetName = worker?.name ?? entry.title
+        let send: () -> Void = {
+            let text = parentSteerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, !isSteering else { return }
+            let routed = entry.isSwarm ? "@\(targetName) \(text)" : "Message \(targetName): \(text)"
+            parentSteerDraft = ""
+            isSteering = true
+            Task {
+                defer { isSteering = false }
+                if parentSocket.agentState.canSteer {
+                    _ = await parentSocket.sendSteer(content: routed, mode: .queue)
+                } else {
+                    _ = await parentSocket.sendMessage(content: routed, images: [])
+                }
+            }
+        }
+        return HStack(spacing: 8) {
+            TextField("Message \(targetName)…", text: $parentSteerDraft)
+                .textFieldStyle(.plain)
+                .type(.small)
+                .onSubmit(send)
+            Button("Send", action: send)
+                .buttonStyle(.macQuiet(HG.accentText, .small))
+                .disabled(parentSteerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSteering)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(HG.raised.opacity(0.5))
+    }
+
+    private func childSessionView(sessionID: String, title: String, providerID: String, showBack: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if showBack {
                     IconButton(.back, Copy.Screen.labelBackToConversation) { selectedID = nil }
                 }
+                ProviderMark(providerID: providerID, size: 15)
                 Text(title).type(.smallStrong).foregroundStyle(HG.ink).lineLimit(1)
                 Spacer(minLength: 0)
                 Button("Open in main view") { onOpenInMain(sessionID) }
@@ -1741,74 +2050,110 @@ struct AgentsPanelView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             Rule()
-            childBody(sessionID: sessionID, fallbackTask: nil, fallbackOutput: nil)
+            if let client {
+                ChildAgentChatView(sessionID: sessionID, client: client)
+                    .id(sessionID)
+            }
         }
     }
+}
 
-    @ViewBuilder
-    private func childBody(sessionID: String, fallbackTask: String?, fallbackOutput: String?) -> some View {
-        if isLoadingChild && childDetail?.session.id != sessionID {
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        } else if let detail = childDetail, detail.session.id == sessionID {
+/// Live streaming chat view backed by a child session's own WebSocket.
+private struct ChildAgentChatView: View {
+    let sessionID: String
+    let client: APIClient
+
+    @StateObject private var socket: SessionSocket
+    @State private var draft = ""
+    @State private var isSending = false
+
+    init(sessionID: String, client: APIClient) {
+        self.sessionID = sessionID
+        self.client = client
+        _socket = StateObject(wrappedValue: SessionSocket(sessionID: sessionID, apiClient: client))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(detail.messages) { msg in
-                        if !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(msg.role == .user ? "Task" : "Reply")
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if socket.messages.isEmpty, socket.agentState.isActive {
+                        HStack(spacing: 8) {
+                            StatusMark(kind: .working)
+                            Text("Working…").type(.small).foregroundStyle(HG.muted)
+                        }
+                        .padding(.vertical, 8)
+                    }
+                    ForEach(socket.messages) { msg in
+                        let body = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !body.isEmpty || !msg.toolCalls.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(msg.role == .user ? "You" : "Agent")
                                     .type(.label)
                                     .foregroundStyle(HG.dim)
-                                Text(verbatim: msg.content)
-                                    .type(.small)
-                                    .foregroundStyle(HG.ink)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                if !body.isEmpty {
+                                    Text(verbatim: body)
+                                        .type(.small)
+                                        .foregroundStyle(HG.ink)
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                if !msg.toolCalls.isEmpty {
+                                    Text(msg.toolCalls.count == 1 ? "1 step" : "\(msg.toolCalls.count) steps")
+                                        .type(.label)
+                                        .foregroundStyle(HG.muted)
+                                }
                             }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(HG.raised, in: RoundedRectangle(cornerRadius: 8))
+                            .background(msg.role == .user ? HG.accentSoft : HG.raised, in: RoundedRectangle(cornerRadius: 8))
                         }
                     }
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if let fallbackTask {
-                        Text(verbatim: fallbackTask).type(.small).foregroundStyle(HG.ink).textSelection(.enabled)
-                    }
-                    if let fallbackOutput {
-                        OutputBox(text: fallbackOutput, isRunning: false, isBad: false, wraps: true)
-                    }
-                    if let childError {
-                        Text(childError).type(.small).foregroundStyle(HG.muted)
+                    if let error = socket.lastError, !error.isEmpty {
+                        Text(error).type(.small).foregroundStyle(HG.bad)
                     }
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
             }
+            Rule()
+            HStack(spacing: 8) {
+                TextField("Chat with this agent…", text: $draft)
+                    .textFieldStyle(.plain)
+                    .type(.small)
+                    .onSubmit(send)
+                if socket.agentState.isActive {
+                    IconButton(.stop, Copy.Screen.labelStop) {
+                        Task { await socket.stopGeneration() }
+                    }
+                }
+                Button(socket.agentState.canSteer ? "Queue" : "Send", action: send)
+                    .buttonStyle(.macQuiet(HG.accentText, .small))
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(HG.raised.opacity(0.5))
+        }
+        .task(id: sessionID) {
+            socket.start()
+        }
+        .onDisappear {
+            socket.disconnect()
         }
     }
 
-    private func loadChild(_ sessionID: String?) async {
-        childError = nil
-        guard let sessionID, let client else {
-            childDetail = nil
-            isLoadingChild = false
-            return
-        }
-        isLoadingChild = true
-        defer { isLoadingChild = false }
-        do {
-            let detail = try await client.fetchSessionDetail(id: sessionID)
-            guard !Task.isCancelled else { return }
-            childDetail = detail
-        } catch {
-            guard !Task.isCancelled else { return }
-            childError = error.localizedDescription
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isSending else { return }
+        draft = ""
+        isSending = true
+        Task {
+            defer { isSending = false }
+            if socket.agentState.canSteer {
+                _ = await socket.sendSteer(content: text, mode: .queue)
+            } else {
+                _ = await socket.sendMessage(content: text, images: [])
+            }
         }
     }
 }

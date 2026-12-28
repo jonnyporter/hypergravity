@@ -905,7 +905,7 @@ async def test_acp_maps_verified_proxy_tools_and_blocks_spoofing(rig: Rig, tmp_p
 async def test_acp_bad_app_keys_reach_bridge_error_and_subagents_and_summary(rig: Rig) -> None:
     session = await rig.session(agent_id="antigravity", agent_mode="agent")
     turn = AgentTurn(rig.desk.runner, session, "r_acp_fixes")
-    acp = AcpAgent(["agy", "acp"], "Antigravity", "Sign in", {}, turn, "agy-fixes", apps=True)
+    acp = AcpAgent(["agy", "acp"], "Antigravity", "Sign in", {}, turn, "agy-fixes", apps=True, provider="antigravity")
     await acp._bridge.start()
     try:
         options = [
@@ -1006,6 +1006,47 @@ async def test_acp_bad_app_keys_reach_bridge_error_and_subagents_and_summary(rig
         assert msg_tool.name == "helper"
         assert msg_tool.parent_call_id == "sub_1"
         assert msg_tool.helper_name == "Bug Investigator (Gemini Neon (High))"
+        assert sub_args["provider"] == "antigravity"
+
+        # swarm maps title, sharded add, and kill under the add step.
+        await acp._take_step(
+            {
+                "toolCallId": "sw_title",
+                "name": "swarm",
+                "status": "completed",
+                "rawInput": {"action": "title", "title": "Fix Preview"},
+            }
+        )
+        await acp._take_step(
+            {
+                "toolCallId": "sw_add",
+                "name": "swarm",
+                "status": "completed",
+                "rawInput": {
+                    "action": "add",
+                    "name": "reviewer",
+                    "brief": "Check files",
+                    "tasks": ["Check Swift", "Check Python"],
+                    "model": "Gemini Neon (High)",
+                },
+            }
+        )
+        sw_args = json.loads(turn._steps["sw_add"][1].arguments_json)
+        assert sw_args["kind"] == "swarm"
+        assert sw_args["provider"] == "antigravity"
+        assert sw_args["swarm_title"] == "Fix Preview"
+        assert sw_args["worker_count"] == 2
+        assert [w["name"] for w in sw_args["swarm_workers"]] == ["reviewer-1", "reviewer-2"]
+
+        await acp._take_step(
+            {
+                "toolCallId": "sw_kill",
+                "name": "swarm",
+                "status": "completed",
+                "rawInput": {"action": "kill", "name": "reviewer-1"},
+            }
+        )
+        assert turn._steps["sw_kill"][1].parent_call_id == "sw_add"
     finally:
         await acp._bridge.close()
 

@@ -1085,6 +1085,33 @@ final class ModelTests: XCTestCase {
         let collected = AgentsPanelView.collect(from: [msg])
         XCTAssertEqual(collected.count, 1)
         XCTAssertEqual(collected[0].children.map(\.id), ["m1"])
+
+        XCTAssertEqual(ProviderMark.canonicalID(for: "Gemini Neon (High)"), "antigravity")
+        XCTAssertEqual(ProviderMark.displayName(for: "antigravity"), "Antigravity")
+        XCTAssertEqual(ProviderMark.displayName(for: "claude"), "Claude Code")
+        XCTAssertEqual(ProviderMark.displayName(for: "codex"), "Codex")
+
+        let swarmAdd = ToolCallItem(
+            id: "sw1",
+            name: "helper",
+            argumentsJSON: #"{"provider":"antigravity","kind":"swarm","swarm_action":"add","swarm_title":"UI Review","agent":"reviewer","task":"Inspect","worker_count":2,"swarm_workers":[{"name":"reviewer-1","task":"Check Mac"},{"name":"reviewer-2","task":"Check iOS"}]}"#,
+            status: .completed
+        )
+        let swarmKill = ToolCallItem(
+            id: "sw2",
+            name: "helper",
+            argumentsJSON: #"{"provider":"antigravity","kind":"swarm","swarm_action":"kill","agent":"reviewer-1"}"#,
+            status: .completed,
+            parentCallID: "sw1"
+        )
+        let swarmMsg = ChatMessage(id: "msg2", sessionID: "s1", role: .assistant, content: "", toolCalls: [swarmAdd, swarmKill])
+        let swarmEntries = AgentsPanelView.collect(from: [swarmMsg], parentAgentID: "antigravity", parentIsActive: true)
+        XCTAssertEqual(swarmEntries.count, 1)
+        XCTAssertEqual(swarmEntries[0].providerID, "antigravity")
+        XCTAssertEqual(swarmEntries[0].swarmWorkers.count, 2)
+        XCTAssertEqual(swarmEntries[0].activeCount, 1)
+        XCTAssertEqual(swarmEntries[0].swarmWorkers[0].status, .unfinished)
+        XCTAssertEqual(swarmEntries[0].swarmWorkers[1].status, .working)
     }
 
     func testTheFirstPortCanBeChosen() {

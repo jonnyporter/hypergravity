@@ -158,6 +158,9 @@ class Help:
     who: str
     folder: str
     reads_only: bool
+    provider: str = ""
+    agent_id: str = ""
+    model: str = ""
     step: str = field(default_factory=lambda: f"help_{uuid.uuid4().hex}")
     # What it has to say, once it has ended: the text, and whether it went well.
     answer: asyncio.Task[tuple[str, bool]] | None = None
@@ -189,7 +192,18 @@ class Helping:
             help = await self._start(session, asked)
         except _No as no:
             return str(no), True
-        await turn.step(help.step, "helper", {"task": str(asked["task"]).strip(), "agent": help.who, "session": help.id})
+        await turn.step(
+            help.step,
+            "helper",
+            {
+                "task": str(asked["task"]).strip(),
+                "agent": help.who,
+                "session": help.id,
+                **({"provider": help.provider} if help.provider else {}),
+                **({"agent_id": help.agent_id} if help.agent_id else {}),
+                **({"model": help.model} if help.model else {}),
+            },
+        )
         return await self._wait(turn, help)
 
     async def stop_for(self, session_id: str) -> None:
@@ -247,7 +261,18 @@ class Helping:
                 helper_of=session.id,
             )
             runner.without_apps(helper.id)
-            help = Help(id=helper.id, asked_by=session.id, who=who, folder=session.workspace_path, reads_only=reads_only)
+            matched_info = next((info for info in infos if info.id == agent), None)
+            provider = "local" if agent == LOCAL_AGENT else (matched_info.parent_id or agent if matched_info else agent)
+            help = Help(
+                id=helper.id,
+                asked_by=session.id,
+                who=who,
+                folder=session.workspace_path,
+                reads_only=reads_only,
+                provider=provider,
+                agent_id=agent,
+                model=model,
+            )
             help.answer = asyncio.create_task(self._see_through(help, _message(task, reads_only), session))
             self._helps[help.id] = help
             for old in [id for id, one in self._helps.items() if one.answer is not None and one.answer.done()][:-_MOST_KEPT]:

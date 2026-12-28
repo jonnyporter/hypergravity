@@ -734,7 +734,7 @@ class ClaudeCode:
             case "WebFetch":
                 return "web_fetch", {"url": given.get("url") or ""}
             case "Task" | "Agent":
-                return "helper", {"task": given.get("description") or "", **given}
+                return "helper", {"task": given.get("description") or "", **given, "provider": "claude"}
         if name == f"mcp__{SERVER_NAME}__{KEY_TOOL_NAME}":
             return KEY_TOOL_NAME, {"name": given.get("name") or "", "why": given.get("why") or ""}
         if name == f"mcp__{SERVER_NAME}__{WEB_SEARCH_TOOL_NAME}":

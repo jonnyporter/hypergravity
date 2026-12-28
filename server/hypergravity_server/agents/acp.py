@@ -107,8 +107,10 @@ class AcpAgent:
         ref: str | None,
         efforts_of: Callable[[str], list[str] | None] | None = None,
         *, apps: bool = False, fx_version: tuple[int, ...] | None = None,
+        provider: str | None = None,
     ) -> None:
         self._fx_version = fx_version
+        self._provider = (provider or "").strip()
         self._argv = argv
         self._name = name
         self._sign_in = sign_in
@@ -141,6 +143,9 @@ class AcpAgent:
         self._proxy_steps: set[str] = set()
         # Tracked native subagent conversation IDs: conv_id -> (tool_call_id, label).
         self._subagents: dict[str, tuple[str, str]] = {}
+        # Tracked native swarm state: title and roster name -> spawning tool_call_id.
+        self._swarm_title: str | None = None
+        self._swarm_steps: dict[str, str] = {}
 
     async def prepare(self) -> None:
         self._peer = await start_acp(self._argv, self._name, self._env, self._turn.folder, None, None)
@@ -499,8 +504,11 @@ class AcpAgent:
         )
         if known.get("status") in ("completed", "failed"):
             output = _output(known)
-            if name == "helper" and _tool_name(known) == "invoke_subagent":
+            raw_tool = _tool_name(known)
+            if name == "helper" and raw_tool == "invoke_subagent":
                 self._remember_subagent(id, arguments, output, known.get("rawOutput"))
+            elif name == "helper" and raw_tool == "swarm" and arguments.get("swarm_action") == "add":
+                self._remember_swarm(id, arguments)
             await self._turn.end_step(
                 id, output=output, worked=known["status"] == "completed", diff=diff
             )
@@ -531,8 +539,23 @@ class AcpAgent:
             recipient = str(arguments.get("recipient") or "").strip()
             if tracked := self._subagents.get(recipient):
                 return explicit_parent or tracked[0], tracked[1]
+        if raw_tool == "swarm" and arguments.get("swarm_action") in ("kill", "model"):
+            target = str(arguments.get("agent") or "").strip()
+            if parent := self._swarm_steps.get(target):
+                return explicit_parent or parent, target or None
         label = str(arguments.get("role") or arguments.get("agent") or "").strip() or None
         return explicit_parent, label
+
+    def _remember_swarm(self, tool_call_id: str, arguments: dict[str, Any]) -> None:
+        base = str(arguments.get("agent") or "").strip()
+        if base:
+            self._swarm_steps[base] = tool_call_id
+        for worker in arguments.get("swarm_workers") or []:
+            if isinstance(worker, dict) and (wname := str(worker.get("name") or "").strip()):
+                self._swarm_steps[wname] = tool_call_id
+
+    def _effective_provider(self) -> str:
+        return self._provider or str(getattr(self._turn.session, "agent_id", "") or "")
 
     def _remember_subagent(
         self,
@@ -649,6 +672,7 @@ class AcpAgent:
                     None,
                 )
         raw_tool = _tool_name(step)
+        provider = self._effective_provider()
         if raw_tool == "invoke_subagent":
             role = str(given.get("Role") or given.get("TypeName") or "").strip()
             model = str(given.get("Model") or "").strip()
@@ -658,6 +682,8 @@ class AcpAgent:
             else:
                 agent = role or (model if model and model.lower() != "inherit" else "Subagent")
             arguments = {"agent": agent, "task": prompt}
+            if provider:
+                arguments["provider"] = provider
             if role:
                 arguments["role"] = role
             if model and model.lower() != "inherit":
@@ -669,8 +695,60 @@ class AcpAgent:
             tracked = self._subagents.get(recipient)
             agent = tracked[1] if tracked else (recipient or "Subagent")
             arguments = {"agent": agent, "task": message}
+            if provider:
+                arguments["provider"] = provider
             if recipient:
                 arguments["recipient"] = recipient
+            return "helper", arguments, None
+        if raw_tool == "swarm":
+            action = str(given.get("Action") or given.get("action") or "").strip().lower()
+            if action == "title":
+                swarm_title = str(given.get("title") or given.get("Title") or "").strip()
+                if swarm_title:
+                    self._swarm_title = swarm_title
+                return "other_tool", {**given, "tool": f"swarm title: {swarm_title}" if swarm_title else "swarm title"}, None
+            if action == "models":
+                return "other_tool", {**given, "tool": "list swarm models"}, None
+            base = str(given.get("name") or given.get("Name") or "").strip() or "worker"
+            brief = str(given.get("brief") or given.get("Brief") or "").strip()
+            model = str(given.get("model") or given.get("Model") or "").strip()
+            workspace = str(given.get("workspace") or given.get("Workspace") or "").strip()
+            arguments = {"kind": "swarm", "swarm_action": action or "status", "agent": base}
+            if provider:
+                arguments["provider"] = provider
+            if self._swarm_title:
+                arguments["swarm_title"] = self._swarm_title
+            if model:
+                arguments["model"] = model
+            if workspace:
+                arguments["workspace"] = workspace
+            if action == "add":
+                raw_tasks = given.get("tasks") or given.get("Tasks")
+                raw_n = given.get("n") if given.get("n") is not None else given.get("N")
+                workers: list[dict[str, str]] = []
+                if isinstance(raw_tasks, list) and raw_tasks:
+                    workers = [{"name": f"{base}-{i + 1}", "task": str(item).strip()} for i, item in enumerate(raw_tasks)]
+                elif isinstance(raw_n, int) and not isinstance(raw_n, bool) and raw_n > 1:
+                    workers = [{"name": f"{base}-{i + 1}", "task": brief} for i in range(raw_n)]
+                else:
+                    workers = [{"name": base, "task": brief}]
+                arguments["role"] = base
+                arguments["task"] = brief
+                arguments["swarm_workers"] = workers
+                arguments["worker_count"] = len(workers)
+                if sid := str(step.get("toolCallId") or ""):
+                    self._swarm_steps[base] = sid
+                    for worker in workers:
+                        self._swarm_steps[worker["name"]] = sid
+                return "helper", arguments, None
+            if action == "kill":
+                arguments["task"] = f"Stop {base}"
+                return "helper", arguments, None
+            if action == "model":
+                arguments["task"] = f"Switch {base} to {model}" if model else f"Switch model for {base}"
+                return "helper", arguments, None
+            arguments["agent"] = self._swarm_title or "Swarm"
+            arguments["task"] = "Check swarm status"
             return "helper", arguments, None
         if raw_tool == "manage_subagents":
             action = str(given.get("Action") or "").strip()

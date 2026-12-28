@@ -429,6 +429,23 @@ enum StepWords {
             }
             return Doing(now: Copy.Transcript.labelLoading, past: Copy.Transcript.labelLoaded, plain: Copy.Transcript.labelLoad, any: Copy.Transcript.labelASkill)
         case "helper":
+            if (arguments["kind"] as? String) == "swarm" {
+                let action = trimmed(arguments, "swarm_action") ?? "status"
+                let agent = trimmed(arguments, "agent") ?? "Swarm"
+                let count = intArg(arguments, "worker_count") ?? 1
+                switch action {
+                case "add":
+                    let label = count > 1 ? "\(count) \(agent) swarm workers" : "swarm worker \(agent)"
+                    return Doing(now: "Starting", past: "Started", plain: "start", name: label)
+                case "kill":
+                    return Doing(now: "Stopping", past: "Stopped", plain: "stop", name: "swarm worker \(agent)")
+                case "model":
+                    let model = trimmed(arguments, "model")
+                    return Doing(now: "Switching", past: "Switched", plain: "switch", name: agent, after: model.map { " to \($0)" })
+                default:
+                    return Doing(now: "Checking", past: "Checked", plain: "check", name: "swarm status")
+                }
+            }
             if let agent = trimmed(arguments, "agent") {
                 let task = trimmed(arguments, "task").map { task in
                     let line = task.prefix { !$0.isNewline }
@@ -607,6 +624,17 @@ enum StepWords {
     static func askedTask(_ tool: ToolCallItem) -> String? {
         guard tool.name == "helper" else { return nil }
         return trimmed(tool.parsedArguments, "task") ?? trimmed(tool.parsedArguments, "prompt")
+    }
+
+    static func providerID(_ tool: ToolCallItem, fallback: String? = nil) -> String? {
+        let args = tool.parsedArguments
+        if let explicit = trimmed(args, "provider") { return explicit }
+        if let agentID = trimmed(args, "agent_id") { return agentID }
+        return fallback
+    }
+
+    static func isSwarm(_ tool: ToolCallItem) -> Bool {
+        tool.name == "helper" && trimmed(tool.parsedArguments, "kind") == "swarm"
     }
 
     /// The output without the lines that only the model needs.
@@ -848,6 +876,9 @@ struct StepRow: View {
                 Button(action: rowToggle) {
                     HStack(spacing: 12) {
                         mark
+                        if asks, let provider = StepWords.providerID(step.tools[0]) {
+                            ProviderMark(providerID: provider, size: 14)
+                        }
                         if asks {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: text.words + text.rest).foregroundStyle(HG.ink)

@@ -911,6 +911,7 @@ class AgentCatalog:
             [program, *acp_args], name, words.sign_in_first(name), env, turn, ref, efforts_of,
             fx_version=_numbers(current.info) if spec and spec.id == "fx" else None,
             apps=(current.info.parent_id or id) == "antigravity",
+            provider=current.info.parent_id or id,
         )
         if (current.info.parent_id or id) == "antigravity":
             if not preparing:

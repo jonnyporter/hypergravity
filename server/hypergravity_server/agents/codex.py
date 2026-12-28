@@ -707,7 +707,10 @@ class Codex:
         if kind == "collabAgentToolCall" and (
             item.get("tool") == "spawnAgent" or item.get("prompt")
         ):
-            return "helper", {"task": str(item.get("prompt") or "")}
+            payload: dict[str, Any] = {"task": str(item.get("prompt") or ""), "provider": "codex"}
+            if helper := _helper_name(item):
+                payload["agent"] = helper
+            return "helper", payload
         if kind == "imageView":
             return "read_file", {"path": short_path(str(item.get("path")), self._turn.folder)}
         return None
