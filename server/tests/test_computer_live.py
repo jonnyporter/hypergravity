@@ -360,3 +360,100 @@ async def test_live_timeout_keeps_the_app_and_retries_with_app_look(begin: Any, 
     assert 'e6 field "Name"' in session.model.told.last
     assert stage.asked("cancel") and not stage.asked("open") and not session.of("approval_required")
     assert "Hands Test" not in (await session.runner.db.list_messages(session.id))[0].content
+
+
+async def test_only_the_app_pointed_at_loses_the_unclear_question(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    work.computer.in_front["a"] = TEST_APP
+    work.stage.play("look", rename={"Does nothing": "Alpine Clarity"})
+    work.person.answers["step"] = "reject"
+    look = await work.look()
+    assert "needs a yes" not in next(line for line in look.text.splitlines() if "Alpine Clarity" in line)
+    assert "needs a yes: sends" in look.text
+    await work.do("app_do", steps=[{"do": "press", "thing": "e24"}])
+    assert not work.person.questions and work.stage.asked("press")[-1]["expect"]["mark"]
+    assert work.last["stakes"] == ["unclear"] and work.last["asked"] is None
+
+    work.stage.play("look", rename={"Does nothing": "Alpine Clarity"})
+    other = await work.look("Mail")
+    assert work.person.kinds() == ["app"]
+    assert "needs a yes: unclear" in next(line for line in other.text.splitlines() if "Alpine Clarity" in line)
+    assert (await work.do("app_press", thing=1024)).why == "declined"
+    assert work.person.questions[-1]["stakes"] == ["unclear"]
+    # Even a remembered control in the first app gets no exception once the message ends.
+    work.computer.end_run("a")
+    await work.look()
+    assert (await work.do("app_press", thing=24)).why == "declined"
+    assert work.person.questions[-1]["stakes"] == ["unclear"]
+
+
+async def test_a_shortcut_alone_still_asks_about_an_unknown_button(work: Work) -> None:
+    work.computer.take_over("a", TEST_APP)
+    work.stage.play("look", rename={"Does nothing": "Alpine Clarity"})
+    await work.look()
+    work.person.answers["step"] = "reject"
+    assert (await work.do("app_press", thing=24)).why == "declined"
+    assert work.person.questions[-1]["stakes"] == ["unclear"] and not work.stage.asked("press")
+
+
+async def test_a_rule_gets_no_live_grant(begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = await begin(ScriptedModel(LOOK, "Done."))
+
+    async def is_rule(_: str) -> bool:
+        return True
+
+    monkeypatch.setattr(session.runner, "is_rule_session", is_rule)
+    session.computer.take_over(session.id, "", live=True)
+    session.computer.ask("never")
+    stage.play("apps", front=TEST_APP)
+    await session.says("Look here")
+    assert json.loads((await session.question())["arguments_json"])["kind"] == "app"
+    await session.answers("reject")
+    assert await session.done() == "completed" and not stage.asked("look")
+
+
+async def test_pointed_photo_presets_need_no_yes_even_when_called_settings(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel(
+        ("app_press", {"thing": "e24", "stakes": "changes_setting"}),
+        ("app_do", {"steps": [{"do": "press", "thing": "e25"}]}),
+        ("app_press", {"thing": "e26"}), "Done.",
+    ))
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    stage.play("look", rename={
+        "Save…": "Photo presets", "Does nothing": "Desert Sunset",
+        "Slow": "Adaptive Subject Spotlight", "Load": "Reset",
+    })
+    await session.says("Try the presets and reset the photo")
+    await session.until(lambda: session.of("approval_required") or not session.runner.is_running(session.id))
+    look = session.model.requests[0]["messages"][-1]["content"]
+    for name in ("Desert Sunset", "Adaptive Subject Spotlight", '"Reset"'):
+        assert "needs a yes" not in next(line for line in look.splitlines() if name in line)
+    assert not session.of("approval_required") and await session.done() == "completed"
+    assert [q["thing"] for q in stage.asked("press")] == [24, 25, 26]
+    steps = session.computer.desk(session.id).record.steps()
+    assert steps[1]["said"] == "changes_setting" and all(s["asked"] is None for s in steps)
+
+
+@pytest.mark.parametrize("stake", ["sends", "buys", "deletes", "publishes", "gives_access", "changes_setting"])
+async def test_pointed_app_keeps_each_model_warning_beside_unclear(work: Work, stake: str) -> None:
+    work.computer.take_over("a", "", live=True)
+    work.computer.in_front["a"] = TEST_APP
+    work.stage.play("look", rename={"Does nothing": "Alpine Clarity"})
+    await work.look()
+    work.person.answers["step"] = "reject"
+    done = await work.do("app_press", thing=24, stakes=stake)
+    assert done.why == "declined" and set(work.person.questions[-1]["stakes"]) == {"unclear", stake}
+    assert (await work.do("app_press", thing=24)).why == "declined"
+    assert len(work.person.questions) == 1 and not work.stage.asked("press")
+
+
+@pytest.mark.parametrize("thing", [19, 20, 23])
+async def test_pointed_app_keeps_the_judges_warning_and_password_block(work: Work, thing: int) -> None:
+    work.computer.take_over("a", "", live=True)
+    work.computer.in_front["a"] = TEST_APP
+    await work.look()
+    work.person.answers["step"] = "reject"
+    assert (await work.do("app_press", thing=thing)).why == "declined"
+    assert (await work.do("app_write", thing=14, text="private value")).why == "secret"
+    assert not work.stage.asked("press", "write")

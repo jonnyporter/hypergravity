@@ -44,6 +44,8 @@ Between two tasks nothing is asked of a model, so waiting costs nothing of anybo
 
 In a live session the app that is in front when a message arrives counts as pointed at, for that message, as today for the shortcut. The helper asks the hands which one it is, so the app has to send nothing again.
 
+Only while live, an unfamiliar control in that app can be used without asking if nothing else is at stake. See [what the judge gets](computer.md#what-the-judge-gets). A photo preset is an edit. Sending, buying, deleting, publishing and giving access still follow the person's choice of when to ask. Passwords stay with the person.
+
 The task concerns the app in front. Leave the session files alone. Use the opening look as soon as it arrives.
 Live mode gives the hands up to 2.5 seconds, excluding time spent waiting for the program. The one-message shortcut keeps 700 ms.
 If the window cannot be read, give the model the verified app name as data when available and tell it to call `app_look` first.

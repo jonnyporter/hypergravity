@@ -82,6 +82,8 @@ class FirstLook:
                 running = None
                 if live:
                     computer.in_front[sid] = ""
+                    if await runner.is_rule_session(sid):
+                        return ""
                     running = await computer.apps()
                     active = [a for a in running if a.get("is_front") and a["is_running"]]
                     if sid not in computer.live:

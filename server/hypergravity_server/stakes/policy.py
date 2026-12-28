@@ -38,7 +38,8 @@ def judge(step: Step | dict[str, Any], outside: Sequence[Outside]) -> Verdict:
     except Exception as error:  # Whatever goes wrong in here, somebody has to look.
         effects.unclear("failed", type(error).__name__)
     why = sorted((f for f in effects.why if _counts(f, bool(outside))), key=lambda f: list(_STAKES).index(f.kind))
-    return Verdict({_STAKES[f.kind] for f in why}, bool(why), why, effects, matched)
+    ask = any(f.kind != "unclear" or not f.is_watched for f in why)
+    return Verdict({_STAKES[f.kind] for f in why}, ask, why, effects, matched)
 
 
 def project_read(command: str, verdict: Verdict, project: Path) -> bool:

@@ -217,14 +217,15 @@ def _web_under(look: Look, place: Any) -> Thing | None:
     return min(hit, key=lambda thing: thing["frame"][2] * thing["frame"][3], default=None)
 
 
-def _marks(look: Look, before: Look | None = None) -> dict[int, str]:
+def _marks(look: Look, before: Look | None = None, *, pointed: bool = False) -> dict[int, str]:
     """What is at stake behind the buttons of a window, so that a model knows it before."""
     found: dict[int, str] = {}
     # A difference prints stakes only on new lines. The step itself always goes to the judge.
     known = {thing["n"] for thing in shown(before)[0]} if before else set()
     for thing in look["things"]:
         if thing["n"] not in known and thing["role"] in ("button", "menu", "link"):
-            verdict = judge(Step(app=look["app"], do="press", given={"thing": f"e{thing['n']}"}, thing=thing, look=look), ())
+            step = Step(app=look["app"], do="press", given={"thing": f"e{thing['n']}"}, thing=thing, look=look, pointed=pointed)
+            verdict = judge(step, ())
             if verdict.needs_yes:
                 found[thing["n"]] = ", ".join(sorted(verdict.stakes)).replace("_", " ")
     return found
@@ -483,8 +484,8 @@ class Desk:
         if (look := self._told.get(self._window or 0)) is None:
             return ["There is no window now."]
         previous = before.get(look["window"])
-        found = difference(previous, look, _marks(look, previous))
-        return found.lines if not found.is_new else [_WHOLE[0], *lines(look, _marks(look))]
+        found = difference(previous, look, self._warnings(look, previous))
+        return found.lines if not found.is_new else [_WHOLE[0], *lines(look, self._warnings(look))]
 
     def _do_work_list(self, given: dict[str, Any]) -> Done:
         try:
@@ -605,7 +606,7 @@ class Desk:
             self._note_outside(app, outside_texts(place))
             if not answer["things"]:
                 return Done(f"Nothing here has the words {cut(search, 60)}.")
-            found = lines(place, _marks(place))[1:]
+            found = lines(place, self._warnings(place))[1:]
             return Done("\n".join([*found, *([] if answer["is_complete"] else ["The list is longer than what was searched."])]))
 
         window = self._window
@@ -727,9 +728,11 @@ class Desk:
 
         # Looking at the entries of a menu does nothing.
         is_harmless = do == "choose" and "path" not in question and "option" not in question
+        pointed = self._pointed(look)
         needs_yes = not is_harmless and self._judge(
             Step(
-                app=app.as_data(), window=entry.window, do=do, given=entry.given, thing=thing, means=means or {}, look=look, said=entry.said
+                app=app.as_data(), window=entry.window, do=do, given=entry.given, thing=thing, means=means or {},
+                look=look, said=entry.said, pointed=pointed,
             )
         )
         uses_clipboard = entry.uses_clipboard or bool(means and means.get("clipboard"))
@@ -746,12 +749,17 @@ class Desk:
             if is_typing:
                 await self._may_type(app)
 
+        sign = f"step {do} {entry.given} {look['mark']}"
+        if sign in self._refused:
+            raise Refusal("declined", "The person said no to this before. Ask them what they want instead.")
         await may_use_all()
         if (needs_yes or entry.yes_to is not None) and look["mark"] != entry.yes_to:
-            await self._ask_before(do, question, thing, means, look)
+            await self._ask_before(do, question, thing, means, look, sign)
             await self._may_change()
             # They had time to take one of these back.
             await may_use_all()
+        if pointed and not self._pointed(look):
+            raise _Again
         expect = {"role": thing["role"], "name": thing["name"]} if thing else {}
         if thing and thing.get("site"):
             expect["site"] = thing["site"]
@@ -871,8 +879,17 @@ class Desk:
 
     # ------------------------------------------------------------ yes or no
 
+    def _pointed(self, look: Look) -> bool:
+        front = self._computer.in_front.get(self.session, "")
+        if not front or self.session not in self._computer.live or not self.app:
+            return False
+        return front.casefold() == self.app.id.casefold() == look["app"]["id"].casefold()
+
+    def _warnings(self, look: Look, previous: Look | None = None) -> dict[int, str]:
+        return _marks(look, previous, pointed=self._pointed(look))
+
     def _judge(self, step: Step) -> bool:
-        """Whether the person has to say yes to a step. If nobody can tell, they do."""
+        """Keep the verdict even when watching the control is enough."""
         try:
             verdict = judge(step, self.outside)
         except Exception:
@@ -887,14 +904,10 @@ class Desk:
         return verdict.needs_yes
 
     async def _ask_before(
-        self, do: str, question: dict[str, Any], thing: Thing | None, means: dict[str, Any] | None, look: Look
+        self, do: str, question: dict[str, Any], thing: Thing | None, means: dict[str, Any] | None, look: Look, sign: str
     ) -> None:
         """Shows the person the window with everything prepared. Their yes holds for this window as it is now."""
         entry, app, means = self._entry, self._current(), means or {}
-        # The same step in the same window. Anything else may be the next letter or the next bill.
-        sign = f"step {do} {entry.given} {look['mark']}"
-        if sign in self._refused:
-            raise Refusal("declined", "The person said no to this before. Ask them what they want instead.")
         shown = find(look, means.get("thing")) or thing
         if isinstance(to := question.get("to"), int):
             what = (find(look, to) or self._known[to][0])["name"]
@@ -1374,18 +1387,18 @@ class Desk:
         self._keep(look)
         self._entry.window = self._entry.window or {"n": look["window"], "title": look["title"]}
         self._entry.files["after"] = self.record.keep_look(look)
-        return lines(look, _marks(look))
+        return lines(look, self._warnings(look))
 
     def _tell(self, look: Look) -> list[str]:
         """What is different from what the model knows of this window, or all of it."""
         previous = self._told.get(look["window"])
-        found = difference(previous, look, _marks(look, previous))
+        found = difference(previous, look, self._warnings(look, previous))
         self._keep(look)
         if not found.is_new:
             self._entry.changes = found.lines
             return found.lines
         self._entry.changes = [f"new: {look['title']}"]
-        return [_WHOLE[0], *lines(look, _marks(look))]
+        return [_WHOLE[0], *lines(look, self._warnings(look))]
 
     def _note_outside(self, app: App, texts: dict[str, list[str]]) -> None:
         """Keeps what others wrote, once. A question to the person names it, and the judge looks for its words in a step."""

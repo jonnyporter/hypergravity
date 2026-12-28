@@ -126,3 +126,19 @@ def test_the_other_tools_are_checked_as_before() -> None:
     with pytest.raises(ValueError, match="such as e20"):
         validate_tool_arguments("app_press", {})
     assert not COMPUTER_TOOLS & {tool["function"]["name"] for tool in TOOL_DEFINITIONS}
+
+
+@pytest.mark.parametrize("stake", ["changes!CH_se!tting", "sends!", ["buys"]])
+def test_an_unreadable_warning_is_never_silently_dropped(stake: object) -> None:
+    with pytest.raises(ValueError, match="stakes"):
+        checked("app_press", {"thing": 24, "stakes": stake})
+    with pytest.raises(ValueError, match="stakes"):
+        checked("app_do", {"steps": [{"do": "press", "name": "Blue", "stakes": stake}]})
+
+
+def test_a_warning_in_a_plan_applies_to_writing_and_dragging_too() -> None:
+    plan = checked("app_do", {"steps": [
+        {"do": "write", "thing": "e1", "text": "yes", "stakes": "sends"},
+        {"do": "drag", "thing": "e2", "to": "e3", "stakes": "deletes"},
+    ]})
+    assert [step["given"]["stakes"] for step in plan["steps"]] == ["sends", "deletes"]

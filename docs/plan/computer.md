@@ -231,6 +231,12 @@ Before every step the helper calls `judge(step, outside)` of `stakes`, and does 
 
 The judge is the package `server/hypergravity_server/stakes`. A button that goes on in a window that could not be read completely can count as unclear. A write without a number uses the field the hands say would get it. The helper asks once for each new site before acting in a page, see "The web".
 
+`changes_setting` means a setting of the Mac, an account or security. Leave it out for a slider in a document or a look applied to a photo. A separate effect still counts. Deleting a preset or publishing a photo needs the same yes as before.
+
+In live mode the person watches the app the hands found in front for this message. If the only doubt is an unfamiliar word, an unnamed control, an unknown option or a drop within the app, go ahead. Keep the reason on record and leave the question out of the look. Check every step again, even in `app_do`. A previous no still holds.
+
+Keep the usual questions for other apps, pages, messages, settings and places that run commands or change a service or database. The same goes for confirmations, warnings, incomplete checks, links out of the app, running code and anything else at stake.
+
 Outside reads count for the session. App tools keep their own questions in Auto. Commands follow [Modes](modes.md), including the check for sending files, variables or keys after reading outside text. Known key values are taken out of window text before recording or showing it. A window that contains one gets no picture.
 
 A script that only reads is not brought to the judge. `computer/scripts.py` tells which ones do, and every other script needs a yes.
