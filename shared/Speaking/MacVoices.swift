@@ -92,11 +92,12 @@ final class MacVoices {
 
     /// Chooses a voice, and lets a person hear it. An empty name is the voice of each device's own system.
     func choose(_ id: String) {
+        guard now?.state != .unavailable else { return }
         change(playing: id) { $0.voice = id }
     }
 
     func choose(speed: Double) {
-        change(playing: now?.voice ?? "") { $0.speed = speed }
+        change(playing: now?.state == .unavailable ? "" : (now?.voice ?? "")) { $0.speed = speed }
     }
 
     private func change(playing id: String, _ apply: (inout VoicesNow) -> Void) {

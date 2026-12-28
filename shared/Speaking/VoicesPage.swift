@@ -24,6 +24,7 @@ struct VoicesPage: View {
                     }
                 }
                 row(Copy.Voices.system, id: "", isOn: now.voice.isEmpty || now.state == .unavailable)
+                    .disabled(now.state == .unavailable)
                 SectionLabel(Copy.Voices.speed).padding(.top, 22).padding(.bottom, 8)
                 SegmentRow(
                     label: Copy.Voices.speed,

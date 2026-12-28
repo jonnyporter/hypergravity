@@ -7,13 +7,21 @@ import XCTest
 final class VoicesPageTests: XCTestCase {
     private final class MadeUp: VoicesHelper, @unchecked Sendable {
         let now: VoicesNow
+        var chosenVoices: [(String, Double)] = []
+        var sampledVoices: [String] = []
         init(_ now: VoicesNow) { self.now = now }
         func fetchVoices(patience: TimeInterval) async throws -> VoicesNow { now }
-        func chooseVoice(_ id: String, speed: Double) async throws -> VoicesNow { now }
+        func chooseVoice(_ id: String, speed: Double) async throws -> VoicesNow {
+            chosenVoices.append((id, speed))
+            return now
+        }
         func downloadVoices() async throws -> VoicesNow { now }
         func stopVoiceDownload() async throws -> VoicesNow { now }
         func removeVoices() async throws -> VoicesNow { now }
-        func fetchVoiceSample(_ id: String) async throws -> Data { Data() }
+        func fetchVoiceSample(_ id: String) async throws -> Data {
+            sampledVoices.append(id)
+            return Data()
+        }
         func speak(_ text: String, small: Bool, patience: TimeInterval) async throws -> Data { Data() }
     }
 
@@ -27,6 +35,22 @@ final class VoicesPageTests: XCTestCase {
         {"state":"\#(state)","voice":"\#(voice)","speed":1.0,"progress":0.42,"download_bytes":331293712,"kept_bytes":167408264,
          "voices":[\#(all)]\#(more)}
         """#.utf8))
+    }
+
+    func testUnavailableStateKeepsSavedVoice() async throws {
+        let helper = MadeUp(try now("unavailable", voice: "af_heart", more: #","why":"This copy of Hypergravity can’t run these voices.""#))
+        let voices = MacVoices()
+        voices.connect(helper)
+        await voices.look()
+
+        voices.choose("")
+        voices.choose(speed: 1.2)
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(helper.chosenVoices.count, 1)
+        XCTAssertEqual(helper.chosenVoices.first?.0, "af_heart")
+        XCTAssertEqual(helper.chosenVoices.first?.1, 1.2)
+        XCTAssertTrue(helper.sampledVoices.isEmpty)
     }
 
     func testEveryStateHasOneThingToDo() async throws {

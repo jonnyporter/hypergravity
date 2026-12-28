@@ -21,6 +21,7 @@ public actor ProcessDeckService {
 
     private static let agentTokens: Set<String> = [
         "claude", "codex", "aider", "cursor", "antigravity", "agy", "gemini", "opencode",
+        "kiro-cli", "copilot", "pi", "muse", "fx", "grok",
     ]
 
     /// Programs that run a script. What matters is the script, not the interpreter.
