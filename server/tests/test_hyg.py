@@ -156,9 +156,10 @@ class Home:
 
     def hyg(self, folder: Path, *args: str, given: str | None = None) -> subprocess.CompletedProcess[str]:
         """Without a terminal, as a script would start it."""
+        # Wait for the command to exit. The suite watchdog bounds the whole test.
         return subprocess.run(
             [sys.executable, "-m", "hypergravity_server.hyg", *args], env=self.env, cwd=folder, text=True,
-            input=given, stdin=None if given is not None else subprocess.DEVNULL, capture_output=True, timeout=40, start_new_session=True,
+            input=given, stdin=None if given is not None else subprocess.DEVNULL, capture_output=True, start_new_session=True,
         )
 
     def terminal(self, folder: Path, *args: str) -> Terminal:
@@ -605,10 +606,13 @@ def test_a_copy_of_its_own_and_back(home: Home) -> None:
     assert "in its own copy" in done.stderr
     assert 'row["date"]' in (folder / "days.py").read_text()
     # The folder it came from finds the session, although the work is somewhere else.
-    assert home.hyg(folder, "commit", "-m", "In the copy").returncode == 0
-    assert home.hyg(folder, "merge").returncode == 3
+    committed = home.hyg(folder, "commit", "-m", "In the copy")
+    assert committed.returncode == 0, committed.stderr
+    refused = home.hyg(folder, "merge")
+    assert refused.returncode == 3, refused.stderr
     assert 'row["date"]' in (folder / "days.py").read_text()
     merged = home.hyg(folder, "merge", "--yes")
+    assert merged.returncode == 0, merged.stderr
     assert merged.stdout.startswith("Merged 1 commit into main in "), merged.stderr
     assert 'row.get("date")' in (folder / "days.py").read_text()
 
