@@ -1293,7 +1293,7 @@ async def test_a_failed_preparation_releases_the_dead_engine(
     assert models._loaded is None and not child.own.exists()
 
 
-async def test_a_busy_mac_offers_help_before_loading_a_short_agent(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_busy_mac_loads_an_agent_with_room_for_the_next_request(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
     models = make()
     await models.load_model("one", 8192)
     entry = models.library.get("two")
@@ -1306,17 +1306,14 @@ async def test_a_busy_mac_offers_help_before_loading_a_short_agent(make: Make, m
     row = next(m for m in await models.list_models() if m.id == "two")
     assert row.context_auto == fit.USEFUL and row.fit == "tight"
     assert row.memory_bytes == fit.needed(entry.found, fit.USEFUL)
+    # More than the estimate of what other apps can give, and it is tried all the same.
+    assert not fit.can_make_room(entry.found, fit.USEFUL, room)
+    pressed = True
+    monkeypatch.setattr(fit, "is_memory_critical", lambda: pressed)
     with pytest.raises(EngineError, match="32K.*Close other apps"):
         await models.load_model("two", 0)
     assert await models.is_model_loaded("one", 8192)
-
-    room = fit.Room(27 * GIB, fit.needed(entry.found, 8192))
-    await models.load_model("two", 8192)
-    assert models.context_in_use(0) == 8192 and not await models.is_model_loaded("two", 0)
-    # The next measurement sees memory given back. Both turns use the same engine.
-    recovered = fit.Room(27 * GIB, fit.needed(entry.found, fit.USEFUL))
-    readings = iter((room, recovered))
-    monkeypatch.setattr(fit, "room_now", lambda given_back: next(readings, recovered))
+    pressed = False
     await ask(models, model="two", context_length=0)
     loaded = models._loaded
     assert loaded and loaded.engine.context_length == fit.USEFUL

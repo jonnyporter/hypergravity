@@ -602,7 +602,7 @@ class LocalModels(LMStudioClient):
         if entry is not None and not wished:
             room = await self._room()
             length = _length_for(entry, wished, room)
-            await _require_room(entry, length, room)
+            await _require_room(entry, length)
         await self._end_engine()
         if not await super().is_online() and not self._closed:
             await asyncio.to_thread(start_local_server, self.base_url)
@@ -633,7 +633,7 @@ class LocalModels(LMStudioClient):
             # Other apps can move their memory to the disk. What a model holds stays.
             if held and fit.fits(entry.found, length, room) != "yes":
                 raise EngineError(words.other_app_holds(entry.title, held * GIB))
-        await _require_room(entry, length, room)
+        await _require_room(entry, length)
         # Only now, when it is sure that the new one can come.
         await self._end_engine()
         if self._closed:
@@ -1153,11 +1153,10 @@ class LocalModels(LMStudioClient):
             length = _length_for(entry, context_length, room)
         except EngineError:
             return False
-        if not fit.can_make_room(entry.found, length, room):
-            return False
-        if fit.fits(entry.found, length, room) == "tight" and self._lm_studio_is_here:
+        room_there = fit.fits(entry.found, length, room)
+        if room_there == "tight" and self._lm_studio_is_here:
             return not await self._held_by_lm_studio()
-        return True
+        return room_there != "no"
 
     async def _come_early(self, entry: Entry, context_length: int, coming: Coming) -> None:
         try:
@@ -1315,8 +1314,9 @@ def _ask_drive(file: str) -> None:
         return
 
 
-async def _require_room(entry: Entry, length: int, room: fit.Room) -> None:
-    if not fit.can_make_room(entry.found, length, room) or await asyncio.to_thread(fit.is_memory_critical):
+async def _require_room(entry: Entry, length: int) -> None:
+    # What other apps can give is a guess, and macOS often finds more. Its own warning is a fact.
+    if await asyncio.to_thread(fit.is_memory_critical):
         raise EngineError(words.need_room(entry.title, length))
 
 
