@@ -1644,6 +1644,7 @@ final class SessionSocket: ObservableObject {
             return false
         }
 
+        guard !Task.isCancelled else { return false }
         do {
             try await sendEncodedEvent(encodedData)
             if activityStartedAt == nil {
@@ -1708,6 +1709,7 @@ final class SessionSocket: ObservableObject {
             return false
         }
 
+        guard !Task.isCancelled else { return false }
         do {
             try await sendEncodedEvent(encodedData)
             lastError = nil

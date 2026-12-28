@@ -647,49 +647,65 @@ extension Driver {
 }
 
 extension Driver {
-    /// The small window as it asks, works and waits for an answer, on one picture. Without a window or a helper.
-    static func slingshotSheet() throws -> Data {
+    enum SideChat: String, CaseIterable {
+        case listening, speaking, thinking, working, question, answer, muted, error, long, large
+    }
+
+    static func slingshot(_ scene: SideChat) -> some View {
         let app = AppModel()
-        func card(_ change: (Slingshot) -> Void, _ more: AnyView? = nil) -> some View {
-            let sling = Slingshot(app: app)
-            change(sling)
-            return VStack(alignment: .leading, spacing: 0) {
-                more
-                SlingshotView(sling: sling).environment(sling.window)
-            }
-            .background(HG.raised, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        }
-        let approval = ApprovalRequest(id: "app", sessionID: "bills", toolCallID: "1", toolName: "app_look", summary: "Use Expenses?", argumentsJSON: """
-        {"kind":"app","title":"Use Expenses?","text":"It can read its windows and work in them.",
+        let sling = Slingshot(app: app)
+        let conversation = Conversation(id: "receipts", client: APIClient(config: ConnectionConfig(
+            macName: "Example", lanURL: "http://127.0.0.1:1", token: "fixture"
+        )), startedAt: nil)
+        let question = ApprovalRequest(id: "app", sessionID: "receipts", toolCallID: "1", toolName: "app_look",
+                                       summary: "Use Numbers?", argumentsJSON: """
+        {"kind":"app","title":"Use Numbers?","text":"It can read its windows and work in them.",
          "choices":[{"decision":"approve_session","words":"Allow"},{"decision":"approve_always","words":"Always here"},{"decision":"reject","words":"Don't allow"}]}
         """)
-        guard let question = ComputerQuestion(approval) else { throw CocoaError(.coderInvalidValue) }
-        let socket = SessionSocket(sessionID: "bills", apiClient: APIClient(config: ConnectionConfig(macName: "Example", lanURL: "http://127.0.0.1:1", token: "fixture")))
-        socket.pendingApprovals = [approval]
-        let missing = try JSONDecoder().decode(ComputerAbout.self, from: Data("""
-        {"is_there":true,"is_on":true,"permissions":[{"name":"accessibility","is_given":false,"is_needed":true,"title":"Use your apps",
-         "text":"macOS calls this Accessibility. Without it no agent can use another app."}]}
-        """.utf8))
-        let sheet = VStack(spacing: 24) {
-            card { _ in }
-            card { $0.text = "Put these three receipts into the expense report" }
-            card { $0.show(missing) }
-            card { $0.show(nil, isStarting: true) }
-            card({ $0.show(nil, isStarting: true) }, AnyView(
-                ComputerCard(approval: approval, question: question, socket: socket, onDecide: { _ in }, isReady: true).padding([.horizontal, .top], 20).macLook()
-            ))
+        var messages: [ChatMessage] = []
+        func add(_ role: MessageRole, _ text: String) {
+            messages.append(ChatMessage(id: String(messages.count), sessionID: conversation.id, role: role, content: text))
         }
-        .environment(app)
-        .environment(\.colorScheme, .dark)
-        .environment(\.depthTime, Date(timeIntervalSinceReferenceDate: 40))
+        let long = scene == .long
+        if long {
+            for month in 1...120 {
+                add(.user, "Show month \(month).")
+                add(.assistant, "I found four receipts.")
+            }
+        }
+        if ![.listening, .speaking, .muted].contains(scene) {
+            add(.user, "Add these receipts to my travel expenses.")
+        }
+        if [.working, .long].contains(scene) { add(.assistant, "I found three receipts.") }
+        if [.answer, .large, .long].contains(scene) { add(.assistant, "I added all three receipts. The total is $128.50.") }
+        if long {
+            add(.user, "Now show the total in blue.")
+            add(.assistant, "The total is blue.")
+        }
+        let approval = scene == .question ? question : nil
+        if let approval { conversation.socket.pendingApprovals = [approval] }
+        sling.show(nil, isStarting: [.thinking, .working, .question].contains(scene),
+                   action: scene == .working ? "Adding the second receipt in Numbers" : "",
+                   messages: messages, question: approval, in: messages.isEmpty ? nil : conversation,
+                   error: scene == .error ? "I couldn’t open the spreadsheet. Is it still in Downloads?" : nil)
+        sling.ear.show(listening: scene != .muted, words: scene == .speaking ? "Add these receipts to my" : "")
+        return SlingshotView(sling: sling, still: true).environment(app).environment(sling.window)
+            .environment(\.colorScheme, .dark)
+            .environment(\.dynamicTypeSize, scene == .large ? .accessibility4 : .large)
+    }
+
+    static func slingshotSheet() throws -> Data {
+        let sheet = HStack(alignment: .top, spacing: 24) {
+            VStack(spacing: 24) { slingshot(.listening); slingshot(.speaking); slingshot(.thinking) }
+            VStack(spacing: 24) { slingshot(.working); slingshot(.question); slingshot(.answer) }
+        }
         .padding(30)
         .background(Color(white: 0.35))
         let renderer = ImageRenderer(content: sheet)
         renderer.scale = 2
-        guard let picture = renderer.cgImage, let data = NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:]) else {
-            throw CocoaError(.coderInvalidValue)
-        }
+        guard let picture = renderer.cgImage,
+              let data = NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:])
+        else { throw CocoaError(.coderInvalidValue) }
         return data
     }
 }

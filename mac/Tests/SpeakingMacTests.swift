@@ -106,7 +106,7 @@ final class SpeakingMacTests: XCTestCase {
         }
     }
 
-    private final class FakeSpeechOutput: SpeechSpeaking {
+    final class FakeSpeechOutput: SpeechSpeaking {
         var isSpeaking = false
         var isPreparing = false
         var currentText: String?
@@ -259,7 +259,7 @@ final class SpeakingMacTests: XCTestCase {
 
     func testSlingshotReadsOnlyOnceAfterSuccessIfChosen() {
         let (_, _, _, output, playback) = makeModel()
-        var reader = SlingshotReader()
+        let reader = SlingshotReader()
         let answer = ChatMessage(id: "a", sessionID: "s", role: .assistant, content: "Done.")
         for (enabled, outcome) in [(false, RunOutcome.completed), (true, .stopped), (true, .error)] {
             reader.begin(after: nil)
@@ -274,6 +274,129 @@ final class SpeakingMacTests: XCTestCase {
             playback.stop()
         }
         XCTAssertEqual(output.spokenTexts, ["Done."])
+    }
+
+    func testLiveSentencesArriveOnceBeforeTheAnswerEnds() {
+        let (_, _, _, output, playback) = makeModel()
+        let reader = SlingshotReader()
+        reader.begin(after: "old")
+        var message = ChatMessage(id: "a", sessionID: "s", role: .assistant, content: "Looking")
+        func update(_ text: String) {
+            message.content = text
+            reader.update(message, in: "s", enabled: true, playback: playback)
+        }
+        update("Looking for the report")
+        XCTAssertTrue(output.spokenTexts.isEmpty)
+        update("Looking for the report.")
+        XCTAssertEqual(output.spokenTexts, ["Looking for the report."])
+        update("Looking for the report. It is")
+        update("Looking for the report. It is here. All done")
+        XCTAssertEqual(output.spokenTexts.count, 1)
+        output.finishNaturally()
+        XCTAssertEqual(output.spokenTexts.last, "It is here.")
+        reader.ended(.completed, answer: message, in: "s", enabled: true, playback: playback)
+        output.finishNaturally()
+        XCTAssertEqual(output.spokenTexts, ["Looking for the report.", "It is here.", "All done."])
+        output.finishNaturally()
+        XCTAssertFalse(playback.isActive)
+    }
+
+    func testLiveSpeechSkipsStepsCodePathsAndTables() {
+        let markdown = """
+        I found the notes.
+        1. Open Finder.
+        - Click Notes.
+        * Close it.
+        ```swift
+        print("Not read.")
+        ```
+        | File | Result |
+        | ---- | ------ |
+        | One | Done. |
+        /var/example/demo.txt
+        They are ready.
+        """
+        XCTAssertEqual(SpeechScript.liveSentences(markdown, final: true), ["I found the notes.", "They are ready."])
+        for fragment in ["`let secret = 42.", "```\nDo not read.", "   3) Choose this.", "In src/file.swift.", "print(value).", "See https://test.example/item."] {
+            XCTAssertTrue(SpeechScript.liveSentences(fragment, final: false).isEmpty, fragment)
+        }
+        XCTAssertEqual(SpeechScript.liveSentences("Ready. More to", final: false), ["Ready."])
+    }
+
+    func testMicSilencesTheReaderAndDropsItsEchoEvenAfterStop() async {
+        let (_, _, _, output, playback) = makeModel()
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        let reader = SlingshotReader(now: { mic.time })
+        reader.connect(ear)
+        await mic.ready(ear)
+        var tasks: [String] = []
+        ear.sent = { tasks.append($0) }
+        reader.begin(after: nil)
+        let message = ChatMessage(id: "a", sessionID: "s", role: .assistant, content: "I found it. Here it is.")
+        reader.update(message, in: "s", enabled: true, playback: playback)
+        XCTAssertTrue(output.isSpeaking)
+        mic.onSegment?("I found", false)
+        XCTAssertTrue(ear.partial.isEmpty)
+        mic.pause(0.01, rms: 0.08)
+        XCTAssertTrue(output.isSpeaking, "The reading itself can be that sound.")
+        mic.onSegment?("I found it", true)
+        mic.pause(0.9)
+        XCTAssertTrue(tasks.isEmpty)
+        mic.onSegment?("No", false)
+        XCTAssertFalse(output.isSpeaking)
+        mic.onSegment?("", true)
+        XCTAssertTrue(tasks.isEmpty)
+        mic.onSegment?("Find another one", true)
+        mic.pause(0.8)
+        XCTAssertEqual(tasks, ["Find another one"])
+        reader.ended(.completed, answer: message, in: "s", enabled: true, playback: playback)
+        XCTAssertEqual(output.spokenTexts, ["I found it."])
+        mic.pause(2)
+        mic.onSegment?("I found it", true)
+        mic.pause(0.8)
+        XCTAssertEqual(tasks.last, "I found it")
+        ear.stop()
+    }
+
+    func testAReadingHeardALittleWrongIsNotATask() {
+        let (_, _, _, output, playback) = makeModel()
+        let reader = SlingshotReader()
+        reader.begin(after: nil)
+        let answer = ChatMessage(id: "a", sessionID: "s", role: .assistant, content: "I added all three receipts to the travel sheet.")
+        reader.update(answer, in: "s", enabled: true, playback: playback)
+        XCTAssertTrue(output.isSpeaking)
+        XCTAssertTrue(reader.repeats("I had it all three receipts to the travel"))
+        XCTAssertTrue(reader.repeats("added all tree receipts to the"))
+        for words in ["Now add the hotel", "Delete all three", "Open the travel sheet and make it green", "Send it to me"] {
+            XCTAssertFalse(reader.repeats(words), words)
+        }
+        reader.forget()
+    }
+
+    func testSpeakingOverAQuestionStillAllowsTheResultToBeRead() {
+        let (_, _, _, output, playback) = makeModel()
+        let reader = SlingshotReader()
+        reader.begin(after: nil)
+        reader.question("Use Notes? This time only.", in: "s", playback: playback)
+        reader.interrupt()
+        XCTAssertFalse(output.isSpeaking)
+        let answer = ChatMessage(id: "a", sessionID: "s", role: .assistant, content: "Opened Notes.")
+        reader.ended(.completed, answer: answer, in: "s", enabled: true, playback: playback)
+        XCTAssertEqual(output.spokenTexts, ["Use Notes?", "Opened Notes."])
+        output.finishNaturally()
+    }
+
+    func testQuestionReplacesPendingSpeechAndDoesNotStartTheMicrophone() {
+        let (_, input, _, output, playback) = makeModel()
+        let reader = SlingshotReader()
+        reader.begin(after: nil)
+        let message = ChatMessage(id: "a", sessionID: "s", role: .assistant, content: "Looking now. One moment.")
+        reader.update(message, in: "s", enabled: true, playback: playback)
+        reader.question("Use Notes?", in: "s", playback: playback)
+        output.finishNaturally()
+        XCTAssertEqual(output.spokenTexts, ["Looking now.", "Use Notes?"])
+        XCTAssertEqual(input.startCalls.count, 0)
     }
 
     func testShortTapDictationCleansWithDictionaryUndoesAndInterruptsPlayback() async {

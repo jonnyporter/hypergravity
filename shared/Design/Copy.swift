@@ -5397,15 +5397,65 @@ enum Copy {
 
     enum Slingshot {
         // words: draft
+        struct Spoken: Sendable {
+            let stop: Set<String>
+            let yes: String
+            let no: String
+            let unfinished: Set<String>
+
+            init(_ stop: String, _ yes: String, _ no: String, _ unfinished: String) {
+                self.stop = Set(stop.components(separatedBy: "|"))
+                self.yes = yes
+                self.no = no
+                self.unfinished = Set(unfinished.components(separatedBy: " "))
+            }
+        }
+
+        // words: draft
+        static let spoken: [String: Spoken] = [
+            "en": Spoken(tr("Slingshot.commands.en", "stop|wait|cancel"), "yes", "no", "and then or but if because with without in into on of for from to at by the a an my that um uh actually"),
+            "de": Spoken(tr("Slingshot.commands.de", "stopp|stop|warte|abbrechen"), "ja", "nein", "und dann oder aber wenn mit in auf von zu für der die das den dem eine einen"),
+            "es": Spoken(tr("Slingshot.commands.es", "para|alto|espera|cancela|cancelar"), "sí", "no", "y luego o pero si con en por para a de el la los las un una"),
+            "fr": Spoken(tr("Slingshot.commands.fr", "arrête|stop|attends|annule|annuler"), "oui", "non", "et puis ou mais si avec dans sur pour à de le la les un une"),
+            "ja": Spoken(tr("Slingshot.commands.ja", "止めて|停止|ストップ|待って|キャンセル"), "はい", "いいえ", "そして それから でも または から を に の と で は が"),
+            "ko": Spoken(tr("Slingshot.commands.ko", "멈춰|중지|기다려|취소"), "네", "아니요", "그리고 다음에 또는 하지만 에서 을 를 은 는"),
+            "pl": Spoken(tr("Slingshot.commands.pl", "stop|zatrzymaj|czekaj|poczekaj|anuluj"), "tak", "nie", "i potem lub ale jeśli z w na do dla od"),
+            "pt-BR": Spoken(tr("Slingshot.commands.pt-BR", "pare|parar|espere|aguarde|cancele|cancelar"), "sim", "não", "e depois ou mas se com em para de o a os as um uma"),
+            "ru": Spoken(tr("Slingshot.commands.ru", "стоп|остановись|подожди|отмена|отмени"), "да", "нет", "и затем потом или но если с в на для к из от"),
+            "sv": Spoken(tr("Slingshot.commands.sv", "stopp|vänta|avbryt"), "ja", "nej", "och sedan eller men om med i på till för från den det en ett"),
+            "zh": Spoken(tr("Slingshot.commands.zh", "停|停止|停下|等等|等一下|取消"), "是", "否", "然后 然後 接着 和 或者 但是 把 在 的 到 给 給")
+        ]
+
+
+        // words: draft
         static var learned: String { tr("Slingshot.learned", "Learned Slingshot tasks") } // words: draft
         static var learnedNote: String { tr("Slingshot.learnedNote", "This Mac can suggest steps for similar tasks. Each task needs fresh entries.") } // words: draft
+        static var earlier: String { tr("Slingshot.earlier", "Earlier messages") } // words: draft
+        static var listen: String { tr("Slingshot.listen", "Listen when Slingshot opens") } // words: draft
+        static var listenNote: String { tr("Slingshot.listenNote", "Speech stays on this Mac. A pause sends your words.") } // words: draft
+        static var listening: String { tr("Slingshot.listening", "Listening") } // words: draft
+        static var hearing: String { tr("Slingshot.hearing", "Hearing you") } // words: draft
+        static var micOff: String { tr("Slingshot.micOff", "Microphone off") } // words: draft
+        static var micOn: String { tr("Slingshot.micOn", "Turn microphone on") } // words: draft
+        static var mute: String { tr("Slingshot.mute", "Turn microphone off") } // words: draft
+        static var stop: String { tr("Slingshot.stop", "Stop Slingshot") } // words: draft
+        static var waiting: String { tr("Slingshot.waiting", "Waiting for you") } // words: draft
+        static var paused: String { tr("Slingshot.paused", "Paused") } // words: draft
+        static var resumed: String { tr("Slingshot.resumed", "Work stopped while you were away. Tell me what to do next.") } // words: draft
+        static var disconnected: String { tr("Slingshot.disconnected", "The helper is unavailable. Waiting to reconnect.") } // words: draft
+        static var connected: String { tr("Slingshot.connected", "Reconnected. Repeat your last request.") } // words: draft
+        static var needsUpdate: String { tr("Slingshot.needsUpdate", "Update the helper to use live Slingshot.") } // words: draft
+        static var choose: String { tr("Slingshot.choose", "Choose on the card to continue.") } // words: draft
+        static var type: String { tr("Slingshot.type", "Type a message") } // words: draft
+        static var you: String { tr("Slingshot.you", "You") } // words: draft
+        static var working: String { tr("Slingshot.working", "Working") } // words: draft
         static var readAloud: String { tr("Slingshot.readAloud", "Read Slingshot answers aloud") } // words: draft
-        static var readAloudNote: String { tr("Slingshot.readAloudNote", "Hear the final answer on this Mac.") } // words: draft
+        static var readAloudNote: String { tr("Slingshot.readLiveNote", "Hear questions and answers as they arrive.") } // words: draft
         static var name: String { tr("Slingshot.name", "Slingshot") }
         static var title: String { tr("Slingshot.title", "Take over my Mac") }
-        static var note: String { tr("Slingshot.note", "Say what to do from any app. An agent does it on your screen. Move the mouse to take back control.") }
+        static var note: String { tr("Slingshot.liveNote", "Speak or type from any app. Slingshot stays on until you stop it.") } // words: draft
         static var open: String { tr("Slingshot.open", "Open") }
-        static var ask: String { tr("Slingshot.ask", "What should I do on your Mac?") }
+        static var example: String { tr("Slingshot.example", "Try “Open my calendar.”") } // words: draft
         static var askMore: String { tr("Slingshot.askMore", "What next?") }
         static var start: String { tr("Slingshot.start", "Start") }
         static var thinking: String { tr("Slingshot.thinking", "Thinking") }

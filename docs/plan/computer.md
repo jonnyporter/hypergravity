@@ -255,6 +255,8 @@ The check can prove only what the window says. Keep the sentence to that fact.
 
 ### Slingshot: taking over the Mac
 
+[Live Slingshot](slingshot.md) keeps the watch between messages. It draws its own pointer and waits for a pause when the person uses the same window. If a step had already begun, it checks the result before going on. The one-message shortcut below keeps its original behaviour.
+
 The second way to work in apps. A person presses the shortcut (Option, Shift and Space, or their own) in any app, and says or types what they want. The agent works in front of them, with their pointer, until it is done. Everything else is as above: the same tools, the same questions for apps and serious steps as chosen in Settings, the same record, and the same apps that are always closed. It is an ordinary session without a project, on any model.
 
 - Only somebody at this Mac can start it. The session gets the Mac with `POST .../computer/front`, for the next message and no longer.
@@ -300,13 +302,13 @@ A question has `id` (a number) and `do`, and for most `session` and `app`. The a
 | `permissions` | `ask`: `accessibility` or `screen` brings up the question of macOS | `accessibility`, `screen`, `is_own` (they belong to the hands and not to who started them), `system` |
 | `apps` | `search`: a part of the name, or the whole `id` | `apps`: `id`, `name`, `pid`, `is_running`, `is_front` |
 | `allow`, `forbid` | `forbid` without `app` means all apps. What is under way there ends | `done` |
-| `watch` | `on`, `front` (this session takes over the Mac), and `words` with `badge` and `stop` for the mark on the window. Without words there is no mark. Before it every step is refused | `done` |
+| `watch` | `on`, `front` for the shortcut or `live` for the agent's own pointer, and `words` with `badge` and `stop` for the mark on the window. Without words there is no mark. With `idle` in a live session, only the pointer and Stop stay on. Steps need an active watch | `done` |
 | `stop` | Without `session` all sessions that work | `done`, and the event |
 | `go_on` | After a stop, and after the person was at the window. Only for this session. Ending `watch` and beginning again is no way around it | `done` |
 | `open` | `file` | `app`, `notes` |
 | `look` | `window`. With `thing` its whole text (`text`, `length`). With `search` what has these words, also out of sight (`things`, `is_complete`) | A look |
 | `picture` | `window`, `thing`, `most`: the longest side | `picture` (JPEG in base64), `size`, `scale`, `hidden` (how much is black), `mark` |
-| `press`, `write`, `choose`, `scroll`, `drag`, `keys` | What the step has in `given`. `expect` with `role`, `name`, `site` and `mark`: it is done only if they are still the same. `clipboard`: the person allowed it. `how`: `say` does nothing and answers with `means`. `quick`: another step follows at once, so after writing and after ticking a box the first change is enough | `how`, `changed`, `state` (a look), `notes`, `means`, `choices`, `cut` |
+| `press`, `write`, `choose`, `scroll`, `drag`, `keys` | What the step has in `given`. `expect` with `role`, `name`, `site` and `mark`: it is done only if they are still the same. `clipboard`: the person allowed it. `how`: `say` does nothing and answers with `means`. `quick`: another step follows at once, so after writing and after ticking a box the first change is enough. In live mode `batch` shortens the movement for every step of a list, including the last | `how`, `changed`, `state` (a look), `notes`, `means`, `choices`, `cut` |
 | `wait_for` | As in `given` | The same |
 | `cancel` | With the `id` of a question that nobody waits for any more. It ends where nothing is half done | The question answers `stopped` |
 
@@ -340,7 +342,7 @@ What the Mac app, the iPhone and `hyg` get from the helper, and what they send. 
 | `GET /api/computer/apps?search=num` | The apps that can be used. Without `search` those that run, with it also others on this Mac | `{"apps": [{"id": "com.example.expenses", "name": "Expenses", "is_running": true}]}` |
 | `GET /api/sessions/{id}/computer?last=200` | Everything beside a session. `last`: how many steps, 0 to 2,000 | The state, `allowed` and `steps` |
 | `PATCH /api/sessions/{id}/computer` with `{"is_on": true}` | The switch of this session alone. It asks first only while the switch for the whole Mac is off. Off ends the work in apps at once, also a script and a question that waits | The state and `allowed` |
-| `POST /api/sessions/{id}/computer/front` with `{"app": "com.example.expenses"}` | Mac only. This session takes over the Mac (Slingshot). `app`: what the person has in front. `null` ends that | The state and `allowed` |
+| `POST /api/sessions/{id}/computer/front` with `{"app": "com.example.expenses", "live": true}` | Mac only. Live Slingshot lasts until Stop or `app: null`. Without `live`, the shortcut points at this app for one message | The state and `allowed` |
 | `PUT /api/sessions/{id}/computer/allowed/{app id}` with `{"until": "session"}` or `"project"` | Allows an app before anybody asks. 404 when it is not there or never offered | The same |
 | `DELETE /api/sessions/{id}/computer/allowed/{what}` | Takes a yes back, however long it was meant for. `what` is percent encoded. A step under way there ends, and the agent does not ask for it again before the next message | The same |
 | `GET /api/sessions/{id}/computer/pictures/{name}` | A picture of a step or a question | JPEG, or 404 when it is not there yet or not any more |
@@ -359,7 +361,7 @@ When the person switches it off, an open question goes away with `approval_cance
 ### The state
 
 ```json
-{"is_there": true, "is_on": true, "is_working": true, "app": {"id": "com.example.expenses", "name": "Expenses"},
+{"is_there": true, "is_on": true, "live": false, "is_working": true, "app": {"id": "com.example.expenses", "name": "Expenses"},
  "now": "Press Send in Expenses?", "waits_for": "yes", "work_list": null,
  "allowed": [{"what": "com.example.expenses", "kind": "app", "name": "Expenses", "line": "Expenses", "until": "session"},
              {"what": "clipboard", "kind": "clipboard", "name": "", "line": "The clipboard", "until": "run"}],
@@ -370,6 +372,7 @@ When the person switches it off, an open question goes away with `approval_cance
 | --- | --- |
 | `is_there` | The part that works in apps is installed. If not, nothing of this is shown but the `text` of `GET /api/computer` |
 | `is_on` | Whether this session may use apps, as "Who may" above says. If not, the agent does not even know that it could |
+| `live` | Whether Slingshot is listening between tasks as well. Older helpers omit it |
 | `is_working` | True from the first step in an app until the work on the message is over |
 | `app` | The app it works in, or worked in last. `null` before the first one |
 | `now` | One line about this moment. The title of the question when it waits for one. Empty when nothing goes on |
@@ -386,7 +389,7 @@ They come over the websocket of the session, like all others.
 
 | Event | When | Example |
 | --- | --- | --- |
-| `computer_changed` | Anything in the state is different. What is allowed may be too, so an open list of it reads `GET ...?last=0` again | `{"type": "computer_changed", "computer": {"is_there": true, "is_on": true, "is_working": true, "app": {"id": "com.example.expenses", "name": "Expenses"}, "now": "Works in Expenses", "waits_for": null, "work_list": null}}` |
+| `computer_changed` | Anything in the state is different. What is allowed may be too, so an open list of it reads `GET ...?last=0` again | `{"type": "computer_changed", "computer": {"is_there": true, "is_on": true, "live": false, "is_working": true, "app": {"id": "com.example.expenses", "name": "Expenses"}, "now": "Works in Expenses", "waits_for": null, "work_list": null}}` |
 | `computer_step` | A step is over, however it ended | `{"type": "computer_step", "step": {"n": 12, ...}}` |
 | `computer_picture` | The picture after a step can be fetched now | `{"type": "computer_picture", "step": 12, "name": "pictures/12-after.jpg"}` |
 | `work_list_updated` | An item or the whole list is different | `{"type": "work_list_updated", "items": [...], "counts": {...}, "words": "1 of 3 done, 2 left"}` |

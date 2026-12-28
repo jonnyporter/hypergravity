@@ -7,6 +7,7 @@ struct MessageField: NSViewRepresentable {
     @Binding var text: String
     @Binding var height: CGFloat
     var maxHeight: CGFloat = 220
+    var style = TypeStyle.macBody
     let label: String
     var hintKey: ((Bool) -> Bool)? = nil
     var recall: ((Bool, Bool) -> Bool)? = nil
@@ -15,8 +16,6 @@ struct MessageField: NSViewRepresentable {
     let onSend: () -> Void
     let onPictures: ([Data]) -> Void
     let onFiles: ([URL]) -> Void
-
-    static let style = TypeStyle.macBody
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -66,8 +65,8 @@ struct MessageField: NSViewRepresentable {
         coordinator.parent = self
         guard let view = coordinator.view else { return }
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = Self.style.lineSpacing
-        let font = NSFont(name: "Geist-Regular", size: Self.style.size) ?? .systemFont(ofSize: Self.style.size)
+        paragraph.lineSpacing = style.lineSpacing
+        let font = NSFont(name: "Geist-Regular", size: style.size) ?? .systemFont(ofSize: style.size)
         view.font = font
         view.defaultParagraphStyle = paragraph
         view.typingAttributes = [.font: font, .foregroundColor: NSColor(HG.ink), .paragraphStyle: paragraph]
@@ -103,7 +102,7 @@ struct MessageField: NSViewRepresentable {
         func measure() {
             guard let view, let manager = view.layoutManager, let container = view.textContainer else { return }
             manager.ensureLayout(for: container)
-            let line = MessageField.style.size * 1.3
+            let line = parent.style.size * 1.3
             let wanted = min(max(manager.usedRect(for: container).height, line), parent.maxHeight).rounded(.up)
             guard abs(wanted - parent.height) > 0.5 else { return }
             DispatchQueue.main.async { self.parent.height = wanted }
@@ -112,6 +111,7 @@ struct MessageField: NSViewRepresentable {
 }
 
 private final class MessageTextView: NSTextView {
+    override var needsPanelToBecomeKey: Bool { true }
     var hintKey: ((Bool) -> Bool)?
     var recall: ((Bool, Bool) -> Bool)?
     var onFocus: (Bool) -> Void = { _ in }

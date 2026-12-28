@@ -35,6 +35,18 @@ struct LearnedTasks: Decodable, Sendable {
     let learned: [LearnedTask]
 }
 
+struct ComputerFront: Encodable {
+    let app: String?
+    let live: Bool
+    enum CodingKeys: String, CodingKey { case app, live }
+
+    func encode(to encoder: Encoder) throws {
+        var body = encoder.container(keyedBy: CodingKeys.self)
+        try body.encode(app, forKey: .app)
+        if app != nil && live { try body.encode(true, forKey: .live) }
+    }
+}
+
 extension APIClient {
     func learnedTasks() async throws -> LearnedTasks? {
         try await unlessOlder {
@@ -53,10 +65,10 @@ extension APIClient {
         }
     }
 
-    /// This session works in front of the person from now on, with their pointer. `front`: the app they have there. `nil`:
-    /// it works behind their windows again.
-    func takeOver(_ session: String, front: String?) async throws {
-        let _: ComputerState = try await send(method: "POST", path: "/api/sessions/\(session)/computer/front", body: ["app": front])
+    @discardableResult
+    func takeOver(_ session: String, front: String?, live: Bool = false) async throws -> ComputerState {
+        try await send(method: "POST", path: "/api/sessions/\(session)/computer/front",
+                       body: ComputerFront(app: front, live: live))
     }
 
     func stopComputer() async throws -> ComputerActive {

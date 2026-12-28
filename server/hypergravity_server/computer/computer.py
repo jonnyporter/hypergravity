@@ -18,7 +18,7 @@ from .desk import Desk
 from .hands import Hands, HandsProblem
 from .learned import Learned
 from .record import clean
-from .tools import PROMPT, TAKES_OVER, WAY_IN, definitions
+from .tools import LIVE, PROMPT, TAKES_OVER, WAY_IN, definitions
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,7 @@ class Computer:
         self._owners: dict[str, Desk] = {}
         # Sessions that took over the Mac, with the app that the person had in front.
         self.in_front: dict[str, str] = {}
+        self.live: set[str] = set()
         self._own: dict[str, Own] = {}
         self.began = asyncio.Event()
         self._is_unlocked = asyncio.Event()
@@ -60,9 +61,11 @@ class Computer:
         self._in_background(self._keep_clean())
 
     async def close(self) -> None:
+        self.live.clear()
+        self.in_front.clear()
+        await asyncio.gather(*(desk.close() for desk in self._desks.values()), return_exceptions=True)
         if self._resting is not None:
             self._resting.cancel()
-        await asyncio.gather(*(desk.close() for desk in self._desks.values()), return_exceptions=True)
         for task in list(self._work):
             task.cancel()
         await asyncio.gather(*self._work, return_exceptions=True)
@@ -86,20 +89,39 @@ class Computer:
 
     def prompt(self, session: str) -> str:
         """What a model has to know about them, for the end of its instructions."""
-        front = f"\n\n{TAKES_OVER}" if self.is_in_front(session) else ""
+        front = f"\n\n{self.instructions(session)}" if self.is_in_front(session) else ""
         return f"\n\n{PROMPT}{front}" if self.is_used(session) or front else ""
+
+    def instructions(self, session: str) -> str:
+        return LIVE if session in self.live else TAKES_OVER
 
     def is_in_front(self, session: str) -> bool:
         return session in self.in_front and self.is_on(session)
 
-    def take_over(self, session: str, app: str | None) -> None:
-        """The person gave the Mac to this session for one message. It works in front of them until the answer is there.
-        `app`: what they had in front. With `None` it works behind their windows again."""
-        if app is None:
-            if session in self.in_front:
-                self.end_run(session)
-        else:
+    def take_over(self, session: str, app: str | None, *, live: bool = False) -> None:
+        """A shortcut points once. In a live conversation the hands report the app afresh with each message."""
+        if app is not None and live:
+            if self.is_on(session) and session not in self.live:
+                self.live.add(session)
+                self.in_front[session] = ""
+                self._rest_later()
+                self.desk(session).start_live()
+                self.changed(session)
+            return
+        if session in self.live:
+            self.live.remove(session)
+            self.in_front.pop(session)
+            self.desk(session).end_run(stop_live=True)
+        elif app is None and session in self.in_front:
+            self.end_run(session)
+        if app is not None:
             self.in_front[session] = app
+
+    async def stop_all(self) -> None:
+        sessions = self.live | {row["session"] for row in self.active()}
+        for session in list(self.live):
+            self.take_over(session, None)
+        await asyncio.gather(*(self.stop_session(session) for session in sessions))
 
     def desk(self, session: str) -> Desk:
         if (desk := self._desks.get(session)) is None:
@@ -156,15 +178,19 @@ class Computer:
     def end_run(self, session: str, *, completed: bool = False) -> None:
         """The work on a message is over, however it ended."""
         app = self.in_front.pop(session, None)
+        if session in self.live:
+            self.in_front[session] = ""
         if (desk := self._desks.get(session)) is not None:
             desk.end_run(app if completed else None)
 
     async def forget(self, session: str) -> None:
         """The session was deleted, and everything it did in apps goes with it."""
         self.in_front.pop(session, None)
+        self.live.discard(session)
         if (desk := self._desks.get(session)) is not None:
             await desk.close()
             self._desks.pop(session, None)
+            self._rest_later()
         self._own.pop(session, None)
         self.allowed.forget(session)
         await asyncio.to_thread(shutil.rmtree, self.folder / session, ignore_errors=True)
@@ -175,7 +201,7 @@ class Computer:
         """Whether a session may use apps at all. Off, it ends what it does there."""
         self.allowed.switch(session, is_on)
         if not is_on:
-            self.in_front.pop(session, None)
+            self.take_over(session, None)
         if (desk := self._desks.get(session)) is not None:
             desk.switch(is_on)
         self.changed(session)
@@ -185,6 +211,8 @@ class Computer:
         before = {session: self.allowed.is_on(session) for session in self._desks}
         self.allowed.switch_here(is_on)
         if not is_on:
+            for session in list(self.live):
+                self.take_over(session, None)
             self.in_front.clear()
         for session, desk in self._desks.items():
             if (now := self.allowed.is_on(session)) != before[session]:
@@ -233,7 +261,7 @@ class Computer:
 
     async def permissions(self, ask: str | None = None) -> dict[str, bool]:
         """What macOS allows the hands. With `ask` it brings up its own question for the person."""
-        if not self._can_photograph and not self._owners:
+        if not self._can_photograph and not self._owners and not self.live:
             # macOS tells a program only when it starts that it may take pictures now.
             await self.hands.rest()
         answer = await self._ask("permissions", ask=ask)
@@ -261,12 +289,12 @@ class Computer:
         if self._resting is not None:
             self._resting.cancel()
             self._resting = None
-        if not self._owners and self.hands.is_running:
+        if not self._owners and not self.live and self.hands.is_running:
             loop = asyncio.get_running_loop()
             self._resting = loop.call_later(_REST_AFTER, lambda: self._in_background(self._rest()))
 
     async def _rest(self) -> None:
-        if not self._owners:
+        if not self._owners and not self.live:
             await self.hands.rest()
 
     def _hear(self, event: dict[str, Any]) -> None:
@@ -275,8 +303,11 @@ class Computer:
             case "stopped":
                 # The person did it with the key, on the window or in the menu bar.
                 for session in event.get("sessions") or []:
-                    if (desk := self._desks.get(session)) is not None and desk.is_working:
-                        self._in_background(self.stop_session(session))
+                    if session in self.live:
+                        self.take_over(session, None)
+                    elif not (desk := self._desks.get(session)) or not desk.is_working:
+                        continue
+                    self._in_background(self.stop_session(session))
             case "locked":
                 self._is_unlocked.clear()
             case "unlocked":
@@ -298,6 +329,7 @@ class Computer:
         return {
             "is_there": self.hands.is_there,
             "is_on": self.allowed.is_on(session),
+            "live": session in self.live,
             "is_working": desk.is_working,
             "app": desk.app.as_data() if desk.app else None,
             "now": desk.now,

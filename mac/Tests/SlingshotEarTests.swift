@@ -1,0 +1,256 @@
+import AVFAudio
+import Foundation
+import XCTest
+
+@MainActor
+final class TestMicrophone: SlingshotInput {
+    var isListening = false
+    var error: VoiceControlError?
+    var onFinal: ((String) -> Void)?
+    var onSegment: ((String, Bool) -> Void)?
+    var onLevel: ((Float) -> Void)?
+    var onConfigurationChange: (() -> Void)?
+    var starts = 0
+    var finishes = 0
+    var time = 0.0
+
+    func startListening(origin: ListeningOrigin, locale: Locale, dictionary: DictationDictionary) async -> Bool {
+        XCTAssertEqual(origin, .userSlingshot)
+        XCTAssertFalse(isListening)
+        starts += 1
+        isListening = error == nil
+        return isListening
+    }
+
+    func cancelListening() { isListening = false }
+    func endLiveInput() { cancelListening() }
+    func finishSegment() async { finishes += 1 }
+    func downloadLanguagePack(for locale: Locale) async -> Bool { false }
+
+    func pause(_ duration: Double, rms: Float = 0.001) {
+        time += duration
+        onLevel?(rms)
+    }
+
+    func ready(_ ear: SlingshotEar) async {
+        ear.start()
+        for _ in 0..<100 where !ear.isListening { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(ear.isListening)
+    }
+}
+
+@MainActor
+final class SlingshotEarTests: XCTestCase {
+    func testEndOfSpeech() {
+        let table: [(String, Double, Float, SlingshotPause)] = [
+            ("", 20, 0, .ignore), ("   ", 3, 0, .ignore), ("...", 2, 0, .ignore),
+            ("♪", 9, 0.09, .ignore), ("[noise]", 2, 0, .ignore), ("(cough)", 2, 0, .ignore),
+            ("[Music playing]", 1, 0, .ignore), ("uh", 2, 0, .ignore), ("Um, hmm", 2, 0, .ignore),
+            ("Open Notes.", 0.69, 0, .listening), ("Open Notes.", 0.7, 0.001, .send),
+            ("Open Notes", 0.7, 0, .send), ("Where is it?", 0.71, 0.008, .send),
+            ("Open Notes", 3, 0.1, .listening), ("Open Notes", 0.9, 0.018, .listening),
+            ("Scroll up", 0.8, 0, .send), ("Go back", 0.7, 0, .send),
+            ("Down", 0.7, 0, .send), ("Tomorrow", 0.7, 0, .send),
+            ("Open Notes and", 1.49, 0, .listening), ("Open Notes and", 1.5, 0, .send),
+            ("Open Notes AND.", 1, 0, .listening), ("And then", 1.2, 0, .listening),
+            ("And then", 1.51, 0, .send), ("put it in the", 1.49, 0, .listening),
+            ("put it in the", 1.5, 0.1, .listening), ("put it in the", 1.5, 0, .send),
+            ("put it into", 1.45, 0, .listening), ("call my", 1, 0, .listening),
+            ("This one,", 1.49, 0, .listening), ("This one, ", 1.5, 0, .send),
+            ("This one…", 1, 0, .listening), ("I think...", 1.1, 0, .listening),
+            ("Include:", 1.2, 0, .listening), ("Find a", 1, 0, .listening),
+            ("select 2", 0.7, 0, .send), ("12", 0.7, 0, .send), ("0", 0.7, 0, .send),
+            ("12.4", 0.7, 0, .send), ("3:15", 0.8, 0, .send), ("$1,500", 0.8, 0, .send),
+            ("Call Marina", 0.8, 0, .send), ("Alex Chen", 0.8, 0, .send),
+            ("Anne-Marie", 0.8, 0, .send), ("O’Connor", 0.8, 0, .send),
+            ("No, actually", 1, 0, .listening), ("No, actually blue", 0.7, 0, .send),
+            ("green, um", 1, 0, .listening), ("green, um, no, red.", 0.7, 0, .send),
+            ("No, wait, make it blue.", 0.7, 0, .send), ("Wait for it", 1, 0, .send),
+            ("Stop recording", 1, 0, .send), ("Cancel tomorrow's meeting", 1, 0, .send),
+            ("Stop", 0, 0.1, .listening), ("Stop.", 0.16, 0, .stop), (" WAIT ", 0.3, 0, .stop),
+            ("cancel", 0.2, 0, .stop), ("Stopwatch", 1, 0, .send),
+            ("Look. Then", 0.9, 0, .listening), ("Look. Then press it.", 0.71, 0, .send),
+            ("Open it. Scroll.", 0.6, 0, .listening), ("Open it. Scroll.", 1, 0, .send),
+            ("Yes", 0.7, 0, .send), ("No", 0.7, 0, .send)
+        ]
+        XCTAssertGreaterThanOrEqual(table.count, 60)
+        for (text, time, rms, expected) in table {
+            XCTAssertEqual(SlingshotPause.decide(text, pause: time, rms: rms, language: "en"), expected, text)
+        }
+    }
+
+    func testLanguages() {
+        XCTAssertEqual(Set(AppLanguage.tags), Set(Copy.Slingshot.spoken.keys))
+        for (tag, list) in Copy.Slingshot.spoken {
+            XCTAssertGreaterThanOrEqual(list.stop.count, 3)
+            for word in list.stop {
+                XCTAssertEqual(SlingshotPause.decide(word + ".", pause: 0, rms: 0.2, language: tag, final: true), .stop, tag)
+            }
+        }
+        let unfinished = ["de": "Öffne die", "es": "Abre el", "fr": "Cherche dans", "ja": "これを",
+                          "ko": "사진을", "pl": "Idź do", "pt-BR": "Abra a", "ru": "Найди в", "sv": "Gå till", "zh": "找到然后"]
+        for (tag, words) in unfinished {
+            XCTAssertEqual(SlingshotPause.decide(words, pause: 0.8, rms: 0, language: tag), .listening, words)
+            XCTAssertEqual(SlingshotPause.decide(words, pause: 1.5, rms: 0, language: tag), .send, words)
+        }
+    }
+
+    func testTwoTurnsAndLateFinalOnOneMicrophone() async {
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var sent: [String] = []
+        var stopped = 0
+        ear.sent = { sent.append($0) }
+        ear.stopped = { stopped += 1 }
+        await mic.ready(ear)
+        mic.onSegment?("Make it", false)
+        XCTAssertEqual(ear.partial, "Make it")
+        mic.pause(0.5)
+        mic.onSegment?("Make it green", false)
+        mic.pause(0.65, rms: 0.2)
+        mic.pause(0.4)
+        XCTAssertTrue(sent.isEmpty)
+        mic.onSegment?("Make it green.", false)
+        mic.pause(0.31)
+        XCTAssertEqual(sent, ["Make it green."])
+        mic.onSegment?("Make it green.", true)
+        mic.pause(2)
+        mic.onSegment?("Now", true)
+        mic.onSegment?("try red", false)
+        mic.onSegment?("try blue", true)
+        mic.pause(0.71)
+        XCTAssertEqual(sent, ["Make it green.", "Now try blue"])
+        mic.onSegment?("Stop.", true)
+        XCTAssertEqual(stopped, 1)
+        XCTAssertTrue(ear.isListening)
+        let late = mic.onSegment
+        ear.stop()
+        late?("Cancel", true)
+        XCTAssertEqual(stopped, 1)
+        XCTAssertFalse(mic.isListening)
+        XCTAssertEqual(mic.starts, 1)
+    }
+
+    /// Music, a fan or a video in the room: the level never falls, only the words stand still.
+    func testARoomThatIsNeverQuietStillSendsAndStops() async {
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var sent: [String] = [], stopped = 0, talks = 0
+        ear.sent = { sent.append($0) }
+        ear.stopped = { stopped += 1 }
+        ear.talks = { talks += 1 }
+        await mic.ready(ear)
+        for _ in 0..<40 { mic.pause(0.1, rms: 0.09) }
+        XCTAssertEqual(talks, 0)
+        for words in ["Open", "Open my", "Open my calendar"] {
+            mic.onSegment?(words, false)
+            for _ in 0..<9 { mic.pause(0.1, rms: 0.09) }
+            XCTAssertTrue(sent.isEmpty, words)
+        }
+        XCTAssertEqual(talks, 3)
+        for _ in 0..<10 { mic.pause(0.1, rms: 0.09) }
+        XCTAssertEqual(sent, ["Open my calendar"])
+        mic.onSegment?("Open my calendar", true)
+        mic.onSegment?("Write to", false)
+        for _ in 0..<24 { mic.pause(0.1, rms: 0.09) }
+        XCTAssertEqual(sent.count, 1)
+        for _ in 0..<4 { mic.pause(0.1, rms: 0.09) }
+        XCTAssertEqual(sent, ["Open my calendar", "Write to"])
+        mic.onSegment?("Write to", true)
+        mic.onSegment?("Stop", false)
+        for _ in 0..<6 { mic.pause(0.1, rms: 0.09) }
+        XCTAssertEqual(stopped, 1)
+        XCTAssertEqual(sent.count, 2)
+        ear.stop()
+    }
+
+    func testOnlyTheCleanedChannelOfManyIsHeard() throws {
+        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 5))
+        let many = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: false, channelLayout: layout)
+        let one = try XCTUnwrap(SpeechInput.voiceChannel(of: many))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: many, frameCapacity: 480))
+        buffer.frameLength = 480
+        for channel in 0..<5 { for frame in 0..<480 { buffer.floatChannelData?[channel][frame] = channel == 0 ? 0.25 : -0.9 } }
+        let voice = try XCTUnwrap(SpeechInput.firstChannel(of: buffer, as: one))
+        XCTAssertEqual(voice.format.channelCount, 1)
+        XCTAssertEqual(voice.frameLength, 480)
+        XCTAssertTrue((0..<480).allSatisfy { voice.floatChannelData?[0][$0] == 0.25 })
+        XCTAssertNil(SpeechInput.voiceChannel(of: one))
+    }
+
+    func testDeviceChangeStalledInputAndRecognizerEnd() async {
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        await mic.ready(ear)
+        let late = mic.onSegment
+        mic.onSegment?("unfinished", false)
+        mic.onConfigurationChange?()
+        await mic.ready(ear)
+        late?("stale", true)
+        XCTAssertTrue(ear.partial.isEmpty)
+        mic.time += 4
+        ear.checkInput()
+        await mic.ready(ear)
+        mic.onSegment?("legacy final", true)
+        mic.isListening = false
+        ear.checkInput()
+        await mic.ready(ear)
+        XCTAssertEqual(ear.partial, "legacy final")
+        XCTAssertEqual(mic.starts, 4)
+        mic.onConfigurationChange?()
+        ear.stop()
+        try? await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(mic.starts, 4)
+    }
+
+    func testLegacyFinalRearmsBeforeTheWatchdogAndSendsOnlyOnce() async {
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var words: [String] = []
+        ear.sent = { words.append($0) }
+        await mic.ready(ear)
+        mic.onSegment?("Go home", true)
+        mic.onFinal?("Go home")
+        mic.isListening = false
+        for _ in 0..<100 where mic.starts < 2 { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(mic.starts, 2)
+        mic.pause(0.8)
+        mic.pause(2)
+        XCTAssertEqual(words, ["Go home"])
+        ear.stop()
+    }
+
+    func testHoursOfSimulatedInputAndOversizeUtterance() async {
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var sent = 0
+        ear.sent = { XCTAssertEqual($0, "Turn \(sent)"); sent += 1 }
+        await mic.ready(ear)
+        for i in 0..<4_000 {
+            mic.pause(2)
+            mic.onSegment?("Turn \(i)", true)
+            mic.pause(0.8)
+            XCTAssertTrue(ear.partial.isEmpty)
+        }
+        mic.onSegment?(String(repeating: "a", count: 17_000), true)
+        XCTAssertEqual(ear.error, .messageTooLarge)
+        mic.pause(2)
+        XCTAssertEqual(sent, 4_000)
+        XCTAssertEqual(mic.starts, 1)
+        ear.stop()
+    }
+
+    func testDenialDoesNotReopenTheMicrophone() async {
+        for problem in [VoiceControlError.microphoneDenied, .speechPermissionDenied] {
+            let mic = TestMicrophone()
+            mic.error = problem
+            let ear = SlingshotEar(input: mic)
+            ear.start()
+            for _ in 0..<100 where ear.error == nil { await Task.yield() }
+            XCTAssertEqual(ear.error, problem)
+            XCTAssertFalse(ear.isOn)
+            ear.checkInput()
+            XCTAssertEqual(mic.starts, 1)
+        }
+    }
+}

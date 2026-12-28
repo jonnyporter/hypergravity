@@ -10,6 +10,8 @@ extension Desk {
         var view: View
         let before: Stage.Moment
         let watch: Watch
+        let pointer: Pointer?
+        let action: String
         /// Throws when the window has another mark now.
         let confirm: (String) throws -> Void
         let deed: Deed
@@ -17,13 +19,28 @@ extension Desk {
         /// Waits some milliseconds, and throws as soon as the work was stopped or the person is at the window.
         func pause(_ milliseconds: Int) throws { try watch.pause(milliseconds, for: session) }
 
+        func arrive(at target: CGPoint, batch: Bool, revealing: Bool = false) throws {
+            guard let pointer else { throw Trouble(.notPossible, "The pointer is not available.") }
+            try pointer.travel(to: target, batch: batch, session: session, watch: watch)
+            deed.target = target
+            deed.revealing = revealing
+            deed.moved = true
+        }
+
         /// Comes right before whatever changes something in the app: the last moment to find out that it should not be done
         /// any more. From then on nobody can say that nothing was done.
-        func begin() throws {
+        func begin(pressesButton: Bool = false) throws {
             try watch.check(session)
             if !deed.hasBegun, let mark = deed.mark, deed.moved || ContinuousClock.now - deed.looked > .milliseconds(250) {
                 try confirm(mark)
                 try watch.check(session)
+            }
+            if let pointer {
+                try watch.checkLive(session)
+                if !deed.hasBegun, let target = deed.target {
+                    let sign = deed.revealing ? "scroll" : pressesButton ? "press" : action
+                    try DispatchQueue.main.sync { [session] in try pointer.action(sign, at: target, session: session) }
+                }
             }
             deed.hasBegun = true
         }
@@ -32,6 +49,8 @@ extension Desk {
     final class Deed {
         var hasBegun = false
         var moved = false
+        var target: CGPoint?
+        var revealing = false
         var written: (number: Int, text: String)?
 
         func checkWrite(in last: WindowState?, notes: inout Set<StepAnswer.Note>) {
@@ -58,9 +77,10 @@ extension Desk {
         }
         if let mark = question.expect?.mark { try compare(view.state, mark) }
         room.watch.work(at: Watch.Place(session: session, app: app.id, pid: pid, window: view.window.number, ids: view.ids))
-        let isInFront = room.watch.isInFront(session)
+        try room.watch.check(session)
+        let way = room.watch.way(session)
         let mark = question.expect?.mark
-        if isInFront, try comeForward(view, session) {
+        if way.worksInFront, try comeForward(view, session) {
             // Some apps read their files again when they come to the front.
             let now = try self.view(view.window.number)
             if mark != nil {
@@ -70,13 +90,31 @@ extension Desk {
             }
             view = now
         }
+        let pointer = way == .live ? room.pointer : nil
+        defer {
+            if let pointer { DispatchQueue.main.async { pointer.rest(session) } }
+        }
         let number = view.window.number
-        var grip = Grip(session: session, view: view, before: room.stage.now(), watch: room.watch, confirm: { [self] mark in
-            try compare(try self.view(number).state, mark)
-        }, deed: Deed(mark: mark))
+        let deed = Deed(mark: mark ?? (way == .live ? view.state.mark : nil))
+        var grip = Grip(session: session, view: view, before: room.stage.now(), watch: room.watch, pointer: pointer, action: question.do, confirm: { [self] mark in
+            let current = try self.view(number)
+            try compare(current.state, mark)
+            if way == .live {
+                try requireFront(current)
+                if let target = deed.target, try destination(question, current) != target {
+                    throw Trouble(.changed, "The target moved.")
+                }
+            }
+        }, deed: deed)
+        if way == .live { try requireFront(view) }
         // A row that was searched for may be out of sight. A person would go there first.
         if let hidden = question.thing, view.found[hidden] == nil, question.do != "scroll" {
-            _ = try reveal(try thing(hidden, in: view, expect: question.expect), grip)
+            let row = try thing(hidden, in: view, expect: question.expect)
+            if way == .live {
+                try grip.arrive(at: destination(question, view), batch: true, revealing: true)
+                try grip.begin()
+            }
+            _ = try reveal(row, grip)
             let end = ContinuousClock.now + .milliseconds(80)
             repeat {
                 try grip.pause(10)
@@ -86,7 +124,14 @@ extension Desk {
             (grip.deed.hasBegun, grip.deed.looked) = (false, .now)
             if let mark { try compare(grip.view.state, mark) }
         }
-        if isInFront, question.how != "say", let place = place(for: question, in: grip.view) { try point(to: place, grip) }
+        // A preview of a popup actually opens it. A preview of a key only looks up its meaning.
+        if question.how != "say" || way == .live && question.do == "choose" && question.thing != nil {
+            try way.point(legacy: {
+                if let place = place(for: question, in: grip.view) { try pointForShortcut(to: place, grip) }
+            }, live: {
+                try grip.arrive(at: destination(question, grip.view), batch: question.batch == true || question.quick == true)
+            })
+        }
         var answer = StepAnswer(how: "nothing", changed: false)
         let eyes = needsEyes(question, view) ? eyes(on: grip.view) : nil
         do {
@@ -102,14 +147,14 @@ extension Desk {
             // Somebody only wanted to know something. To find out, a menu may have been open for a moment.
             if answer.choices != nil || question.how == "say" {
                 answer.state = grip.view.state
-                answer.notes = room.stage.putBack(pid, since: grip.before)
+                answer.notes = restore(grip)
                 return answer
             }
             try settle(grip, eyes, isQuick: question.quick == true && opensNothing(question, view), &answer)
             restIfPossible(answer.state)
         } catch {
             // Also a step that went wrong may have brought the app to the front.
-            let notes = room.stage.putBack(pid, since: grip.before)
+            let notes = restore(grip)
             guard grip.deed.hasBegun, let why = (error as? Trouble)?.why, let cut = StepAnswer.Cut(rawValue: why.rawValue) else { throw error }
             answer.cut = cut
             answer.notes = Set(answer.notes + notes).sorted { $0.rawValue < $1.rawValue }
@@ -121,6 +166,19 @@ extension Desk {
     }
 
     // MARK: In front
+
+    private func restore(_ grip: Grip) -> [StepAnswer.Note] {
+        grip.pointer == nil ? room.stage.putBack(pid, since: grip.before) : []
+    }
+
+    private func requireFront(_ view: View) throws {
+        let senses = room.watch.senses
+        guard senses.front == pid, !view.state.states.contains(where: { ["minimised", "hidden", "elsewhere"].contains($0) }),
+              let window = element.element(kAXFocusedWindowAttribute)?.windowID ?? senses.windows.first(where: { $0.pid == pid && $0.level == 0 })?.id,
+              view.ids.contains(window) else {
+            throw Trouble(.changed, "The window is no longer in front.")
+        }
+    }
 
     /// Whoever takes over the Mac works in front of the person. Says whether the window had to be brought there.
     private func comeForward(_ view: View, _ session: String) throws -> Bool {
@@ -144,24 +202,32 @@ extension Desk {
         return CGPoint(x: seen.midX, y: seen.midY)
     }
 
-    /// Takes the pointer there, so that the person sees where the work goes on. It is quick, and slows down at the end.
-    private func point(to end: CGPoint, _ grip: Grip) throws {
-        let start = room.watch.senses.pointer, way = hypot(end.x - start.x, end.y - start.y)
-        guard way > 3 else { return }
-        let steps = Self.pointerSteps(way)
-        grip.deed.moved = true
-        for step in 1...steps {
-            try grip.watch.check(grip.session)
-            let left = pow(1 - CGFloat(step) / CGFloat(steps), 3)
-            CGWarpMouseCursorPosition(CGPoint(x: end.x + (start.x - end.x) * left, y: end.y + (start.y - end.y) * left))
-            // Otherwise macOS does not listen to the mouse of the person for a moment.
-            CGAssociateMouseAndMouseCursorPosition(1)
-            if step < steps { try grip.pause(Self.pointerPause) }
+    private func destination(_ question: Question, _ view: View) throws -> CGPoint {
+        let middle = CGPoint(x: view.topFrame.midX, y: view.topFrame.midY)
+        if let at = question.at, at.count == 2 {
+            let point = view.onScreen(CGPoint(x: at[0], y: at[1]))
+            guard view.topFrame.contains(point) else { throw Trouble(.unclear, "This place is outside the window.") }
+            return point
         }
+        if let title = question.path?.first, let point = try Menus(element).point(at: title) { return point }
+        var number = question.thing
+        if question.do == "keys" || question.do == "write" {
+            if number == nil { number = view.state.focused }
+            if question.do == "keys", let key = try Key.list(question.keys ?? "").first, !key.hasCommand, !key.flags.contains(.maskControl), !key.isFunction {
+                let what = meaning(of: key, focused: number, in: view).0
+                if what.what == "button" { number = what.thing }
+            }
+        }
+        if let number, let item = view.found[number] {
+            if item.isSecret { throw Trouble(.secret, "Passwords are for the person.") }
+            return try place(of: item, in: view)
+        }
+        if question.do == "scroll" || number != nil, let frame = view.scroller?.read([kAXPositionAttribute, kAXSizeAttribute]).frame {
+            let shown = frame.intersection(view.topFrame)
+            if !shown.isEmpty { return CGPoint(x: shown.midX, y: shown.midY) }
+        }
+        return middle
     }
-
-    static func pointerSteps(_ distance: CGFloat) -> Int { max(3, min(6, Int(distance / 100))) }
-    static let pointerPause = 4
 
     /// Whether a step only changes the thing itself, as far as anybody can know.
     private func opensNothing(_ question: Question, _ view: View) -> Bool {
@@ -193,7 +259,7 @@ extension Desk {
         if !isQuick { try grip.pause(Self.firstRead) }
         while true {
             try grip.watch.check(grip.session)
-            notes.formUnion(room.stage.putBack(pid, since: grip.before))
+            notes.formUnion(restore(grip))
             // A part that says nothing yet, such as a page that opens, is waited for.
             finalView = try? view(number, waitingFor: last == nil ? nil : grip.session)
             // A window that came up and has to be answered first is the one to go on with.
@@ -287,7 +353,7 @@ extension Desk {
     /// says about success is no use either: some report an error and did it, others the other way round.
     @discardableResult
     private func perform(_ action: String, on element: Element, _ grip: Grip) throws -> String {
-        try grip.begin()
+        try grip.begin(pressesButton: grip.action == "keys" && action == kAXPressAction)
         let done = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
             element.perform(action)
@@ -352,6 +418,11 @@ extension Desk {
     /// Does something for which the window has to be the one in use inside its app, and leaves everything as it was.
     private func inUse<Result>(_ grip: Grip, _ work: (Events) throws -> Result) throws -> Result {
         let events = events(grip), senses = room.watch.senses
+        if grip.pointer != nil {
+            try requireFront(grip.view)
+            try grip.watch.check(grip.session)
+            return try work(events)
+        }
         // A popover has the keyboard already, and closes with any click beside it, also with one that goes nowhere.
         let isUnderPopover = grip.view.state.things.contains { $0.section == Reader.popover }
         let used = element.element(kAXFocusedWindowAttribute)?.windowID
@@ -594,7 +665,7 @@ extension Desk {
         }
         let before = thing.element.text(kAXValueAttribute)
         // In front of the person a menu may open, and that is quicker than typing.
-        if thing.role == "popup", !room.watch.isInFront(grip.session), let how = try type(choice: option, in: thing, grip) { answer.how = how; return }
+        if thing.role == "popup", room.watch.way(grip.session) != .shortcut, let how = try type(choice: option, in: thing, grip) { answer.how = how; return }
         if thing.role == "combobox" {
             var written = question
             written.text = option
@@ -859,7 +930,14 @@ extension Desk {
         }
         try grip.begin()
         // Like a click, or nothing would be picked up.
-        if try inUse(grip, { try $0.drag(from: start, to: end) }) { answer.notes.append(.systemDrag) }
+        let isSystem = try inUse(grip) { events in
+            try events.drag(from: start, to: end) { point in
+                if let pointer = grip.pointer {
+                    try DispatchQueue.main.sync { [session = grip.session] in try pointer.drag(to: point, session: session) }
+                }
+            }
+        }
+        if isSystem { answer.notes.append(.systemDrag) }
         return "drag"
     }
 

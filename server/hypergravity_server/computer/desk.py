@@ -244,6 +244,7 @@ class Desk:
         self._turn = asyncio.Lock()
         # In the middle of a plan, and when the window was last read there.
         self._goes_on = False
+        self._batch = False
         self._in_plan = False
         self._terms: set[str] = set()
         self._example: Template | None = None
@@ -306,7 +307,7 @@ class Desk:
 
     async def do(
         self, tool: str, given: dict[str, Any], ask: Ask, project: Project, *, call: str = "",
-        goes_on: bool | None = None, learned: int | None = None,
+        goes_on: bool | None = None, learned: int | None = None, batch: bool = False,
     ) -> Done:
         """Does what a model asked for, and says what came of it. What goes wrong in an app is an answer too. `goes_on`: the
         next step of a plan comes at once."""
@@ -314,9 +315,10 @@ class Desk:
             return await self._do_plan(given["steps"], ask, project, call, given.get("then"), given.get("learned", False))
         async with self._turn:
             if self._leaving is not None:
-                await asyncio.gather(self._leaving, return_exceptions=True)
+                await asyncio.shield(self._leaving)
             self._ask, self._project = ask, project
             self._goes_on, self._in_plan = bool(goes_on), goes_on is not None
+            self._batch = batch
             if not self._in_plan:
                 self._last_read = None
             if not self._computer.is_on(self.session):
@@ -400,7 +402,7 @@ class Desk:
                 elif name := given.pop("name", None):
                     given["thing"] = f"e{await self._number_of(name, tool, ask, project, call)}"
                 done = await self.do(tool, given, ask, project, call=call, goes_on=number < len(steps),
-                                     learned=number - 1 if learned else None)
+                                     learned=number - 1 if learned else None, batch=len(steps) > 1)
                 if then and self._terms and done.before and not self._private(done.before):
                     if thing := find(done.before, number_of(given.get("thing"))):
                         controls.append((what, done.before, thing))
@@ -500,14 +502,17 @@ class Desk:
 
     async def first_look(
         self, front: str, project: Project, call: str, task: str = "",
-        wait: Callable[[], Awaitable[bool]] | None = None,
+        wait: Callable[[float], Awaitable[bool]] | None = None,
+        running: list[dict[str, Any]] | None = None,
     ) -> str:
         """Only the running app the person pointed at. Never open it or ask for anything here."""
         async with self._turn:
             if self._leaving is not None:
                 await asyncio.shield(self._leaving)
             self.app, self._window, self._last_read = None, None, None
-            matches = [a for a in await self._computer.apps() if a["id"].casefold() == front.casefold() and a["is_running"]]
+            if running is None:
+                running = await self._computer.apps()
+            matches = [a for a in running if a["id"].casefold() == front.casefold() and a["is_running"]]
             if len(matches) != 1 or self._computer.in_front.get(self.session) != front or front.casefold() in self._refused:
                 return ""
             self._still_may()
@@ -523,11 +528,12 @@ class Desk:
             await self._hands.allow(self.session, app.id)
             self._still_may(app)
             self._show(words.looks_at(app.name))
+            asked = asyncio.get_running_loop().time()
             look = await self._hands.ask("look", of=self._generation, session=self.session, app=app.id)
             self._still_may(app)
             if self._computer.in_front.get(self.session) != front or look["app"]["id"].casefold() != front.casefold():
                 return ""
-            if wait and await wait():
+            if wait and await wait(asked):
                 self._still_may(app)
                 if self._computer.in_front.get(self.session) != front:
                     return ""
@@ -535,8 +541,7 @@ class Desk:
                 self._still_may(app)
                 if self._computer.in_front.get(self.session) != front or now["app"]["id"].casefold() != front.casefold():
                     return ""
-                if now["mark"] != look["mark"]:
-                    look = now
+                look = now
             look = self._clean_answer(look)
             text = "\n".join(self._tell_whole(look))
             self._write_down(Done(text))
@@ -743,7 +748,8 @@ class Desk:
         expect = {"role": thing["role"], "name": thing["name"]} if thing else {}
         if thing and thing.get("site"):
             expect["site"] = thing["site"]
-        if self._in_plan or needs_yes or entry.yes_to is not None or means is not None or step_sites:
+        live = self.session in self._computer.live
+        if live or self._in_plan or needs_yes or entry.yes_to is not None or means is not None or step_sites:
             expect["mark"] = look["mark"]
 
         entry.is_begun = do != "wait_for"
@@ -928,7 +934,7 @@ class Desk:
             said = await self._while_on(self._ask.decide(question))
         finally:
             self._show(now)
-        if self._computer.is_in_front(self.session) and self._hands.is_running:
+        if self._computer.is_in_front(self.session) and self.session not in self._computer.live and self._hands.is_running:
             # They took the mouse to answer, not to have the Mac back.
             await self._hands.ask("go_on", session=self.session)
         self._noes = 0 if said.decision in _UNTIL else self._noes + 1
@@ -1095,12 +1101,18 @@ class Desk:
             # Only a message of the person starts a run, so this lifts their stop.
             await self._hands.ask("go_on", session=self.session)
             self._may_go_on = True
-        await self._hands.watch(self.session, {"badge": words.MARK, "stop": words.STOP}, in_front=self._computer.is_in_front(self.session))
+        await self._watch()
         if generation != self._generation:
             self._generation = generation
             had_numbers, self._known, self._told, self._scales, self._window = bool(self._known), {}, {}, {}, None
             if had_numbers and not is_fresh:
                 raise Refusal("gone", "All numbers are new now.")
+
+    async def _watch(self, *, idle: bool = False) -> None:
+        await self._hands.watch(
+            self.session, {"badge": words.MARK, "stop": words.STOP}, in_front=self._computer.is_in_front(self.session),
+            live=self.session in self._computer.live, idle=idle,
+        )
 
     def _show(self, line: str, waits_for: str | None = None) -> None:
         """What stands beside the session."""
@@ -1161,6 +1173,9 @@ class Desk:
         """Asks the hands, and waits where something stands in the way that will be over. Nothing was done until then."""
         app, entry, line = self._current(), self._entry, self.now
         is_step = what in _DEEDS and given.get("how") != "say"
+        if what in _DEEDS and self._batch and self.session in self._computer.live:
+            # A menu can open for a preview and a hidden row can need a scroll before the step.
+            given["batch"] = True
         patience: float | None = None
         while True:
             if is_step:
@@ -1175,6 +1190,12 @@ class Desk:
                 if problem.why in ("not_allowed", "stopped"):
                     self._still_may(app)
                 match problem.why:
+                    case "person" if self.session in self._computer.live:
+                        # Only an untouched step can return this error. A partial step answers with cut instead.
+                        if self.waits_for != "person":
+                            await self._say(words.you_are_there(app.name), "person")
+                        await asyncio.sleep(0.12)
+                        self._still_may(app)
                     case "locked":
                         await self._say(words.WAITS_FOR_UNLOCK, "unlock")
                         await self._computer.until_unlocked()
@@ -1211,6 +1232,8 @@ class Desk:
 
     async def _let_person_finish(self) -> None:
         """They work in this window themselves. It goes on when they say so."""
+        if self.session in self._computer.live:
+            return  # The next look waits for a pause. Never replay a step that was cut.
         await self._wait("person", words.you_are_there(self._current().name))
         self._may_go_on = False
 
@@ -1463,7 +1486,12 @@ class Desk:
             self._is_off.set()
             self.end_run()
 
-    def end_run(self, completed_in: str | None = None) -> None:
+    def start_live(self) -> None:
+        """Show the pointer and enable the stop keys even before the first words."""
+        self.app, self._window, self._last_read = None, None, None
+        self._leaving = asyncio.create_task(self._leave(self._leaving, starting=True))
+
+    def end_run(self, completed_in: str | None = None, *, stop_live: bool = False) -> None:
         """The work on a message is over. What was allowed only for it is over too, and the mark on the window goes."""
         if (completed_in and self.verified and self._clean(completed_in) == completed_in
                 and (self._example is None or self._example in self._computer.learned.items)):
@@ -1477,21 +1505,37 @@ class Desk:
         self._noes = 0
         self._can_photograph = True
         self.now, self.waits_for = "", None
-        if self._is_working:
+        if self.session in self._computer.live or stop_live:
+            self.app, self._window, self._last_read = None, None, None
+            self._known.clear()
+            self._told.clear()
+            self._scales.clear()
+        if self._is_working or stop_live:
             self._is_working = self._may_go_on = False
-            self._leaving = asyncio.create_task(self._leave())
+            self._leaving = asyncio.create_task(self._leave(self._leaving))
         self._computer.changed(self.session)
 
-    async def _leave(self) -> None:
+    async def _leave(self, previous: asyncio.Task[None] | None, *, starting: bool = False) -> None:
         """The mark goes at once. The app belongs to the session until the last picture of it is taken."""
+        if previous:
+            await asyncio.shield(previous)
         try:
-            for end in (self._hands.unwatch, self._hands.forbid):
-                try:
-                    await end(self.session)
-                except HandsProblem as problem:
-                    logger.warning("The hands did not hear that a session is over: %s", problem.why)
-                if self._later:
-                    await asyncio.wait(self._later, timeout=3)
+            if self.session in self._computer.live:
+                if starting:
+                    await self._hands.ask("go_on", session=self.session)
+                await self._watch(idle=True)
+            else:
+                await self._hands.unwatch(self.session)
+        except HandsProblem as problem:
+            logger.warning("The watch could not change: %s", problem.why)
+        if starting:
+            return
+        try:
+            if self._later:
+                await asyncio.wait(self._later, timeout=3)
+            await self._hands.forbid(self.session)
+        except HandsProblem as problem:
+            logger.warning("The hands did not hear that a session is over: %s", problem.why)
         finally:
             self._computer.free(self)
 
@@ -1513,6 +1557,7 @@ class Desk:
         for task in list(self._later):
             task.cancel()
         await asyncio.gather(*self._later, *([self._leaving] if self._leaving else []), return_exceptions=True)
+        await self._hands.unwatch(self.session)
 
 
 def _nothing(app: App) -> Look:

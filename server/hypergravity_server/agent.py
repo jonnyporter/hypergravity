@@ -3833,7 +3833,7 @@ class AgentRunner:
                 ):
                     rt.active_turn_audio = drained_audio
         if applied and (session := await self.db.get_session(session_id)):
-            # A message sent while it worked can come from a phone. Only the shortcut gave away this Mac.
+            # The pointed app lasts for one message, even when the live conversation continues.
             if self.computer and self.computer.is_in_front(session_id):
                 self.computer.end_run(session_id)
             await self._note_files(session, applied[-1].id, begins_run=False)
@@ -5190,8 +5190,7 @@ class AgentRunner:
         rt = self._rt(session_id)
         session: SessionSummary | None = None
         current_assistant: ChatMessage | None = None
-        first_message: str | None = None
-        observation = ""
+        observations: dict[str, str] | None = None
         empty_replies = 0
         owns_guard = rt.guard is None or rt.guard_run_id != run_id
         try:
@@ -5215,7 +5214,7 @@ class AgentRunner:
                     return
 
                 # Apply any queued steering updates before starting the next LLM step.
-                await self._drain_steers(session_id, run_id=run_id)
+                steers = await self._drain_steers(session_id, run_id=run_id)
 
                 session = await self.db.get_session(session_id)
                 if session is None:
@@ -5225,25 +5224,24 @@ class AgentRunner:
                 history = await self._model_history(session_id, scrub_text)
                 if session.agent_id == LOCAL_AGENT:
                     looking = None
-                    if first_message is None and history:
-                        first_message = history[-1].id
+                    if (observations is None or steers) and history:
+                        observations = {}
                         if self.computer and self.computer.is_in_front(session_id):
-                            looking = FirstLook(self, session, history[-1])
+                            looking = FirstLook(self, session, steers or history[-1:])
                     try:
                         # Our own engines load the model when it is this session's turn.
                         await self.lmstudio.look_for(session.model_id)
                         if not self.lmstudio.is_ours(session.model_id):
                             await self._ensure_model_loaded(session)
                         if looking:
-                            observation = await looking.result()
+                            observations = await looking.result()
                     finally:
                         if looking:
                             await looking.close()
-                if observation and self.computer and self.computer.is_in_front(session_id):
+                if observations and self.computer and self.computer.is_in_front(session_id):
                     for i, message in enumerate(history):
-                        if message.id == first_message and message.role == "user":
+                        if message.role in ("user", "steer") and (observation := observations.get(message.id)):
                             history[i] = message.model_copy(update={"content": message.content + "\n\n" + observation})
-                            break
                 prepared = await prepare_step(session, history, bool(empty_replies))
 
                 await self._set_status_and_broadcast(

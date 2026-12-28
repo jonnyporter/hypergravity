@@ -307,6 +307,8 @@ class Theatre:
         }
         self.allowed: dict[str, set[str]] = {}
         self.watched: set[str] = set()
+        self.live: set[str] = set()
+        self.front: str | None = None
         self.halted: set[str] = set()
         self.touched: set[str] = set()
         self.is_locked = False
@@ -380,10 +382,11 @@ class Theatre:
                 play = self.plays(do)
                 return {"accessibility": play.get("accessibility", True), "screen": play.get("screen", True), "is_own": True, "system": "27.2.0"}
             case "apps":
+                self.front = self.plays(do).get("front", self.front)
                 search = str(question.get("search", "")).casefold()
                 return {
                     "apps": [
-                        {"id": id, "name": known.name, "is_running": known.data["is_running"], "is_front": False}
+                        {"id": id, "name": known.name, "is_running": known.data["is_running"], "is_front": id == self.front}
                         for id, known in self.apps.items()
                         if (search and (search in known.name.casefold() or search in id)) or not search and known.data["is_running"]
                     ]
@@ -400,9 +403,17 @@ class Theatre:
             case "watch":
                 if question.get("on", True):
                     assert question["words"]["badge"] and question["words"]["stop"]
-                    self.watched.add(session)
+                    if question.get("idle") and question.get("live"):
+                        self.watched.discard(session)
+                    else:
+                        self.watched.add(session)
+                    if question.get("live"):
+                        self.live.add(session)
+                    else:
+                        self.live.discard(session)
                 else:
                     self.watched.discard(session)
+                    self.live.discard(session)
             case "go_on":
                 self.halted.discard(session)
                 self.touched.discard(session)
@@ -422,6 +433,8 @@ class Theatre:
         if session in self.halted:
             raise Trouble("stopped", "The work was stopped.")
         if session in self.touched:
+            if session in self.live:
+                self.touched.remove(session)
             raise Trouble("person", "The person works in this window.")
         if self.is_locked:
             raise Trouble("locked", "The screen is locked.")

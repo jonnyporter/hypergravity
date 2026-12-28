@@ -78,7 +78,8 @@ struct MenuBarPanel: View {
             if preferences.hasSlingshot {
                 Button { Desk.shared.onSlingshot() } label: {
                     HStack {
-                        Text(Copy.Slingshot.title).type(.macRow).foregroundStyle(HG.ink)
+                        Text(app.slingshotIsOn ? Copy.Slingshot.stop : Copy.Slingshot.title)
+                            .type(.macRow).foregroundStyle(app.slingshotIsOn ? HG.bad : HG.ink)
                         Spacer()
                         Text(verbatim: preferences.slingshotKey.text).type(.macNote).foregroundStyle(HG.dim)
                     }

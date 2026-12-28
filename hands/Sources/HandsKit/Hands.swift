@@ -8,6 +8,7 @@ public final class Hands: Sendable {
     private let voice: Voice
     private let watch: Watch
     private let badge: Badge
+    private let pointer: Pointer
     private let pictures: any Pictures
     private let things = Counter(), windows = Counter()
 
@@ -49,6 +50,7 @@ public final class Hands: Sendable {
             if apps.mayTouch(pid) { Element.app(pid).set(kAXFrontmostAttribute, true) }
         }, tell: { voice.say($0) })
         badge = Badge(watch: watch)
+        pointer = Pointer(senses: senses)
     }
 
     // MARK: Questions
@@ -106,12 +108,24 @@ public final class Hands: Sendable {
         case "watch":
             let session = try session(question)
             if question.on ?? true {
-                watch.begin(session, isTimed: true, inFront: question.front == true)
-                if let words = question.words { Task { @MainActor in badge.show(session, words) } }
+                let live = question.live == true
+                watch.begin(session, isTimed: true, inFront: question.front == true, live: live, idle: question.idle == true)
+                DispatchQueue.main.async { [self] in
+                    if let words = question.words { badge.show(session, words) }
+                    if live { pointer.show(session, idle: question.idle == true) } else { pointer.hide(session) }
+                }
             } else {
                 let handOver = question.handOver == true
                 watch.rest(session, handOver: handOver)
-                if !handOver { Task { @MainActor in badge.hide(session) } }
+                DispatchQueue.main.async { [self] in
+                    if handOver {
+                        badge.update()
+                        pointer.rest(session)
+                    } else {
+                        badge.hide(session)
+                        pointer.hide(session)
+                    }
+                }
                 let busy = Set(watch.places.map(\.pid))
                 for desk in state.withLock({ Array($0.desks.values) }) where !busy.contains(desk.pid) { desk.queue.async { desk.sleep() } }
             }
@@ -122,7 +136,7 @@ public final class Hands: Sendable {
             try watch.check(session)
             if let file = question.file, !Rules.mayOpen(file) { throw Trouble(.never, "This file is not opened.") }
             Task { @MainActor in
-                let before = stage.now(), inFront = watch.isInFront(session)
+                let before = stage.now(), inFront = watch.way(session).worksInFront
                 watch.beginOpening()
                 do {
                     let opened = try await apps.open(app, file: question.file, inFront: inFront)
@@ -188,7 +202,8 @@ public final class Hands: Sendable {
         let desk = state.withLock { state in
             if let desk = state.desks[app.processIdentifier] { return desk }
             state.desks = state.desks.filter { $0.value.isRunning }
-            let made = Desk(app: AppName(id: id, name: name), pid: app.processIdentifier, room: Desk.Room(watch: watch, stage: stage, pictures: pictures, things: things, windows: windows))
+            let room = Desk.Room(watch: watch, stage: stage, pictures: pictures, things: things, windows: windows, pointer: pointer)
+            let made = Desk(app: AppName(id: id, name: name), pid: app.processIdentifier, room: room)
             state.desks[app.processIdentifier] = made
             return made
         }

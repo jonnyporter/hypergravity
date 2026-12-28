@@ -46,6 +46,7 @@ struct ComputerCard: View {
     let question: ComputerQuestion
     @ObservedObject var socket: SessionSocket
     let onDecide: (ApprovalDecision) -> Void
+    var compact = false
 
     // A button that has just appeared is not pressed by a click meant for something else.
     @State var isReady = false
@@ -53,7 +54,7 @@ struct ComputerCard: View {
     var body: some View {
         let standing = ComputerStanding(shown: approval, pending: socket.pendingApprovals)
         VStack(alignment: .leading, spacing: 10) {
-            Text(question.title).type(.headline).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
+            Text(question.title).type(compact ? .name : .headline).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
             if !question.text.isEmpty { Text(question.text).type(.macRow).foregroundStyle(HG.muted) }
             if !question.window.isEmpty { Text(question.window).type(.macNote).foregroundStyle(HG.dim) }
             if let picture = question.picture {

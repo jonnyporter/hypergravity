@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .. import tools_web, update_paths, words
 from ..computer.local import do_in_apps
-from ..computer.tools import COMPUTER_TOOLS, PROMPT, TAKES_OVER
+from ..computer.tools import COMPUTER_TOOLS, PROMPT
 from ..db import utc_now
 from ..docs.extract import with_ocr_status
 from ..docs.extract import document_format
@@ -1840,7 +1840,7 @@ class AgentTurn:
         if not self.apps_on() or not computer.is_in_front(sid):
             return ""
         front = computer.in_front[sid]
-        return TAKES_OVER + (f"\n- In front now: {front}" if front else "")
+        return computer.instructions(sid) + (f"\n- In front now: {front}" if front else "")
 
     async def until_plan(self, prompt: Coroutine[Any, Any, Ending | None]) -> Ending | None:
         """Interrupt the driver while it still waits for the MCP result, before it asks the model again."""

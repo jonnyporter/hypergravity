@@ -869,7 +869,7 @@ def test_nobody_gets_anything_without_the_key(helper: Helper, stage: Stage) -> N
 
 def test_what_a_session_may_use(helper: Helper) -> None:
     assert helper.get().json() == {
-        "is_there": True, "is_on": True, "is_working": False, "app": None, "now": "", "waits_for": None, "work_list": None,
+        "is_there": True, "is_on": True, "live": False, "is_working": False, "app": None, "now": "", "waits_for": None, "work_list": None,
         "allowed": [], "steps": [],
     }  # fmt: skip
     assert helper.asks("PATCH", helper.place, is_on=True).json()["is_on"] is True

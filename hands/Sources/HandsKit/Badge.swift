@@ -10,12 +10,12 @@ final class Badge {
     private var item: NSStatusItem?
     private var key: EventHotKeyRef?
     private var timer: Timer?
+    private var escapeMonitor: Any?
     private var words = Question.Words(badge: "", stop: "")
     private var sessions: Set<String> = []
 
     init(watch: Watch) { self.watch = watch }
 
-    /// `isTimed`: follows the windows. Tests look once.
     func show(_ session: String, _ words: Question.Words) {
         self.words = words
         sessions.insert(session)
@@ -29,23 +29,39 @@ final class Badge {
             item = made
             listen()
         }
-        guard timer == nil else { return }
-        let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.follow() } }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-        follow()
+        update()
     }
 
     func hide(_ session: String?) {
         if let session { sessions.remove(session) } else { sessions = [] }
-        follow()
+        update()
         guard sessions.isEmpty else { return }
-        timer?.invalidate()
-        timer = nil
         if let item { NSStatusBar.system.removeStatusItem(item) }
         item = nil
         if let key { UnregisterEventHotKey(key) }
         key = nil
+    }
+
+    /// Between tasks only Escape matters. No window needs following.
+    func update() {
+        follow()
+        if watch.isIdle || sessions.isEmpty {
+            timer?.invalidate()
+            timer = nil
+            if !sessions.isEmpty, escapeMonitor == nil {
+                escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [watch] event in
+                    if event.keyCode == kVK_Escape, !event.isARepeat { watch.escapeWhileIdle(at: event.timestamp) }
+                }
+            }
+        } else if timer == nil {
+            let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.follow() } }
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        }
+        if let escapeMonitor, timer != nil || sessions.isEmpty {
+            NSEvent.removeMonitor(escapeMonitor)
+            self.escapeMonitor = nil
+        }
     }
 
     var isListening: Bool { key != nil }
@@ -74,11 +90,13 @@ final class Badge {
 
     /// Puts the mark on each window that is worked in, right over it and under everything that covers it.
     private func follow() {
-        let places = watch.places.filter { sessions.contains($0.session) }, windows = watch.senses.windows
+        let places = watch.places.filter { sessions.contains($0.session) }
         for (session, panel) in panels where !places.contains(where: { $0.session == session }) {
             panel.orderOut(nil)
             panels[session] = nil
         }
+        guard !places.isEmpty else { return }
+        let windows = watch.senses.windows
         for place in places {
             guard let window = windows.first(where: { place.ids.contains($0.id) }), window.frame.width > 160 else {
                 panels[place.session]?.orderOut(nil)

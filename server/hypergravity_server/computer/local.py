@@ -25,28 +25,46 @@ _STATUS = {"OK": "completed", "NO_CHANGE": "completed", "BLOCKED": "rejected", "
 class FirstLook:
     """Read only after Send. Check the window again if the program was still starting."""
 
-    def __init__(self, runner: AgentRunner, session: SessionSummary, message: ChatMessage) -> None:
+    def __init__(self, runner: AgentRunner, session: SessionSummary, messages: list[ChatMessage]) -> None:
         self._ready = asyncio.Event()
-        self._task = asyncio.create_task(self._read(runner, session, message))
+        self._ready_at = 0.0
+        self._task = asyncio.create_task(self._looks(runner, session, messages))
 
     async def close(self) -> None:
         self._task.cancel()
         await asyncio.gather(self._task, return_exceptions=True)
 
-    async def result(self) -> str:
+    async def result(self) -> dict[str, str]:
+        self._ready_at = asyncio.get_running_loop().time()
         self._ready.set()
         return await self._task
 
+    async def _looks(self, runner: AgentRunner, session: SessionSummary, messages: list[ChatMessage]) -> dict[str, str]:
+        # Two corrections can reach the same turn. Only the last app is still pointed at when the agent acts.
+        computer = runner.computer
+        if not computer or session.id not in computer.live:
+            messages = messages[-1:]
+        looks = {}
+        for index, message in enumerate(messages):
+            if index:
+                if not computer or session.id not in computer.live:
+                    return {}
+                computer.end_run(session.id)
+            if text := await self._read(runner, session, message):
+                looks[message.id] = text
+        return looks
+
     async def _read(self, runner: AgentRunner, session: SessionSummary, message: ChatMessage) -> str:
         computer, sid = runner.computer, session.id
-        if not computer or not computer.is_in_front(sid) or not (front := computer.in_front[sid]) or not runner.nets.knows(sid):
+        if not computer or not computer.is_in_front(sid) or not runner.nets.knows(sid):
             return ""
         try:
             loop = asyncio.get_running_loop()
             async with asyncio.timeout(0.7) as limit:
-                async def wait() -> bool:
+                async def wait(asked: float) -> bool:
                     if self._ready.is_set():
-                        return False
+                        # The app can have changed while the first answer was on its way.
+                        return asked < self._ready_at
                     # Time spent waiting for the program does not count against the hands.
                     began = loop.time()
                     deadline = limit.when()
@@ -57,9 +75,23 @@ class FirstLook:
                     return True
 
                 computer.scrub = runner.nets.out_of
+                running = None
+                front = computer.in_front[sid]
+                if sid in computer.live:
+                    computer.in_front[sid] = ""
+                    running = await computer.apps()
+                    active = [a["id"] for a in running if a.get("is_front") and a["is_running"]]
+                    if sid not in computer.live or len(active) != 1:
+                        return ""
+                    front = active[0]
+                    if sum(a["id"].casefold() == front.casefold() for a in running) != 1:
+                        return ""
+                    computer.in_front[sid] = front
+                if not front:
+                    return ""
                 desk = computer.desk(sid)
                 text = await desk.first_look(front, Project.of(session), message.id,
-                                             message.content if message.role == "user" else "", wait)
+                                             message.content if message.role in ("user", "steer") else "", wait, running)
                 if text and runner.keeper and desk.outside:
                     await runner.keeper.taint(sid, desk.outside[-1].source)
                 if text and computer.is_in_front(sid) and computer.in_front.get(sid) == front:

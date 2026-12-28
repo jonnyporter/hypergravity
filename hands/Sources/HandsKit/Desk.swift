@@ -12,6 +12,7 @@ final class Desk: @unchecked Sendable {
         /// The numbers of all things and of all windows, in every app.
         var things: Counter
         var windows: Counter
+        var pointer: Pointer?
     }
 
     let app: AppName

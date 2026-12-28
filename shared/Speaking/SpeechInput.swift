@@ -2,6 +2,28 @@ import AVFAudio
 import Combine
 import Foundation
 import Speech
+#if os(macOS)
+import CoreAudio
+
+/// The default microphone can change without a change of sample rate or channel count.
+private final class DefaultMicrophone {
+    private let system = AudioObjectID(kAudioObjectSystemObject)
+    private var address = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    private let listener: AudioObjectPropertyListenerBlock
+
+    init?(changed: @escaping @Sendable () -> Void) {
+        listener = { _, _ in changed() }
+        guard AudioObjectAddPropertyListenerBlock(system, &address, .main, listener) == noErr else { return nil }
+    }
+
+    deinit {
+        AudioObjectRemovePropertyListenerBlock(system, &address, .main, listener)
+    }
+}
+#endif
 
 /// On-device dictation controller using `SpeechAnalyzer` on OS 26+ and `SFSpeechRecognizer`
 /// with `requiresOnDeviceRecognition = true` on earlier OS versions.
@@ -19,6 +41,18 @@ final class SpeechInput: ObservableObject {
     var onFinal: ((String) -> Void)?
     /// Fires only when an explicit user-initiated listening session should stop active speech playback.
     var onBargeInDetected: (() -> Void)?
+
+    /// Live dictation consumes individual revisions as they arrive.
+    var onSegment: ((String, Bool) -> Void)?
+    var onLevel: ((Float) -> Void)?
+    var onConfigurationChange: (() -> Void)?
+    private var liveEngine: AVAudioEngine?
+    private var configurationObserver: NSObjectProtocol?
+    #if os(macOS)
+    private var microphone: DefaultMicrophone?
+    #endif
+    private var levels: Task<Void, Never>?
+    private var flush: (() async -> Void)?
 
     private var bargeInGate = BargeInGate()
     private var audioEngine: AVAudioEngine?
@@ -135,6 +169,7 @@ final class SpeechInput: ObservableObject {
             cancelListening()
         }
 
+        if origin != .userSlingshot { liveEngine = nil }
         error = nil
         partialTranscript = ""
         finalTranscript = ""
@@ -164,6 +199,7 @@ final class SpeechInput: ObservableObject {
                 generation: generation
             )
             if !started && generation == sessionGeneration {
+                stopAudioEngine()
                 bargeInGate.stopListening()
                 activeOrigin = nil
                 isPreparing = false
@@ -179,6 +215,7 @@ final class SpeechInput: ObservableObject {
             generation: generation
         )
         if !started && generation == sessionGeneration {
+            stopAudioEngine()
             bargeInGate.stopListening()
             activeOrigin = nil
             isPreparing = false
@@ -263,6 +300,20 @@ final class SpeechInput: ObservableObject {
         }
     }
 
+    func finishSegment() async { await flush?() }
+
+    func endLiveInput() {
+        cancelListening()
+        liveEngine = nil
+        partialTranscript = ""
+        finalTranscript = ""
+        onFinal = nil
+        onConfigurationChange = nil
+        onSegment = nil
+        onLevel = nil
+        VoiceLevel.shared.rest()
+    }
+
     func cancelListening() {
         sessionGeneration += 1
         isPreparing = false
@@ -300,6 +351,8 @@ final class SpeechInput: ObservableObject {
     }
 
     deinit {
+        levels?.cancel()
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         legacyFallbackTask?.cancel()
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
@@ -371,6 +424,7 @@ final class SpeechInput: ObservableObject {
             return false
         }
 
+        guard !Task.isCancelled else { return false }
         let speechStatus = SFSpeechRecognizer.authorizationStatus()
         switch speechStatus {
         case .authorized:
@@ -454,7 +508,7 @@ final class SpeechInput: ObservableObject {
             return false
         }
 
-        let engine = AVAudioEngine()
+        guard let engine = makeEngine(origin) else { return false }
         let inputNode = engine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
@@ -463,19 +517,15 @@ final class SpeechInput: ObservableObject {
             return false
         }
 
-        let (inputSequence, inputContinuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        let (inputSequence, inputContinuation) = AsyncStream.makeStream(
+            of: AnalyzerInput.self, bufferingPolicy: .bufferingNewest(32)
+        )
         guard Self.installAnalyzerTap(
             on: inputNode,
             inputFormat: inputFormat,
             targetFormat: targetFormat,
             continuation: inputContinuation,
-            onEnergy: { [weak self] rms in
-                guard rms >= Self.bargeInRMSThreshold else { return }
-                Task { @MainActor [weak self] in
-                    guard let self, self.bargeInGate.speechEnergyDetected() else { return }
-                    self.onBargeInDetected?()
-                }
-            }
+            onEnergy: meter(generation: generation)
         ) else {
             inputContinuation.finish()
             deactivateAudioSessionIfNeeded()
@@ -494,8 +544,9 @@ final class SpeechInput: ObservableObject {
             return false
         }
 
-        audioEngine = engine
+        began(engine, generation: generation)
         analyzerInputFinish = { inputContinuation.finish() }
+        if origin == .userSlingshot { flush = { try? await analyzer.finalize(through: nil) } }
         analyzerFinalize = { try? await analyzer.finalizeAndFinishThroughEndOfInput() }
         analyzerCancel = { await analyzer.cancelAndFinishNow() }
 
@@ -509,6 +560,10 @@ final class SpeechInput: ObservableObject {
                 for try await result in transcriber.results {
                     guard let self, self.sessionGeneration == generation else { break }
                     let text = String(result.text.characters)
+                    if origin == .userSlingshot {
+                        self.onSegment?(text, result.isFinal)
+                        continue
+                    }
                     self.transcriptAccumulator.record(segment: text, isFinal: result.isFinal)
                     let combined = self.transcriptAccumulator.combined
                     self.partialTranscript = combined
@@ -576,7 +631,7 @@ final class SpeechInput: ObservableObject {
             return false
         }
 
-        let engine = AVAudioEngine()
+        guard let engine = makeEngine(origin) else { return false }
         let inputNode = engine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
@@ -597,13 +652,7 @@ final class SpeechInput: ObservableObject {
             on: inputNode,
             format: inputFormat,
             request: request,
-            onEnergy: { [weak self] rms in
-                guard rms >= Self.bargeInRMSThreshold else { return }
-                Task { @MainActor [weak self] in
-                    guard let self, self.bargeInGate.speechEnergyDetected() else { return }
-                    self.onBargeInDetected?()
-                }
-            }
+            onEnergy: meter(generation: generation)
         )
 
         engine.prepare()
@@ -616,7 +665,7 @@ final class SpeechInput: ObservableObject {
             return false
         }
 
-        audioEngine = engine
+        began(engine, generation: generation)
         recognitionRequest = request
         activeOrigin = origin
         if bargeInGate.beginListening(origin: origin) {
@@ -629,6 +678,10 @@ final class SpeechInput: ObservableObject {
             let hasError = err != nil
             Task { @MainActor [weak self] in
                 guard let self, self.sessionGeneration == generation else { return }
+                if origin == .userSlingshot, let text, !hasError {
+                    self.onSegment?(text, isFinal)
+                    guard self.sessionGeneration == generation else { return }
+                }
                 if let text {
                     if isFinal {
                         self.isFinalizingStop = false
@@ -648,7 +701,7 @@ final class SpeechInput: ObservableObject {
                         self.activeOrigin = nil
                         self.deactivateAudioSessionIfNeeded()
                         return
-                    } else {
+                    } else if origin != .userSlingshot {
                         self.partialTranscript = text
                         self.onPartial?(text)
                     }
@@ -723,7 +776,70 @@ final class SpeechInput: ObservableObject {
         deactivateAudioSessionIfNeeded()
     }
 
+    private func makeEngine(_ origin: ListeningOrigin) -> AVAudioEngine? {
+        guard origin == .userSlingshot else { return AVAudioEngine() }
+        let engine = liveEngine ?? AVAudioEngine()
+        do {
+            if !engine.inputNode.isVoiceProcessingEnabled {
+                try engine.inputNode.setVoiceProcessingEnabled(true)
+                // The microphone stays open. Music and the reading keep their loudness.
+                engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(
+                    enableAdvancedDucking: false, duckingLevel: .min
+                )
+            }
+            liveEngine = engine
+            return engine
+        } catch {
+            deactivateAudioSessionIfNeeded()
+            self.error = .dictationFailed
+            return nil
+        }
+    }
+
+    private func began(_ engine: AVAudioEngine, generation: Int) {
+        audioEngine = engine
+        guard liveEngine != nil else { return }
+        // Never tear down the engine on its own notification queue.
+        let changed: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor in
+                guard let self, self.sessionGeneration == generation else { return }
+                self.onConfigurationChange?()
+            }
+        }
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { _ in changed() }
+        #if os(macOS)
+        microphone = DefaultMicrophone(changed: changed)
+        #endif
+    }
+
+    private func meter(generation: Int) -> @Sendable (Float) -> Void {
+        let (stream, input) = AsyncStream.makeStream(of: Float.self, bufferingPolicy: .bufferingNewest(4))
+        let live = liveEngine != nil
+        levels?.cancel()
+        levels = Task { [weak self] in
+            for await rms in stream {
+                guard let self, self.sessionGeneration == generation else { break }
+                if live { self.onLevel?(rms) }
+                else if self.bargeInGate.speechEnergyDetected() { self.onBargeInDetected?() }
+            }
+        }
+        return { rms in
+            VoiceLevel.shared.hear(rms: rms)
+            if live || rms >= Self.bargeInRMSThreshold { input.yield(rms) }
+        }
+    }
+
     private func stopAudioEngine() {
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+        configurationObserver = nil
+        #if os(macOS)
+        microphone = nil
+        #endif
+        flush = nil
+        levels?.cancel()
+        levels = nil
         guard let engine = audioEngine else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
@@ -756,15 +872,28 @@ final class SpeechInput: ObservableObject {
         request: SFSpeechAudioBufferRecognitionRequest,
         onEnergy: @escaping @Sendable (Float) -> Void
     ) {
+        let one = inputNode.isVoiceProcessingEnabled ? voiceChannel(of: format) : nil
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            request.append(buffer)
-            let rms = bufferRMS(buffer)
-            VoiceLevel.shared.hear(rms: rms)
-            if rms >= bargeInRMSThreshold {
-                onEnergy(rms)
-            }
+            onEnergy(bufferRMS(buffer))
+            guard let voice = one.map({ firstChannel(of: buffer, as: $0) }) ?? buffer else { return }
+            request.append(voice)
         }
+    }
+
+    /// With voice processing a Mac hands over all its microphones side by side, and only the first channel is the cleaned voice.
+    nonisolated static func voiceChannel(of format: AVAudioFormat) -> AVAudioFormat? {
+        guard format.channelCount > 1 else { return nil }
+        return AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false)
+    }
+
+    nonisolated static func firstChannel(of buffer: AVAudioPCMBuffer, as format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        guard let from = buffer.floatChannelData?[0],
+              let one = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
+              let to = one.floatChannelData?[0] else { return nil }
+        for frame in 0..<Int(buffer.frameLength) { to[frame] = from[frame * buffer.stride] }
+        one.frameLength = buffer.frameLength
+        return one
     }
 
     #if compiler(>=6.2)
@@ -776,19 +905,16 @@ final class SpeechInput: ObservableObject {
         continuation: AsyncStream<AnalyzerInput>.Continuation,
         onEnergy: @escaping @Sendable (Float) -> Void
     ) -> Bool {
-        let converter = (inputFormat == targetFormat)
-            ? nil
-            : AVAudioConverter(from: inputFormat, to: targetFormat)
-        if inputFormat != targetFormat && converter == nil {
+        let one = inputNode.isVoiceProcessingEnabled ? voiceChannel(of: inputFormat) : nil
+        let heard = one ?? inputFormat
+        let converter = heard == targetFormat ? nil : AVAudioConverter(from: heard, to: targetFormat)
+        if heard != targetFormat && converter == nil {
             return false
         }
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
-            let rms = bufferRMS(buffer)
-            VoiceLevel.shared.hear(rms: rms)
-            if rms >= bargeInRMSThreshold {
-                onEnergy(rms)
-            }
+            onEnergy(bufferRMS(buffer))
+            guard let buffer = one.map({ firstChannel(of: buffer, as: $0) }) ?? buffer else { return }
             if let converter {
                 guard let converted = convertBuffer(buffer, using: converter, to: targetFormat) else {
                     return

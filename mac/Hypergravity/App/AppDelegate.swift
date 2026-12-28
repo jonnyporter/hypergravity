@@ -45,12 +45,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in DeviceIcon.apply() }
         }
         notifier.start()
+        presence.screenChanged = { [weak self] locked, asleep in self?.slingshot.screen(locked: locked, asleep: asleep) }
         presence.start()
         statusItem.follow()
         desk.onLeftAlone = { [weak self] in self?.statusItem.introduce() }
         quick.follow()
         slingshot.follow()
-        desk.onSlingshot = { [weak self] in self?.slingshot.open() }
+        desk.onSlingshot = { [weak self] in self?.slingshot.toggle() }
         #if HG_TESTING
         Driver.shared.start(desk, quick)
         #else
@@ -155,7 +156,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isQuitting = true
         Clipboard.takeBack()
         statusItem.close()
+        slingshot.stop()
         Task {
+            await slingshot.session.settled()
             await MessageDrafts.shared.finish()
             notifier.stop()
             await presence.stop()
