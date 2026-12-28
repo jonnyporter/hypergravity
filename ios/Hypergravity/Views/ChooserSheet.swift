@@ -28,11 +28,17 @@ struct ChooserSheet: View {
         ChooserSheetPage(
             choices: choices,
             dials: ModelDials(
-                worker, models: appState.localModels, agents: appState.agents, localEfforts: appState.modelEfforts,
+                worker, models: appState.chooserModels, agents: appState.agents, localEfforts: appState.modelEfforts,
                 effort: $effort, length: $context, isFast: $isFast, isWorking: rules.isWorking
             ),
             source: source(choices), onTake: take
         )
+        .task {
+            while !Task.isCancelled {
+                await appState.refreshPlaces()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
         .sheet(item: $asked) { model in
             TooLargeSheet(model: model, macName: appState.connectionConfig?.macName ?? "") { onTake(Worker(modelID: model.id)) }
         }
@@ -106,11 +112,12 @@ private struct TooLargeSheet: View {
 extension AppState {
     /// On the Mac, together with those that are still downloading.
     var localModels: [ModelInfo] { modelsWork?.rows ?? models }
+    var chooserModels: [ModelInfo] { localModels + places.borrowedModels }
 
     /// Everything that is known about who could do the work.
     var chooserKnown: ModelChoices.Known {
         ModelChoices.Known(
-            agents: agents, models: localModels, usage: workers?.agents ?? [],
+            agents: agents, models: chooserModels, usage: workers?.agents ?? [],
             memory: MemoryShare(status: serverStatus, models: localModels),
             recent: sessions.sorted { $0.updatedAt > $1.updatedAt }.map(\.worker),
             hints: workers?.hints ?? [:], noModels: modelNotice.emptyLine

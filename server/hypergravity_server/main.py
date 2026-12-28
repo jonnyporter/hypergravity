@@ -1251,6 +1251,7 @@ def create_app(
         computer.start()
         places = PlaceRegistry(config=cfg, lmstudio=lm_client, database=database)
         await places.start()
+        agent.places = places
         tunnels = TunnelManager(places, own_port=cfg.port)
         moves = MoveManager(
             database=database,
@@ -1707,7 +1708,7 @@ def create_app(
     register_guest_routes(app, require_auth)
 
     @app.get("/health", dependencies=[allow("public")])
-    async def health(request: Request) -> dict[str, str]:
+    async def health(request: Request) -> dict[str, str | int]:
         return identity(request.app.state.config)
 
     async def _places(request: Request) -> dict[str, str | None]:

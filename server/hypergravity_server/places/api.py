@@ -10,7 +10,8 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .. import __version__, words
+from .. import __version__, model_wire, words
+from .answers import lend
 from ..config import ConfigError
 from ..rights import allow
 from .bundle import BundleError, BundleSpec, RemoveError, install_confirm_facts
@@ -220,6 +221,11 @@ def register_places_routes(
         if not closed:
             raise HTTPException(status_code=404, detail=words.TUNNEL_NOT_FOUND)
         return {"closed": True, "id": tunnel_id}
+
+    @app.websocket(model_wire.PATH, dependencies=[allow("all")])
+    async def answer(websocket: WebSocket) -> None:
+        if await socket_is_allowed(websocket):
+            await lend(websocket, websocket.app.state.lmstudio)
 
     @app.websocket("/ws/places/tunnel/{port}", dependencies=[allow("all")])
     async def place_tunnel_websocket(websocket: WebSocket, port: str) -> None:

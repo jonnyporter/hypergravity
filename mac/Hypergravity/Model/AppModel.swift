@@ -53,6 +53,18 @@ final class AppModel {
     /// Where documents go before their message, once the helper takes them.
     var takesDocuments: APIClient? { status?.takesFiles == true ? client : nil }
     private(set) var models: [ModelInfo] = []
+    var hasPairedComputers = false
+    var borrowedModels: [ModelInfo] = []
+    var chooserModels: [ModelInfo] { (modelsWork?.rows ?? models) + borrowedModels }
+
+    func refreshBorrowedModels() async {
+        let generation = connectionGeneration
+        guard let places = try? await client?.fetchPlaces(),
+              generation == connectionGeneration, !Task.isCancelled else { return }
+        hasPairedComputers = places.contains { $0.kind == .mac }
+        let found = places.borrowedModels
+        if borrowedModels != found { borrowedModels = found }
+    }
     private var modelLoadedContexts: [String: Int] = [:]
     private var statusLoadedContext: LoadedContext?
     private var lastLoadedContext: LoadedContext?
@@ -2191,9 +2203,9 @@ final class AppModel {
         }
         guard FirstStartState.isEligibleModelID(worker.modelID) else { return false }
         guard let match = models.first(where: { $0.id == worker.modelID }) else {
-            return !modelsLoaded
+            return worker.lender == nil && !modelsLoaded
         }
-        return FirstStartState.isEligibleLocalModel(match)
+        return FirstStartState.isEligibleLocalModel(match) || (worker.lender != nil && match.state == .loading)
     }
 
     /// Folders to choose from: the last used first, then earlier sessions, then suggested folders.
@@ -2548,7 +2560,7 @@ final class AppModel {
         guard let worker = new.worker ?? suggestedWorker,
               Self.isWorkerStartable(
                   worker,
-                  models: models,
+                  models: chooserModels,
                   agents: agents,
                   modelsLoaded: modelsWork?.hasLoaded ?? true
               ) else {

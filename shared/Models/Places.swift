@@ -500,9 +500,10 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
     let placeName: String
     let sizeBytes: Int64?
     let isVision: Bool
+    let borrowed: ModelInfo?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, loaded, state
+        case id, name, loaded, state, borrowed
         case displayName = "display_name"
         case placeID = "place_id"
         case placeName = "place_name"
@@ -518,7 +519,8 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
         placeID: String = "",
         placeName: String = "",
         sizeBytes: Int64? = nil,
-        isVision: Bool = false
+        isVision: Bool = false,
+        borrowed: ModelInfo? = nil
     ) {
         self.id = id
         self.name = name
@@ -528,6 +530,7 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
         self.placeName = placeName
         self.sizeBytes = sizeBytes
         self.isVision = isVision
+        self.borrowed = borrowed
     }
 
     init(from decoder: Decoder) throws {
@@ -540,6 +543,7 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
         placeName = c.kindly(.placeName) ?? ""
         sizeBytes = c.kindly(.sizeBytes)
         isVision = c.kindly(.isVision) ?? false
+        borrowed = c.kindly(.borrowed)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -552,6 +556,7 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
         if !placeName.isEmpty { try c.encode(placeName, forKey: .placeName) }
         try c.encodeIfPresent(sizeBytes, forKey: .sizeBytes)
         try c.encode(isVision, forKey: .isVision)
+        try c.encodeIfPresent(borrowed, forKey: .borrowed)
     }
 
     var isLoaded: Bool { loaded || state == "loaded" }
@@ -570,8 +575,15 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
             placeID: self.placeID.isEmpty ? placeID : self.placeID,
             placeName: self.placeName.isEmpty ? placeName : self.placeName,
             sizeBytes: sizeBytes,
-            isVision: isVision
+            isVision: isVision,
+            borrowed: borrowed
         )
+    }
+}
+
+extension Array where Element == PlaceInfo {
+    var borrowedModels: [ModelInfo] {
+        flatMap(\.models).compactMap(\.borrowed).filter { $0.computer != nil }
     }
 }
 

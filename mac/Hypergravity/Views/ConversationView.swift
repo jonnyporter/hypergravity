@@ -891,7 +891,7 @@ struct ConversationView: View {
             pictures: socket.firstWords.inBox($conversation.pictures),
             folder: session.workspacePath,
             copyOf: session.copyOf,
-            seesPictures: session.worker.seesPictures(models: app.models),
+            seesPictures: session.worker.seesPictures(models: app.chooserModels),
             recall: conversation.recall,
             suggestion: hint, dismissSuggestion: { ignoredPrompt = last?.id },
             focusRequest: window.focusRequest,

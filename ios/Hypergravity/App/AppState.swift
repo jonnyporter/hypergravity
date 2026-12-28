@@ -494,7 +494,7 @@ final class AppState: ObservableObject {
             }
             return worker.name(models: modelsWork?.rows ?? models, agents: agents + place.agents, placeName: place.name)
         }
-        return worker.name(models: modelsWork?.rows ?? models, agents: agents)
+        return worker.name(models: chooserModels, agents: agents)
     }
 
     var remotePlaces: [PlaceInfo] {

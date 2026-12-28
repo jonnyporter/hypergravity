@@ -175,6 +175,8 @@ struct PlacesView: View {
             guard !Task.isCancelled else { return }
             supported = result.isSupported
             places = result.places
+            app.hasPairedComputers = places.contains { $0.kind == .mac }
+            app.borrowedModels = places.borrowedModels
             devices = try await api.fetchPairedDevices().devices
             links = try await api.fetchGuestLinksStatus().links.filter { !$0.isRevoked && !$0.isExpired() }
         } catch {

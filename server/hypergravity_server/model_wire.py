@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 PATH = "/ws/models/answer"
 VERSION = 1
+
+
+def borrowed(model_id: str) -> bool:
+    return bool(re.fullmatch(r"far:[A-Za-z0-9_-]{43}:[A-Za-z0-9_-]{43}", model_id))
 
 
 class WrongField(ValueError):

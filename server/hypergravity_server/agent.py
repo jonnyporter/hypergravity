@@ -30,7 +30,8 @@ from fastapi import WebSocket
 from pydantic import BaseModel, ValidationError
 
 from . import conversation, disk_space, git_work, guards, instructions, mcp_client, skills, tools_web
-from . import i18n
+from . import i18n, model_wire
+from .places import answers
 from . import words as app_words
 from .docs.extract import with_ocr_status
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
@@ -123,6 +124,7 @@ if TYPE_CHECKING:
     from .computer.computer import Computer
     from .files import asked as secret_asked
     from .files.losses import Losses
+    from .places.registry import PlaceRegistry
     from .tools_store import ServerRecord, ToolRecord, ToolsStore
     from .work import Agreed
     from .work_keeper import WorkKeeper
@@ -1267,6 +1269,7 @@ class AgentRunner:
         self.questions = questions or QuestionManager()
         # Set by the server. Without it nobody works in other apps.
         self.computer: Computer | None = None
+        self.places: PlaceRegistry | None = None
         self.widget_port = 0
         self._runtimes: dict[str, _SessionRuntime] = {}
         self._disk_inputs: dict[str, Callable[[], Awaitable[None]]] = {}
@@ -4635,6 +4638,9 @@ class AgentRunner:
         )
 
     async def _is_model_vision_capable(self, model_id: str) -> bool:
+        if model_wire.borrowed(model_id):
+            source = self.places.model_source(model_id) if self.places else None
+            return bool(source and source[1].get("is_vision") is True)
         if model_id in self._vision_cache:
             return self._vision_cache[model_id]
         try:
@@ -4756,7 +4762,12 @@ class AgentRunner:
         agreed_loaded: bool = False,
     ) -> list[dict[str, Any]]:
         """The conversation as the model reads it, as long as there is room for."""
-        room = self.lmstudio.context_in_use(session.context_length)
+        if model_wire.borrowed(session.model_id):
+            source = self.places.model_source(session.model_id) if self.places else None
+            model = source[1] if source else {}
+            room = session.context_length or model.get("context_auto") or model.get("context_max") or DEFAULT_CONTEXT
+        else:
+            room = self.lmstudio.context_in_use(session.context_length)
         if not agreed_loaded:
             agreed = self._agreed_of(session)
         if self.lmstudio.is_ours(session.model_id):
@@ -4849,6 +4860,34 @@ class AgentRunner:
         audio: list[AudioPayload] | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """What the model sends. `write_out` gives the conversation as it should read it."""
+        if model_wire.borrowed(session.model_id):
+            values = await self._refresh_comment_nets(session)
+            if values is None:
+                raise AgentProblem("Couldn’t check for secrets. Nothing was sent to the other computer.")  # words: draft
+            if self.places is None:
+                raise AgentProblem(answers.UNAVAILABLE)
+            tools = await self._tools_for(session)
+
+            def clean(text: str) -> str:
+                if text.startswith("data:image/"):
+                    return scrub_image_data_url(values, text)
+                text = re.sub(r"(?i)hypergravity://pair\?\S+", "...", text)
+                return without_secrets(values.out_of(text))
+
+            # Include user messages, tool results, nested arguments and schema names.
+            client, model = self.places.model_client(session.model_id)
+            body = self._scrub_json_value(session.id, {
+                "version": model_wire.VERSION, "model_id": model["id"], "messages": write_out(),
+                "tools": tools, "effort": session.reasoning_effort, "context_length": session.context_length,
+            }, clean)
+            if body.get("model_id") != model["id"]:
+                raise AgentProblem(answers.UNAVAILABLE)
+            if self._rt(session.id).timeline:
+                self._rt(session.id).timeline.mark("prompt")
+            async with aclosing(answers.borrow(client, body)) as events:
+                async for event in events:
+                    yield event
+            return
         audio_arg = (
             {"audio": audio}
             if audio and self._lmstudio_supports_audio()
@@ -4936,7 +4975,7 @@ class AgentRunner:
     async def get_ready(self, session: SessionSummary, *, is_new: bool = False, live: bool = False) -> str:
         """Somebody types a message in this session, or in one that `is_new` and only made up so far. A model on this
         Mac gets ready for it. See `LocalModels.get_ready` for the answer."""
-        if session.agent_id != LOCAL_AGENT or (not is_new and self._rt(session.id).active_run_id):
+        if session.agent_id != LOCAL_AGENT or model_wire.borrowed(session.model_id) or (not is_new and self._rt(session.id).active_run_id):
             return ""
         await self.lmstudio.look_for(session.model_id)
         ready = getattr(self.lmstudio, "get_ready", None)
@@ -5315,9 +5354,10 @@ class AgentRunner:
                             looking = FirstLook(self, session, steers or history[-1:])
                     try:
                         # Our own engines load the model when it is this session's turn.
-                        await self.lmstudio.look_for(session.model_id)
-                        if not self.lmstudio.is_ours(session.model_id):
-                            await self._ensure_model_loaded(session)
+                        if not model_wire.borrowed(session.model_id):
+                            await self.lmstudio.look_for(session.model_id)
+                            if not self.lmstudio.is_ours(session.model_id):
+                                await self._ensure_model_loaded(session)
                         if rt.timeline:
                             rt.timeline.mark("ready")
                         if looking:
@@ -5411,7 +5451,8 @@ class AgentRunner:
                     current_assistant = None
 
                     # Some models end a turn without a word although the work is not done.
-                    if outcome == "empty" and empty_replies < MAX_EMPTY_REPLIES:
+                    if (outcome == "empty" and empty_replies < MAX_EMPTY_REPLIES
+                            and not model_wire.borrowed(session.model_id)):
                         empty_replies += 1
                         continue
 

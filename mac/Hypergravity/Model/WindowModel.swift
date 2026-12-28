@@ -817,7 +817,7 @@ final class WindowModel {
         canSendFromStart(
             suggestedWorker: app.suggestedWorker,
             selectedDownload: selectedDownload(in: app),
-            models: app.models,
+            models: app.chooserModels,
             agents: app.agents,
             modelsLoaded: app.modelsWork?.hasLoaded ?? true,
             isConnected: app.isConnected
@@ -826,7 +826,7 @@ final class WindowModel {
 
     /// Nobody can work yet, but the message can be written and waits.
     func canWait(_ app: AppModel) -> Bool {
-        !startVoice.isBusy && startVoice.state.attachedClip == nil && new.isReady && !isStarting && queuedStart == nil
+        new.worker?.lender == nil && !startVoice.isBusy && startVoice.state.attachedClip == nil && new.isReady && !isStarting && queuedStart == nil
             && (!app.isConnected || app.suggestedWorker == nil) && selectedDownload(in: app) == nil
     }
 

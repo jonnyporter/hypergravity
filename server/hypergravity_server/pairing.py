@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import io
+import platform
 from urllib.parse import quote, urlencode
 
 import segno
 
-from . import __version__
+from . import __version__, model_wire
 from .config import ServerConfig, get_hostname
 from .devices import INVITATION_SECONDS, Devices
 
 
-def identity(cfg: ServerConfig) -> dict[str, str]:
+def identity(cfg: ServerConfig) -> dict[str, str | int]:
     """Who answers here. Told to everybody on this Mac, so nothing in it is a secret."""
     return {
         "status": "ok",
@@ -20,6 +21,9 @@ def identity(cfg: ServerConfig) -> dict[str, str]:
         "server_id": cfg.server_id,
         "hostname": get_hostname(),
         "version": __version__,
+        "os": platform.system().lower(),
+        "arch": platform.machine().lower(),
+        "model_stream": model_wire.VERSION,
     }
 
 

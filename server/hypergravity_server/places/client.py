@@ -454,7 +454,7 @@ class MacClient:
         self._reader_task: asyncio.Task[None] | None = None
         self._ping_task: asyncio.Task[None] | None = None
         self._background_tasks: set[asyncio.Task[None]] = set()
-        self._heard = time.monotonic()
+        self._sent = self._heard = time.monotonic()
         self._asked: float | None = None
         self._last = 0
         self._streams: dict[int, _StreamState] = {}
@@ -569,7 +569,7 @@ class MacClient:
         self._line = line
         self._noise = channel
         self._route = route
-        self._heard = time.monotonic()
+        self._sent = self._heard = time.monotonic()
         self._asked = None
         self._last = 0
         self._put(b"N", 0, json.dumps(self._about).encode("utf-8"))
@@ -628,7 +628,8 @@ class MacClient:
     async def _ping_loop(self, line: ClientLine) -> None:
         try:
             while self._line is line:
-                quiet = time.monotonic() - self._heard
+                # A long stream of words keeps us awake, but the server also needs to hear from us.
+                quiet = time.monotonic() - min(self._sent, self._heard)
                 if quiet < self._quiet_seconds:
                     await asyncio.sleep(self._quiet_seconds - quiet)
                     continue
@@ -655,6 +656,7 @@ class MacClient:
         except (ValueError, NoiseError):
             self._lost(line, MacChannelError("Packet could not be sealed.", kind="ended"))
             return
+        self._sent = time.monotonic()
         line.write(packet)
 
     def _came(self, packet: bytes, current: ClientLine) -> bool:

@@ -363,6 +363,7 @@ _ROUTES = {
     "DELETE /api/places/{place_id}": _HERE,
     "POST /api/places/{place_id}/ports": 422,
     "DELETE /api/places/{place_id}/ports/{tunnel_id}": 404,
+    "WS /ws/models/answer": 101,
     "WS /ws/places/tunnel/{port}": 4400,
     "GET /api/terminals": 403,
     "POST /api/agents/{id}/install": 403,

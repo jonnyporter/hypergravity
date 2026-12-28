@@ -101,6 +101,8 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
     let repo: String?
     var downloadID: String?
     var helper: ModelHelper?
+    var computer: String?
+    var borrowedEfforts: [ReasoningEffort]?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -134,6 +136,8 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
         case repo
         case downloadID = "download_id"
         case helper
+        case computer = "place_name"
+        case borrowedEfforts = "efforts"
     }
 
     init(
@@ -251,6 +255,10 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
         repo = c.kindly(.repo)
         downloadID = c.kindly(.downloadID)
         helper = c.kindly(.helper)
+        if Worker(modelID: id).lender != nil {
+            computer = c.kindly(.computer)
+            borrowedEfforts = ReasoningEffort.unique(c.kindly(all: .borrowedEfforts))
+        }
     }
 
     var formattedSize: String {

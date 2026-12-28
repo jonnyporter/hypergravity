@@ -514,7 +514,7 @@ extension WindowModel {
         guard let worker = new.worker ?? app.suggestedWorker,
               AppModel.isWorkerStartable(
                   worker,
-                  models: app.models,
+                  models: app.chooserModels,
                   agents: app.agents,
                   modelsLoaded: app.modelsWork?.hasLoaded ?? true
               ) else {
