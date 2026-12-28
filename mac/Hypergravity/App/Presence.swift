@@ -106,7 +106,11 @@ final class Presence {
         }
     }
 
-    private func changed(_ name: Notification.Name) {
+    func changed(_ name: Notification.Name) {
+        if name == NSWorkspace.didWakeNotification {
+            desk.app.refresh(all: true)
+            desk.app.refreshNotificationPermission()
+        }
         screen.update(name)
         screenChanged(screen.locked, screen.asleep)
         Task { [weak self] in await self?.tick() }
