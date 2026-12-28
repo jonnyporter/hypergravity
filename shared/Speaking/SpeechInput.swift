@@ -782,6 +782,10 @@ final class SpeechInput: ObservableObject {
         do {
             if !engine.inputNode.isVoiceProcessingEnabled {
                 try engine.inputNode.setVoiceProcessingEnabled(true)
+                // The microphone stays open. Music and the reading keep their loudness.
+                engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(
+                    enableAdvancedDucking: false, duckingLevel: .min
+                )
             }
             liveEngine = engine
             return engine
@@ -868,11 +872,28 @@ final class SpeechInput: ObservableObject {
         request: SFSpeechAudioBufferRecognitionRequest,
         onEnergy: @escaping @Sendable (Float) -> Void
     ) {
+        let one = inputNode.isVoiceProcessingEnabled ? voiceChannel(of: format) : nil
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            request.append(buffer)
             onEnergy(bufferRMS(buffer))
+            guard let voice = one.map({ firstChannel(of: buffer, as: $0) }) ?? buffer else { return }
+            request.append(voice)
         }
+    }
+
+    /// With voice processing a Mac hands over all its microphones side by side, and only the first channel is the cleaned voice.
+    nonisolated static func voiceChannel(of format: AVAudioFormat) -> AVAudioFormat? {
+        guard format.channelCount > 1 else { return nil }
+        return AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false)
+    }
+
+    nonisolated static func firstChannel(of buffer: AVAudioPCMBuffer, as format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        guard let from = buffer.floatChannelData?[0],
+              let one = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
+              let to = one.floatChannelData?[0] else { return nil }
+        for frame in 0..<Int(buffer.frameLength) { to[frame] = from[frame * buffer.stride] }
+        one.frameLength = buffer.frameLength
+        return one
     }
 
     #if compiler(>=6.2)
@@ -884,15 +905,16 @@ final class SpeechInput: ObservableObject {
         continuation: AsyncStream<AnalyzerInput>.Continuation,
         onEnergy: @escaping @Sendable (Float) -> Void
     ) -> Bool {
-        let converter = (inputFormat == targetFormat)
-            ? nil
-            : AVAudioConverter(from: inputFormat, to: targetFormat)
-        if inputFormat != targetFormat && converter == nil {
+        let one = inputNode.isVoiceProcessingEnabled ? voiceChannel(of: inputFormat) : nil
+        let heard = one ?? inputFormat
+        let converter = heard == targetFormat ? nil : AVAudioConverter(from: heard, to: targetFormat)
+        if heard != targetFormat && converter == nil {
             return false
         }
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
             onEnergy(bufferRMS(buffer))
+            guard let buffer = one.map({ firstChannel(of: buffer, as: $0) }) ?? buffer else { return }
             if let converter {
                 guard let converted = convertBuffer(buffer, using: converter, to: targetFormat) else {
                     return

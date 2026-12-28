@@ -1,3 +1,4 @@
+import AVFAudio
 import Foundation
 import XCTest
 
@@ -128,6 +129,53 @@ final class SlingshotEarTests: XCTestCase {
         XCTAssertEqual(stopped, 1)
         XCTAssertFalse(mic.isListening)
         XCTAssertEqual(mic.starts, 1)
+    }
+
+    /// Music, a fan or a video in the room: the level never falls, only the words stand still.
+    func testARoomThatIsNeverQuietStillSendsAndStops() async {
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var sent: [String] = [], stopped = 0, talks = 0
+        ear.sent = { sent.append($0) }
+        ear.stopped = { stopped += 1 }
+        ear.talks = { talks += 1 }
+        await mic.ready(ear)
+        for _ in 0..<40 { mic.pause(0.1, rms: 0.09) }
+        XCTAssertEqual(talks, 0)
+        for words in ["Open", "Open my", "Open my calendar"] {
+            mic.onSegment?(words, false)
+            for _ in 0..<9 { mic.pause(0.1, rms: 0.09) }
+            XCTAssertTrue(sent.isEmpty, words)
+        }
+        XCTAssertEqual(talks, 3)
+        for _ in 0..<10 { mic.pause(0.1, rms: 0.09) }
+        XCTAssertEqual(sent, ["Open my calendar"])
+        mic.onSegment?("Open my calendar", true)
+        mic.onSegment?("Write to", false)
+        for _ in 0..<24 { mic.pause(0.1, rms: 0.09) }
+        XCTAssertEqual(sent.count, 1)
+        for _ in 0..<4 { mic.pause(0.1, rms: 0.09) }
+        XCTAssertEqual(sent, ["Open my calendar", "Write to"])
+        mic.onSegment?("Write to", true)
+        mic.onSegment?("Stop", false)
+        for _ in 0..<6 { mic.pause(0.1, rms: 0.09) }
+        XCTAssertEqual(stopped, 1)
+        XCTAssertEqual(sent.count, 2)
+        ear.stop()
+    }
+
+    func testOnlyTheCleanedChannelOfManyIsHeard() throws {
+        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 5))
+        let many = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: false, channelLayout: layout)
+        let one = try XCTUnwrap(SpeechInput.voiceChannel(of: many))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: many, frameCapacity: 480))
+        buffer.frameLength = 480
+        for channel in 0..<5 { for frame in 0..<480 { buffer.floatChannelData?[channel][frame] = channel == 0 ? 0.25 : -0.9 } }
+        let voice = try XCTUnwrap(SpeechInput.firstChannel(of: buffer, as: one))
+        XCTAssertEqual(voice.format.channelCount, 1)
+        XCTAssertEqual(voice.frameLength, 480)
+        XCTAssertTrue((0..<480).allSatisfy { voice.floatChannelData?[0][$0] == 0.25 })
+        XCTAssertNil(SpeechInput.voiceChannel(of: one))
     }
 
     func testDeviceChangeStalledInputAndRecognizerEnd() async {

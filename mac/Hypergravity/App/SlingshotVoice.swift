@@ -86,7 +86,7 @@ final class SlingshotReader {
     }
 
     func connect(_ ear: SlingshotEar) {
-        ear.energy = { [weak self] in self?.interrupt() }
+        ear.talks = { [weak self] in self?.interrupt() }
         ear.isEcho = { [weak self] words in self?.repeats(words) == true }
     }
 
@@ -116,7 +116,23 @@ final class SlingshotReader {
         let words = SlingshotPause.words(transcript)
         guard !words.isEmpty else { return false }
         if ["zh", "ja"].contains(AppLanguage.current) { return recent.contains(words) }
-        return " \(recent) ".contains(" \(words) ")
+        return " \(recent) ".contains(" \(words) ") || isMisheard(words)
+    }
+
+    /// The microphone can hear the reading a little wrong. Three words out of four in the same order are still the reading.
+    private func isMisheard(_ words: String) -> Bool {
+        let heard = words.split(separator: " "), said = recent.split(separator: " ").suffix(30)
+        guard heard.count >= 4, heard.count <= said.count + 4 else { return false }
+        var row = Array(repeating: 0, count: heard.count + 1)
+        for word in said {
+            var before = 0
+            for i in heard.indices {
+                let above = row[i + 1]
+                row[i + 1] = word == heard[i] ? before + 1 : max(above, row[i])
+                before = above
+            }
+        }
+        return row[heard.count] * 4 >= heard.count * 3
     }
 
     func forget() {

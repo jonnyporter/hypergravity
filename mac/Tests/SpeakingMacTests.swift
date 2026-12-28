@@ -339,9 +339,13 @@ final class SpeakingMacTests: XCTestCase {
         mic.onSegment?("I found", false)
         XCTAssertTrue(ear.partial.isEmpty)
         mic.pause(0.01, rms: 0.08)
-        XCTAssertFalse(output.isSpeaking)
+        XCTAssertTrue(output.isSpeaking, "The reading itself can be that sound.")
         mic.onSegment?("I found it", true)
         mic.pause(0.9)
+        XCTAssertTrue(tasks.isEmpty)
+        mic.onSegment?("No", false)
+        XCTAssertFalse(output.isSpeaking)
+        mic.onSegment?("", true)
         XCTAssertTrue(tasks.isEmpty)
         mic.onSegment?("Find another one", true)
         mic.pause(0.8)
@@ -353,6 +357,21 @@ final class SpeakingMacTests: XCTestCase {
         mic.pause(0.8)
         XCTAssertEqual(tasks.last, "I found it")
         ear.stop()
+    }
+
+    func testAReadingHeardALittleWrongIsNotATask() {
+        let (_, _, _, output, playback) = makeModel()
+        let reader = SlingshotReader()
+        reader.begin(after: nil)
+        let answer = ChatMessage(id: "a", sessionID: "s", role: .assistant, content: "I added all three receipts to the travel sheet.")
+        reader.update(answer, in: "s", enabled: true, playback: playback)
+        XCTAssertTrue(output.isSpeaking)
+        XCTAssertTrue(reader.repeats("I had it all three receipts to the travel"))
+        XCTAssertTrue(reader.repeats("added all tree receipts to the"))
+        for words in ["Now add the hotel", "Delete all three", "Open the travel sheet and make it green", "Send it to me"] {
+            XCTAssertFalse(reader.repeats(words), words)
+        }
+        reader.forget()
     }
 
     func testSpeakingOverAQuestionStillAllowsTheResultToBeRead() {
