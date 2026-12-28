@@ -238,6 +238,36 @@ async def test_only_a_group_was_opened(begin: Any, stage: Stage, monkeypatch: py
     assert not session.computer.desk(session.id).unconfirmed
 
 
+async def test_an_open_group_that_closes_is_no_choice_either(
+    begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = ScriptedModel(("app_press", {"thing": "e24"}), "The cool look is applied.")
+    monkeypatch.setattr(model, "is_ours", lambda _: True)
+    session = await begin(model)
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    ask = session.computer.hands.ask
+
+    async def group(what: str, **given: Any) -> dict[str, Any]:
+        answer = await ask(what, **given)
+        look = answer.get("state") if what == "press" else answer
+        if look and "things" in look:
+            item = next(t for t in look["things"] if t["n"] == 24)
+            item["states"] = ["closed" if what == "press" else "open"]
+            if what == "press":
+                answer["changed"] = True
+            else:
+                look["things"] += [dict(item, name=name, n=n, states=[]) for n, name in enumerate(["Cool", "Warm"], 77)]
+        return answer
+
+    monkeypatch.setattr(session.computer.hands, "ask", group)
+    await session.says("Change the look")
+    assert await session.done() == "completed"
+    call, = await session.calls()
+    assert call.output.startswith("OK The list closed. Nothing was chosen.")
+    assert [e["delta"] for e in session.of("content_delta")] == [words.LIST_CLOSED]
+
+
 async def test_the_next_step_can_confirm_a_choice_in_the_list(
     begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

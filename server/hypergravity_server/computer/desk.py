@@ -58,6 +58,7 @@ _PAUSE = 1.0
 _LOOK_AGAIN = 1.5
 _MOST_TRIES = 4
 _OPENED = "A list opened. No choice is confirmed. Choose from the new items below or ask which one."  # words: draft
+_CLOSED = "The list closed. Nothing was chosen. Press it again to see its choices."  # words: draft
 _UNCHECKED = "The check in then was not met. Do not claim success or repeat the same step."  # words: draft
 # After so many times no, one after the other, nothing more is asked before the person says something themselves.
 _MOST_NOES = 3
@@ -843,6 +844,10 @@ class Desk:
                 done.unconfirmed = words.LIST_OPEN
                 if not self._in_plan:
                     done.text = f"OK {self._opened()}\n{done.text}"
+            elif sure and done.status == "OK" and (after := answer.get("state")) and opened_list(after, look, number):
+                # It was open already. A model that takes the group for a look closes it and calls that done.
+                self._options.clear()
+                done.unconfirmed, done.text = words.LIST_CLOSED, f"OK {_CLOSED}\n{done.text}"
             elif number in self._options and done.status == "OK" and sure:
                 self._options.clear()
                 self.unconfirmed = ""

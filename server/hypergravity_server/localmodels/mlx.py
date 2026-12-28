@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
+from ..computer.tools import LOCAL_LIVE
 from ..config import GIB
 from ..conversation import PictureFromTool, beginnings
 from ..lmstudio import StreamEvent, assemble_tool_calls
@@ -317,12 +318,14 @@ class MlxEngine(Engine):
         # and make it read all the steps since the person's last question again.
         if self.found.family in ("qwen3_5", "qwen3_5_moe") and "preserve_thinking" in self._template:
             messages = [dict(m, role="tool") if isinstance(m, PictureFromTool) else m for m in messages]
-        # The worker also takes a `thought_limit`. In a real window with a hundred things 600 tokens cut
-        # nearly every thought in the middle, and one call came out as text. So nobody sets it yet.
+        # A person who speaks to their Mac waits for the first step. 600 tokens cut good thoughts in a real
+        # window with a hundred things. This many only a thought has that no longer gets anywhere.
+        is_live = messages[0]["role"] == "system" and messages[0]["content"] == LOCAL_LIVE
         return {
             "messages": messages, "tools": tools, "settings": thinking.settings_for(self._template, effort),
             # What other conversations begin with too. It marks the ends of that.
             "begins": beginnings(messages) if messages[0]["role"] == "system" else [[question]],
+            **({"thought_limit": 1500} if is_live else {}),
         }
 
     # --- What it holds ---

@@ -25,6 +25,7 @@ from .looks import cut
 Title = Sentence = Button = Line = str
 
 LIST_OPEN: Sentence = "A list opened. Which option would you like?"  # words: draft
+LIST_CLOSED: Sentence = "The list closed and nothing was chosen. Which option would you like?"  # words: draft
 UNCONFIRMED: Sentence = "I couldn’t confirm the change in the window."  # words: draft
 NO_CALL: Sentence = "I couldn’t make that step clear enough to run."  # words: draft
 

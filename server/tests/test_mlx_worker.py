@@ -775,6 +775,18 @@ def test_repeated_answer_ends_with_a_sentence_even_after_a_loop(first_thought: b
     assert bench.do({"do": "save", "file": ""})[-1]["why"] == "missing"
 
 
+def test_a_thought_that_names_things_goes_in_circles_too() -> None:
+    circle = 'Wait, "03_Harbor.jpg" (e3).\nThey want more light.\n"Warm / Soft" (e44).\n\nI will press "Warm / Soft" (e44).\n\n'
+    first = 'The panel has "Warm / Soft" (e44) and "Cold" (e45).\n\n'
+    bench = Bench(lambda prompt: "Blue.<|im_end|>" if prompt.endswith("</think>\n\n") else first + circle * 200)
+    reply = message_of(bench.answer(_WISH))
+    assert reply["content"] == "Blue." and reply["reasoning_content"].count("Harbor") <= 2
+    # A list of alike lines is no circle, and three times the same is not one yet.
+    rows = "".join(f'"Row {n % 7}" (e{n}).\n' for n in range(300)) + circle * 3
+    bench = Bench(lambda prompt: first + rows + "Done.\n</think>\n\nBlue.<|im_end|>")
+    assert message_of(bench.answer(_WISH))["reasoning_content"].count("Row") == 300
+
+
 def test_the_same_sentence_fifty_times_when_somebody_wants_it() -> None:
     wanted = "I will read the whole sentence again.\n" * 50
     bench = Bench(lambda prompt: "Done.\n</think>\n\n" + wanted + "<|im_end|>")
