@@ -28,6 +28,22 @@ struct RequestPageTests {
         #expect(RequestPageWork.fileName(String(repeating: "word ", count: 40)).count < 66)
     }
 
+    @Test func aLateWebFailureCannotCoverTheNewPage() async throws {
+        let page = RequestPageWork(title: "Changes") {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try Data("change".utf8).write(to: file)
+            return file
+        }
+        await page.load()
+        let first = try #require(page.file)
+        page.failedToDraw(first)
+        #expect(page.problem == Copy.Docs.previewNotShown)
+        await page.load()
+        page.failedToDraw(first)
+        #expect(page.problem == nil)
+        #expect(page.file != first)
+    }
+
     @Test func aPageIsKeptUntilTheNextOneIsThere() async throws {
         var answers: [Result<String, Error>] = [
             .success("one"), .failure(APIError.serverError(statusCode: 409, message: "No changes.")), .success("two"),

@@ -12,19 +12,26 @@ final class RequestPageWindowTests: XCTestCase {
     override func tearDown() async throws { windows = [] }
 
     private func shown(_ html: String, width: CGFloat = 900, opened: @escaping (URL) -> Void = { _ in }) async throws -> WKWebView {
-        let page = RequestPageWork(title: "Title") {
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let temp = ProcessInfo.processInfo.environment["HG_PAGE_PICTURES"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.temporaryDirectory
+        let page = RequestPageWork(title: "Title", temporaryDirectory: temp) {
+            let file = temp.appendingPathComponent(UUID().uuidString)
             try Data(html.utf8).write(to: file)
             return file
         }
         await page.load()
+        XCTAssertNil(page.problem)
+        _ = try XCTUnwrap(page.file)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1500), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = NSHostingView(rootView: RequestPageView(page: page, openURL: opened).frame(width: width, height: 1500))
         windows.append(window)
+        XCTAssertFalse(window.isVisible)
         window.contentView?.layoutSubtreeIfNeeded()
+        window.contentView?.displayIfNeeded()
         for _ in 0..<200 {
+            window.contentView?.layoutSubtreeIfNeeded()
             if let view = window.contentView.flatMap(web), !view.isLoading, view.url != nil { return view }
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -55,16 +62,38 @@ final class RequestPageWindowTests: XCTestCase {
         let told = ProcessInfo.processInfo.environment
         guard let name = told["HG_PAGE_FILE"], let folder = told["HG_PAGE_PICTURES"] else { throw XCTSkip("No page was given.") }
         let html = try String(contentsOfFile: name, encoding: .utf8)
-        for width in [1180.0, 393] {
+        for width in [320.0, 390, 820, 1440, 1180, 393] {
             let view = try await shown(html, width: width)
+            if told["HG_BOOK_VARIANT"] == "large" { view.pageZoom = 1.35 }
             try await Task.sleep(for: .milliseconds(600))
             let facts = try await view.evaluateJavaScript("[document.documentElement.scrollWidth, document.querySelectorAll('button').length, document.fonts.size, getComputedStyle(document.body).fontFamily].join(' | ')")
             print("page \(width):", facts ?? "nothing")
+            let fits = try await view.evaluateJavaScript("""
+            document.documentElement.scrollWidth <= window.innerWidth + 1 &&
+            Array.from(document.querySelectorAll('.tile-orbit + .tile-name')).every(name =>
+                name.getBoundingClientRect().right <= name.previousElementSibling.getBoundingClientRect().left)
+            """)
+            XCTAssertEqual(fits as? Bool, true)
             let settings = WKSnapshotConfiguration()
             settings.afterScreenUpdates = true
             let picture = try await view.takeSnapshot(configuration: settings)
             let data = try XCTUnwrap(picture.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:]))
             try data.write(to: URL(fileURLWithPath: folder).appendingPathComponent("page-\(Int(width)).png"))
+            let toggles = try await view.evaluateJavaScript("""
+            (() => {
+                const map = document.querySelector('.gravity-stage')
+                const list = document.querySelector('.file-list-groups')
+                if (!map && !list) return true
+                const [first, second] = document.querySelectorAll('#map-heading + .seg-group button')
+                const visible = node => node.getClientRects().length > 0
+                if (!visible(map) || visible(list)) return false
+                second.click()
+                if (visible(map) || !visible(list)) return false
+                first.click()
+                return visible(map) && !visible(list)
+            })()
+            """)
+            XCTAssertEqual(toggles as? Bool, true)
         }
     }
 }

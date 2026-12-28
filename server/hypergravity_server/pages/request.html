@@ -84,6 +84,10 @@
       box-sizing: border-box;
     }
 
+    [hidden] {
+      display: none !important;
+    }
+
     html {
       background: var(--bg);
       color: var(--text);
@@ -983,6 +987,10 @@
       -webkit-box-orient: vertical;
       overflow: hidden;
       max-width: 100%;
+    }
+
+    .tile-orbit + .tile-name {
+      max-width: calc(100% - 18px);
     }
 
     .mass-tile[data-heavy="2"] .tile-name {
@@ -4661,7 +4669,8 @@
             chunk.el = chunkEl;
             chunkMap.set(chunkEl, chunk);
             if (chunkObserver) chunkObserver.observe(chunkEl);
-            else mountChunk(chunk);
+            // A short review can be read even before the first scroll or paint.
+            if (!chunkObserver || (!fm.collapsed && mountedLineTotal < CHUNK_SIZE)) mountChunk(chunk);
             body.appendChild(chunkEl);
           }
           if (fm.totalItems > 24) {
@@ -4898,18 +4907,18 @@
       applyFilters();
 
       if (typeof ResizeObserver !== "undefined") {
-        let mapWidth = 0;
+        let mapWidth = ui.mapStage?.clientWidth || 0;
         let resizeRaf = 0;
         const ro = new ResizeObserver(() => {
+          if (ui.mapStage && !ui.mapStage.hidden) {
+            const w = ui.mapStage.clientWidth;
+            if (Math.abs(w - mapWidth) >= 8) {
+              mapWidth = w;
+              renderMapAndList();
+            }
+          }
           window.cancelAnimationFrame(resizeRaf);
           resizeRaf = window.requestAnimationFrame(() => {
-            if (ui.mapStage && !ui.mapStage.hidden) {
-              const w = ui.mapStage.clientWidth;
-              if (Math.abs(w - mapWidth) >= 8) {
-                mapWidth = w;
-                renderMapAndList();
-              }
-            }
             if (ui.touchDiagrams.length > 0) redrawAllTouches();
           });
         });

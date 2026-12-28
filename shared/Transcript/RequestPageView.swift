@@ -18,10 +18,12 @@ final class RequestPageWork: ObservableObject {
     private let name: String
     private let fetch: () async throws -> URL
     private var folder: URL?
+    private let temporaryDirectory: URL
 
-    init(title: String, fetch: @escaping () async throws -> URL) {
+    init(title: String, temporaryDirectory: URL = FileManager.default.temporaryDirectory, fetch: @escaping () async throws -> URL) {
         name = Self.fileName(title)
         self.fetch = fetch
+        self.temporaryDirectory = temporaryDirectory
     }
 
     convenience init(sessionID: String, title: String, client: APIClient) {
@@ -40,10 +42,15 @@ final class RequestPageWork: ObservableObject {
         defer { isLoading = false }
         do {
             let fetched = try await fetch()
-            let place = FileManager.default.temporaryDirectory.appendingPathComponent("hg-page-\(UUID().uuidString)", isDirectory: true)
+            let place = temporaryDirectory.appendingPathComponent("hg-page-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: place, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             let kept = place.appendingPathComponent(name)
-            try FileManager.default.moveItem(at: fetched, to: kept)
+            do {
+                try FileManager.default.moveItem(at: fetched, to: kept)
+            } catch {
+                try? FileManager.default.removeItem(at: place)
+                throw error
+            }
             let before = folder
             folder = place
             file = kept
@@ -54,6 +61,11 @@ final class RequestPageWork: ObservableObject {
             let isMissing = (error as? APIError)?.isMissingRoute == true
             problem = isMissing ? Copy.PullRequest.noDetails : error.localizedDescription
         }
+    }
+
+    func failedToDraw(_ url: URL) {
+        guard file == url, problem == nil else { return }
+        problem = Copy.Docs.previewNotShown
     }
 
     /// What somebody sees who gets the file. Letters and digits of any language stay.
@@ -102,13 +114,17 @@ struct RequestPageView: View {
             }
             ZStack(alignment: .topLeading) {
                 if let file = page.file {
-                    RequestPageWeb(file: file, isDrawn: $isDrawn, openURL: openURL)
+                    RequestPageWeb(file: file, isDrawn: $isDrawn, openURL: openURL, onFailure: page.failedToDraw)
                         .opacity(isDrawn ? 1 : 0)
+                        .task(id: file) {
+                            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                            if !isDrawn { page.failedToDraw(file) }
+                        }
                 }
                 if page.problem == nil, page.file == nil || !isDrawn {
                     HStack(spacing: 12) {
                         TurningArc(size: 16, lineWidth: 1.8)
-                        Text(Copy.PullRequest.loading).type(.row).foregroundStyle(HG.muted)
+                        Text(Copy.Docs.loadingPreview).type(.row).foregroundStyle(HG.muted)
                     }
                     .padding(Space.side)
                     .accessibilityElement(children: .combine)
@@ -125,11 +141,12 @@ private struct RequestPageWeb {
     let file: URL
     @Binding var isDrawn: Bool
     let openURL: (URL) -> Void
+    let onFailure: (URL) -> Void
 
     private static let store = UUID(uuidString: "6C0C4D3B-9A5E-4B0E-8D59-3A6D1E0F7B21")!
 
     @MainActor
-    func makeCoordinator() -> Coordinator { Coordinator(file: file, isDrawn: $isDrawn, openURL: openURL) }
+    func makeCoordinator() -> Coordinator { Coordinator(file: file, isDrawn: $isDrawn, openURL: openURL, onFailure: onFailure) }
 
     @MainActor
     fileprivate func make(_ coordinator: Coordinator) -> WKWebView {
@@ -150,7 +167,7 @@ private struct RequestPageWeb {
         view.underPageBackgroundColor = UIColor(HG.background)
         view.isFindInteractionEnabled = true
         #endif
-        view.load(URLRequest(url: RequestPageAddress.page))
+        coordinator.load(view)
         return view
     }
 
@@ -159,7 +176,7 @@ private struct RequestPageWeb {
         coordinator.openURL = openURL
         guard coordinator.file != file else { return }
         coordinator.file = file
-        view.load(URLRequest(url: RequestPageAddress.page))
+        coordinator.load(view)
     }
 
     @MainActor
@@ -167,11 +184,18 @@ private struct RequestPageWeb {
         var file: URL
         var openURL: (URL) -> Void
         private let isDrawn: Binding<Bool>
+        private let onFailure: (URL) -> Void
+        private var loading: WKNavigation?
 
-        init(file: URL, isDrawn: Binding<Bool>, openURL: @escaping (URL) -> Void) {
+        init(file: URL, isDrawn: Binding<Bool>, openURL: @escaping (URL) -> Void, onFailure: @escaping (URL) -> Void) {
             self.file = file
             self.isDrawn = isDrawn
             self.openURL = openURL
+            self.onFailure = onFailure
+        }
+
+        func load(_ view: WKWebView) {
+            loading = view.load(URLRequest(url: RequestPageAddress.page))
         }
 
         func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
@@ -202,10 +226,24 @@ private struct RequestPageWeb {
             return .cancel
         }
 
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { isDrawn.wrappedValue = true }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard navigation === loading else { return }
+            loading = nil
+            isDrawn.wrappedValue = true
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            self.webView(webView, didFail: navigation, withError: error)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            guard navigation === loading, !error.isCancellation else { return }
+            loading = nil
+            onFailure(file)
+        }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            webView.load(URLRequest(url: RequestPageAddress.page))
+            if loading != nil { onFailure(file) } else { load(webView) }
         }
     }
 }
