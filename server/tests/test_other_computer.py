@@ -93,11 +93,13 @@ async def probe(path: Path, fields: dict[str, str], expected: str, code: int) ->
 
 @pytest.mark.parametrize("relay", [True, False])
 async def test_probe(tmp_path: Path, relay: bool) -> None:
+    loaded: bool | str = True
+
     async def app(scope: Any, receive: Any, send: Any) -> None:
         routes = {
             "/health": {"server_id": "box", "hostname": "Tower", "version": "1", "os": "windows", "model_stream": 1},
             "/api/devices/me": {"rights": scope["rights"]},
-            "/api/models": {"models": [{"id": "m", "display_name": "Model", "loaded": True}]},
+            "/api/models": {"models": [{"id": "m", "display_name": "Model", "loaded": loaded}]},
         }
         if scope["type"] == "http":
             await _answer(send, json.dumps(routes[scope["path"]]).encode())
@@ -120,6 +122,9 @@ async def test_probe(tmp_path: Path, relay: bool) -> None:
         for rights, expected, code in (("all", "answer passed", 0), ("look", "rights", 1)):
             fields["invite"] = peer.book.invite(kind="mac", rights=rights)
             await probe(tmp_path / "link", fields, expected, code)
+        loaded = "never-echo"
+        fields["invite"] = peer.book.invite(kind="mac", rights="all")
+        await probe(tmp_path / "link", fields, "models[0].loaded", 1)
 
 
 if __name__ == "__main__":

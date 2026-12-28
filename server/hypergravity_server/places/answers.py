@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import aclosing, suppress
 from dataclasses import asdict
@@ -15,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .. import model_wire as wire
 from ..config import is_local_lm_studio_url
 from ..lmstudio import AccumulatedToolCall, LMStudioClient, LMStudioError, StreamEvent
+from ..localmodels.finish import finish
 from ..models import ContextLength
 from ..preview.store import _is_valid_image_data_url
 from .client import MacChannelError, MacClient
@@ -89,17 +91,24 @@ async def _answer(ws: WebSocket, lm: LMStudioClient, request: Question) -> None:
         await lm.load_model_streaming(name, context_length=length, progress_cb=loading)
 
     # Native engines load on their own turn. LM Studio takes the length at load time.
-    options: dict[str, Any] = {"effort": request.effort, "context_length": length} if ours else {}
-    answer = lm.stream_chat_completion(
-        model_id=name, messages=request.messages, tools=request.tools or None,
-        temperature=request.temperature, **options,
-    )
-    async with aclosing(answer) as events:  # type: ignore[type-var]
-        async for event in events:
-            await ws.send_json(_encode(event))
-            if event.kind == "done":
-                return
-    await ws.send_json({"kind": "error", "code": "failed"})
+    options: dict[str, Any] = {}
+    if ours:
+        options.update(conversation=uuid.uuid4().hex, effort=request.effort, context_length=length)
+    try:
+        answer = lm.stream_chat_completion(
+            model_id=name, messages=request.messages, tools=request.tools or None,
+            temperature=request.temperature, **options,
+        )
+        async with aclosing(answer) as events:  # type: ignore[type-var]
+            async for event in events:
+                await ws.send_json(_encode(event))
+                if event.kind == "done":
+                    return
+        await ws.send_json({"kind": "error", "code": "failed"})
+    finally:
+        # Do not keep a borrowed prompt as a restorable conversation on this computer.
+        if ours:
+            await finish(lm.forget(options["conversation"]))
 
 
 async def lend(ws: WebSocket, lm: LMStudioClient) -> None:
@@ -161,11 +170,21 @@ async def borrow(client: MacClient, request: dict[str, Any]) -> AsyncIterator[St
     try:
         async with await client.open_ws(wire.PATH) as stream:
             await stream.send_text(json.dumps(request, ensure_ascii=False, allow_nan=False))
+            pending = None
             while True:
                 event = _decode(await stream.receive_json())
-                yield event
-                if event.kind == "done":
+                if event.kind == "tool_calls":
+                    wire.require(pending is None, "second tool_calls")
+                    pending = event
+                elif event.kind == "done":
+                    # Do not offer incomplete calls for approval on a broken or truncated answer.
+                    if pending:
+                        wire.require(event.finish_reason != "length", "finish_reason")
+                        yield pending
+                    yield event
                     return
+                else:
+                    yield event
     except MacChannelError as exc:
         if exc.code == 4403:
             raise LMStudioError(NEEDS_ALL) from None

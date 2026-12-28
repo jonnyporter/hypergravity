@@ -583,7 +583,13 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
 
 extension Array where Element == PlaceInfo {
     var borrowedModels: [ModelInfo] {
-        flatMap(\.models).compactMap(\.borrowed).filter { $0.computer != nil }
+        flatMap { place in
+            place.models.compactMap { model -> ModelInfo? in
+                guard var choice = model.borrowed, choice.computer != nil else { return nil }
+                choice.computerOS = place.os
+                return choice
+            }
+        }
     }
 }
 
@@ -697,7 +703,7 @@ struct PlaceInfo: Codable, Equatable, Identifiable, Sendable {
         var label: String {
             switch self {
             case .local: return Copy.Places.thisMac
-            case .mac: return Copy.Places.pairedMac
+            case .mac: return Copy.Places.pairedComputer
             case .ssh: return Copy.Places.ssh
             case .unknown: return Copy.Places.computer
             }
@@ -841,6 +847,14 @@ struct PlaceInfo: Codable, Equatable, Identifiable, Sendable {
 
     var isReady: Bool { state == .ready }
 
+    var isWindows: Bool { os?.lowercased() == "windows" }
+
+    var computerLabel: String {
+        if isWindows { return Copy.Places.windowsPC }
+        if kind == .mac, let os, ["darwin", "macos"].contains(os.lowercased()) { return Copy.Places.pairedMac }
+        return kind.label
+    }
+
     var routeSummary: String {
         if isLocal { return Copy.Places.here }
         if kind == .ssh {
@@ -849,9 +863,9 @@ struct PlaceInfo: Codable, Equatable, Identifiable, Sendable {
             return kind.label
         }
         if let route {
-            return "\(kind.label), \(Copy.Places.routeLabel(route))"
+            return "\(computerLabel), \(Copy.Places.routeLabel(route))"
         }
-        return state.label ?? kind.label
+        return isWindows ? computerLabel : state.label ?? computerLabel
     }
 
     var disabledReason: String? {
@@ -1607,7 +1621,7 @@ struct PlacePickerModel: Equatable, Sendable {
     }
 
     private func placeMetadataMatches(_ place: PlaceInfo, needle: String) -> Bool {
-        let fields: [String?] = [place.name, place.id, place.host, place.kind.label, place.os, place.arch]
+        let fields: [String?] = [place.name, place.id, place.host, place.computerLabel, place.os, place.arch]
         return fields.contains(where: { $0?.localizedStandardContains(needle) == true })
     }
 

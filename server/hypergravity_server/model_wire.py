@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from typing import Any
@@ -39,11 +40,19 @@ def check_event(event: Any) -> str:
     elif kind == "tool_calls":
         calls = event.get("tool_calls")
         require(isinstance(calls, list) and bool(calls), "tool_calls")
+        ids = set()
         for n, call in enumerate(calls):
             prefix = f"tool_calls[{n}]"
             require(isinstance(call, dict), prefix)
             for key in ("id", "name", "arguments_json"):
                 string(call, key, prefix + ".")
+            require(call["id"] not in ids, prefix + ".id")
+            ids.add(call["id"])
+            try:
+                args = json.loads(call["arguments_json"])
+            except ValueError:
+                raise WrongField(prefix + ".arguments_json") from None
+            require(isinstance(args, dict), prefix + ".arguments_json")
     elif kind in ("loading", "reading", "speed"):
         figures = event.get("figures")
         require(isinstance(figures, dict), "figures")
@@ -58,7 +67,7 @@ def check_event(event: Any) -> str:
             if key == "progress":
                 require(value <= 1, "figures.progress")
     elif kind == "done":
-        string(event, "finish_reason")
+        require(event.get("finish_reason") in ("stop", "length", "tool_calls"), "finish_reason")
     elif kind == "error":
         string(event, "code")
     else:

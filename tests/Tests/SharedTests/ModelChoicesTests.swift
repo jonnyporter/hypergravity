@@ -25,6 +25,8 @@ struct ModelChoicesTests {
         let active = Worker(modelID: id)
         let choices = choices(.init(models: models), [active])
         #expect(choices.rows.map(\.name).suffix(2) == ["Tower", "Studio"])
+        #expect(choices.row(.computer(host))?.isWindows == true)
+        #expect(choices.rows.last?.isWindows == false)
         #expect(choices.page(.thisMac).choices.map(\.worker.modelID) == ["m"])
         let selected = try #require(choices.page(.computer(host)).choices.first)
         #expect(selected.worker == active && selected.worker.isOnThisMac)

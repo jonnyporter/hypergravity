@@ -267,6 +267,8 @@ def _parse_version_tuple(raw: str | None) -> tuple[int, ...] | None:
 
 def _normalize_os(raw: str) -> str:
     lowered = raw.strip().lower()
+    if lowered.startswith(("windows", "mingw", "msys", "cygwin")) or lowered == "win32":
+        return "windows"
     return _OS_ALIASES.get(lowered, lowered or "unknown")
 
 

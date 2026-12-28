@@ -353,6 +353,7 @@ struct ModelChoices: Equatable, Sendable {
         var isLooking = false
         /// What is chosen stands behind this one.
         var holdsChosen = false
+        var isWindows = false
 
         var id: Who { who }
 
@@ -513,7 +514,8 @@ struct ModelChoices: Equatable, Sendable {
             for model in known.models {
                 guard let name = model.computer, let id = Worker(modelID: model.id).lender,
                       shown.insert(id).inserted else { continue }
-                able.append(Row(who: .computer(id), name: name, holdsChosen: held.contains(.computer(id))))
+                able.append(Row(who: .computer(id), name: name, holdsChosen: held.contains(.computer(id)),
+                                isWindows: model.computerOS == "windows"))
             }
         }
         // Signing in is a click, so those come before what has to be installed first.

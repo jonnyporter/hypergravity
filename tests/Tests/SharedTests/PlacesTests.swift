@@ -175,6 +175,21 @@ struct CanonicalRemoteTests {
 // MARK: - Decoding places, devices, moves, and guests
 
 struct PlacesDecodingTests {
+    @Test func aPCOffersModelsButCannotTakeASession() throws {
+        let data = Data("""
+        [{"id":"pc","kind":"mac","name":"Tower","os":"windows","arch":"x86_64","route":"relay","state":"ready"},
+         {"id":"old","kind":"mac","name":"Desk","route":"lan","state":"ready"}]
+        """.utf8)
+        let places = try JSONDecoder().decode([PlaceInfo].self, from: data)
+        let pc = places[0]
+        #expect(pc.isWindows && pc.isReady)
+        #expect(pc.routeSummary == "Windows PC, Via relay")
+        #expect(PlaceDetailFacts.rows(for: pc).first?.value == "Windows PC x86_64")
+        #expect(places[1].computerLabel == Copy.Places.pairedComputer)
+        #expect(!PlacesScreenState.showsMoveAction(placesSupport: .supported, places: [pc], rights: .all))
+        #expect(PlacesScreenState.availableMoveTargets(from: places, currentPlaceID: nil).map(\.id) == ["old"])
+    }
+
     @Test func decodesPlacesResponseKindlyAndTagsModelsAndAgents() throws {
         let json = """
         {

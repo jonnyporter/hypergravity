@@ -13057,7 +13057,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "LM Studio can also run on another Mac on your network."
+            "value": "LM Studio can also run on another computer on your network."
           }
         }
       },
@@ -22026,7 +22026,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pair another Mac or add an SSH computer."
+            "value": "Pair a computer or add one over SSH."
           }
         }
       }
@@ -22060,6 +22060,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Your Mac"
+          }
+        }
+      }
+    },
+    "Places.pairComputer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On the other computer, make a pairing link with Everything selected. Paste it here to use its models."
+          }
+        }
+      }
+    },
+    "Places.windowsPC": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Windows PC"
+          }
+        }
+      }
+    },
+    "Places.windowsLimits": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can use this PC’s models here. Moving sessions and setting up SSH on Windows aren’t available yet."
+          }
+        }
+      }
+    },
+    "Places.pairedComputer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paired computer"
           }
         }
       }
@@ -22191,7 +22235,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uses your SSH config, SSH agent, and host keys. Hypergravity never reads key files."
+            "value": "SSH setup works on macOS and Linux. It uses your SSH config, SSH agent and host keys."
           }
         }
       }
@@ -22785,7 +22829,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for the other Mac"
+            "value": "Waiting for the computer"
           }
         }
       }
@@ -22818,7 +22862,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac"
+            "value": "Computer"
           }
         }
       }
@@ -39488,7 +39532,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copy the pairing link and paste it into Places on the other Mac. Keep it private."
+            "value": "Paste this private link in Places on the other computer. Choose Everything to lend your models."
           }
         }
       },
@@ -39692,7 +39736,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pairing link from another Mac"
+            "value": "Pairing link from another computer"
           }
         }
       },
@@ -53992,7 +54036,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Access for the other Mac"
+            "value": "Computer access"
           }
         }
       }
@@ -54003,7 +54047,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pair another Mac"
+            "value": "Pair a computer"
           }
         }
       }
@@ -54025,7 +54069,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac connected"
+            "value": "Computer connected"
           }
         }
       }

@@ -64,7 +64,7 @@ class Relay:
                     return base64.b64decode(text, validate=True)
                 except ValueError:
                     raise wire.WrongField("relay base64") from None
-            wire.require(json.loads(text).get("online") is not False, "relay host offline")
+            wire.require(parse(text).get("online") is not False, "relay host offline")
 
 
 def key(fields: dict[str, str], name: str) -> bytes:
@@ -75,7 +75,11 @@ def key(fields: dict[str, str], name: str) -> bytes:
 
 @asynccontextmanager
 async def open_line(fields: dict[str, str], route: str) -> AsyncIterator[Line]:
-    url = urlsplit(fields[route])
+    try:
+        url = urlsplit(fields[route])
+        port = url.port
+    except ValueError:
+        raise wire.WrongField(route + " address or port") from None
     wire.require(url.scheme in ("http", "https") and bool(url.hostname) and url.username is None
                  and url.path in ("", "/") and not url.query and not url.fragment, route)
     if route == "relay":
@@ -87,7 +91,7 @@ async def open_line(fields: dict[str, str], route: str) -> AsyncIterator[Line]:
         async with NoRedirect(address, additional_headers=headers, compression=None, close_timeout=1) as ws:
             yield Relay(ws)
     else:
-        port = url.port or (443 if url.scheme == "https" else 80)
+        port = port or (443 if url.scheme == "https" else 80)
         reader, writer = await asyncio.open_connection(url.hostname, port)
         try:
             yield Direct(reader, writer)
@@ -95,7 +99,12 @@ async def open_line(fields: dict[str, str], route: str) -> AsyncIterator[Line]:
             writer.close()
 
 
-def parse(text: str) -> dict[str, Any]:
+def parse(text: str | bytes) -> dict[str, Any]:
+    if isinstance(text, bytes):
+        try:
+            text = text.decode()
+        except UnicodeDecodeError as exc:
+            raise wire.WrongField(f"UTF-8 byte {exc.start}") from None
     try:
         obj = json.loads(text)
     except json.JSONDecodeError as exc:
@@ -139,17 +148,14 @@ class Probe:
             wire.require(len(data) <= LIMIT, "message size")
             await self.put(b"G", (len(part) + 256).to_bytes(4))
             if kind == kinds[-1:]:
-                try:
-                    return parse(data.decode())
-                except UnicodeDecodeError as exc:
-                    raise wire.WrongField(f"UTF-8 byte {exc.start}") from None
+                return parse(bytes(data))
 
     async def get(self, path: str) -> dict[str, Any]:
         print("Checking GET " + path, flush=True)
         self.stream += 1
         await self.put(b"H", json.dumps({"method": "GET", "path": path, "headers": {}, "body": False}).encode())
         _, head = await self.read(b"H")
-        wire.require(parse(head.decode()).get("status") == 200, "status (expected 200)")
+        wire.require(parse(head).get("status") == 200, "status (expected 200)")
         return await self.body(b"DE")
 
     async def run(self, server_id: str) -> None:
@@ -170,12 +176,14 @@ class Probe:
         models = (await self.get("/api/models")).get("models")
         wire.require(isinstance(models, list) and bool(models), "models (need one test model)")
         choices = []
+        seen = set()
         for i, model in enumerate(models):
             prefix = f"models[{i}]"
             wire.require(isinstance(model, dict), prefix)
             wire.string(model, "display_name", prefix + ".")
             model_id = wire.string(model, "id", prefix + ".")
-            wire.require(len(model_id) <= 512, prefix + ".id")
+            wire.require(len(model_id) <= 512 and model_id not in seen, prefix + ".id")
+            seen.add(model_id)
             wire.require(isinstance(model.get("loaded"), bool), prefix + ".loaded")
             if model.get("state", "ready") in ("loaded", "ready", "loading"):
                 choices.append(model_id)
@@ -183,7 +191,8 @@ class Probe:
         print("Checking " + wire.PATH, flush=True)
         self.stream += 1
         await self.put(b"W", wire.PATH.encode())
-        await self.read(b"W")
+        _, ack = await self.read(b"W")
+        wire.require(not ack, "W byte 5")
         request = {"version": wire.VERSION, "model_id": choices[0], "tools": [], "context_length": 0,
                    "messages": [{"role": "user", "content": "Say hello."}], "effort": "", "temperature": 0}
         await self.put(b"T", json.dumps(request).encode())
@@ -202,7 +211,10 @@ class Probe:
 
 
 async def check(file: Path) -> None:
-    parts = urlsplit(file.read_text(encoding="utf-8-sig").strip())
+    try:
+        parts = urlsplit(file.read_text(encoding="utf-8-sig").strip())
+    except (OSError, ValueError):
+        raise wire.WrongField("link file or URI") from None
     wire.require(parts.scheme == "hypergravity" and parts.netloc == "pair", "link scheme or host")
     fields = dict(parse_qsl(parts.query))
     server_id = wire.string(fields, "server_id")

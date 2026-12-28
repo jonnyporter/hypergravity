@@ -57,7 +57,7 @@ class OpenTunnelRequest(BaseModel):
 
 
 def _ssh_status_code(error: SshError) -> int:
-    if error.kind == "invalid_host":
+    if error.kind in ("invalid_host", "unsupported"):
         return 400
     if error.kind in ("host_key", "auth"):
         return 403
@@ -107,7 +107,7 @@ def register_places_routes(
             peer = registry.add_peer_from_uri(body.uri)
         except (ConfigError, ValueError, OSError):
             # Never include the invitation in an error.
-            raise HTTPException(400, "Couldn’t add the Mac. Check the pairing link.") from None  # words: draft
+            raise HTTPException(400, "Couldn’t add the computer. Check the pairing link.") from None  # words: draft
         return registry._peer_dict(peer, include_detail=True)
 
     @app.post("/api/places/ssh", dependencies=mac_guards)
@@ -131,6 +131,8 @@ def register_places_routes(
             if registry.place_kind(place_id) is None:
                 raise HTTPException(status_code=404, detail=words.PLACE_NOT_FOUND)
             raise HTTPException(status_code=400, detail=words.NOT_SSH_PLACE)
+        if ssh_place.os == "windows":
+            raise HTTPException(status_code=400, detail=words.WINDOWS_SSH)
         if not body.confirmed:
             return JSONResponse(
                 status_code=409,

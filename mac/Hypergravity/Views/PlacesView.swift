@@ -29,17 +29,7 @@ struct PlacesView: View {
                     if devices.isEmpty { pairButton }
                 }
                 if adding {
-                    Text(Copy.Places.sshTrustNote).type(.macNote)
-                    HStack {
-                        TextField(Copy.Screen.labelSshAlias, text: $host) // words: draft
-                        Button(Copy.Screen.labelCheck) { // words: draft
-                            change { api in
-                                _ = try await api.addSSHPlace(.init(host: host))
-                                host = ""
-                                adding = false
-                            }
-                        }.disabled(host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
+                    Text(Copy.Places.pairComputer).type(.macNote)
                     HStack {
                         SecureField(Copy.Screen.labelPairingLinkFromAnotherMac, text: $invitation) // words: draft
                         Button(Copy.Places.pairDevice) {
@@ -53,6 +43,17 @@ struct PlacesView: View {
                                 adding = false
                             }
                         }.disabled(invitation.isEmpty)
+                    }
+                    Text(Copy.Places.sshTrustNote).type(.macNote)
+                    HStack {
+                        TextField(Copy.Screen.labelSshAlias, text: $host) // words: draft
+                        Button(Copy.Screen.labelCheck) { // words: draft
+                            change { api in
+                                _ = try await api.addSSHPlace(.init(host: host))
+                                host = ""
+                                adding = false
+                            }
+                        }.disabled(host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
                 // This Mac is what the page is about, so only the others are listed.
@@ -125,10 +126,12 @@ struct PlacesView: View {
     private func computer(_ place: PlaceInfo) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
+                if place.isWindows { IconView(.pc) }
                 Text(place.name).lineLimit(1).help(place.name)
                 Spacer()
                 Text(place.routeSummary).foregroundStyle(HG.muted)
             }
+            if place.isWindows { Text(Copy.Places.windowsLimits).type(.macNote).foregroundStyle(HG.muted) }
             if let reason = place.disabledReason { Text(reason).type(.macNote) }
             ForEach(place.models.filter(\.isLoaded)) { Text($0.displayLabel).type(.macNote) }
             if detail?.id == place.id, let detail {
@@ -142,7 +145,7 @@ struct PlacesView: View {
             if !place.isLocal {
                 HStack {
                     Button(Copy.Places.checkAgain) { change { detail = try await $0.fetchPlace(id: place.id) } }
-                    if place.kind == .ssh {
+                    if place.kind == .ssh && !place.isWindows {
                         if place.helperVersion == nil {
                             Button(Copy.Places.installHelper) { change { _ = try await $0.installPlaceHelper(id: place.id, confirmed: true) } }
                         } else {

@@ -196,21 +196,21 @@ def _validate_peer_http_url(raw: object) -> str | None:
     if raw is None:
         return None
     if not isinstance(raw, str):
-        raise ConfigError(f"Invalid peer address: {raw!r}.")
+        raise ConfigError("Invalid peer address.")
     stripped = raw.strip()
     if not stripped:
         return None
     try:
         parsed = urlsplit(stripped)
         port = parsed.port
-    except ValueError as exc:
-        raise ConfigError(f"Invalid peer address: {raw!r}.") from exc
+    except ValueError:
+        raise ConfigError("Invalid peer address.") from None
     if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
-        raise ConfigError(f"Invalid peer address: {raw!r}.")
+        raise ConfigError("Invalid peer address.")
     if parsed.username is not None or parsed.password is not None:
-        raise ConfigError(f"Peer address can’t include credentials: {raw!r}.")
+        raise ConfigError("Peer address can’t include credentials.")
     if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
-        raise ConfigError(f"Peer address can’t include a path, query, or fragment: {raw!r}.")
+        raise ConfigError("Peer address can’t include a path, query, or fragment.")
     host = parsed.hostname.lower()
     host_part = f"[{host}]" if ":" in host else host
     default_port = 443 if parsed.scheme.lower() == "https" else 80
@@ -259,7 +259,7 @@ def _listed(raw: Any) -> list[dict[str, Any]]:
 
 @dataclass
 class PeerRecord:
-    """Outbound credentials and addresses for one paired Mac, stored in `peers.json`."""
+    """Outbound credentials and addresses for one paired computer, stored in `peers.json`."""
 
     server_id: str
     name: str
@@ -307,7 +307,7 @@ class PeerRecord:
             raise ConfigError(f"Invalid client proof in peer entry for {server_id!r}.")
         name = raw.get("name")
         if not isinstance(name, str) or not name.strip():
-            name = "Mac"
+            name = "Computer"  # words: draft
         paired_at = raw.get("paired_at")
         if not isinstance(paired_at, str) or not paired_at:
             paired_at = utc_now()
@@ -403,7 +403,7 @@ class PeersStore:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise ConfigError(
-                f"Couldn’t read paired Macs at {self.path}: {exc}. "
+                f"Couldn’t read paired computers at {self.path}. "  # words: draft
                 "Fix or delete the file to start fresh. Existing keys weren’t replaced."
             ) from exc
         if not isinstance(raw, dict):
@@ -556,7 +556,7 @@ def _normalize_remote_projects(raw: object) -> list[dict[str, Any]]:
 
 
 class PlaceRegistry:
-    """Tracks this Mac, outbound paired Macs, and SSH computers with non-blocking caching."""
+    """Tracks this Mac, outbound paired computers, and SSH computers with non-blocking caching."""
 
     def __init__(
         self,
@@ -661,7 +661,7 @@ class PlaceRegistry:
             own_key = new_key()
         record = PeerRecord(
             server_id=str(parsed["server_id"]),
-            name=str(parsed["name"] or "Mac"),
+            name=str(parsed["name"]),
             own_key=own_key,
             mac_key=str(parsed["mac"]),
             secret=str(parsed["invite"]),
@@ -778,6 +778,8 @@ class PlaceRegistry:
         checked_host = validate_host(host)
         place_id = f"{_SSH_PLACE_PREFIX}{checked_host}"
         report = await self._preflight_runner(checked_host, runner=self._ssh_runner)
+        if report.os == "windows":
+            raise SshError(str(words.WINDOWS_SSH), kind="unsupported")
         label = (name or "").strip() or checked_host
         record = SshPlaceRecord(
             id=place_id,
@@ -815,6 +817,8 @@ class PlaceRegistry:
         place = self.ssh_places.get(place_id)
         if place is None:
             raise LookupError(words.PLACE_NOT_FOUND)
+        if place.os == "windows":
+            raise BundleError(words.WINDOWS_SSH)
         if not confirmed:
             raise BundleError(words.INSTALL_CONFIRM_REQUIRED)
         chosen = bundle
@@ -1120,7 +1124,7 @@ class PlaceRegistry:
             if streams and not isinstance(raw_models, list):
                 raise ValueError
             projects = []
-            if not streams or health.get("os") == "darwin":
+            if health.get("os") != "windows" and (not streams or health.get("os") == "darwin"):
                 reply = await client.get(f"/api/places/{THIS_MAC_ID}", timeout=self._refresh_timeout)
                 if reply.status == 404:
                     reply = await client.get("/api/projects", timeout=self._refresh_timeout)

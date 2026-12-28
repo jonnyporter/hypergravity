@@ -1636,17 +1636,17 @@ enum Copy {
         /// Where: before the choice "View only", "Answer" or "Everything". Longest: 28.
         static var phoneAccess: String { tr("Pairing.phoneAccess", "Access for this iPhone") }
         // words: draft
-        /// Where: the same place, for another Mac. Longest: 26.
-        static var macAccess: String { tr("Pairing.macAccess", "Access for the other Mac") }
+        /// Where: the same place, for another computer. Longest: 26.
+        static var macAccess: String { tr("Pairing.macAccess", "Computer access") } // words: draft
         // words: draft
         /// Where: a quiet button in the pairing window, and its title then. Longest: 24.
-        static var anotherMac: String { tr("Pairing.anotherMac", "Pair another Mac") }
+        static var anotherMac: String { tr("Pairing.anotherMac", "Pair a computer") } // words: draft
         // words: draft
         /// Where: a quiet button that leads back to the QR code. Longest: 24.
         static var phone: String { tr("Pairing.phone", "Pair an iPhone") }
         // words: draft
-        /// Where: large in the pairing window, once the other Mac is in. Longest: 26.
-        static var macConnected: String { tr("Pairing.macConnected", "Mac connected") }
+        /// Where: large in the pairing window, once the other computer is in. Longest: 26.
+        static var macConnected: String { tr("Pairing.macConnected", "Computer connected") } // words: draft
         static var nothingToPaste: String { tr("Pairing.nothingToPaste", "Nothing to paste. Copy the pairing link in Hypergravity on your Mac first.") }
     }
 
@@ -2587,7 +2587,7 @@ enum Copy {
         static var lmStudioAddress: String { tr("Models.lmStudioAddress", "LM Studio address") }
         // words: draft
         /// Where: note below LM Studio address in model settings. Longest: 70.
-        static var lmStudioAddressNote: String { tr("Models.lmStudioAddressNote", "LM Studio can also run on another Mac on your network.") }
+        static var lmStudioAddressNote: String { tr("Models.lmStudioAddressNote", "LM Studio can also run on another computer on your network.") } // words: draft
         // words: draft
         /// Where: button beside the LM Studio address field in model settings. Longest: 10.
         static var save: String { tr("Models.save", "Save") }
@@ -4585,7 +4585,7 @@ enum Copy {
         // words: draft
         static var pairDevice: String { tr("Places.pairDevice", "Pair device") }
         // words: draft
-        static var emptyComputers: String { tr("Places.emptyComputers", "Pair another Mac or add an SSH computer.") }
+        static var emptyComputers: String { tr("Places.emptyComputers", "Pair a computer or add one over SSH.") } // words: draft
         // words: draft
         static var thisMac: String { tr("Places.thisMac", "This Mac") }
         // words: draft
@@ -4593,6 +4593,10 @@ enum Copy {
             device == .mac ? tr("Places.local", "This Mac") : tr("Places.local.2", "Your Mac")
         }
         // words: draft
+        static var pairComputer: String { tr("Places.pairComputer", "On the other computer, make a pairing link with Everything selected. Paste it here to use its models.") } // words: draft
+        static var windowsPC: String { tr("Places.windowsPC", "Windows PC") } // words: draft
+        static var windowsLimits: String { tr("Places.windowsLimits", "You can use this PC’s models here. Moving sessions and setting up SSH on Windows aren’t available yet.") } // words: draft
+        static var pairedComputer: String { tr("Places.pairedComputer", "Paired computer") } // words: draft
         static var pairedMac: String { tr("Places.pairedMac", "Paired Mac") }
         // words: draft
         static var ssh: String { tr("Places.ssh", "SSH") }
@@ -4615,7 +4619,7 @@ enum Copy {
         // words: draft
         static var forgetPlace: String { tr("Places.forgetPlace", "Forget place") }
         // words: draft
-        static var sshTrustNote: String { tr("Places.sshTrustNote", "Uses your SSH config, SSH agent, and host keys. Hypergravity never reads key files.") }
+        static var sshTrustNote: String { tr("Places.sshTrustNote", "SSH setup works on macOS and Linux. It uses your SSH config, SSH agent and host keys.") } // words: draft
         // words: draft
         static func installConfirmTitle(_ name: String) -> String { tr("Places.installConfirmTitle", "Install Hypergravity on {1}?", "\(name)") }
         // words: draft
@@ -4735,13 +4739,13 @@ enum Copy {
         // words: draft
         static var showFewer: String { tr("Places.showFewer", "Show fewer") }
         // words: draft
-        static var waitingForDevice: String { tr("Places.waitingForDevice", "Waiting for the other Mac") }
+        static var waitingForDevice: String { tr("Places.waitingForDevice", "Waiting for the computer") } // words: draft
         // words: draft
         static var pairingExpired: String { tr("Places.pairingExpired", "Pairing code expired. Make a new one.") }
         // words: draft
         static var kindPhone: String { tr("Places.kindPhone", "Phone") }
         // words: draft
-        static var kindMac: String { tr("Places.kindMac", "Mac") }
+        static var kindMac: String { tr("Places.kindMac", "Computer") } // words: draft
         // words: draft
         static var kindGuest: String { tr("Places.kindGuest", "Guest") }
         // words: draft
@@ -7886,7 +7890,7 @@ enum PlacesScreenState {
     ) -> Bool {
         isWritableHere
             && placesSupport == .supported
-            && !remotePlaces(from: places).isEmpty
+            && remotePlaces(from: places).contains { !$0.isWindows }
             && RightsPolicy.canMoveSession(rights)
     }
 
@@ -7918,7 +7922,7 @@ enum PlacesScreenState {
         heldBy: String? = nil
     ) -> [PlaceInfo] {
         let current = normalizedPlaceID(heldBy ?? currentPlaceID)
-        return places.filter { normalizedPlaceID($0.id) != current }
+        return places.filter { !$0.isWindows && normalizedPlaceID($0.id) != current }
     }
 
     static func matchingProject(
@@ -8244,7 +8248,7 @@ struct PlaceDetailFacts: Equatable, Identifiable, Sendable {
 
     static func rows(for place: PlaceInfo) -> [PlaceDetailFacts] {
         var result: [PlaceDetailFacts] = []
-        let platform = [place.os ?? place.preflight?.os, place.arch ?? place.preflight?.arch]
+        let platform = [place.isWindows ? Copy.Places.windowsPC : place.os ?? place.preflight?.os, place.arch ?? place.preflight?.arch]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
@@ -10489,7 +10493,7 @@ extension Copy {
         static var labelCopyLink: String { tr("Screen.labelCopyLink", "Copy link") }
         static var labelCopyMessage: String { tr("Screen.labelCopyMessage", "Copy message") }
         static var labelCopyPairingLink: String { tr("Screen.labelCopyPairingLink", "Copy pairing link") }
-        static var labelCopyThisLinkIntoPlacesOnThe: String { tr("Screen.labelCopyThisLinkIntoPlacesOnThe", "Copy the pairing link and paste it into Places on the other Mac. Keep it private.") }
+        static var labelCopyThisLinkIntoPlacesOnThe: String { tr("Screen.labelCopyThisLinkIntoPlacesOnThe", "Paste this private link in Places on the other computer. Choose Everything to lend your models.") } // words: draft
         static var labelCouldnTClearTheImportedConversationList: String { tr("Screen.labelCouldnTClearTheImportedConversationList", "Couldn’t clear the scanned conversation list. Your original files are unchanged.") }
         static func labelCouldnTCompleteTheTip(_ value1: String) -> String { tr("Screen.labelCouldnTCompleteTheTip", "Couldn’t complete the tip. {1}", value1) }
         static var labelCouldnTContinueThisConversationTryAgain: String { tr("Screen.labelCouldnTContinueThisConversationTryAgain", "Couldn’t continue this conversation. Try again.") }
@@ -10860,7 +10864,7 @@ extension Copy {
         static func labelPairedOn(_ value1: String) -> String { tr("Screen.labelPairedOn", "Paired on {1}", value1) }
         static func labelPairedWith(_ value1: String) -> String { tr("Screen.labelPairedWith", "Paired with {1}", value1) }
         static var labelPairingCode: String { tr("Screen.labelPairingCode", "Pairing code") }
-        static var labelPairingLinkFromAnotherMac: String { tr("Screen.labelPairingLinkFromAnotherMac", "Pairing link from another Mac") }
+        static var labelPairingLinkFromAnotherMac: String { tr("Screen.labelPairingLinkFromAnotherMac", "Pairing link from another computer") } // words: draft
         static var labelPaste: String { tr("Screen.labelPaste", "Paste") }
         static var labelPasteLink: String { tr("Screen.labelPasteLink", "Paste link") }
         static var labelPastePairingLink: String { tr("Screen.labelPastePairingLink", "Paste pairing link") }

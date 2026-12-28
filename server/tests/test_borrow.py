@@ -92,7 +92,11 @@ class Thinking(ScriptedModel):
     def is_ours(self, model_id: str) -> bool:
         return True
 
+    async def forget(self, conversation: str) -> None:
+        self.forgotten = conversation
+
     async def stream_chat_completion(self, **args: Any) -> AsyncIterator[StreamEvent]:
+        self.cache_id = args["conversation"]
         self.options = (args["model_id"], args["effort"], args["context_length"])
         yield StreamEvent(kind="loading", figures={"progress": 0.5})
         yield StreamEvent(kind="reasoning_delta", text="Checking")
@@ -125,6 +129,8 @@ async def test_session_stays_here(tmp_path: Path, relay: bool) -> None:
         assert not await host.state.agent.db.list_sessions()
         assert not local.state.lmstudio.recorded_requests and not local.state.lmstudio.load_calls
         assert model.options == (MODEL, "high", 8192)
+        await _until(lambda: getattr(model, "forgotten", None) == model.cache_id)
+        assert model.cache_id != sid
         assert len(model.requests) == 2 and model.told.results
         if secret in json.dumps(model.requests):
             pytest.fail("A project secret reached the lender")
@@ -260,3 +266,76 @@ async def test_stop_while_the_model_loads(tmp_path: Path) -> None:
         await asyncio.wait_for(model.cancelled.wait(), 2)
         await until(ws)
         assert model.count == 0
+
+
+async def test_windows_only_lends_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server import main
+    from hypergravity_server.places.client import MacClient
+
+    identity = main.identity
+    monkeypatch.setattr(main, "identity", lambda cfg: {
+        **identity(cfg), "os": "windows", "arch": "x86_64", "hostname": "Tower",
+    })
+    reads = []
+    get = MacClient.get
+
+    async def record(client: MacClient, path: str, **kwargs: Any) -> Any:
+        reads.append(path)
+        return await get(client, path, **kwargs)
+
+    monkeypatch.setattr(MacClient, "get", record)
+    model = Thinking("On the PC.")
+    folder = tmp_path / "project"
+    folder.mkdir()
+    async with paired(tmp_path, model) as (local, host, phone, peer):
+        places = (await phone.get("/api/places")).json()["places"]
+        pc = next(row for row in places if row["id"] == peer)
+        assert pc["os"] == "windows" and pc["name"] == "Tower"
+        choice = pc["models"][0]["borrowed"]
+        assert choice["place_name"] == "Tower"
+        sid, ws = await session(phone, folder, choice["id"])
+        await ws.send_json({"type": "send_message", "content": "Begin"})
+        assert any(e.get("delta") == "On the PC." for e in await until(ws))
+        refused = await phone.request("POST", f"/api/sessions/{sid}/move", json={
+            "place_id": peer, "target_path": "C:/project", "confirm": True,
+        })
+        assert refused.status == 409 and "Windows" in str(refused.json())
+        assert not await host.state.agent.db.list_sessions()
+        await local.state.places.wait_refreshes()
+        assert set(reads) == {"/health", "/api/devices/me", "/api/models"}
+
+
+async def test_downgrade_interrupts_an_open_answer(tmp_path: Path) -> None:
+    model = Pausing()
+    async with paired(tmp_path, model) as (local, host, phone, peer):
+        _, ws = await session(phone, tmp_path, (await choose(phone, peer))["id"])
+        await ws.send_json({"type": "send_message", "content": "Begin"})
+        await until(ws, "content_delta")
+        device = next(iter(host.state.config.devices))
+        host.state.devices.set_rights(device, "answer")
+        await asyncio.wait_for(model.cancelled.wait(), 2)
+        assert any(e["type"] == "error" for e in await until(ws))
+        await choose(phone, peer)
+        await local.state.places.wait_refreshes()
+        assert (await choose(phone, peer))["line"] == "Needs Everything"
+        assert model.count == 1
+
+
+async def test_incomplete_call_cannot_reach_the_approval_queue(tmp_path: Path) -> None:
+    class CutShort(Thinking):
+        async def stream_chat_completion(self, **args: Any) -> AsyncIterator[StreamEvent]:
+            async for event in super().stream_chat_completion(**args):
+                if event.kind == "done":
+                    yield StreamEvent(kind="done", finish_reason="length")
+                else:
+                    yield event
+
+    model = CutShort(("write_file", {"path": "cut.txt", "content": "cut"}))
+    async with paired(tmp_path, model) as (_, _, phone, peer):
+        _, ws = await session(phone, tmp_path, (await choose(phone, peer))["id"])
+        await ws.send_json({"type": "send_message", "content": "Begin"})
+        events = await until(ws)
+        assert any(e["type"] == "error" for e in events)
+        assert not any(e["type"] == "approval_required" for e in events)
+        assert len(model.requests) == 1
+        assert not (tmp_path / "cut.txt").exists()

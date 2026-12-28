@@ -1389,3 +1389,20 @@ async def test_mac_invitation_is_never_echoed(tmp_path: Path) -> None:
                 assert result.status_code == expected
                 assert parsed["invite"] not in result.text
             assert app.state.places.get_peer(parsed["server_id"]) is not None
+
+
+async def test_windows_preflight_never_installs_or_adds_ssh(tmp_path: Path) -> None:
+    from hypergravity_server.places.bundle import parse_preflight
+
+    report = parse_preflight("os=MINGW64_NT-10.0\narch=x86_64\n")
+    assert report.os == "windows" and not report.supported
+
+    async def preflight(host: str, **kwargs: Any) -> PreflightReport:
+        return report
+
+    async with _helper(tmp_path) as (app, mac, _):
+        registry = app.state.places
+        registry._preflight_runner = preflight
+        reply = await mac.post("/api/places/ssh", json={"host": "tower"})
+        assert reply.status_code == 400 and "pairing link" in reply.text
+        assert not registry.ssh_places.all()

@@ -4273,6 +4273,11 @@ CANNOT_FORGET_THIS_MAC: Sentence = _i.Word("CANNOT_FORGET_THIS_MAC", "This Mac c
 # words: draft
 NOT_SSH_PLACE: Sentence = _i.Word("NOT_SSH_PLACE", "That action is only for SSH computers.")
 
+# words: draft
+WINDOWS_MOVE: Sentence = _i.Word("WINDOWS_MOVE", "Sessions can’t move to Windows yet. You can use the PC’s models here.")
+# words: draft
+WINDOWS_SSH: Sentence = _i.Word("WINDOWS_SSH", "For Windows, use a pairing link. SSH setup works on macOS and Linux.")
+
 # Tried to install an SSH helper without confirmation.
 # words: draft
 INSTALL_CONFIRM_REQUIRED: Sentence = _i.Word("INSTALL_CONFIRM_REQUIRED", "Confirm before installing Hypergravity.")

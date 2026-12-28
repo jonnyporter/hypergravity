@@ -138,7 +138,8 @@ Changes
 
 Places
   hyg places           list computers, -P NAME to inspect one
-  hyg places --ssh HOST    check and add an SSH computer
+  hyg places pair      add a computer with its pairing link
+  hyg places --ssh HOST    check and add a Mac or Linux computer
   hyg places --install NAME    install Hypergravity after confirmation
   hyg move PLACE       move a session, -s SESSION, --target-path PATH
   hyg move --fork      make a separate session here after an interrupted move

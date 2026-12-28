@@ -33,7 +33,7 @@ final class PairingWork {
         round = Round(kind: kind, rights: Self.usualRights(of: kind))
     }
 
-    /// One's own phone may do everything. Another Mac begins with looking, as in the helper.
+    /// One's own phone may do everything. Another computer begins with looking, as in the helper.
     static func usualRights(of kind: DeviceKind) -> DeviceRights { kind == .phone ? .all : .look }
 
     func pair(_ kind: DeviceKind) { begin(kind, Self.usualRights(of: kind)) }

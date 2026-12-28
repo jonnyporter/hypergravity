@@ -3,7 +3,7 @@
 import argparse
 import json
 
-from .. import i18n
+from .. import i18n, words
 from .commands import DONE, FAILED, Desk, reviews
 from .mac import HygProblem
 from .places import describe, resolve
@@ -32,6 +32,8 @@ async def move(desk: Desk) -> int:
         result = await desk.mac.post(f"/api/sessions/{sid}/move/reclaim")
     else:
         row = await resolve(desk, args.place or args.destination)
+        if row.get("os") == "windows":
+            raise HygProblem(words.WINDOWS_MOVE)
         if row.get("kind") == "this_mac" or row.get("state") != "ready":
             raise HygProblem(i18n.t("hyg.move.move.1", "Choose another computer that’s ready."))  # words: draft
         body = {"place_id": row["id"]}

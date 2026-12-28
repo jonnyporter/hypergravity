@@ -102,6 +102,7 @@ struct ModelInfo: Codable, Identifiable, Equatable, Sendable {
     var downloadID: String?
     var helper: ModelHelper?
     var computer: String?
+    var computerOS: String?
     var borrowedEfforts: [ReasoningEffort]?
 
     enum CodingKeys: String, CodingKey {
