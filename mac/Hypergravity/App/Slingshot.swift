@@ -68,6 +68,10 @@ final class Slingshot {
         ear.sent = { [weak self] in self?.heard($0) }
         ear.stopped = { [weak self] in self?.stopTask() }
         session.attached = { [weak self] id in self?.attach(id) }
+        session.unsent = { [weak self] words in
+            guard let self, active, text.isEmpty else { return }
+            text = words
+        }
         session.willSend = { [weak self] in
             guard let self else { return }
             preparation.close()
@@ -79,7 +83,7 @@ final class Slingshot {
     var missing: ComputerPermission? { about?.permissions.first { $0.isNeeded && !$0.isGiven } }
     var isOff: Bool { about.map { !$0.isThere || $0.isOn == false } ?? false }
     var ready: Bool { active && !paused && !isOff && missing == nil }
-    var isWorking: Bool { working || session.sending }
+    var isWorking: Bool { working || session.sending || !session.pending.isEmpty }
 
     func follow() {
         let choice = withObservationTracking {
@@ -314,7 +318,8 @@ final class Slingshot {
         new.contextLength = context
         new.isFast = isFast
         new.mode = .auto
-        session.submit(new, readyID: readyID, front: session.id == nil ? pointedAt : "", working: working, speech: speech)
+        session.submit(new, readyID: readyID, front: session.id == nil ? pointedAt : "", working: working, speech: speech,
+                       after: messages.last(where: \.isFromPerson)?.id)
         pointedAt = ""
     }
 
@@ -372,6 +377,7 @@ final class Slingshot {
         if working { lastRun = nil }
         action = working ? socket.computer.state?.now ?? "" : ""
         messages = socket.messages
+        session.shown(messages)
         failure = socket.problem ?? (socket.lastRun?.outcome == .error ? socket.lastRun?.detail : nil)
         if failure != nil { reader.cancel() }
         let enabled = app.preferences.readsSlingshot

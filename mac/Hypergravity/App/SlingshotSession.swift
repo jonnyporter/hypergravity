@@ -46,6 +46,11 @@ extension AppModel: SlingshotService {
     }
 }
 
+extension ChatMessage {
+    /// Words said while the agent works come as a correction, not as a new message.
+    var isFromPerson: Bool { role == .user || role == .steer }
+}
+
 /// A spoken correction can arrive during creation, or Stop during the front request.
 @Observable @MainActor
 final class SlingshotSession {
@@ -53,10 +58,13 @@ final class SlingshotSession {
     private(set) var id: String?
     private(set) var live = false
     private(set) var sending = false
+    /// What was said last, until the conversation shows it itself.
     private(set) var pending = ""
     var problem: String?
     @ObservationIgnored var attached: (String) -> Void = { _ in }
     @ObservationIgnored var willSend: () -> Void = {}
+    @ObservationIgnored var unsent: (String) -> Void = { _ in }
+    @ObservationIgnored private var before: String?
     @ObservationIgnored private var turns: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var cleanup: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
@@ -66,7 +74,7 @@ final class SlingshotSession {
         self.service = service
     }
 
-    func submit(_ request: NewSession, readyID: String, front: String, working: Bool, speech: TimeInterval? = nil) {
+    func submit(_ request: NewSession, readyID: String, front: String, working: Bool, speech: TimeInterval? = nil, after message: String? = nil) {
         let submitted = LiveTimes(speech: speech)
         let earlier = turns[sequence]
         let cleanup = cleanup
@@ -76,6 +84,7 @@ final class SlingshotSession {
         let interrupt = working || sending
         sending = true
         pending = request.text
+        before = message
         problem = nil
         turns[number] = Task { [weak self] in
             await earlier?.value
@@ -85,7 +94,7 @@ final class SlingshotSession {
                 turns[number] = nil
                 if sequence == number, generation == ticket {
                     sending = false
-                    pending = ""
+                    if problem != nil { pending = "" }
                 }
             }
             do {
@@ -103,6 +112,7 @@ final class SlingshotSession {
                     guard generation == ticket else { return }
                     guard granted else {
                         problem = Copy.Slingshot.needsUpdate
+                        unsent(request.text)
                         _ = try? await service.front(id, app: nil)
                         return
                     }
@@ -113,8 +123,14 @@ final class SlingshotSession {
             } catch {
                 guard generation == ticket else { return }
                 problem = error.localizedDescription
+                unsent(request.text)
             }
         }
+    }
+
+    func shown(_ messages: [ChatMessage]) {
+        guard !pending.isEmpty, let last = messages.last(where: \.isFromPerson), last.id != before else { return }
+        if last.content == pending || !sending { pending = "" }
     }
 
     /// A spoken stop only ends the run. Sleep or loss of the helper also gives up the screen.

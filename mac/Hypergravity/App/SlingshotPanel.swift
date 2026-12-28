@@ -68,7 +68,7 @@ struct SlingshotView: View {
     }
 
     private var entries: [ChatMessage] {
-        sling.messages.filter { ($0.role == .assistant || $0.role == .user) && !$0.content.isEmpty }
+        sling.messages.filter { ($0.role == .assistant || $0.isFromPerson) && !$0.content.isEmpty }
     }
 
     var body: some View {
@@ -164,9 +164,9 @@ struct SlingshotView: View {
                 Button(Copy.Slingshot.earlier) { limit += 24 }.buttonStyle(.macQuiet(HG.accentText))
             }
             ForEach(rows.suffix(limit)) { message in
-                line(message.content, user: message.role == .user)
+                line(message.content, user: message.isFromPerson)
             }
-            if !sling.session.pending.isEmpty && rows.last?.content != sling.session.pending {
+            if !sling.session.pending.isEmpty {
                 line(sling.session.pending, user: true)
             }
             if speaking {
@@ -186,8 +186,10 @@ struct SlingshotView: View {
     }
 
     private func line(_ words: String, user: Bool) -> some View {
-        Text(verbatim: words).type(bodyStyle)
-            .foregroundStyle(HG.ink)
+        Group {
+            // The agent writes as in any conversation, with bold words, lists and code.
+            if user { Text(verbatim: words).type(bodyStyle).foregroundStyle(HG.ink) } else { MessageText(text: words).equatable() }
+        }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, user ? 12 : 0)
             .padding(.vertical, user ? 7 : 0)
