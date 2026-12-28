@@ -1,0 +1,99 @@
+{
+  "fixed_hex": {
+    "client_private": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "host_private": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "client_ephemeral": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+    "host_ephemeral": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+    "invite": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+    "room_seed": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+    "host_secret": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+    "proof": "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+  },
+  "mac": "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ",
+  "invite": "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8",
+  "place": "oKGio6SlpqeoqaqrrK2ur7Cx",
+  "proof": "4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8",
+  "host_auth": "YZEj5QZ243cdJbsBSMvpZxulRZWmmkTmtuhCH8qd0Jg",
+  "selector": "BEbkwivXGRYXb_XzXZLrPQ",
+  "hello_hex": "48473379a631eede1bf9c98f12032cdeadd0e7a079398fc786b88cc846ec89af85a51acd55dcee03b530dc7043ef8aa4f3436eea7b82e6d37ea234d0fbcb5f618e69d20d6c1a57f0c97a048ed28caa01b742d8c196505e4035bce74da908b7f6d0e41eeb0d1dbe1ce6941668831d97cbfc448c",
+  "answer_hex": "675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52f40e2e4122b1e03125856d23b6da364699b8ed94a4029ce451eea7d2c36d619e950715bc84c2d4b1a532e8049c1534317",
+  "frames": [
+    {
+      "from": "client",
+      "plain_hex": "4e000000007b226e616d65223a2253747564696f222c226d6f64656c223a224d6163222c22617070223a2231227d",
+      "tcp_hex": "003e44470f2069c9ac9a9f2cb39b50ed9a3154f53b5725af978aca04b4442b16673e4ee1d5fa3310d750151338e0fa416437b738c258cbed3b976f092a808b7a",
+      "relay": "REcPIGnJrJqfLLObUO2aMVT1O1clr5eKygS0RCsWZz5O4dX6MxDXUBUTOOD6QWQ3tzjCWMvtO5dvCSqAi3o="
+    },
+    {
+      "from": "client",
+      "plain_hex": "5000000000",
+      "tcp_hex": "0015767816b7acb882d148472e225d502a0f765e069644",
+      "relay": "dngWt6y4gtFIRy4iXVAqD3ZeBpZE"
+    },
+    {
+      "from": "host",
+      "plain_hex": "5100000000",
+      "tcp_hex": "0015cc99d1dd9df71be40c53069e74eaae143bcb4d8b7e",
+      "relay": "zJnR3Z33G+QMUwaedOquFDvLTYt+"
+    },
+    {
+      "from": "client",
+      "plain_hex": "48000000017b226d6574686f64223a22474554222c2270617468223a222f6865616c7468222c2268656164657273223a7b7d2c22626f6479223a66616c73657d",
+      "tcp_hex": "0050d9e6974932662bd442b900c3670a5cff798e09d7c3035da971c88d3bdc819114e5b80a4fb2600736f8e9dd853538fe5d07fab07d8c8be9ee6839f44b0b8139e610b3f99d484d75ebd448ef24a2b69a95",
+      "relay": "2eaXSTJmK9RCuQDDZwpc/3mOCdfDA12pcciNO9yBkRTluApPsmAHNvjp3YU1OP5dB/qwfYyL6e5oOfRLC4E55hCz+Z1ITXXr1EjvJKK2mpU="
+    },
+    {
+      "from": "host",
+      "plain_hex": "48000000017b22737461747573223a3230302c2268656164657273223a7b7d7d",
+      "tcp_hex": "0030c37a5582102d98fd02c42e906f4d3eab4441cf29082d5ceea5ef1c3f68138cf7fe92f0131b67ee685debee5ecc5c47c3",
+      "relay": "w3pVghAtmP0CxC6Qb00+q0RBzykILVzupe8cP2gTjPf+kvATG2fuaF3r7l7MXEfD"
+    },
+    {
+      "from": "host",
+      "plain_hex": "45000000017b227365727665725f6964223a22626f78222c22686f73746e616d65223a22546f776572222c2276657273696f6e223a2231222c226f73223a2277696e646f7773222c226d6f64656c5f73747265616d223a317d",
+      "tcp_hex": "0069d9417588515fb48f6646970c23136e076a1d4ae00d8ec669edaf9d4b8b5b4a4f9c0267132c909822e09bb337fc2187e05e6297c779aa6442556b136124612aae3a3f7fa5b7dff2396af797c3737cc6e2d2e28659ed04e8e641045b2428bad3818bc9a9ebfee065ca60",
+      "relay": "2UF1iFFftI9mRpcMIxNuB2odSuANjsZp7a+dS4tbSk+cAmcTLJCYIuCbszf8IYfgXmKXx3mqZEJVaxNhJGEqrjo/f6W33/I5aveXw3N8xuLS4oZZ7QTo5kEEWyQoutOBi8mp6/7gZcpg"
+    },
+    {
+      "from": "client",
+      "plain_hex": "57000000022f77732f6d6f64656c732f616e73776572",
+      "tcp_hex": "002646d034e24e56dc18ffbeb90a6d3aea74f42edf8d37779f2b9fdcfa61836a5821b11f43d53087",
+      "relay": "RtA04k5W3Bj/vrkKbTrqdPQu3403d58rn9z6YYNqWCGxH0PVMIc="
+    },
+    {
+      "from": "host",
+      "plain_hex": "5700000002",
+      "tcp_hex": "00151e8df89b40003772052cfc7e52e1ae9d9a448785b8",
+      "relay": "Ho34m0AAN3IFLPx+UuGunZpEh4W4"
+    },
+    {
+      "from": "client",
+      "plain_hex": "54000000027b2276657273696f6e223a312c226d6f64656c5f6964223a226d222c226d65737361676573223a5b7b22726f6c65223a2275736572222c22636f6e74656e74223a224869227d5d7d",
+      "tcp_hex": "005d55db5b2a711986c84ebc51a90eea88fd98d98aa2c10af707b212d48f81f37925094496ecffb0a05845c03056bd002637eaeab8c4bf972a93559826f6213c447805a358670388334f1def25d011bce7f80e4e6d70decac8d5f7ea28d3d6",
+      "relay": "VdtbKnEZhshOvFGpDuqI/ZjZiqLBCvcHshLUj4HzeSUJRJbs/7CgWEXAMFa9ACY36uq4xL+XKpNVmCb2ITxEeAWjWGcDiDNPHe8l0BG85/gOTm1w3srI1ffqKNPW"
+    },
+    {
+      "from": "host",
+      "plain_hex": "54000000027b226b696e64223a22636f6e74656e745f64656c7461222c2274657874223a2248656c6c6f227d",
+      "tcp_hex": "003c2a65af3c711c2a5a48a5d3ac1c447df8ee63a2df70671fb22b06619a568baa5ac5ede09dde37017317a18df67dcf74f0b2e4378458cecb0039a35bc0",
+      "relay": "KmWvPHEcKlpIpdOsHER9+O5jot9wZx+yKwZhmlaLqlrF7eCd3jcBcxehjfZ9z3TwsuQ3hFjOywA5o1vA"
+    },
+    {
+      "from": "host",
+      "plain_hex": "54000000027b226b696e64223a22646f6e65222c2266696e6973685f726561736f6e223a2273746f70227d",
+      "tcp_hex": "003b1406c2fc99a40b5c35e38f99cd7a0eb55d0d241fe7c1282494c8422e4616ad343fda809ac87a5d74f7db60ddbbbca757a8c5b58274e71890bd12bf",
+      "relay": "FAbC/JmkC1w144+ZzXoOtV0NJB/nwSgklMhCLkYWrTQ/2oCayHpddPfbYN27vKdXqMW1gnTnGJC9Er8="
+    },
+    {
+      "from": "client",
+      "plain_hex": "580000000203e8",
+      "tcp_hex": "001712907c917c4aa0083be084e13887e64c4b20b787fc84c9",
+      "relay": "EpB8kXxKoAg74IThOIfmTEsgt4f8hMk="
+    }
+  ],
+  "more_pings_hex": {
+    "1023": "a11638ef309de6f8186282080550db236ee6df69bb",
+    "1024": "2f0a11ff22c579a76e04dbba88deba8479eee09f9a",
+    "1025": "aa087a70ce6786c5a03b7d8bd23b3e042620706fbd"
+  }
+}
