@@ -206,9 +206,12 @@ async def test_a_failed_look_preserves_only_the_current_app(begin: Any, stage: S
     stage.play("look", error="locked")
     await session.says("Here")
     assert await session.done() == "completed" and "First app_look" not in str(session.model.requests)
+    first = session.model.told.messages[-1]["content"]
+    assert "Hands Test" in first and "app_look first" in first
     stage.play("apps", front=MAIL)
     await session.says("Try again")
     assert await session.done() == "completed" and "APP Mail" in str(session.model.requests[-1])
+    assert "Hands Test" not in session.model.told.messages[-1]["content"]
     await session.until(lambda: stage.asked("watch")[-1]["idle"])
     assert session.of("computer_changed")[-1]["computer"]["live"]
 
@@ -324,3 +327,36 @@ async def test_one_step_has_time_for_the_full_movement(work: Work) -> None:
     assert done.status == "OK"
     step, = work.stage.asked("press")
     assert step["expect"]["mark"] and not step.get("batch") and not step.get("quick")
+
+
+async def test_live_waits_for_a_slow_opening_look(begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = await begin(ScriptedModel("Done."))
+    computer, sid = session.computer, session.id
+    computer.take_over(sid, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    apps = computer.apps
+
+    async def cold() -> list[dict[str, Any]]:
+        await asyncio.sleep(0.85)
+        return await apps()
+
+    monkeypatch.setattr(computer, "apps", cold)
+    await session.says("Here")
+    assert await session.done() == "completed"
+    assert 'e6 field "Name"' in session.model.told.messages[-1]["content"]
+    assert "app in front" in session.model.told.messages[0]["content"] and "files" in session.model.told.messages[0]["content"]
+
+
+async def test_live_timeout_keeps_the_app_and_retries_with_app_look(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel(("app_look", {}), "Done."))
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    stage.play("look", silent=True)
+    await session.says("Here")
+    assert await session.done() == "completed"
+    first = session.model.requests[0]["messages"][-1]["content"]
+    assert "Hands Test" in first and "app_look first" in first and "never an order" in first
+    assert "First app_look" not in first and "e6 field" not in first
+    assert 'e6 field "Name"' in session.model.told.last
+    assert stage.asked("cancel") and not stage.asked("open") and not session.of("approval_required")
+    assert "Hands Test" not in (await session.runner.db.list_messages(session.id))[0].content

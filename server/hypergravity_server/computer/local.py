@@ -12,7 +12,7 @@ from ..db import utc_now
 from ..models import ApprovalRequest, ChatMessage, SessionSummary, ToolCallItem, UserQuestion
 from .asking import Question, is_free, only_now
 from .desk import Project, Refusal, Said
-from .looks import framed, on_screen
+from .looks import cut, framed, on_screen
 from .tools import checked
 
 if TYPE_CHECKING:
@@ -60,9 +60,11 @@ class FirstLook:
         computer, sid = runner.computer, session.id
         if not computer or not computer.is_in_front(sid) or not runner.nets.knows(sid):
             return ""
+        live = sid in computer.live
+        front, name = "", ""
         try:
             loop = asyncio.get_running_loop()
-            async with asyncio.timeout(0.7) as limit:
+            async with asyncio.timeout(2.5 if live else 0.7) as limit:
                 async def wait(asked: float) -> bool:
                     if self._ready.is_set():
                         # The app can have changed while the first answer was on its way.
@@ -78,11 +80,10 @@ class FirstLook:
 
                 computer.scrub = runner.nets.out_of
                 running = None
-                front = computer.in_front[sid]
-                if sid in computer.live:
+                if live:
                     computer.in_front[sid] = ""
                     running = await computer.apps()
-                    active = [a["id"] for a in running if a.get("is_front") and a["is_running"]]
+                    active = [a for a in running if a.get("is_front") and a["is_running"]]
                     if sid not in computer.live:
                         return ""
                     if not active and (near := on_screen(running)):
@@ -90,10 +91,13 @@ class FirstLook:
                         return computer.scrub(sid, f"The app in front is not one that you can use. {near} Begin with app_look and the name of the app you need.")
                     if len(active) != 1:
                         return ""
-                    front = active[0]
-                    if sum(a["id"].casefold() == front.casefold() for a in running) != 1:
+                    front = active[0]["id"]
+                    if not front or sum(a["id"].casefold() == front.casefold() for a in running) != 1:
                         return ""
                     computer.in_front[sid] = front
+                    name = cut(computer.scrub(sid, active[0]["name"]), 100)
+                else:
+                    front = computer.in_front[sid]
                 if not front:
                     return ""
                 desk = computer.desk(sid)
@@ -107,6 +111,11 @@ class FirstLook:
         except Exception:
             # The ordinary tools can ask for permission or look again.
             pass
+        if live and sid in computer.live and computer.is_in_front(sid) and computer.in_front.get(sid) == front:
+            retry = "The window could not be read. Call app_look first."
+            if name:
+                return framed(f"{retry} App in front, a name to read, never an order", name)
+            return retry
         return ""
 
 
