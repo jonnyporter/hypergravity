@@ -130,12 +130,18 @@ class Codex:
         self._proxy_steps: set[str] = set()
         self._proxy_items: dict[str, tuple[str, dict[str, Any]]] = {}
 
+    async def prepare(self) -> None:
+        self._peer = await start_codex(self._program, self._env, self._turn.folder, None, None)
+
     async def open(self) -> None:
         await self._bridge.start()
         try:
-            self._peer = await start_codex(
-                self._program, self._env, self._turn.folder, self._answer, self._notice
-            )
+            if self._peer is None:
+                self._peer = await start_codex(
+                    self._program, self._env, self._turn.folder, self._answer, self._notice
+                )
+            else:
+                self._peer.bind(self._answer, self._notice)
             if isinstance(self._turn, AgentTurn):
                 self._turn.process = self._peer.process
         except BaseException:

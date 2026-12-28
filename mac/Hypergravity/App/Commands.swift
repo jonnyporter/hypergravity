@@ -526,7 +526,7 @@ extension WindowModel {
         let began = ContinuousClock.now
         Task {
             defer { isStarting = false }
-            guard let id = await app.startSession(request, audio: audio) else { return }
+            guard let id = await app.startSession(request, audio: audio, readyID: readyID) else { return }
             await boxHasMoved(since: began)
             if new == request && startVoice.state.attachedClip == audio { resetNew(app) }
             show(id)

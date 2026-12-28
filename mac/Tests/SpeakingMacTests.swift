@@ -207,7 +207,7 @@ final class SpeakingMacTests: XCTestCase {
         var opens = 0
         let key = HotKey(onRelease: { hold.release() }) {
             opens += 1
-            hold.press(ready: { true }) { _ in XCTFail("Sent on a tap") }
+            hold.press(ready: { true }, onHold: { XCTFail("Prepared on a tap") }) { _ in XCTFail("Sent on a tap") }
         }
         for released in [false, false, true, true] { key.changed(released: released) }
         await Task.yield()
@@ -220,8 +220,10 @@ final class SpeakingMacTests: XCTestCase {
             let (voice, input, _, _, _) = makeModel()
             let hold = SlingshotHold(voice)
             var sent: [String] = []
-            hold.press(after: .zero, ready: { true }) { sent.append($0) }
+            var starts = 0
+            hold.press(after: .zero, ready: { true }, onHold: { starts += 1 }) { sent.append($0) }
             for _ in 0..<100 where !voice.isListening { await Task.yield() }
+            XCTAssertEqual(starts, 1)
             XCTAssertEqual(input.startCalls.first?.origin, .userDictateHold)
             input.emitPartial("The")
             if early { input.emitFinal("The report.") }

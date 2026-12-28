@@ -3,6 +3,7 @@ import SwiftUI
 /// What a new session will be started with. Shared by the screens that set it.
 @MainActor
 final class NewSessionDraft: ObservableObject, Hashable {
+    let readyID = UUID().uuidString
     private var changing = false
     /// The words go along to another folder.
     private var isMoving = false

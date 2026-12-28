@@ -34,6 +34,7 @@ from . import i18n
 from . import words as app_words
 from .docs.extract import with_ocr_status
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
+from .agents.early import EarlyStart
 from .agents.helping import Helping
 from .agents.process import AgentProblem
 from .agents.run import run_agent, told_imported
@@ -43,7 +44,7 @@ from .agents.turn import (
     Ending, is_taint_gated,
     scan_file_baseline,
 )
-from .computer.local import do_in_apps, first_look, pictures_for
+from .computer.local import FirstLook, do_in_apps, pictures_for
 from .computer.tools import COMPUTER_TOOLS
 from .db import Database, utc_now
 from .delivery import Delivery
@@ -1055,22 +1056,25 @@ class _AudioAgentsProxy:
 
     async def driver(self, agent_id: str, turn: Any, ref: str | None) -> Any:
         drv = await self._agents.driver(agent_id, turn, ref)
-        supports_audio = _driver_supports_audio(drv)
-        rt = self._runner._rt(self._session_id)
-        async with rt.lock:
-            if rt.active_run_id == self._run_id and rt.stopping_run_id != self._run_id:
-                rt.active_driver_supports_audio = supports_audio
-        if self._runner._turn_audio_for_nonlocal(self._session_id):
-            fresh = await self._runner.db.get_session(self._session_id)
-            if (
-                not supports_audio
-                or fresh is None
-                or not await self._runner._session_accepts_audio(fresh.for_turn(self._runner._rt(self._session_id).worker))
-            ):
-                await drv.close()
-                self.suppress_recheck()
-                raise AgentProblem(app_words.AUDIO_UNSUPPORTED)
-        return _AudioDriverProxy(drv, self._runner, self._session_id, self)
+        try:
+            supports_audio = _driver_supports_audio(drv)
+            rt = self._runner._rt(self._session_id)
+            async with rt.lock:
+                if rt.active_run_id == self._run_id and rt.stopping_run_id != self._run_id:
+                    rt.active_driver_supports_audio = supports_audio
+            if self._runner._turn_audio_for_nonlocal(self._session_id):
+                fresh = await self._runner.db.get_session(self._session_id)
+                if (
+                    not supports_audio
+                    or fresh is None
+                    or not await self._runner._session_accepts_audio(fresh.for_turn(self._runner._rt(self._session_id).worker))
+                ):
+                    self.suppress_recheck()
+                    raise AgentProblem(app_words.AUDIO_UNSUPPORTED)
+            return _AudioDriverProxy(drv, self._runner, self._session_id, self)
+        except BaseException:
+            await asyncio.shield(drv.close())
+            raise
 
 
 class _AudioRunnerProxy:
@@ -1286,6 +1290,7 @@ class AgentRunner:
         db.without_values = self.nets.out_of
         self.outcomes = Outcomes(db)
         self.own_folders = OwnFolders(db)
+        self.early = EarlyStart(self)
         self.given = Given(db)
         self.helping = Helping(self)
         # Optional provider for user-configured guard thresholds (defaults until l5-1 is connected).
@@ -2369,6 +2374,7 @@ class AgentRunner:
         self.nets.forget(session_id)
 
     async def shutdown(self) -> None:
+        await self.early.shutdown()
         await self.helping.close()
         session_ids = set(self._runtimes.keys()) | set(self._load_tasks.keys())
         for session_id in list(session_ids):
@@ -5116,11 +5122,7 @@ class AgentRunner:
     async def _prepare_local_step(
         self, session: SessionSummary, history: list[ChatMessage], nudge: bool
     ) -> PreparedTurn:
-        # Our own engines load a model by themselves, when it is this session's turn.
-        await self.lmstudio.look_for(session.model_id)
         is_ours = self.lmstudio.is_ours(session.model_id)
-        if not is_ours:
-            await self._ensure_model_loaded(session)
         is_vision = await self._is_model_vision_capable(session.model_id)
         agreed = await self._prepare_agreed(session)
         write_out = partial(
@@ -5221,9 +5223,22 @@ class AgentRunner:
 
                 session = session.for_turn(rt.worker)
                 history = await self._model_history(session_id, scrub_text)
-                if first_message is None and history and session.agent_id == LOCAL_AGENT:
-                    first_message = history[-1].id
-                    observation = await first_look(self, session, history[-1])
+                if session.agent_id == LOCAL_AGENT:
+                    looking = None
+                    if first_message is None and history:
+                        first_message = history[-1].id
+                        if self.computer and self.computer.is_in_front(session_id):
+                            looking = FirstLook(self, session, history[-1])
+                    try:
+                        # Our own engines load the model when it is this session's turn.
+                        await self.lmstudio.look_for(session.model_id)
+                        if not self.lmstudio.is_ours(session.model_id):
+                            await self._ensure_model_loaded(session)
+                        if looking:
+                            observation = await looking.result()
+                    finally:
+                        if looking:
+                            await looking.close()
                 if observation and self.computer and self.computer.is_in_front(session_id):
                     for i, message in enumerate(history):
                         if message.id == first_message and message.role == "user":
@@ -5674,6 +5689,8 @@ class AgentRunner:
                 },
             )
         finally:
+            if self.early.pending(session_id):
+                await self.early.discard(session_id)
             await self._stop_guard(session_id, run_id)
 
     async def _execute_coordination_tool(

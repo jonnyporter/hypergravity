@@ -140,10 +140,16 @@ class AcpAgent:
         # Outer wrapper IDs for gated proxy tools; PermissionBridge owns their step and taint.
         self._proxy_steps: set[str] = set()
 
+    async def prepare(self) -> None:
+        self._peer = await start_acp(self._argv, self._name, self._env, self._turn.folder, None, None)
+
     async def open(self) -> None:
-        self._peer = await start_acp(
-            self._argv, self._name, self._env, self._turn.folder, self._answer, self._notice
-        )
+        if self._peer is None:
+            self._peer = await start_acp(
+                self._argv, self._name, self._env, self._turn.folder, self._answer, self._notice
+            )
+        else:
+            self._peer.bind(self._answer, self._notice)
         if isinstance(self._turn, AgentTurn):
             self._turn.process = self._peer.process
         if self._takes_http_mcp():

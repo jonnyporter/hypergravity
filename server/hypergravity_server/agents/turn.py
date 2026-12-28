@@ -782,6 +782,8 @@ class AgentTurn:
         self._quiet_since = time.monotonic()
         self._steps: dict[str, tuple[ChatMessage, ToolCallItem]] = {}
         self.process: AgentProcess | None = None
+        self.first_message = False
+        self.program_version: tuple[Any, ...] = ()
         self._created: dict[str, set[str]] = {}
         self._before: dict[str, dict[str, bytes]] = {}
         self._status = ("", "")
@@ -1806,6 +1808,14 @@ class AgentTurn:
                 session, server.id, tool.name, tool.schema_hash
             )
         )
+
+    def activate_widget(self, env: dict[str, str]) -> None:
+        """Only a run already entitled to a widget may take the waiting program's key."""
+        rt = self._runner._rt(self.session.id)
+        if rt.widget_run == rt.active_run_id == self._run_id and not self._is_ending():
+            if key := env.get("HYPERGRAVITY_WIDGET_TOKEN"):
+                self._runner.nets.remember_widget_key(self.session.id, key)
+                rt.widget_key = key
 
     async def widget_environment(self) -> dict[str, str]:
         return await self._runner.widget_environment(self.session.id, self._run_id)

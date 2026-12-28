@@ -158,7 +158,9 @@ struct StartView: View {
             textOnly: start.chosen,
             coming: !start.chosen && download == nil ? ComingMessage(
                 worker: worker, folder: folder, mode: onlyAsks ? .ask : window.new.mode,
-                effort: window.new.effort, contextLength: window.new.contextLength
+                effort: window.new.effort, contextLength: window.new.contextLength,
+                readyID: app.status?.startsAgentsEarly == true && !window.new.ownCopy && window.new.repositories.ids(in: folder) == nil ? window.readyID : nil,
+                sandbox: window.new.sandbox, fast: window.new.isFast, autoApprove: window.new.approvesAll
             ) : nil,
             onSend: { window.send(now: false, app) }
         ) {

@@ -76,8 +76,15 @@ class AgentProcess:
         except OSError as exc:
             raise AgentProblem(f"{argv[0]} couldn’t start: {exc.strerror}.") from exc
         # So that the next helper can end it if this one crashes.
-        await asyncio.to_thread(CommandRegistry.shared().started, process.pid)
-        return cls(process)
+        child = cls(process)
+        registered = asyncio.create_task(asyncio.to_thread(CommandRegistry.shared().started, process.pid))
+        try:
+            await asyncio.shield(registered)
+        except BaseException:
+            await asyncio.gather(registered, return_exceptions=True)
+            await child.stop(patience=0.1)
+            raise
+        return child
 
     @property
     def live_pid(self) -> int | None:
@@ -172,8 +179,8 @@ class RpcPeer:
         process: AgentProcess,
         *,
         name: str,
-        on_request: Handler,
-        on_notice: Handler,
+        on_request: Handler | None,
+        on_notice: Handler | None,
         stamp: dict[str, Any] | None = None,
     ) -> None:
         self.process = process
@@ -187,6 +194,9 @@ class RpcPeer:
         self._waiting: dict[Any, asyncio.Future[Any]] = {}
         self._answers: set[asyncio.Task[None]] = set()
         self._reader = asyncio.create_task(self._read())
+
+    def bind(self, request: Handler, notice: Handler) -> None:
+        self._on_request, self._on_notice = request, notice
 
     async def ask(self, method: str, params: dict[str, Any], *, limit: float | None = 60) -> Any:
         self._next += 1
@@ -228,6 +238,11 @@ class RpcPeer:
             while (message := await self.process.read()) is not None:
                 if "method" in message:
                     params = message.get("params") or {}
+                    if self._on_request is None or self._on_notice is None:
+                        if "id" in message:
+                            await self.process.send({**self._stamp, "id": message["id"],
+                                                     "error": {"code": -32601, "message": "No session"}})
+                        continue
                     if "id" in message:
                         task = asyncio.create_task(
                             self._answer(message["id"], message["method"], params)
@@ -276,6 +291,7 @@ class RpcPeer:
     async def _answer(self, number: Any, method: str, params: dict[str, Any]) -> None:
         reply: dict[str, Any] = {**self._stamp, "id": number}
         try:
+            assert self._on_request is not None
             reply["result"] = await self._on_request(method, params)
         except asyncio.CancelledError:
             raise

@@ -152,7 +152,11 @@ struct FirstMessage<More: View>: View {
         .disabled(first.isStarting || cloud.busy)
         .looksForKeys(in: draft.prompt, keys)
         .getsModelReady(
-            for: ComingMessage(worker: worker, folder: folder, mode: mode, effort: draft.effort, contextLength: draft.context),
+            for: ComingMessage(
+                worker: worker, folder: folder, mode: mode, effort: draft.effort, contextLength: draft.context,
+                readyID: appState.serverStatus?.startsAgentsEarly == true && !draft.ownCopy && draft.repositories.ids(in: folder) == nil ? draft.readyID : nil,
+                sandbox: draft.sandbox, fast: draft.isFast, autoApprove: draft.approvesEverything
+            ),
             text: draft.prompt, client: !cloud.chosen && isActive && !first.isStarting ? appState.apiClient : nil
         )
         .background {

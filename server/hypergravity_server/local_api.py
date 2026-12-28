@@ -373,8 +373,13 @@ def register_overview_routes(
 
     @app.post("/api/models/ready", dependencies=[Depends(require_auth), allow("all")])
     async def get_model_ready(body: ModelReadyRequest, request: Request) -> dict[str, str]:
-        """Somebody types a message. The model on this Mac that will get it goes into memory and reads what comes before it."""
+        """Somebody types a message. No part of it is needed here."""
         agent: AgentRunner = request.app.state.agent
+        if body.cancel:
+            await agent.early.cancel(body.ready_id)
+            return {"state": ""}
+        if body.agent_id != LOCAL_AGENT:
+            return {"state": await agent.early.start(body)}
         if body.session_id:
             session = await request.app.state.db.get_session(body.session_id)
             if session is None:

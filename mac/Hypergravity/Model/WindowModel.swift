@@ -270,6 +270,7 @@ final class WindowModel {
         MessageDrafts.shared.put(MessageDrafts.project(folder), new.text, new.pictures)
     }
 
+    let readyID = UUID().uuidString
     var new = NewSession() {
         didSet {
             if !changingDraft {

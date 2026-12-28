@@ -2533,7 +2533,8 @@ final class AppModel {
     /// - Parameter isQuick: a quick question leaves the choices for the next session alone.
     /// - Parameter before: comes right before the first message goes out.
     func startSession(
-        _ new: NewSession, isQuick: Bool = false, audio: AudioPayload? = nil, before: ((String) async -> Void)? = nil
+        _ new: NewSession, isQuick: Bool = false, audio: AudioPayload? = nil, readyID: String? = nil,
+        before: ((String) async -> Void)? = nil
     ) async -> String? {
         problem = nil
         guard let client, isConnected else {
@@ -2570,7 +2571,8 @@ final class AppModel {
                 autoApprove: new.approvesAll,
                 repos: new.repositories.ids(in: folder),
                 firstWords: new.text,
-                fast: new.isFast && worker.fastPrice(agents: agents) != nil
+                fast: new.isFast && worker.fastPrice(agents: agents) != nil,
+                readyID: !worker.isLocal && status?.startsAgentsEarly == true ? readyID : nil
             ), bypassDefault: startMode == .bypass ? preferences.bypassDefault : nil)
             if !isQuick, !WithoutProject.covers(folder) { preferences.used(folder: folder) }
             if !isQuick { preferences.lastMode = preferences.lastMode.remembered(after: start.mode, in: start.path) }

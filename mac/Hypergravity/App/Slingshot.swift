@@ -28,6 +28,8 @@ final class Slingshot {
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var panel: NSPanel?
     @ObservationIgnored private var pointedAt: String?
+    @ObservationIgnored private let preparation = MessagePreparation()
+    @ObservationIgnored private var readyID = UUID().uuidString
     @ObservationIgnored private lazy var hold = SlingshotHold(voice)
     @ObservationIgnored fileprivate var reader = SlingshotReader()
     @ObservationIgnored private lazy var key = HotKey(onRelease: { [weak self] in self?.hold.release() }) { [weak self] in
@@ -72,7 +74,9 @@ final class Slingshot {
         guard panel?.isVisible != true else { return toggle() }
         open()
         guard canDictate else { return }
-        hold.press(ready: { [weak self] in self?.canDictate == true }) { [weak self] words in
+        hold.press(ready: { [weak self] in self?.canDictate == true }, onHold: { [weak self] in
+            self?.prepare(speaking: true)
+        }) { [weak self] words in
             guard let self, canDictate else { return }
             text = words
             send()
@@ -86,7 +90,20 @@ final class Slingshot {
         if isWorking { stop() } else { close() }
     }
 
+    fileprivate var coming: ComingMessage? {
+        ComingMessage(
+            worker: worker ?? app.suggestedWorker, folder: WithoutProject.folder, mode: .auto, effort: effort,
+            contextLength: context, readyID: app.status?.startsAgentsEarly == true ? readyID : nil, fast: isFast
+        )
+    }
+
+    fileprivate func prepare(speaking: Bool = false) {
+        guard panel?.isVisible == true, sessionID == nil, isReady, !isStarting else { return }
+        preparation.tell(coming, text: text, speaking: speaking || voice.isListening, client: app.client)
+    }
+
     func open() {
+        readyID = UUID().uuidString
         pointedAt = front
         voice.updateSystem(.live(client: app.client))
         voice.attachPlaybackListener()
@@ -128,6 +145,7 @@ final class Slingshot {
     }
 
     func close() {
+        preparation.close()
         hold.cancel()
         voice.detach()
         reader.cancel()
@@ -160,9 +178,14 @@ final class Slingshot {
         // A follow-up typed in the panel has no new shortcut press.
         let front = pointedAt ?? ""
         pointedAt = nil
+        let readyID = readyID
+        preparation.sendingMessage()
         isStarting = true
         Task {
-            defer { isStarting = false }
+            defer {
+                isStarting = false
+                if self.readyID == readyID { preparation.close() }
+            }
             if let sessionID, let conversation = app.conversation(sessionID) {
                 await app.takeOver(sessionID, from: front)?.value
                 text = ""
@@ -178,7 +201,7 @@ final class Slingshot {
             new.contextLength = context
             new.isFast = isFast
             new.mode = .auto
-            guard let id = await app.startSession(new, isQuick: true, before: { [app] id in await app.takeOver(id, from: front)?.value }) else { return }
+            guard let id = await app.startSession(new, isQuick: true, readyID: readyID, before: { [app] id in await app.takeOver(id, from: front)?.value }) else { return }
             if text.trimmingCharacters(in: .whitespacesAndNewlines) == task { text = "" }
             sessionID = id
         }
@@ -252,6 +275,9 @@ struct SlingshotView: View {
         .background(HG.raised)
         .windowLife(isPanel: true)
         .macLook()
+        .onChange(of: sling.text) { sling.prepare() }
+        .onChange(of: sling.coming) { sling.prepare() }
+        .onChange(of: sling.voice.isListening) { sling.prepare() }
         .onExitCommand(perform: sling.close)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Copy.Slingshot.name)
