@@ -612,7 +612,7 @@ async def test_invitations_bind_kind_and_rights_server_side(tmp_path: Path) -> N
             me = (await phone.get("/api/devices/me")).json()
             assert me == {"id": keys.id, "kind": "mac", "rights": "look", "route": None}
             (row,) = [r for r in (await mac.get("/api/devices")).json()["devices"] if r["id"] == keys.id]
-            assert (row["name"], row["kind"], row["rights"]) == ("Mac", "mac", "look")
+            assert (row["name"], row["kind"], row["rights"]) == ("Computer", "mac", "look")
         finally:
             await phone.leave()
 
