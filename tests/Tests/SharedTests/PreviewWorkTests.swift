@@ -548,6 +548,25 @@ struct PreviewWorkTests {
         }
     }
 
+    @Test func screenReadsTheHelpersBinaryParts() async throws {
+        let mac = Noise.PrivateKey(), secret = Data(repeating: 1, count: Noise.keySize)
+        let keys = try #require(PhoneKeys(mac: mac.publicKey.rawRepresentation, secret: secret, own: Noise.PrivateKey().rawRepresentation))
+        let line = FakeMacLine(macKey: mac, secret: secret)
+        let channel = MacChannel(keys: keys, about: ["name": "Test"]) { line }
+        try await channel.openChannel(channelID: "screen", path: "/ws/screen", usesBF: true, timeout: 5)
+        let collector = await FrameCollector()
+        await channel.listen(channelID: "screen", onEvent: { collector.recordText($0) },
+                             onBinary: { collector.recordBinary($0) }, onClose: { code, _ in collector.recordClose(code) })
+        let changed = Data(repeating: 42, count: 150_000)
+        line.injectPicture(changed)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await collector.count() == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await collector.entries() == [.binary(changed)])
+        await channel.disconnect()
+    }
+
     @Test func macChannelStreamsMultiValueHeadersUTF8WSOpenAndBinaryFrames() async throws {
         let macKey = Noise.PrivateKey()
         let secret = Data(repeating: 0x42, count: Noise.keySize)
@@ -825,6 +844,17 @@ private final class FakeMacLine: MacLine, @unchecked Sendable {
         for (waiter, bytes) in toDeliver {
             waiter?.resume(returning: bytes)
         }
+    }
+
+    func injectPicture(_ data: Data) {
+        lock.lock()
+        var packets: [(CheckedContinuation<Data, Error>?, Data)] = []
+        for start in stride(from: 0, to: data.count, by: 50000) {
+            let end = min(start + 50000, data.count)
+            if let packet = sealLocked(end == data.count ? "F" : "B", 1, data[start..<end]) { packets.append(packet) }
+        }
+        lock.unlock()
+        for (waiter, bytes) in packets { waiter?.resume(returning: bytes) }
     }
 
     func injectInterleaved(stream number: UInt32) {

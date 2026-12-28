@@ -16,6 +16,7 @@ from . import words
 from .allowed import Allowed, Until
 from .desk import Desk
 from .hands import Hands, HandsProblem
+from .learned import Learned
 from .record import clean
 from .tools import PROMPT, TAKES_OVER, WAY_IN, definitions
 
@@ -38,6 +39,7 @@ class Computer:
         self.hands = hands or Hands()
         self.hands.on_event = self._hear
         self.allowed = Allowed(folder / "allowed.json")
+        self.learned = Learned(folder / "learned.json")
         # How the screens of a session hear something, and how its work is ended.
         self.scrub: Callable[[str, Any], Any] = lambda session, value: value
         self.broadcast: Callable[[str, dict[str, Any]], Awaitable[None]] = _nobody
@@ -94,7 +96,8 @@ class Computer:
         """The person gave the Mac to this session for one message. It works in front of them until the answer is there.
         `app`: what they had in front. With `None` it works behind their windows again."""
         if app is None:
-            self.in_front.pop(session, None)
+            if session in self.in_front:
+                self.end_run(session)
         else:
             self.in_front[session] = app
 
@@ -150,14 +153,15 @@ class Computer:
         name = desk.asked_pictures.get(call)
         return desk.record.file(name) if name else None
 
-    def end_run(self, session: str) -> None:
+    def end_run(self, session: str, *, completed: bool = False) -> None:
         """The work on a message is over, however it ended."""
-        self.in_front.pop(session, None)
+        app = self.in_front.pop(session, None)
         if (desk := self._desks.get(session)) is not None:
-            desk.end_run()
+            desk.end_run(app if completed else None)
 
     async def forget(self, session: str) -> None:
         """The session was deleted, and everything it did in apps goes with it."""
+        self.in_front.pop(session, None)
         if (desk := self._desks.get(session)) is not None:
             await desk.close()
             self._desks.pop(session, None)
@@ -170,6 +174,8 @@ class Computer:
     def switch(self, session: str, is_on: bool) -> None:
         """Whether a session may use apps at all. Off, it ends what it does there."""
         self.allowed.switch(session, is_on)
+        if not is_on:
+            self.in_front.pop(session, None)
         if (desk := self._desks.get(session)) is not None:
             desk.switch(is_on)
         self.changed(session)
@@ -178,6 +184,8 @@ class Computer:
         """The same for this whole Mac. Off ends all work in apps at once."""
         before = {session: self.allowed.is_on(session) for session in self._desks}
         self.allowed.switch_here(is_on)
+        if not is_on:
+            self.in_front.clear()
         for session, desk in self._desks.items():
             if (now := self.allowed.is_on(session)) != before[session]:
                 desk.switch(now)
@@ -201,6 +209,9 @@ class Computer:
         had = [desk for desk in self._desks.values() if desk.is_working and desk.has_yes(what)]
         self.allowed.forbid(session, project, what, until)
         lost = {desk for desk in had if not desk.has_yes(what)}
+        if (front := self.in_front.get(session)) and front.casefold() == what.casefold() and until in (None, "run"):
+            self.in_front[session] = ""
+            lost.add(self.desk(session))
         if until is None and (desk := self._desks.get(session)) is not None and desk.waits_for == "yes":
             lost.add(desk)
         await asyncio.gather(*(desk.lose(what) for desk in lost))
@@ -216,6 +227,9 @@ class Computer:
     async def apps(self, search: str | None = None) -> list[dict[str, Any]]:
         """The apps that can be used: those that run, and with a part of a name also others on this Mac."""
         return list((await self._ask("apps", search=search))["apps"])
+
+    async def mac_check(self) -> dict[str, Any]:
+        return await self._ask("mac_check", limit=3)
 
     async def permissions(self, ask: str | None = None) -> dict[str, bool]:
         """What macOS allows the hands. With `ask` it brings up its own question for the person."""

@@ -271,6 +271,13 @@ struct MacScreen: View {
             VStack(spacing: 0) {
                 memory
                 MacPermissionCheck().padding(.horizontal, Space.side)
+                if appState.deviceIdentity?.rights == .all, appState.deviceIdentity?.kind == .phone {
+                    Button { navigator.open(.macCheck) } label: {
+                        LinkRowLabel(title: ScreenWords.check, note: ScreenWords.here)
+                    }
+                    .buttonStyle(.row)
+                    .padding(.horizontal, Space.side)
+                }
                 if !planLimits.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         SectionLabel(Copy.Limits.heading)

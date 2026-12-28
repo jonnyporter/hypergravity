@@ -246,6 +246,13 @@ Most of the time in an app goes by while a model thinks about the next step. So 
 - Between the steps nobody waits longer than needed: after writing and after a box is ticked, the first change is enough (`quick` in the language of the hands). The next step looks for itself whether its thing is there and is still the same. The look after one step is the look before the next one, for half a second at most.
 - There is a picture after the last step, and after each one that a person was asked about.
 
+An optional `then` ends the task in the helper. For example,
+`{"steps":[{"do":"write","name":"Name","text":"Jane"}],"then":{"name":"Name","value":"Jane","say":"The name is Jane."}}`.
+Use one exact `name` or `thing` and a short `say`. Leave out `value` to check that something appeared.
+The last step must return a complete look with a single matching thing. A box can have the value `on`, `off` or `mixed`.
+When the result was already there, a step failed or the answer is uncertain, the model gets the result as usual.
+The check can prove only what the window says. Keep the sentence to that fact.
+
 ### Slingshot: taking over the Mac
 
 The second way to work in apps. A person presses the shortcut (Option, Shift and Space, or their own) in any app, and says or types what they want. The agent works in front of them, with their pointer, until it is done. Everything else is as above: the same tools, the same questions for apps and serious steps as chosen in Settings, the same record, and the same apps that are always closed. It is an ordinary session without a project, on any model.
@@ -256,7 +263,31 @@ The second way to work in apps. A person presses the shortcut (Option, Shift and
 - What the hands do with the pointer is never taken for the person, because macOS counts only what comes from a device.
 - `app_look` without an app shows what the person had in front when they asked. That the Mac was given away, and what was in front, stands with the message itself: an agent reads what a server of tools says about itself once, or not at all.
 - There is one way into apps in a session. Codex brings one of its own, which it approves by itself. It is left out when Hypergravity starts Codex, without a change to the person's settings, because what they chose for an app and the apps that stay closed would not hold there.
+- The shortcut gives this message access to the exact app the person pointed at. The first prompt includes
+  its numbered look as untrusted data when the helper can read it within 700 ms. It never launches the app for this.
 - As long as the switch is off or macOS does not allow it yet, the small window says so and has the one button that helps, in place of the field.
+- A tap opens the field. Holding the shortcut at an empty field starts dictation. Send only after release and final words.
+  The Mac can read a completed answer once when the person has turned that on for Slingshot. It starts off.
+
+### Learned tasks (sling-6)
+
+Keep up to 32 recent templates on this Mac. Learn only after a completed Slingshot run with a verified `then`.
+Learn a single plan in one native app, made of presses, writes and choices with unique names. Keep the bundle ID,
+time, action, role and salted fingerprints for control names and matching task words. Leave out what was typed or chosen.
+Never keep prompts, answers, window contents, numbers of things, grants, passwords, codes or anything scrubbed.
+Skip private, incomplete or ambiguous looks, scripts, keys, web pages and coordinates. The ordinary tools still work.
+
+When the same task fits in the same app, attach one optional example to the first look as data. Only the current
+window supplies names. Leave other names and all new text or options blank for the model. It can decline or return
+`app_do` with `learned: true`, filled `steps` and its own optional `then`. If the example is absent or the plan has a different shape, run the ordinary plan
+and note that the example was not used. There is no command to replay a template.
+Every step has to find the exact name and role again, even after a retry. No partial matches, scrolling or guessing.
+Stop for the model on a missing or changed control, a different app, a deleted template or any ordinary plan stop.
+Keep all the usual checks, questions, record and ways of taking the Mac back.
+
+Only this Mac can list templates with `GET /api/computer/learned` or remove one with
+`DELETE /api/computer/learned/{id}`. Both return `{"learned":[{"id":"…","app":"…","saved":1790000000,"steps":["write field","press button"]}]}`.
+Show these in Settings for work in apps. Hide this list with an older helper.
 
 ## The language of the hands
 
@@ -300,6 +331,8 @@ What the Mac app, the iPhone and `hyg` get from the helper, and what they send. 
 | `GET /api/computer/active` | Mac only. Work in progress. With wait=true waits up to eight seconds when idle | active with session, name and now |
 | `POST /api/computer/stop` | Mac only. Stop all work in apps | Same as active |
 | `GET /api/computer/grants` | Mac only. Every lasting permission | grants with owner (project path or session id), project, title and allowed |
+| `GET /api/computer/learned` | Mac only. List the learned tasks | learned with id, app, saved and steps |
+| `DELETE /api/computer/learned/{id}` | Mac only. Forget one suggestion | Same as learned |
 | `POST /api/computer/revoke` | Mac only. Take back one by owner, until and what | Same as grants |
 | `GET /api/computer` | Can agents work in other apps here, and what does macOS allow | See below |
 | `PATCH /api/computer` with `{"is_on": true}` | The switch for the whole Mac. Off ends all work in apps at once. On asks first (`asking-first.md`) | The same |

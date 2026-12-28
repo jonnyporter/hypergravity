@@ -56,6 +56,7 @@ actor MacChannel {
     /// One request or one open session. Only touched on the actor.
     fileprivate final class Stream: @unchecked Sendable {
         let number: UInt32
+        var usesBF = false
         var frames: [(kind: UInt8, data: Data)] = []
         /// Set when the stream has ended. What came before can still be taken.
         var end: Error?
@@ -220,7 +221,7 @@ actor MacChannel {
     private func take(_ frame: Data) -> Bool {
         guard frame.count >= 5 else { return false }
         heard = .now
-        let kind = frame[frame.startIndex]
+        var kind = frame[frame.startIndex]
         let data = Data(frame.dropFirst(5))
         let number = frame.dropFirst().prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         if kind == UInt8(ascii: "Q") { return true }
@@ -232,6 +233,15 @@ actor MacChannel {
         // Some may still be on their way when a stream has ended here.
         guard let stream = streams[number] else { return number <= last }
         stream.heard = .now
+        // The helper splits binary messages into B parts and a final F. Older peers use C and B.
+        if stream.usesBF {
+            switch kind {
+            case UInt8(ascii: "B"): kind = UInt8(ascii: "C")
+            case UInt8(ascii: "F"): kind = UInt8(ascii: "B")
+            case UInt8(ascii: "C"): return false
+            default: break
+            }
+        }
         switch kind {
         case UInt8(ascii: "G"):
             guard data.count == 4 else { return false }
@@ -264,7 +274,7 @@ actor MacChannel {
 
     // MARK: - Streams
 
-    private func begin(_ kind: Character, _ head: Data, timeout: TimeInterval) async throws -> Stream {
+    private func begin(_ kind: Character, _ head: Data, timeout: TimeInterval, usesBF: Bool = false) async throws -> Stream {
         guard head.count <= Self.chunk else { throw MacChannelError.tooLarge }
         // Whoever waits long for an answer does not wait as long for a Mac that is not there.
         try await connect(timeout: min(timeout, Self.longestGreeting))
@@ -276,6 +286,7 @@ actor MacChannel {
         guard line != nil else { throw MacChannelError.ended }
         last += 1
         let stream = Stream(number: last)
+        stream.usesBF = usesBF
         streams[last] = stream
         put(kind, last, head)
         return stream
@@ -552,10 +563,11 @@ actor MacChannel {
         path: String,
         headers: [Header] = [],
         subprotocols: [String] = [],
+        usesBF: Bool = false,
         timeout: TimeInterval
     ) async throws {
         let openData = try Self.encodeWebSocketOpen(path: path, headers: headers, subprotocols: subprotocols)
-        let stream = try await begin("W", openData, timeout: timeout)
+        let stream = try await begin("W", openData, timeout: timeout, usesBF: usesBF)
         watch(stream, timeout)
         guard try await next(stream).kind == UInt8(ascii: "W") else {
             stop(stream, MacChannelError.ended)
@@ -648,7 +660,8 @@ actor MacChannel {
     func sendChannelBinary(channelID: String, payloadData: Data) async throws {
         guard let stream = sessions[channelID] else { throw MacChannelError.ended }
         guard payloadData.count <= Self.maxText else { throw MacChannelError.tooLarge }
-        try await write(payloadData, on: stream, Self.binaryPartKind, Self.binaryFinalKind)
+        try await write(payloadData, on: stream, stream.usesBF ? "B" : Self.binaryPartKind,
+                        stream.usesBF ? "F" : Self.binaryFinalKind)
     }
 
     func closeChannel(channelID: String) {

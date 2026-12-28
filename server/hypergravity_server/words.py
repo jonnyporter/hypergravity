@@ -4511,7 +4511,11 @@ CLAUDE_UNVERIFIED = _i.Word("CLAUDE_UNVERIFIED", "Your Mac couldn’t verify Cla
 
 SURE_LOCAL_MODEL = _i.Word("SURE_LOCAL_MODEL", "A model on this Mac")  # words: draft
 SURE_BYPASS = _i.Word("SURE_BYPASS", "The agent can read what you can read on this Mac and change files outside this folder without asking.")  # words: draft
+SURE_SEE = _i.Word("SURE_SEE", "It can see everything on the main screen while this Mac is unlocked.")  # words: draft
+SURE_CONTROL = _i.Word("SURE_CONTROL", "It can see your screen, type and click as you, including in Terminal.")  # words: draft
+SURE_SCREEN_END = _i.Word("SURE_SCREEN_END", "Turn access off here at any time.")  # words: draft
 SURE_ACTIONS = {
+    "screen": _i.Word("sure.actions.screen", "Allow screen access"),  # words: draft
     "bypass": _i.Word("sure.actions.bypass", "Turn on Bypass"),  # words: draft
     "incoming": _i.Word("sure.actions.incoming", "Merge new changes into this copy"),  # words: draft
     "restore_mode": _i.Word("sure.actions.restore_mode", "Restore session mode"),  # words: draft
@@ -4681,6 +4685,10 @@ def sure_undo_merge(branch: str) -> str:
 
 def sure_bypass(target: str) -> str:
     return _i.t("sure.bypass.question", "Turn on Bypass for “{target}”?", target=target)  # words: draft
+
+
+def sure_screen(target: str) -> str:
+    return _i.t("sure.screen", "Allow screen access for “{target}”?", target=target)  # words: draft
 
 
 def sure_question(action: str, target: str) -> str:
@@ -4930,6 +4938,19 @@ def page_words() -> dict[str, str]:
         "what_settings": _i.t("page.what_settings", "Settings"),  # words: draft
         "what_test": _i.t("page.what_test", "Test"),  # words: draft
     }
+
+
+# Cloud sessions
+CLOUD_UNAVAILABLE = _i.Word("cloud.unavailable", "Check the project and sign in to Claude Code again.")  # words: draft
+CLOUD_UNCERTAIN = _i.Word("cloud.uncertain", "Delivery is uncertain. Check Claude’s page before sending again.")  # words: draft
+CLOUD_IMPORT = _i.Word("cloud.import", "Check the pushed branch and GitHub access. Nothing was merged.")  # words: draft
+CLOUD_SECRET = _i.Word("cloud.secret", "Check the message and project for secrets.")  # words: draft
+CLOUD_MISSING = _i.Word("cloud.missing", "Cloud session not found.")  # words: draft
+CLOUD_PUSH = _i.Word("cloud.push", "Couldn’t push. Check GitHub access and the branch.")  # words: draft
+CLOUD_AGREE = _i.Word("cloud.agree", "Allow Claude’s cloud for this project first.")  # words: draft
+CLOUD_TASK = _i.Word("cloud.task", "Start with a task description.")  # words: draft
+CLOUD_ACCESS = _i.Word("cloud.access", "Couldn’t check GitHub. Try again.")  # words: draft
+CLOUD_BRANCH = _i.Word("cloud.branch", "Push this branch to GitHub first.")  # words: draft
 
 
 __getattr__ = _i.constants(globals())

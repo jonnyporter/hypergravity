@@ -21,7 +21,7 @@ extension Desk {
         /// any more. From then on nobody can say that nothing was done.
         func begin() throws {
             try watch.check(session)
-            if !deed.hasBegun, let mark = deed.mark, ContinuousClock.now - deed.looked > .milliseconds(250) {
+            if !deed.hasBegun, let mark = deed.mark, deed.moved || ContinuousClock.now - deed.looked > .milliseconds(250) {
                 try confirm(mark)
                 try watch.check(session)
             }
@@ -31,6 +31,15 @@ extension Desk {
 
     final class Deed {
         var hasBegun = false
+        var moved = false
+        var written: (number: Int, text: String)?
+
+        func checkWrite(in last: WindowState?, notes: inout Set<StepAnswer.Note>) {
+            guard let written, let field = last?.things.first(where: { $0.n == written.number }),
+                  !field.isSecret, field.length == nil else { return }
+            if (field.value ?? "") != written.text { notes.insert(.changedByApp) }
+        }
+
         /// The mark of the window that somebody said yes to, and when it was last compared.
         var mark: String?
         var looked = ContinuousClock.now
@@ -50,13 +59,14 @@ extension Desk {
         if let mark = question.expect?.mark { try compare(view.state, mark) }
         room.watch.work(at: Watch.Place(session: session, app: app.id, pid: pid, window: view.window.number, ids: view.ids))
         let isInFront = room.watch.isInFront(session)
-        var mark = question.expect?.mark
+        let mark = question.expect?.mark
         if isInFront, try comeForward(view, session) {
             // Some apps read their files again when they come to the front.
             let now = try self.view(view.window.number)
             if mark != nil {
-                guard now.state.things == view.state.things else { throw Trouble(.changed, "The window is not what it was any more.") }
-                mark = now.state.mark
+                guard now.state.things == view.state.things, now.state.mark == mark else {
+                    throw Trouble(.changed, "The window is not what it was any more.")
+                }
             }
             view = now
         }
@@ -67,11 +77,14 @@ extension Desk {
         // A row that was searched for may be out of sight. A person would go there first.
         if let hidden = question.thing, view.found[hidden] == nil, question.do != "scroll" {
             _ = try reveal(try thing(hidden, in: view, expect: question.expect), grip)
-            try grip.pause(80)
-            grip.view = try self.view(number)
-            // Scrolling is not what somebody was asked about, and other fields may be in sight now.
+            let end = ContinuousClock.now + .milliseconds(80)
+            repeat {
+                try grip.pause(10)
+                grip.view = try self.view(number)
+            } while grip.view.found[hidden] == nil && ContinuousClock.now < end
+            // Scrolling may have brought other fields into sight. Keep the mark that was judged.
             (grip.deed.hasBegun, grip.deed.looked) = (false, .now)
-            if grip.deed.mark != nil { grip.deed.mark = grip.view.state.mark }
+            if let mark { try compare(grip.view.state, mark) }
         }
         if isInFront, question.how != "say", let place = place(for: question, in: grip.view) { try point(to: place, grip) }
         var answer = StepAnswer(how: "nothing", changed: false)
@@ -135,15 +148,20 @@ extension Desk {
     private func point(to end: CGPoint, _ grip: Grip) throws {
         let start = room.watch.senses.pointer, way = hypot(end.x - start.x, end.y - start.y)
         guard way > 3 else { return }
-        let steps = max(4, min(10, Int(way / 80)))
+        let steps = Self.pointerSteps(way)
+        grip.deed.moved = true
         for step in 1...steps {
+            try grip.watch.check(grip.session)
             let left = pow(1 - CGFloat(step) / CGFloat(steps), 3)
             CGWarpMouseCursorPosition(CGPoint(x: end.x + (start.x - end.x) * left, y: end.y + (start.y - end.y) * left))
             // Otherwise macOS does not listen to the mouse of the person for a moment.
             CGAssociateMouseAndMouseCursorPosition(1)
-            try grip.pause(7)
+            if step < steps { try grip.pause(Self.pointerPause) }
         }
     }
+
+    static func pointerSteps(_ distance: CGFloat) -> Int { max(3, min(6, Int(distance / 100))) }
+    static let pointerPause = 4
 
     /// Whether a step only changes the thing itself, as far as anybody can know.
     private func opensNothing(_ question: Question, _ view: View) -> Bool {
@@ -159,6 +177,9 @@ extension Desk {
 
     private func eyes(on view: View) -> CGImage? { view.window.id.flatMap { try? room.pictures.take($0, part: nil, most: 640) } }
 
+    static let firstRead = 12
+    static let quietRead = 28
+
     /// Waits until the window is quiet: until it changed and two readings in a row say the same, or nothing happened for
     /// a while. A clock never says the same twice, so what changes with every reading does not hold this up. `isQuick`: the
     /// first change is enough.
@@ -167,22 +188,27 @@ extension Desk {
         var last: WindowState?, notes: Set<StepAnswer.Note> = Set(answer.notes), ticks: [Int: Int] = [:]
         let known = Set(grip.view.state.others.map(\.window) + [grip.view.window.number])
         var number: Int? = grip.view.window.number
-        try grip.pause(isQuick ? 5 : 50)
+        var finalView: View?
+        var nextRead = Self.firstRead
+        if !isQuick { try grip.pause(Self.firstRead) }
         while true {
+            try grip.watch.check(grip.session)
             notes.formUnion(room.stage.putBack(pid, since: grip.before))
             // A part that says nothing yet, such as a page that opens, is waited for.
-            var state = try? view(number, isPatient: last != nil).state
+            finalView = try? view(number, waitingFor: last == nil ? nil : grip.session)
             // A window that came up and has to be answered first is the one to go on with.
-            if let modal = state?.others.first(where: { $0.isModal && !known.contains($0.window) }) {
+            if let modal = finalView?.state.others.first(where: { $0.isModal && !known.contains($0.window) }) {
                 number = modal.window
-                state = try? view(number).state
+                finalView = try? view(number)
             }
-            if state == nil, number != nil, last == nil, ContinuousClock.now - start > .milliseconds(300) {
+            if finalView == nil, number != nil, last == nil, ContinuousClock.now - start > .milliseconds(300) {
                 // The window was closed. The app goes on with another one, or has none.
                 notes.insert(isRunning ? .windowClosed : .appClosed)
                 number = nil
-                state = try? view(nil).state
+                finalView = try? view(nil)
             }
+            try grip.watch.check(grip.session)
+            let state = finalView?.state
             var isQuiet = false
             if let state, let last {
                 let old = Dictionary(last.things.map { ($0.n, $0) }) { first, _ in first }
@@ -197,16 +223,23 @@ extension Desk {
                 break
             }
             if ContinuousClock.now - start > .milliseconds(1_500) { break }
-            try grip.pause(isQuick ? 15 : isChanged ? 80 : 110)
+            if isChanged, state != nil {
+                try grip.pause(Self.quietRead)
+                nextRead = Self.firstRead
+            } else {
+                try grip.pause(nextRead)
+                nextRead = min(nextRead * 2, 80)
+            }
         }
         for (number, count) in ticks where count >= 3 { noteThatItNeverRests(number) }
+        grip.deed.checkWrite(in: last, notes: &notes)
         remember(last)
         answer.state = last
         answer.changed = last.map { !$0.isLike(grip.view.state, besides: resting) } ?? true || notes.contains(.looksDifferent)
         if answer.changed { notes.remove(.disabled) }
         answer.notes = notes.sorted { $0.rawValue < $1.rawValue }
-        if let last, let now = try? view(last.window) {
-            room.watch.work(at: Watch.Place(session: grip.session, app: app.id, pid: pid, window: last.window, ids: now.ids))
+        if let finalView {
+            room.watch.work(at: Watch.Place(session: grip.session, app: app.id, pid: pid, window: finalView.state.window, ids: finalView.ids))
         }
     }
 
@@ -231,8 +264,7 @@ extension Desk {
         case "row" where !isTwice:
             try grip.begin()
             thing.element.set(kAXSelectedAttribute, true)
-            try grip.pause(30)
-            if thing.element.flag(kAXSelectedAttribute) { return "value" }
+            if try grip.watch.wait(upTo: 30, for: grip.session, until: { thing.element.flag(kAXSelectedAttribute) }) { return "value" }
             if thing.element.actions.contains(kAXPressAction) { return try perform(kAXPressAction, on: thing.element, grip) }
         default:
             let actions = thing.element.actions
@@ -374,7 +406,7 @@ extension Desk {
         let wanted = isMore ? old + text : text
         try grip.begin()
         element.set(kAXFocusedAttribute, true)
-        try grip.pause(20)
+        try grip.watch.wait(upTo: 20, for: grip.session) { element.flag(kAXFocusedAttribute) }
         var how = "text"
         if !thing.isWeb {
             // In place of what is selected, as if it was typed. So the app learns of it like of any typing.
@@ -382,27 +414,32 @@ extension Desk {
             var range = isMore ? CFRange(location: length, length: 0) : CFRange(location: 0, length: length)
             if let range = AXValueCreate(.cfRange, &range) { element.set(kAXSelectedTextRangeAttribute, range) }
             element.set(kAXSelectedTextAttribute, text)
-            try grip.pause(20)
+            try grip.watch.wait(upTo: 20, for: grip.session) { element.text(kAXValueAttribute) != old || wanted == old }
         }
         if element.text(kAXValueAttribute) == old, wanted != old {
             how = "value"
             element.set(kAXValueAttribute, wanted)
-            try grip.pause(40)
+            try grip.watch.wait(upTo: 40, for: grip.session) { element.text(kAXValueAttribute) != old }
         }
         if element.text(kAXValueAttribute) == old, wanted != old {
             how = "keys"
             let all = try Key(name: "cmd+a")
             try mayType(grip)
             try inUse(grip) { events in
+                guard self.element.element(kAXFocusedUIElementAttribute) == thing.element else {
+                    throw Trouble(.changed, "The field is no longer in use.") // words: draft
+                }
                 if !isMore { try events.press(all) }
                 let place = self.element.element(kAXFocusedUIElementAttribute)
                 try typing(grip).type(text, in: Events.Field(thing.role, isWeb: thing.isWeb)) { if let place { try mustStay(in: place, grip) } }
             }
         }
+        grip.deed.written = (number, wanted)
         try leave(number, thing, grip)
-        try grip.pause(40)
         // Some apps look at a text only after the field was left, and then take it back or write it in their own way.
-        if element.text(kAXValueAttribute) != wanted { answer.notes.append(.changedByApp) }
+        if try !grip.watch.wait(upTo: 40, for: grip.session, until: { element.text(kAXValueAttribute) == wanted }) {
+            answer.notes.append(.changedByApp)
+        }
         // What is written into the large field of a page is mostly a message, and Return sends it only from there.
         if thing.isWeb, thing.role == "textarea" { element.set(kAXFocusedAttribute, true) }
         return how
@@ -434,8 +471,7 @@ extension Desk {
         }
         // The only one. Something else has the keyboard for a moment and gives it back. Nothing is pressed by that.
         other(["popup", "checkbox", "switch", "radio", "slider", "button", "table", "list"])?.set(kAXFocusedAttribute, true)
-        try grip.pause(20)
-        if element.element(kAXFocusedUIElementAttribute) == thing.element {
+        if try !grip.watch.wait(upTo: 20, for: grip.session, until: { element.element(kAXFocusedUIElementAttribute) != thing.element }) {
             try inUse(grip) { try $0.press(Key(code: CGKeyCode(kVK_Tab))) }
         }
         thing.element.set(kAXFocusedAttribute, true)
@@ -515,15 +551,14 @@ extension Desk {
         try grip.begin()
         if thing.role == "slider" {
             thing.element.set(kAXValueAttribute, NSNumber(value: wanted))
-            try grip.pause(30)
-            if abs(now() - wanted) < 0.001 { return "value" }
+            if try grip.watch.wait(upTo: 30, for: grip.session, until: { abs(now() - wanted) < 0.001 }) { return "value" }
         }
         // Others know only one step up and one step down.
         var last = now()
         let isUp = wanted > last
         for _ in 0..<200 where abs(last - wanted) > 0.001 {
             try perform(isUp ? kAXIncrementAction : kAXDecrementAction, on: thing.element, grip)
-            try grip.pause(20)
+            try grip.watch.wait(upTo: 20, for: grip.session) { now() != last }
             let new = now()
             if new == last || (isUp ? new > wanted : new < wanted) { break }
             last = new
@@ -593,11 +628,7 @@ extension Desk {
         if before == choice { return "nothing" }
         guard !choice.contains(where: { $0.isNewline || $0 == "\t" }), (try? mayType(grip)) != nil else { return nil }
         func wait(_ seconds: Double) throws -> Bool {
-            let end = ContinuousClock.now + .seconds(seconds)
-            while ContinuousClock.now < end {
-                if element.text(kAXValueAttribute) != before { break }
-                try grip.pause(40)
-            }
+            try grip.watch.wait(upTo: Int(seconds * 1_000), for: grip.session) { element.text(kAXValueAttribute) != before }
             return element.text(kAXValueAttribute).lowercased() == choice.lowercased()
         }
         try grip.begin()
@@ -611,8 +642,9 @@ extension Desk {
         }
         return try inUse(grip) { events in
             element.set(kAXFocusedAttribute, true)
-            try grip.pause(20)
-            guard self.element.element(kAXFocusedUIElementAttribute) == element else { return false }
+            guard try grip.watch.wait(upTo: 20, for: grip.session, until: {
+                self.element.element(kAXFocusedUIElementAttribute) == element
+            }) else { return false }
             try events.type(choice)
             // The letters count only after a while, when no more come.
             return try wait(2.2)
@@ -754,8 +786,7 @@ extension Desk {
                 bar.set(kAXValueAttribute, NSNumber(value: min(max(now + (isBack ? -step : step), 0), 1)))
             }
             // Pages move only a moment later.
-            for _ in 0..<12 where position(bar) == now { try grip.pause(20) }
-            if position(bar) != now { return "value" }
+            if try grip.watch.wait(upTo: 240, for: grip.session, until: { position(bar) != now }) { return "value" }
         }
         return try wheel(word, word == "top" || word == "bottom" ? 20 : pages, at: CGPoint(x: frame.midX, y: frame.midY), height: isAcross ? frame.width : frame.height, grip)
     }

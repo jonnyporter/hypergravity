@@ -455,6 +455,79 @@ final class Driver {
 }
 
 extension Driver {
+    /// Only the app's own controls, with local receipts and no connection.
+    static func cloudScene(_ scene: String, phone: Bool, app: AppModel) throws -> some View {
+        let window = WindowModel()
+        let folder = "/Projects/Calendar"
+        let text = "Add tests for the date picker"
+        window.new.folder = folder
+        window.new.text = text
+        let start = window.cloudStart
+        let project = CloudProject(repository: "studio/calendar", branch: "main", available: true,
+                                   agreed: false, sessions: [], pushed: true, commits: scene == "changes" ? 1 : 0,
+                                   files: scene == "changes" ? 3 : 0, warning: true)
+        start.project = project
+        start.chosen = scene != "ordinary"
+        let branch = CloudBranch(name: "claude/date-picker", commit: "a", timestamp: Date().timeIntervalSince1970 - 300)
+        let second = CloudBranch(name: "calendar-format", commit: "b", timestamp: Date().timeIntervalSince1970 - 1800)
+        let item = CloudReceipt(id: "one", remote: "session_example", messages: [text], local: nil,
+                                candidates: scene == "none" ? [] : scene == "several" ? [branch, second] : [branch])
+        let history = CloudHistory()
+        var local: (SessionSummary, Conversation)?
+        if scene == "local-session" {
+            let data = #"{"id":"example","title":"Date picker","workspace_path":"/Projects/Calendar","model_id":"local","created_at":"2026-12-25T12:00:00Z","updated_at":"2026-12-25T19:00:00Z","message_count":1,"agent_mode":"agent","sandbox_policy":"workspace","auto_approve":false,"reasoning_effort":"medium","context_length":32768,"plan_steps":[]}"#
+            let session = try JSONDecoder().decode(SessionSummary.self, from: Data(data.utf8))
+            let client = APIClient(config: ConnectionConfig(macName: "Example", lanURL: "http://127.0.0.1:1", token: "fixture"))
+            let chat = Conversation(id: session.id, client: client, startedAt: nil)
+            chat.socket.messages = [ChatMessage(id: "q", sessionID: session.id, role: .user, content: text)]
+            window.show(session.id)
+            local = (session, chat)
+        }
+        history.update(folder, sessions: [item])
+        let keymap = KeymapStore(fileURL: URL(fileURLWithPath: "/example/keys.json"), loadImmediately: false)
+        return Group {
+            switch scene {
+            case "local-session":
+                if let (session, chat) = local {
+                    ConversationView(conversation: chat, socket: chat.socket, session: session)
+                }
+            case "chosen", "changes", "ordinary":
+                if phone {
+                    PhoneCloudScene(start: start, text: text)
+                } else {
+                    StartView(bookBox: true)
+                }
+            case "yes":
+                SureLocal(project.consent) {}
+            case "row":
+                VStack(alignment: .leading) {
+                    CloudRows(client: nil) { _ in }
+                }.environment(history)
+            default:
+                CloudPage(client: nil, folder: folder, item: item) { _ in }
+            }
+        }
+        .environment(app).environment(window).environment(keymap)
+    }
+
+    private struct PhoneCloudScene: View {
+        let start: CloudStart
+        let text: String
+        @FocusState private var focus: Bool
+        @State private var voice = VoiceControlsModel()
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 8) {
+                PhoneStartBox(cloud: start, text: .constant(text), draft: .constant(text), focus: $focus,
+                              room: 780, voice: voice, source: .project(path: "/Projects/Calendar", workspaceName: "Calendar"),
+                              send: {}, queueTonight: {}) {
+                    EmptyView()
+                } choices: { _ in EmptyView() } ordinaryAttach: { EmptyView() }
+                CloudNotice(start: start)
+            }
+        }
+    }
+
     /// A sheet of the Mac controls. No windows, helper, or access to other apps.
     static func computerSheet() throws -> Data {
         let app = AppModel()

@@ -446,6 +446,18 @@ extension WindowModel {
         // While a download is selected, `armQueuedStart` owns the key and Auto checks in order.
         case .start:
             guard queuedStart == nil, !startVoice.isBusy else { return }
+            if cloudStart.chosen {
+                guard new.pictures.isEmpty, startVoice.state.attachedClip == nil else {
+                    cloudStart.problem = Copy.Cloud.textOnly
+                    return
+                }
+                let message = new.text
+                guard keys.maySend(message) else { return }
+                cloudStart.send(message) { [weak self] in
+                    if self?.new.text == message { self?.new.text = "" }
+                }
+                return
+            }
             if Self.isTonight(new.text) { queueTonight(app); return }
             if let download = selectedDownload(in: app) {
                 guard startVoice.state.attachedClip == nil else { return }

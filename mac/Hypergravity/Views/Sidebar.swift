@@ -193,6 +193,7 @@ struct Sidebar: View {
             guard let id, let groupID = app.session(id)?.work?.group?.id else { return }
             expandedPlanGroups.insert(groupID)
         }
+        .modifier(CloudList(client: app.client))
         .task(id: app.groups.planRoofs.isEmpty ? "" : "\(app.isConnected)|\(app.connectionGeneration)") {
             guard app.isConnected, !app.groups.planRoofs.isEmpty else { return }
             await app.loadGroups()
@@ -382,8 +383,18 @@ struct Sidebar: View {
         return ids[index + offset]
     }
 
+    private func cloudRows(folder: String? = nil, excluding: [String] = []) -> some View {
+        CloudRows(client: app.client, folder: folder, excluding: excluding) { session in
+            app.cacheSession(session)
+            app.refresh()
+            window.show(session.id)
+        }
+        .padding(.horizontal, 20)
+    }
+
     private func lists(_ displayed: [SessionGroups.Group], proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 18) {
+            cloudRows(excluding: displayed.compactMap(projectPath))
             ForEach(displayed) { group in
                 let isProject: Bool = {
                     if case .project = group.kind { return true }
@@ -397,6 +408,7 @@ struct Sidebar: View {
                             .padding(.horizontal, 20)
                             .padding(.bottom, isCollapsed ? 0 : 4)
                         if !isCollapsed {
+                            if let path = projectPath(of: group) { cloudRows(folder: path) }
                             ForEach(entries) { entry in
                                 switch entry {
                                 case let .session(session):

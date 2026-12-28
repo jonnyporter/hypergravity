@@ -46,6 +46,7 @@ final class Preferences {
     var hasQuickQuestion: Bool { didSet { store(hasQuickQuestion, "QuickQuestion") } }
     var quickQuestionKey: KeyChoice { didSet { storeKey() } }
     var hasSlingshot: Bool { didSet { store(hasSlingshot, "Slingshot") } }
+    var readsSlingshot: Bool { didSet { store(readsSlingshot, "ReadSlingshot") } }
     var slingshotKey: KeyChoice { didSet { defaults.set(try? JSONEncoder().encode(slingshotKey), forKey: "SlingshotKey") } }
     var listOrder: ListOrder { didSet { defaults.set(listOrder.rawValue, forKey: "ListOrder") } }
 
@@ -85,6 +86,7 @@ final class Preferences {
         quickQuestionKey = defaults.data(forKey: "QuickQuestionKey")
             .flatMap { try? JSONDecoder().decode(KeyChoice.self, from: $0) } ?? .original
         hasSlingshot = flag("Slingshot", true)
+        readsSlingshot = flag("ReadSlingshot", false)
         slingshotKey = defaults.data(forKey: "SlingshotKey")
             .flatMap { try? JSONDecoder().decode(KeyChoice.self, from: $0) } ?? .slingshot
         listOrder = defaults.string(forKey: "ListOrder").flatMap(ListOrder.init) ?? .state

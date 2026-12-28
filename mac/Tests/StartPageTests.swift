@@ -84,6 +84,25 @@ import XCTest
         XCTAssertEqual(window.new.text, "Add a dark mode")
     }
 
+    func testCloudKeepsTheDraftAndRejectsAttachments() throws {
+        let app = try makeApp()
+        let window = WindowModel()
+        let start = window.cloudStart
+        start.project = CloudProject(repository: "a/b", branch: "main", available: true, agreed: false,
+                                     sessions: [], pushed: true, commits: 0, files: 0)
+        window.new.text = "Check the calendar"
+        window.new.pictures = ["picture"]
+        start.choose()
+        window.send(now: false, app)
+        XCTAssertEqual(start.problem, Copy.Cloud.textOnly)
+        XCTAssertNil(start.question)
+        XCTAssertFalse(start.canSend(window.new.text))
+        start.choose()
+        XCTAssertFalse(start.chosen)
+        XCTAssertEqual(window.new.text, "Check the calendar")
+        XCTAssertEqual(window.new.pictures, ["picture"])
+    }
+
     func testANewOneWorksWhereTheLastWasBegun() throws {
         XCTAssertEqual(try makeApp().startFolder, WithoutProject.folder)
         let app = try makeApp([

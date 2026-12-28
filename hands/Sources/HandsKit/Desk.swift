@@ -78,14 +78,17 @@ final class Desk: @unchecked Sendable {
     }
 
     /// Reads a window. Browsers and apps made with web pages say what is in them only a moment after the first question,
-    /// and with `isPatient` that is waited for.
-    func view(_ number: Int?, isPatient: Bool = false) throws -> View {
+    /// so a session can wait for them until stopped.
+    func view(_ number: Int?, waitingFor session: String? = nil) throws -> View {
         wake()
         var view = try read(number)
-        guard isPatient, !view.silent.isEmpty else { return view }
+        guard let session, !view.silent.isEmpty else { return view }
         let start = ContinuousClock.now
+        var interval = 20
         while !view.silent.isEmpty, ContinuousClock.now - start < (view.silent.contains(where: isPage) ? .seconds(4) : .seconds(1)) {
-            usleep(80_000)
+            try room.watch.pause(interval, for: session)
+            interval = min(interval * 2, 80)
+            try room.watch.check(session)
             if !isAsked, !isAskedMore, ContinuousClock.now - start > .milliseconds(300) { askMore() }
             view = try read(number)
         }

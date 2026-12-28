@@ -10,6 +10,13 @@ case ${1:-} in
         ;;
 esac
 mkdir -p "$HG_PICTURE_BOOK"
+if [[ ${1:-} == --cloud ]]; then
+    export HG_CLOUD_PICTURES="$HG_PICTURE_BOOK/cloud"
+    mkdir -p "$HG_CLOUD_PICTURES"
+    bash mac/run-tests.sh PictureBookTests/testCloudPages
+    test -s "$HG_CLOUD_PICTURES/phone-several.png"
+    exit 0
+fi
 if [[ ${1:-} == --readme ]]; then export HG_README=1; fi
 if [[ ${1:-} == --modes ]]; then
     export HG_PICTURE_BOOK="$PWD/../pictures"

@@ -29,6 +29,10 @@ public enum Own {
         }
     }
 
+    public static var mayShareScreen: Bool {
+        mayWork && isResponsible && (try? team()) != nil
+    }
+
     struct Caller {
         let pid: pid_t
         let path: String

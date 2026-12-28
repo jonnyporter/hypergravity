@@ -1,7 +1,13 @@
 # Writes without a separate decision. Paths follow /api/. A new write needs a classification.
 
+# Offers a public key. Only a separate decision in the Mac app grants access.
+POST screen/key screen/restore
+
 # Emergency stop for agents working in apps. Leaves the work on disk.
 POST computer/stop
+
+# Forget an optional suggestion on this Mac. No work or permissions change.
+DELETE computer/learned/{}
 
 # Somebody at this Mac asks for a task in front of them, or ends that. Each app and each serious step still asks as chosen.
 POST sessions/{}/computer/front
@@ -71,3 +77,5 @@ POST sessions/{}/asked sessions/{}/asked/fine
 
 # Local status report and a read of a fixed folder chosen on this Mac. Neither grants access.
 POST permissions permissions/folders
+# Explicit project consent at start, ordinary follow-ups and fetch into a new copy only.
+POST cloud/list cloud/start cloud/send cloud/bring

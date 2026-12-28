@@ -9,11 +9,14 @@ final class HotKey {
     private var handler: EventHandlerRef?
     private var key: KeyChoice?
     private let action: () -> Void
+    private let onRelease: (() -> Void)?
+    private var isDown = false
     /// Every key hears of all of them, so each has a number of its own.
     private let number: UInt32
     private static var last: UInt32 = 0
 
-    init(_ action: @escaping () -> Void) {
+    init(onRelease: (() -> Void)? = nil, _ action: @escaping () -> Void) {
+        self.onRelease = onRelease
         self.action = action
         Self.last += 1
         number = Self.last
@@ -23,6 +26,7 @@ final class HotKey {
     @discardableResult
     func set(_ new: KeyChoice?) -> Bool {
         guard new != key else { return true }
+        isDown = false
         if let reference { UnregisterEventHotKey(reference) }
         reference = nil
         key = nil
@@ -36,20 +40,31 @@ final class HotKey {
 
     private func listen() {
         guard handler == nil else { return }
-        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        var types = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         let me = Unmanaged.passUnretained(self).toOpaque()
         InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
             var id = EventHotKeyID()
             guard let context, GetEventParameter(
                 event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id
             ) == noErr else { return OSStatus(eventNotHandledErr) }
+            guard id.signature == 0x4859_5052 else { return OSStatus(eventNotHandledErr) }
             let key = Unmanaged<HotKey>.fromOpaque(context).takeUnretainedValue(), number = id.id
+            let released = GetEventKind(event) == UInt32(kEventHotKeyReleased)
             return MainActor.assumeIsolated {
                 guard key.number == number else { return OSStatus(eventNotHandledErr) }
-                key.action()
+                key.changed(released: released)
                 return noErr
             }
-        }, 1, &type, me, &handler)
+        }, onRelease == nil ? 1 : 2, &types, me, &handler)
+    }
+
+    func changed(released: Bool) {
+        if onRelease == nil { return action() }
+        guard released == isDown else { return }
+        isDown = !released
+        if released { onRelease?() } else { action() }
     }
 
     static func carbon(_ flags: NSEvent.ModifierFlags) -> UInt32 {

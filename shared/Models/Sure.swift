@@ -202,6 +202,7 @@ struct Sure: Decodable, Equatable, Sendable {
         "POST /api/sessions/{}/git/incoming": { _, _ in Choice(action: Copy.Main.takeIn) },
         "POST /api/sessions/{}/git/bring-back": { _, _ in Choice(action: Copy.Sure.merge) },
         "POST /api/sessions/{}/git/pull-request": { _, _ in Choice(action: Copy.Sure.pull) },
+        "POST /api/cloud/push": { _, _ in Choice(action: Copy.Sure.push) },
         "POST /api/sessions/{}/git/push": { _, _ in Choice(action: Copy.Sure.push) },
         "POST /api/sessions/{}/land": { _, _ in Choice(action: Copy.Sure.merge) },
         "POST /api/sessions/{}/move": { _, _ in Choice(action: Copy.Sure.move) },
@@ -250,6 +251,9 @@ struct Sure: Decodable, Equatable, Sendable {
         },
         "POST /api/sessions/{}/git/commit": { body, _ in
             Choice(action: body["push"] as? Bool == true ? Copy.Sure.commitPush : Copy.Sure.commit)
+        },
+        "PATCH /api/screen/{}": { body, _ in
+            body["mode"] as? String == "off" ? nil : Choice(action: ScreenWords.allow)
         },
         "PATCH /api/computer": appsHere,
         "PATCH /api/sessions/{}/computer": apps,

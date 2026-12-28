@@ -115,6 +115,7 @@ class Devices:
         self.on_remove: Callable[[str], None] = lambda name: None
         self.on_change: Callable[[str], None] = lambda name: None
         self.on_rights_downgraded: Callable[[str], None] = lambda name: None
+        self.on_screen_revoke: Callable[[str], None] = lambda name: None
         self.on_terminal_revoke: Callable[[str], None] = lambda name: None
         self.on_push_status: Callable[[], set[str]] = set
         self.guest_check: Callable[[bytes], tuple[str, bytes] | None] = lambda payload: None
@@ -304,6 +305,16 @@ class Devices:
         record = self._config.devices.get(name)
         return _device_rights(record) if record is not None else None
 
+    def screen_epoch(self, name: str) -> str | None:
+        return self._config.devices.get(name, {}).get("screen_epoch")
+
+    def change_screen_epoch(self, name: str) -> str:
+        """A revocation stamp only. The decision and its key live in the Mac app."""
+        epoch = secrets.token_hex(16)
+        updated = {**self._config.devices[name], "screen_epoch": epoch}
+        self._keep({**self._config.devices, name: updated}, at_once=True)
+        return epoch
+
     def allows_terminal(self, name: str) -> bool:
         record = self._config.devices.get(name)
         return _device_allow_terminal(record) if record is not None else False
@@ -346,6 +357,8 @@ class Devices:
             raise ValueError("Terminal access needs full rights.")
         new_terminal = (old_terminal if allow_terminal is None else allow_terminal) and rights == ALL
         updated = {**record, "kind": _device_kind(record), "rights": rights, "allow_terminal": new_terminal}
+        if rights != ALL or old_rights != ALL:
+            updated.pop("screen_epoch", None)
         changed = (
             record.get("rights") != rights
             or "kind" not in record
@@ -355,6 +368,7 @@ class Devices:
             self._keep({**self._config.devices, name: updated}, at_once=True)
         # Close active sockets when rights drop or when repairing an invalid saved value.
         if old_rights is None or RIGHTS_RANK[rights] < RIGHTS_RANK[old_rights]:
+            self.on_screen_revoke(name)
             self._end(name)
         if rights == "look" and old_rights != "look":
             self.on_rights_downgraded(name)
@@ -395,6 +409,7 @@ class Devices:
             return False
         was_terminal = _device_allow_terminal(self._config.devices[name])
         self._keep({k: v for k, v in self._config.devices.items() if k != name}, at_once=True)
+        self.on_screen_revoke(name)
         self._end(name)
         if was_terminal:
             self.on_terminal_revoke(name)

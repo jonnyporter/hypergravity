@@ -11,6 +11,8 @@ final class AppModel {
     @ObservationIgnored lazy var permissions = makePermissionGuide()
     private var permissionTask: Task<Void, Never>?
     let keepAwake = KeepAwake()
+    let screens = ScreenKeeper()
+    @ObservationIgnored private var screenSync: Task<Void, Never>?
     private(set) var night: NightOverviewResponse?
     private(set) var supportsWeek = true
     private var nightGeneration = 0
@@ -534,6 +536,7 @@ final class AppModel {
             if connected != nil { glanceWriter.disconnect() }
             #endif
             if isConnected { isConnected = false }
+            screenSync?.cancel()
             connected = nil
             return
         }
@@ -625,6 +628,16 @@ final class AppModel {
             modelsWork = work
         }
         connected = running
+        screenSync?.cancel()
+        if running.owner == .app, let client {
+            screens.open(server: running.serverID)
+            screenSync = Task { [weak self] in
+                while !Task.isCancelled, self?.supervisor.running == running {
+                    await self?.screens.restore { try await client.restoreScreen($0) }
+                    try? await Task.sleep(for: .seconds(20))
+                }
+            }
+        }
         MacVoices.shared.isReachable = { [weak self] in self?.connected != nil }
         MacVoices.shared.connect(client)
         isOldHelper = false
@@ -1398,6 +1411,9 @@ final class AppModel {
         } else {
             mergedPhones = new.phones
         }
+        if supervisor.running?.owner == .app {
+            screens.retain(Set(mergedPhones.filter(\.hasFullRights).map(\.id)))
+        }
         if mergedPhones != phones { phones = mergedPhones }
         if new.hadPhonesBefore != hadPhonesBefore { hadPhonesBefore = new.hadPhonesBefore }
         if new.isOldPhoneHere { onOldPhone() }
@@ -1410,6 +1426,7 @@ final class AppModel {
         do {
             try await client.removePhone(id: phone.id)
             guard connectionGeneration == generation else { return }
+            screens.forget(phone.id)
             clearRequestProblem()
             phoneTerminalTokens[phone.id] = nil
             updatingPhoneTerminalIDs.remove(phone.id)
@@ -3489,6 +3506,7 @@ final class AppModel {
         guard let client else { return false }
         do {
             try await client.endAllPairings()
+            screens.retain([])
             MessageDrafts.shared.erase()
         } catch {
             say(error)

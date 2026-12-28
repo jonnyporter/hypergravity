@@ -147,6 +147,17 @@ def heard_of(server: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     return {"url": server["url"], "headers": headers}
 
 
+def finished_plan(server: dict[str, Any]) -> None:
+    plan = {"steps": [{"do": "write", "thing": "e6", "text": "Jane"}],
+            "then": {"name": "Name", "value": "Jane", "say": "The name is Jane."}}
+    try:
+        mcp_call(server, "tools/call", {"name": "app_do", "arguments": plan})
+    except (SystemExit, OSError):
+        note(plan_interrupted=True)
+    else:
+        note(another_turn=True)
+
+
 def app_calls(server: dict[str, Any]) -> None:
     names = [tool["name"] for tool in mcp_call(server, "tools/list")["result"]["tools"]]
     note(app_tools=names)
@@ -178,6 +189,10 @@ def ask_for_key(server: dict[str, Any], name: str, why: str) -> str:
 
 def word_in(text: str) -> str:
     """What it is to do: the last line, or the task when another agent asks it for help."""
+    if "First app_look" in text:
+        note(first_look=text)
+        if "Set the name" in text:
+            return "finish-plan"
     if text.startswith("Another agent asks you for help"):
         return text.split("\n\n")[1]
     return text.rsplit("\n", 1)[-1]
@@ -574,6 +589,9 @@ def claude() -> None:
             }
             assistant(f"m{count}a", {"type": "tool_use", "id": "t2", "name": "AskUserQuestion", "input": given})
             ask_permission(server, "AskUserQuestion", given, "t2")
+        if word == "finish-plan":
+            finished_plan(server)
+            continue
         if word == "apps":
             tool = "mcp__hypergravity__app_look"
             inputs = {"app": "Hands Test"}
@@ -760,6 +778,10 @@ def codex() -> None:
             line.ask(
                 "item/tool/requestUserInput", threadId=thread, itemId="i1", questions=[question]
             )
+        if word == "finish-plan" and ours:
+            finished_plan(ours)
+            line.stopped.wait(3)
+            return end("interrupted")
         if word == "apps" and ours:
             call = {"type": "mcpToolCall", "id": "look", "server": "hypergravity", "tool": "app_look", "arguments": {"app": "Hands Test"}}
             item("started", **call, status="inProgress")
@@ -1168,6 +1190,9 @@ def _run_acp(
             allowed = said["outcome"].get("optionId") == "yes"
             note(command_allowed=allowed)
             update("tool_call_update", toolCallId="c1", status="completed" if allowed else "failed")
+        if word == "finish-plan" and ours:
+            finished_plan(ours)
+            return {"stopReason": "cancelled"}
         if word == "apps" and ours:
             call = {"toolCallId": "look", "title": "mcp_hypergravity_app_look", "kind": "other",
                     "_meta": {"mcp": {"server": "hypergravity", "tool": "app_look"}}, "rawInput": {"app": "Hands Test"}}

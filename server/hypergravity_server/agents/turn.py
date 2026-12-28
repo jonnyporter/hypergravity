@@ -19,7 +19,7 @@ import subprocess
 import time
 import uuid
 import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -791,6 +791,8 @@ class AgentTurn:
         self._proxy_approvals: list[_ProxyApproval] = []
         self._app_call = asyncio.Lock()
         self._app_tasks: set[asyncio.Task[Any]] = set()
+        self._finished_plan: asyncio.Future[str] | None = None
+        self.answered_plan = False
 
     def guard_settings(self) -> GuardSettings:
         getter = getattr(self._runner, "guard_settings", None)
@@ -1830,6 +1832,31 @@ class AgentTurn:
         front = computer.in_front[sid]
         return TAKES_OVER + (f"\n- In front now: {front}" if front else "")
 
+    async def until_plan(self, prompt: Coroutine[Any, Any, Ending | None]) -> Ending | None:
+        """Interrupt the driver while it still waits for the MCP result, before it asks the model again."""
+        self.answered_plan = False
+        if not self.apps_on():
+            return await prompt
+        self._finished_plan = finished = asyncio.get_running_loop().create_future()
+        running = asyncio.create_task(prompt)
+        try:
+            await asyncio.wait((running, finished), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            self._finished_plan = None
+            if not running.done():
+                running.cancel()
+            if finished.done() and not finished.cancelled():
+                self.close_prompt()
+            if not running.done():
+                await asyncio.gather(running, return_exceptions=True)
+            if not finished.done():
+                finished.cancel()
+        if not finished.cancelled():
+            await self.say(finished.result())
+            self.answered_plan = True
+            return Ending()
+        return running.result()
+
     async def in_apps(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool, str | None]:
         """One step on this run's desk. Only a requested picture goes back over MCP."""
         task = asyncio.current_task()
@@ -1866,7 +1893,7 @@ class AgentTurn:
             if not self.apps_on():
                 await self.refuse_step(step_id, blocked[0])
                 return blocked
-            await do_in_apps(runner, computer, session, self._run_id, message, call, started=True)
+            sentence = await do_in_apps(runner, computer, session, self._run_id, message, call, started=True)
         except asyncio.CancelledError:
             call.status = "rejected"
             call.stop_reason = "Cancelled"
@@ -1875,6 +1902,13 @@ class AgentTurn:
         await self._after_step(step_id, call, call.status != "error")
         if not self.apps_on():
             return blocked
+        if (sentence and self._finished_plan and not self._finished_plan.done() and len(self._app_tasks) == 1
+                and not any(tool.status in _OPEN for _, tool in self._steps.values())
+                and not runner._has_queued_steers(sid) and not runner.has_guard_trip(sid, self._run_id)):
+            desk.verified = True
+            self._finished_plan.set_result(sentence)
+            # close_prompt cancels the bridge request as part of interrupting the driver.
+            await asyncio.Future[None]()
         picture = None
         if name == "app_picture" and call.status == "completed" and (file := computer.picture_of(sid, step_id)):
             picture = base64.b64encode(file.read_bytes()).decode("ascii")

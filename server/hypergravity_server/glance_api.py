@@ -287,10 +287,8 @@ def register_glance_routes(app: FastAPI, require_auth: Guard) -> None:
 
         if ctx["message_id"] is not None:
             return _ok({"status": "started", "message_id": ctx["message_id"]}, status_code=202)
-        if ctx["error"] == "Session not found.":
+        if await db.get_session(session_id) is None:
             return _error(404, "Session not found")
         if ctx["error"] is not None:
             return _error(409, ctx["error"])
-        if await db.get_session(session_id) is None:
-            return _error(404, "Session not found")
         return _error(409, "Could not start the session.")

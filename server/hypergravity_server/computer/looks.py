@@ -49,6 +49,26 @@ def find(look: Look | None, number: int | None) -> Thing | None:
     return next((thing for thing in (look or {}).get("things", []) if thing["n"] == number), None)
 
 
+def proves(look: Look, then: dict[str, str]) -> bool:
+    """Only a whole, unambiguous observation can end a plan. No search, prefix or guess."""
+    if look.get("more") or {"loading", "incomplete"}.intersection(look["states"]):
+        return False
+    if "thing" in then:
+        matches = [t for t in look["things"] if f"e{t['n']}" == then["thing"]]
+    else:
+        matches = [t for t in look["things"] if t["name"] == then["name"]]
+    if len(matches) != 1:
+        return False
+    thing = matches[0]
+    if thing["is_secret"] or thing["role"] == "password" or thing.get("length"):
+        return False
+    if "value" not in then:
+        return True
+    if thing["role"] in ("checkbox", "switch", "radio"):
+        return then["value"] in ("on", "off", "mixed") and then["value"] in thing["states"]
+    return thing.get("value") == then["value"]
+
+
 _WRITTEN_INTO = ("field", "password", "textarea", "combobox", "search", "date", "slider", "stepper")
 _ONLY_READ = ("text", "heading", "image")
 
@@ -130,7 +150,7 @@ def is_from_outside(look: Look, thing: Thing) -> bool:
     )
 
 
-def _shown(look: Look) -> tuple[list[Thing], int]:
+def shown(look: Look) -> tuple[list[Thing], int]:
     """The first 100 things that a model reads, and how many more were left out in all."""
     things = look["things"]
     return things[:_MOST_THINGS], int(look.get("more") or 0) + max(0, len(things) - _MOST_THINGS)
@@ -148,7 +168,7 @@ def lines(look: Look, stakes: Mapping[int, str] | None = None) -> list[str]:
         result.append(f'ALSO WINDOW {other["window"]} "{cut(other["title"], 80)}"' + (f" ({', '.join(marks)})" if marks else ""))
     section: tuple[Any, bool] = (None, False)
     row: int | None = None
-    things, more = _shown(look)
+    things, more = shown(look)
     for thing in things:
         line = _line(thing, look, (stakes or {}).get(thing["n"]))
         # What is in a row stands beside it: `e36 row "R-1000 | Fenwick" with e37 checkbox "Done" (off)`
@@ -206,8 +226,8 @@ def difference(before: Look | None, after: Look, stakes: Mapping[int, str] | Non
     windows = {other["window"] for other in after["others"]} | {after["window"]}
     result += [f'- window {other["window"]} "{cut(other["title"], 80)}"' for other in before["others"] if other["window"] not in windows]
 
-    before_things, before_more = _shown(before)
-    after_things, after_more = _shown(after)
+    before_things, before_more = shown(before)
+    after_things, after_more = shown(after)
     old, new = {thing["n"]: thing for thing in before_things}, {thing["n"] for thing in after_things}
     for thing in after_things:
         if (was := old.get(thing["n"])) is None:

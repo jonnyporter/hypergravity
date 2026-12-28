@@ -97,7 +97,13 @@ def is_joined(base: Any, theirs: Any, mine: Any, found: Any) -> bool:
         return [line for line in text if _MARK.search(line)]
 
     old, one, other, new = lines(base), lines(theirs), lines(mine), lines(found)
-    if set(new) != {line for line in {*one, *other} if line not in old or (line in one and line in other)}:
+    wanted = {line for line in {*one, *other} if line not in old or (line in one and line in other)}
+    # One has moved it and the other has removed it. Git leaves it at its new place, and nobody's work is lost by that.
+    moved = {
+        line for side, removed in ((one, other), (other, one)) if [x for x in side if x in old] != [x for x in old if x in side]
+        for line in side if line in old and line not in removed
+    }
+    if not wanted <= set(new) <= wanted | moved:
         return False
     return len(set(new)) < len(new) or all([x for x in new if x in side] == [x for x in side if x in new] for side in (one, other))
 

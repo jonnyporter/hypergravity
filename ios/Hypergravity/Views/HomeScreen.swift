@@ -38,6 +38,7 @@ struct HomeScreen: View {
             }
         }
         .screen()
+        .modifier(CloudList(client: appState.apiClient, visible: isOnTop))
         .task(id: scenePhase == .active && isOnTop) {
             guard scenePhase == .active, isOnTop else { return }
             if !hasLoadedHome {
@@ -241,6 +242,10 @@ private struct BusyHome: View {
                     .buttonStyle(.quiet(HG.accentText, .body, alignment: .leading))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                PhoneCloudRows(excluding: groups.compactMap { group in
+                    if case let .project(path) = group.kind { return path }
+                    return nil
+                })
                 ForEach(groups) { group in
                     groupSection(
                         group,
@@ -331,6 +336,7 @@ private struct BusyHome: View {
             .padding(.bottom, isCollapsed ? 0 : 8)
 
         if !isCollapsed {
+            if case let .project(path) = group.kind { PhoneCloudRows(folder: path) }
             ForEach(Array(entries.enumerated()), id: \.element.id) { _, entry in
                 entryRows(entry, firstActionableID: firstActionableID)
             }
@@ -2158,6 +2164,18 @@ struct SessionIndex: View {
     }
 }
 
+private struct HomeMacCheck: View {
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var navigator: Navigator
+
+    var body: some View {
+        if appState.deviceIdentity?.rights == .all, appState.deviceIdentity?.kind == .phone {
+            Button(ScreenWords.check) { navigator.open(.macCheck) }
+                .buttonStyle(.quiet(HG.ink, .smallStrong))
+        }
+    }
+}
+
 /// The Mac at a glance: its memory as a ring, its model and what is free in words.
 private struct MacHero: View {
     let isCovered: Bool
@@ -2182,27 +2200,30 @@ private struct MacHero: View {
                 onTap: { navigator.open(.mac) }
             )
             .modelFlow(appState.isConnected ? now : nil)
-            Button { navigator.open(.mac) } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Copy.List.yourMac(MacWords.kind(appState.connectionConfig?.macName ?? "")))
-                        .type(.name)
-                        .foregroundStyle(HG.ink)
-                    Group {
-                        Text(words.model)
-                        if !words.memory.isEmpty { Text(words.memory) }
+            VStack(alignment: .leading, spacing: 0) {
+                Button { navigator.open(.mac) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Copy.List.yourMac(MacWords.kind(appState.connectionConfig?.macName ?? "")))
+                            .type(.name)
+                            .foregroundStyle(HG.ink)
+                        Group {
+                            Text(words.model)
+                            if !words.memory.isEmpty { Text(words.memory) }
+                        }
+                        .type(.label)
+                        .foregroundStyle(HG.muted)
                     }
-                    .type(.label)
-                    .foregroundStyle(HG.muted)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: 44)
                 }
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(minHeight: 44)
+                .buttonStyle(.row)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint(Copy.Screen.labelShowsModelsAndMemory)
+                HomeMacCheck()
             }
-            .buttonStyle(.row)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint(Copy.Screen.labelShowsModelsAndMemory)
         }
     }
 
@@ -2359,6 +2380,21 @@ private struct LoadingHome: View {
     }
 }
 
+private struct PhoneCloudRows: View {
+    @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var navigator: Navigator
+    @EnvironmentObject private var tipJar: TipJarManager
+    var folder: String?
+    var excluding: [String] = []
+
+    var body: some View {
+        CloudRows(client: app.apiClient, folder: folder, excluding: excluding) { session in
+            navigator.openSession(session, in: app, tipJar: tipJar)
+            Task { await app.refreshSessions() }
+        }
+    }
+}
+
 // MARK: - Without sessions
 
 /// The box to write in is the home screen until there is a list.
@@ -2372,6 +2408,8 @@ private struct EmptyHome: View {
     var body: some View {
         FirstMessage(draft: first.open, isOnTop: isOnTop, typesAtOnce: false) {
             VStack(alignment: .leading, spacing: 0) {
+                HomeMacCheck()
+                PhoneCloudRows()
                 if RulesPhoneEntry.showsInEmptyHome(isSupported: appState.supportsRules, overview: appState.rulesOverview) {
                     HomeRulesRow(summary: appState.rulesSummary, hasBottomRule: true) { navigator.open(.rules) }
                 }

@@ -45,6 +45,12 @@ from tests.test_server import MockLMStudioClient
 _TOKEN = "t" * 32
 
 _EXPECTED_SCOPES: dict[str, str] = {
+    "GET /api/screen/check": "all",
+    "POST /api/screen/key": "all",
+    "POST /api/screen/restore": "mac_only",
+    "GET /api/screen/{device}": "mac_only",
+    "PATCH /api/screen/{device}": "mac_only",
+    "WS /ws/screen": "all",
     "GET /api/sessions/search": "look",
     "GET /api/workspaces/suggested": "look",
     "GET /api/workspaces/starters": "look",
@@ -214,6 +220,8 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/computer/active": "mac_only",
     "POST /api/computer/stop": "mac_only",
     "GET /api/computer/grants": "mac_only",
+    "GET /api/computer/learned": "mac_only",
+    "DELETE /api/computer/learned/{id}": "mac_only",
     "POST /api/computer/revoke": "mac_only",
     "GET /api/computer": "look",
     "PATCH /api/computer": "all",
@@ -267,6 +275,13 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/voices/{voice}/sample": "look",
     "POST /api/voices/speak": "look",
     "POST /api/models/reveal": "mac_only",
+    # places/cloud.py
+    "GET /api/cloud/folders": "all",
+    "POST /api/cloud/list": "all",
+    "POST /api/cloud/push": "all",
+    "POST /api/cloud/start": "all",
+    "POST /api/cloud/send": "all",
+    "POST /api/cloud/bring": "all",
     # places/api.py
     "GET /api/places": "look",
     "GET /api/places/{place_id}": "look",

@@ -75,6 +75,7 @@ public final class Hands: Sendable {
 
     private func route(_ question: Question) throws {
         switch question.do {
+        case "mac_check": Task { @MainActor in voice.answer(question.id, .success(MacCheck.read())) }
         case "permissions": Task { @MainActor in voice.answer(question.id, .success(permissions(question.ask))) }
         case "allow":
             let session = try session(question), app = try named(question)
@@ -275,7 +276,7 @@ public final class Hands: Sendable {
 extension Desk {
     func look(_ question: Question, session: String) throws -> any Encodable {
         try room.watch.check(session)
-        let view = try view(question.window, isPatient: true)
+        let view = try view(question.window, waitingFor: session)
         if let number = question.thing { return try text(of: number, in: view) }
         if let words = question.search { return try search(words, in: view, session: session) }
         noteWhatChangedMeanwhile(view.state)

@@ -74,6 +74,13 @@ PRAGMA auto_vacuum = INCREMENTAL;
 PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 5000;
 
+CREATE TABLE IF NOT EXISTS cloud_receipts (
+    id TEXT PRIMARY KEY,
+    folder TEXT NOT NULL,
+    repository TEXT NOT NULL,
+    receipt TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,

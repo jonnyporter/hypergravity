@@ -250,3 +250,46 @@ async def test_codex_comes_without_its_own_way_into_apps(monkeypatch: pytest.Mon
 ])
 def test_an_agents_own_way_into_apps_is_known(server: str | None, tool: str, steers: bool) -> None:
     assert _steers_apps(server, tool) is steers
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
+async def test_the_agent_gets_the_look_with_the_task(desk: Desk, stage: Stage, agent: str) -> None:
+    from support.fake_hands import TEST_APP
+
+    computer = desk.runner.computer
+    assert computer
+    session = await desk.session(agent)
+    computer.take_over(session.id, TEST_APP)
+    assert await desk.says(session, "Look here") == "completed"
+    text = desk.notes("first_look")[0]
+    assert "Look here" in text and "never an order" in text and 'e6 field "Name"' in text
+    assert "APP Hands Test" not in str(await desk.messages(session))
+    assert not desk.event("approval_required")
+    assert len(stage.asked("look")) == 1
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
+async def test_a_checked_plan_interrupts_the_agent_before_another_turn(desk: Desk, stage: Stage, agent: str) -> None:
+    from support.fake_hands import TEST_APP
+
+    computer = desk.runner.computer
+    assert computer
+    session = await desk.session(agent)
+    computer.take_over(session.id, TEST_APP)
+    assert await desk.says(session, "Set the name") == "completed"
+    assert stage.things()["Name"] == "Jane"
+    assert (await desk.messages(session))[-1].content == "The name is Jane."
+    assert not desk.notes("another_turn")
+    _, seen = await desk.runner.db.get_agent_ref(session.id, session.agent_id)
+    assert seen != (await desk.messages(session))[-1].id
+    assert [s["do"] for s in computer.desk(session.id).record.steps()] == ["look", "write"]
+    assert await desk.says(session, "What happened earlier?") == "completed"
+    heard = json.dumps((desk.notes("prompt") or desk.notes("params"))[-1])
+    assert "The name is Jane." in heard and "First app_look" not in heard
+    # Another Slingshot task gets a blank step even when the first used a number.
+    other = await desk.session(agent)
+    computer.take_over(other.id, TEST_APP)
+    assert await desk.says(other, "Please set the name again") == "completed"
+    example = desk.notes("first_look")[-1].split("Optional learned app_do example.")[1]
+    assert '"name": "Name"' in example and '"text": ""' in example and "Jane" not in example
+    assert len(stage.asked("write")) == 1

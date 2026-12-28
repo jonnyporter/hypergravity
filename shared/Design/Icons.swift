@@ -10,7 +10,7 @@ enum Icon: String, CaseIterable, Sendable {
     case copy, share, undo, redo, refresh, outside, download
     case settings, tune, filter, edit, trash, pin, archive, moon, bell, info
     case speak, play, pause, zoomIn, zoomOut, expand, shrink, point, quote
-    case sidebar, panel, drawer, phone, mac, eye, eyeOff, key, lock, link, clock, talk, ask, bookmark
+    case sidebar, panel, drawer, phone, mac, cloud, eye, eyeOff, key, lock, link, clock, talk, ask, bookmark
     // Pages beside a conversation
     case changes, checks, folder, file, preview, terminal, plan, browser, branch, home
     // What a file holds
@@ -439,6 +439,14 @@ extension Icon {
             let x = on(5.5), y = on(9)
             pen.frame(-x, -y, x, y, corner: corner)
             pen.stroke([(-on(1.25), on(5.25)), (on(1.25), on(5.25))])
+        case .cloud:
+            pen.path(pane: true) { p in
+                p.move(-5, 6)
+                p.curve(-11, 6, -12, -2, -6, -3)
+                p.curve(-4, -10, 6, -9, 6, -2)
+                p.curve(11, -2, 12, 6, 6, 6)
+                p.line(-5, 6)
+            }
         case .mac:
             let x = on(7.25), foot = on(6.75), wide = on(9.5)
             pen.frame(-x, on(-7.25), x, on(3), corner: 2.4)

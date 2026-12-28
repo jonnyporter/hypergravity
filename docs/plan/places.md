@@ -267,3 +267,71 @@ Short plan name: `p8`. Each piece fits in one sitting (600 lines at most with te
 - Whether `ssh` ControlMaster multiplexing helps responsiveness without leaving stale sockets on sleep/wake; start with clean `ssh -T` sessions.
 - Whether pure-script checks should stay valid across macOS/Linux moves; marking them `old` on target OS change is safer.
 - Headless SSH helpers without an unlocked login Keychain cause `key_of_this_mac()` to return `None`, blocking guest-link creation there until unlocked.
+
+## 9. cloud-1. Where a session starts
+
+This Mac is always the default. For a GitHub project root with a named branch,
+Claude Code with --cloud and a Claude account, offer Claude's cloud at start.
+Keep cloud receipts separate from local agent runs. Old helpers hide the
+choice. Old apps see only copies brought home. Reload on open, foreground
+and periodically while visible. Never resend on reconnect.
+
+Authenticated all rights only. JSON POST unless noted. No attachments, local tools or modes.
+
+* GET /api/cloud/folders returns distinct receipt folders, newest first,
+  for the session lists. Only /list checks the current origin. Forget hides
+  a receipt on this device. It leaves consent, local copies and Claude alone.
+* /api/cloud/list {folder, inspect=false} returns {repository, branch,
+  available, agreed, sessions, pushed, commits, files, warning}. repository
+  is owner/name. Sessions are newest first even if sign-in later fails.
+  Missing facts are null. Only inspect checks origin, while visible, caching
+  its heads for a minute per project. pushed means the branch exists there.
+  commits counts local commits absent from that branch (from all heads if
+  unpublished). files counts changed and untracked paths. Before consent
+  warning flags possible keys in history. Warn once, still check each message.
+* /api/cloud/push {folder, repository, branch} returns {pushed}. Require
+  the usual push confirmation for the exact tip and GitHub destination.
+* /api/cloud/start {folder, repository, branch, text, agree=false} returns
+  {id, remote, messages, local, candidates}. id is a local UUID, remote is a session_
+  or cse_ id or null, messages are the person's texts, local is the imported
+  session id or null. Save consent for resolved root and repository before
+  launching. Recheck identity and require the branch on origin. Save origin
+  branch names and commits privately. Allow 120 seconds for --cloud.
+  Ask once whether Anthropic may receive
+  messages and access pushed GitHub code on the person's plan. Local files,
+  edits and unpushed commits stay here. Use an empty temporary Git repository
+  with a clean origin and branch so even bundle fallback has no project files.
+* /api/cloud/send {id, text} returns the updated receipt after a matching
+  JSON acknowledgement. Never retry an uncertain delivery.
+* Inspected receipts suggest candidates [{name, commit, timestamp}] for
+  new or moved branches since launch, claude/ first. Fetch objects for last
+  commit time in Unix seconds. Git cannot identify who pushed or when.
+  Null means unavailable, [] means nothing pushed yet. Offer one directly,
+  several in a menu and manual entry under Another branch.
+* /api/cloud/bring {id, branch, commit=null} checks origin again and fetches
+  the selected branch. Reject a moved selection. Require shared history
+  and make an ordinary session in a fresh copy
+  targeting the current local branch. Return SessionSummary. No automatic
+  merge, push, project script or remote stop.
+
+No documented CLI cloud status, transcript or stop. Ask the person to check with
+Open on web and Stop on web at https://claude.ai/code/<remote>. Unknown
+start opens the session list instead. Never infer work or completion.
+The local work list starts at import. WorkRecord.imported_branch lets the
+engine review the range from the shared commit before the first local turn.
+422 means invalid request. 409 means missing consent, project changed,
+Claude unavailable, unsafe text or branch, no remote id or import failed.
+404 means missing receipt. A start without a verified id stays unconfirmed.
+502 means delivery uncertain, check on web. Connection failure keeps the
+last list with a warning. Never display raw command output.
+
+### Later. Start directly on another computer
+
+Reuse Places identity, strict SSH and paired encrypted helper transport.
+Require a reachable compatible Mac or Linux helper, explicit destination
+and project mapping, its own signed-in agents and rights bounded by the caller.
+Clone a pinned pushed commit there with its credentials. Never forward SSH
+keys, sockets or .env. Require durable request id, single writer lease,
+remote session id, event cursor and snapshot on reconnect. Stop needs
+remote acknowledgement. Unreachable means unknown until resync. Bring a
+verified branch into a fresh copy only on request. No provisioning or sync.

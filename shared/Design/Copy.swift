@@ -5397,6 +5397,10 @@ enum Copy {
 
     enum Slingshot {
         // words: draft
+        static var learned: String { tr("Slingshot.learned", "Learned Slingshot tasks") } // words: draft
+        static var learnedNote: String { tr("Slingshot.learnedNote", "This Mac can suggest steps for similar tasks. Each task needs fresh entries.") } // words: draft
+        static var readAloud: String { tr("Slingshot.readAloud", "Read Slingshot answers aloud") } // words: draft
+        static var readAloudNote: String { tr("Slingshot.readAloudNote", "Hear the final answer on this Mac.") } // words: draft
         static var name: String { tr("Slingshot.name", "Slingshot") }
         static var title: String { tr("Slingshot.title", "Take over my Mac") }
         static var note: String { tr("Slingshot.note", "Say what to do from any app. An agent does it on your screen. Move the mouse to take back control.") }

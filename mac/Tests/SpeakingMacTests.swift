@@ -201,6 +201,79 @@ final class SpeakingMacTests: XCTestCase {
 
     // MARK: - Dictation, cleanup, undo, and hold vs tap
 
+    func testSlingshotTapAndRepeatsLeaveTheMicAlone() async {
+        let (voice, input, _, _, _) = makeModel()
+        let hold = SlingshotHold(voice)
+        var opens = 0
+        let key = HotKey(onRelease: { hold.release() }) {
+            opens += 1
+            hold.press(ready: { true }) { _ in XCTFail("Sent on a tap") }
+        }
+        for released in [false, false, true, true] { key.changed(released: released) }
+        await Task.yield()
+        XCTAssertEqual(opens, 1)
+        XCTAssertTrue(input.startCalls.isEmpty)
+    }
+
+    func testSlingshotWaitsForReleaseAndFinalWordsInEitherOrder() async {
+        for early in [true, false] {
+            let (voice, input, _, _, _) = makeModel()
+            let hold = SlingshotHold(voice)
+            var sent: [String] = []
+            hold.press(after: .zero, ready: { true }) { sent.append($0) }
+            for _ in 0..<100 where !voice.isListening { await Task.yield() }
+            XCTAssertEqual(input.startCalls.first?.origin, .userDictateHold)
+            input.emitPartial("The")
+            if early { input.emitFinal("The report.") }
+            XCTAssertTrue(sent.isEmpty)
+            hold.release()
+            if !early {
+                XCTAssertEqual(input.stopCount, 1)
+                XCTAssertTrue(sent.isEmpty)
+                input.emitFinal("The report.")
+            }
+            hold.release()
+            input.emitFinal("Late")
+            XCTAssertEqual(sent, ["The report."])
+        }
+    }
+
+    func testSlingshotCloseSilenceAndFailureNeverSend() async {
+        for reason in ["closed", "silent", "failed", "preparing"] {
+            let (voice, input, _, _, _) = makeModel()
+            let hold = SlingshotHold(voice)
+            input.startResult = reason != "failed"
+            if reason == "preparing" { input.onStart = { hold.release() } }
+            hold.press(after: .zero, ready: { true }) { _ in XCTFail("Sent after " + reason) }
+            for _ in 0..<100 where input.startCalls.isEmpty { await Task.yield() }
+            XCTAssertEqual(input.startCalls.count, 1)
+            let late = input.onFinal
+            hold.release()
+            if reason == "closed" { hold.cancel() }
+            late?(reason == "silent" ? "" : "Late")
+            XCTAssertFalse(input.isListening)
+        }
+    }
+
+    func testSlingshotReadsOnlyOnceAfterSuccessIfChosen() {
+        let (_, _, _, output, playback) = makeModel()
+        var reader = SlingshotReader()
+        let answer = ChatMessage(id: "a", sessionID: "s", role: .assistant, content: "Done.")
+        for (enabled, outcome) in [(false, RunOutcome.completed), (true, .stopped), (true, .error)] {
+            reader.begin(after: nil)
+            reader.ended(outcome, answer: answer, in: "s", enabled: enabled, playback: playback)
+        }
+        reader.begin(after: "a")
+        reader.ended(.completed, answer: answer, in: "s", enabled: true, playback: playback)
+        XCTAssertTrue(output.spokenTexts.isEmpty)
+        reader.begin(after: nil)
+        for _ in 0..<2 {
+            reader.ended(.completed, answer: answer, in: "s", enabled: true, playback: playback)
+            playback.stop()
+        }
+        XCTAssertEqual(output.spokenTexts, ["Done."])
+    }
+
     func testShortTapDictationCleansWithDictionaryUndoesAndInterruptsPlayback() async {
         let dictionary = DictationDictionary(
             branch: "hyg/checkout-fix",
