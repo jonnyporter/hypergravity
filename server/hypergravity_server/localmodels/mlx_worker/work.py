@@ -60,6 +60,14 @@ class Rules(Protocol):
     def certain(self, most: int) -> list[int]: ...
 
 
+def _asked(messages: list[Message]) -> str:
+    """What the person said last."""
+    content = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"), "")
+    if isinstance(content, list):
+        return " ".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
+    return str(content or "")
+
+
 class Writing(Protocol):
     guessed: int
     steps: int
@@ -198,7 +206,7 @@ class Worker:
         # Files and commands have live previews. Hold structured arguments
         # until checked, and keep subsequent calls in their original order.
         shown = 0
-        prose = Prose("")
+        prose, asked = Prose(""), _asked(order["messages"])
 
         def say(kind: str, text: str) -> None:
             if text:
@@ -228,7 +236,7 @@ class Worker:
                         self._wire.say(order, event="arguments", index=index, text=part)
                 else:
                     if not prose.kind:
-                        prose = Prose(kind)
+                        prose = Prose(kind, asked)
                     say(kind, prose.feed(rest[0]))
                     if prose.cut:
                         # The parser may also have kept space or part of a mark.

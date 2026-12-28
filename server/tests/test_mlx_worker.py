@@ -26,7 +26,7 @@ from hypergravity_server.localmodels.mlx_worker.drafts import (
 from hypergravity_server.localmodels.mlx_worker.kept import places
 from hypergravity_server.localmodels.mlx_worker.prompt import Piece, Refused, Template, common, fit, shared
 from hypergravity_server.localmodels.mlx_worker.wire import Wire
-from hypergravity_server.localmodels.mlx_worker.work import Known, Worker
+from hypergravity_server.localmodels.mlx_worker.work import Known, Worker, _asked
 from hypergravity_server.models import Instructions
 from support.fake_mlx import Chat, Rule, Words
 
@@ -726,6 +726,15 @@ def test_repeated_answer_ends_with_a_sentence_even_after_a_loop(first_thought: b
     assert events[-1]["why"] == "stop"
     assert message_of(events)["content"] == _CYCLE.strip() + "\n\nI started repeating myself, so I stopped."
     assert bench.do({"do": "save", "file": ""})[-1]["why"] == "missing"
+
+
+def test_the_same_sentence_fifty_times_when_somebody_wants_it() -> None:
+    wanted = "I will read the whole sentence again.\n" * 50
+    bench = Bench(lambda prompt: "Done.\n</think>\n\n" + wanted + "<|im_end|>")
+    events = bench.answer([{"role": "user", "content": "Write “i will read the whole sentence again” fifty times."}])
+    assert message_of(events)["content"].strip() == wanted.strip()
+    parts = [{"type": "text", "text": "Read this."}, {"type": "image", "name": "a.png"}]
+    assert _asked([{"role": "user", "content": parts}, {"role": "assistant", "content": "Yes."}]).strip() == "Read this."
 
 
 @pytest.mark.parametrize("line", [

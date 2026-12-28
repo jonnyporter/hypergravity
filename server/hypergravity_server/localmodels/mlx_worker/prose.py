@@ -15,8 +15,9 @@ _SENTENCE = tuple('.?!。？！"”')
 class Prose:
     """Hold possible copies until they differ. Ordinary text goes out as it arrives."""
 
-    def __init__(self, kind: str) -> None:
-        self.kind = kind
+    def __init__(self, kind: str, asked: str = "") -> None:
+        # Somebody may want the same sentence fifty times. Then it stands in the question.
+        self.kind, self._asked = kind, " ".join(asked.split()).casefold() if kind == "text" else ""
         self._recent: list[str] = []
         self._runs = [0] * _PERIOD
         self._held: list[str] = []
@@ -65,6 +66,8 @@ class Prose:
         if not sentence[0].isalpha() or _DATA.search(sentence) or self.kind == "text" and "`" in sentence:
             self._skip = True
         if self._skip or self._fence or len(sentence) > 512:
+            return False
+        if self._asked and " ".join(sentence.split()).rstrip(".!?。？！").casefold() in self._asked:
             return False
         return sentence.endswith(_SENTENCE) or self.kind == "thought" and sentence.count(" ") >= 3
 
