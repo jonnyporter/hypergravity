@@ -300,7 +300,7 @@ A question has `id` (a number) and `do`, and for most `session` and `app`. The a
 | `do` | Besides `session` and `app` | Answer |
 | --- | --- | --- |
 | `permissions` | `ask`: `accessibility` or `screen` brings up the question of macOS | `accessibility`, `screen`, `is_own` (they belong to the hands and not to who started them), `system` |
-| `apps` | `search`: a part of the name, or the whole `id` | `apps`: `id`, `name`, `pid`, `is_running`, `is_front` |
+| `apps` | `search`: a part of the name, or the whole `id` | `apps`: `id`, `name`, `pid`, `is_running`, `is_front`, `is_on_screen`, the nearest window first |
 | `allow`, `forbid` | `forbid` without `app` means all apps. What is under way there ends | `done` |
 | `watch` | `on`, `front` for the shortcut or `live` for the agent's own pointer, and `words` with `badge` and `stop` for the mark on the window. Without words there is no mark. With `idle` in a live session, only the pointer and Stop stay on. Steps need an active watch | `done` |
 | `stop` | Without `session` all sessions that work | `done`, and the event |

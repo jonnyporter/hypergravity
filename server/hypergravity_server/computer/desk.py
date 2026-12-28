@@ -27,7 +27,7 @@ from .allowed import AFTER_OUTSIDE, CLIPBOARD, WITHOUT_PROJECT, Until, files, ki
 from .hands import HandsProblem
 from .kinds import App, kind_of
 from .learned import Template, without_entries, words as task_words
-from .looks import Look, Thing, cut, difference, find, framed, in_short, lines, named, outside_texts, proves, shown
+from .looks import Look, Thing, cut, difference, find, framed, in_short, lines, named, on_screen, outside_texts, proves, shown
 from .record import Record
 from .sites import site_of
 from .tools import STEPS, number_of
@@ -571,6 +571,9 @@ class Desk:
             self._go_to_thing(number)
         elif self.app is None and (front := self._computer.in_front.get(self.session)):
             await self._go_to_app(front)
+        if self.app is None:
+            near = on_screen(self._clean(await self._computer.apps()))
+            raise Refusal("no_app", f"No app was looked at yet. Begin with app_look and the name of an app. {near}".strip())
         app = self._current()
         await self._enter(app, is_fresh=number is None and "window" not in given)
         if file := given.get("file"):

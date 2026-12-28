@@ -167,6 +167,19 @@ async def test_a_failed_look_preserves_only_the_current_app(begin: Any, stage: S
     assert session.of("computer_changed")[-1]["computer"]["live"]
 
 
+async def test_with_hypergravity_itself_in_front_the_agent_hears_what_is_behind_it(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel([("app_look", {})], "Which one?"))
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front="net.oovra.hypergravity.mac", shown=[MAIL])
+    await session.says("Answer the last one")
+    assert await session.done() == "completed"
+    first, second = (str(request) for request in session.model.requests[-2:])
+    assert "The app in front is not one that you can use. On the screen, nearest first: Mail." in first
+    assert "No app was looked at yet." in second and "nearest first: Mail." in second.split("No app was looked at yet.")[1]
+    assert "Open without a window in sight: " in first and "Hands Test" in first
+    assert not stage.asked("allow", "look") and not session.computer.allowed.all(session.id, "")
+
+
 def test_an_undo_does_not_reopen_the_live_watch(helper: Helper, stage: Stage) -> None:
     path = f"/api/sessions/{helper.id}"
     assert helper.asks("POST", helper.place + "/front", app="", live=True).json()["live"]

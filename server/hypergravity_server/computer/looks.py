@@ -25,6 +25,16 @@ _READ = ("text", "heading", "row", "item")
 _TWO_STATES = {"on": "off", "off": "on", "open": "closed", "closed": "open"}
 
 
+def on_screen(apps: list[dict[str, Any]]) -> str:
+    """For a model that does not know what is there. The hands name the nearest app first."""
+    near = [cut(app["name"], 60) for app in apps if app.get("is_on_screen")][:6]
+    others = [cut(app["name"], 60) for app in apps if app["is_running"] and not app.get("is_on_screen")][:8]
+    return " ".join([
+        *([f"On the screen, nearest first: {', '.join(near)}."] if near else []),
+        *([f"Open without a window in sight: {', '.join(others)}."] if others else []),
+    ])
+
+
 def cut(text: str, longest: int) -> str:
     """In one line, with an ellipsis where something is missing. Quotes would end it too early."""
     line = " ".join(text.replace('"', "'").split())

@@ -7,8 +7,10 @@ public struct AppInfo: Codable, Sendable, Equatable {
     public var pid: Int32?
     public var isRunning: Bool
     public var isFront: Bool
+    /// A window of it can be seen right now.
+    public var isOnScreen = false
 
-    enum CodingKeys: String, CodingKey { case id, name, pid, isRunning = "is_running", isFront = "is_front" }
+    enum CodingKeys: String, CodingKey { case id, name, pid, isRunning = "is_running", isFront = "is_front", isOnScreen = "is_on_screen" }
 }
 
 /// Which apps there are. Those that are never offered are left out here already.
@@ -41,6 +43,21 @@ struct Apps: Sendable {
                   case let name = app.localizedName ?? id, !isNever(id: id, name: name) else { return nil }
             return AppInfo(id: id, name: name, pid: app.processIdentifier, isRunning: true, isFront: app.isActive)
         }
+    }
+
+    /// The app with the nearest window first, then those without one on this screen, in the order in which they came.
+    static func nearest(_ apps: [AppInfo], windows: [ScreenWindow]) -> [AppInfo] {
+        var place: [pid_t: Int] = [:]
+        for (index, window) in windows.enumerated() where window.level == 0 && window.frame.width > 80 && window.frame.height > 80 {
+            if place[window.pid] == nil { place[window.pid] = index }
+        }
+        let shown = apps.compactMap { app -> (Int, AppInfo)? in
+            guard let pid = app.pid, let index = place[pid] else { return nil }
+            var app = app
+            app.isOnScreen = true
+            return (index, app)
+        }
+        return shown.sorted { $0.0 < $1.0 }.map(\.1) + apps.filter { app in !shown.contains { $0.1.pid == app.pid } }
     }
 
     /// By a part of the name, or by the whole name that macOS has for it.

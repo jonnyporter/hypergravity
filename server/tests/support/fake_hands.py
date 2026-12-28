@@ -309,6 +309,7 @@ class Theatre:
         self.watched: set[str] = set()
         self.live: set[str] = set()
         self.front: str | None = None
+        self.shown: list[str] = []
         self.halted: set[str] = set()
         self.touched: set[str] = set()
         self.is_locked = False
@@ -382,11 +383,13 @@ class Theatre:
                 play = self.plays(do)
                 return {"accessibility": play.get("accessibility", True), "screen": play.get("screen", True), "is_own": True, "system": "27.2.0"}
             case "apps":
-                self.front = self.plays(do).get("front", self.front)
+                play = self.plays(do)
+                self.front, self.shown = play.get("front", self.front), play.get("shown", self.shown)
                 search = str(question.get("search", "")).casefold()
                 return {
                     "apps": [
-                        {"id": id, "name": known.name, "is_running": known.data["is_running"], "is_front": id == self.front}
+                        {"id": id, "name": known.name, "is_running": known.data["is_running"], "is_front": id == self.front,
+                         "is_on_screen": id in self.shown}
                         for id, known in self.apps.items()
                         if (search and (search in known.name.casefold() or search in id)) or not search and known.data["is_running"]
                     ]

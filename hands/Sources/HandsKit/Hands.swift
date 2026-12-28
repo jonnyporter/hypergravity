@@ -94,7 +94,7 @@ public final class Hands: Sendable {
             done(question)
         case "apps":
             Task { @MainActor in
-                let running = apps.running(), search = question.search ?? ""
+                let running = Apps.nearest(apps.running(), windows: watch.senses.windows), search = question.search ?? ""
                 let known = Set(running.map(\.id))
                 let more = apps.installed(matching: search).filter { !known.contains($0.id) }
                 voice.answer(question.id, .success(AppsAnswer(apps: running.filter { search.isEmpty || Apps.fits(search, id: $0.id, name: $0.name) } + more)))
