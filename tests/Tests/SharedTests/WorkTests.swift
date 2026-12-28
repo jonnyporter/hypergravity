@@ -292,6 +292,13 @@ struct WorkFactTests {
         #expect(try words(checks: "none", clash: "none", main: "looking") == [lines, .text(Copy.Fact.noChecks), .text(Copy.Fact.noClash), .text(Copy.Fact.looksIn("main"))])
     }
 
+    @Test func narrowActionsKeepTheirLabelWidths() {
+        let sizes = [136, 144, 128].map { CGSize(width: CGFloat($0), height: 32) }
+        let layout = Flow.places(sizes, in: 400, spacing: 16, lineSpacing: 4, isTrailing: true)
+        #expect(layout.size.height == 68)
+        #expect(layout.points[2] == CGPoint(x: 168, y: 36))
+    }
+
     @Test func boxesGoOnToTheNextLine() {
         let sizes = [CGSize(width: 60, height: 20), CGSize(width: 80, height: 20), CGSize(width: 100, height: 24)]
         let wide = Flow.places(sizes, in: 400, spacing: 16, lineSpacing: 0)

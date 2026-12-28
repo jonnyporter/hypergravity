@@ -140,10 +140,8 @@ struct WorkRowView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 sentence(mostLines: 4)
-                HStack(spacing: 16) {
-                    Spacer(minLength: 0)
-                    buttons
-                }
+                Flow(spacing: 12, lineSpacing: 4, isTrailing: true) { buttons }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         #else

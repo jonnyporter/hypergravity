@@ -189,6 +189,7 @@ struct WhoLine: View {
 
     let row: ModelChoices.Row
     let look: ChooserLook
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let isAble = row.need == nil
@@ -207,7 +208,8 @@ struct WhoLine: View {
             Text(row.name)
                 .type(!isAble ? look.note : row.holdsChosen ? look.strong : look.name)
                 .foregroundStyle(!isAble ? HG.dim : row.holdsChosen ? HG.accentText : HG.ink)
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize || !look.isSheet ? 2 : 1)
+                .fixedSize(horizontal: false, vertical: true)
                 // Two accounts of the same agent differ at the end.
                 .truncationMode(.middle)
             Spacer(minLength: 7)
@@ -324,7 +326,8 @@ struct ChoiceLine: View {
         Text(choice.name)
             .type(choice.isChosen ? look.strong : look.name)
             .foregroundStyle(HG.ink)
-            .lineLimit(1)
+            .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+            .fixedSize(horizontal: false, vertical: true)
             .truncationMode(.middle)
     }
 

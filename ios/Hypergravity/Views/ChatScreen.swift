@@ -539,43 +539,52 @@ struct ChatScreen: View {
         .layoutPriority(1)
     }
 
+    private var conversationTitle: some View {
+        // Both lines together are what a finger touches, so they need no room of their own below them.
+        Button {
+            navigator.open(.project(ProjectWork.projectPath(of: chat.session)))
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                SessionHeading(title: chat.session.title, mode: chat.session.agentMode)
+                    .type(.bar)
+                    .foregroundStyle(HG.ink)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                ViewThatFits(in: .horizontal) {
+                    Text(place(appState.name(chat.session.worker)))
+                    // The box below names the model as well.
+                    Text(place(agentName))
+                }
+                .type(.label)
+                .foregroundStyle(HG.muted)
+                .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.row)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits([.isButton, .isHeader])
+        .accessibilityHint(Copy.Project.openProject)
+    }
+
     private var head: some View {
         let facts = chat.work.map(WorkFact.all) ?? []
         return VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
                 BackButton { navigator.back() }
-                // Both lines together are what a finger touches, so they need no room of their own below them.
-                Button {
-                    navigator.open(.project(ProjectWork.projectPath(of: chat.session)))
-                } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        SessionHeading(title: chat.session.title, mode: chat.session.agentMode)
-                            .type(.bar)
-                            .foregroundStyle(HG.ink)
-                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        ViewThatFits(in: .horizontal) {
-                            Text(place(appState.name(chat.session.worker)))
-                            // The box below names the model as well.
-                            Text(place(agentName))
-                        }
-                        .type(.label)
-                        .foregroundStyle(HG.muted)
-                        .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.row)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits([.isButton, .isHeader])
-                .accessibilityHint(Copy.Project.openProject)
+                if !typeSize.isAccessibilitySize || isTight { conversationTitle }
+                else { Spacer(minLength: 0) }
                 // Otherwise it is the first of the facts.
                 if facts.isEmpty { changes }
                 sessionMenu
             }
             .padding(.leading, 12)
             .padding(.trailing, Space.side)
+            .padding(.top, 4)
             .padding(.bottom, 2)
+            if typeSize.isAccessibilitySize, !isTight {
+                conversationTitle.padding(.horizontal, Space.side)
+            }
             if !facts.isEmpty, !isTight {
                 FactLine(facts: facts) { navigator.open(.page($0, of: chat)) }
                     .padding(.horizontal, Space.side)

@@ -3,6 +3,7 @@ import SwiftUI
 /// One session: what was said and done, what it waits for, and the message box.
 struct ConversationView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(WindowModel.self) private var window
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isInFront) private var isInFront
@@ -242,7 +243,7 @@ struct ConversationView: View {
         let suffix = MultiRepoHeaderText.suffix(
             workerName: app.name(session.worker), fast: session.fast, isInCopy: session.isInCopy,
             repoCount: MultiRepoHeaderText.multiRepoCount(in: now.work) ?? 1)
-        return TopBar(height: facts.isEmpty ? 52 : 76) {
+        return TopBar(height: facts.isEmpty ? (typeSize.isAccessibilitySize ? 60 : 52) : 76) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     SessionHeading(title: session.title, mode: session.agentMode)

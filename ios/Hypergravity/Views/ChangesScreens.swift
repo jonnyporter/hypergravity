@@ -938,14 +938,16 @@ struct FileRow: View {
         let diff = FileDiff.cached(file.diff)
         VStack(spacing: 0) {
             Button(action: onToggle) {
-                HStack(spacing: 14) {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: 14))
+                layout {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: isOpen ? file.path : file.fileName)
                             .type(.mono)
                             .foregroundStyle(HG.ink)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .truncationMode(isOpen ? .head : .middle)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         if !isOpen {
                             Text(reasonText ?? note(diff))
                                 .type(.label)

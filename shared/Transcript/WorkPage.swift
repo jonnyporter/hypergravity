@@ -195,11 +195,11 @@ struct WorkButtons<Plain: View, Main: View>: View {
 
     var body: some View {
         #if os(macOS)
-        HStack(spacing: 16) {
+        Flow(spacing: 16, lineSpacing: 4) {
             main
             plain.plainButton(isStrong: true)
-            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         #else
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 18) {

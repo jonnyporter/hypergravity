@@ -210,7 +210,8 @@ struct ComposerBar: View {
                         showsWho = true
                     }
                 }
-                .padding(.bottom, 6)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, typeSize.isAccessibilitySize ? 10 : 6)
             }
             VStack(alignment: .leading, spacing: 0) {
                 if showsSlashMenu {
