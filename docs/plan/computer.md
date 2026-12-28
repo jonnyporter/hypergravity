@@ -482,7 +482,7 @@ Tried with the test app on macOS 27.2.1 on December 25, 2026, unless it says "re
 
 **Behind other windows works:** reading, writing into fields, boxes, sliders, popups, tabs, rows, scrolling, buttons, sheets, web pages, commands of the menus and their keys, pictures. The window order stays the same. Reading a form takes about 0.1 seconds the first time and a few milliseconds later.
 
-**What lifts the window for a moment:** a click at a place and a drag. The window of the person is put back over it in about 10 milliseconds. A menu that has to open lies over everything, so popups are used by typing the name of the entry first.
+**What lifts the window for a moment:** a click at a place and a drag. The app is told for that moment that it is in use, because most things ignore the first press in an app that is not. The window of the person is put back over it in about 10 milliseconds. A menu that has to open lies over everything, so popups are used by typing the name of the entry first.
 
 **Every alert asks for the front.** An app that shows an alert as a sheet asks macOS for the front, that is in AppKit itself. macOS says no while the person works in another app, but not always: once in 23 alerts of the test app it said yes. So any app can come to the front when a step brings up a question. The hands see it within 25 milliseconds and give the place back to the app that was there. That was read and tested with a played person only, because trying it takes the front from somebody.
 

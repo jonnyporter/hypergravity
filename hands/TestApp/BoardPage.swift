@@ -28,7 +28,8 @@ final class Board: NSView {
     private var held: (index: Int, offset: NSPoint, moved: Bool)?
 
     override var isFlipped: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// As in most apps: the first press in a window that is not in use does nothing in it.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.textBackgroundColor.setFill()

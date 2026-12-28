@@ -215,7 +215,8 @@ extension Desk {
         try mustBeOnScreen(view)
         if !isNamed { try mustBeNameless(point, view) }
         try grip.begin()
-        try events(grip).click(at: point, times: times == 2 ? 2 : 1)
+        // Most things ignore the first press in an app that is not in use, because it only brings a window to the front.
+        try inUse(grip) { try $0.click(at: point, times: times == 2 ? 2 : 1) }
         return "click"
     }
 
@@ -568,15 +569,14 @@ extension Desk {
         while room.watch.senses.idle < 0.5, ContinuousClock.now < end { try grip.pause(50) }
 
         let element = thing.element, table = holder(of: thing), menuNumber = menusOpened.withLock { $0 += 1; return $0 }
-        if ["popup", "menu"].contains(thing.role) {
-            try perform(kAXPressAction, on: element, grip)
-        } else if element.actions.contains(kAXShowMenuAction) {
-            try perform(kAXShowMenuAction, on: element, grip)
+        var action = ["popup", "menu"].contains(thing.role) ? kAXPressAction : element.actions.contains(kAXShowMenuAction) ? kAXShowMenuAction : nil
+        if let action {
+            try perform(action, on: element, grip)
         } else {
             try mustBeOnScreen(grip.view)
             let place = try place(of: thing, in: grip.view)
             try grip.begin()
-            try events(grip).click(at: place, isRight: true)
+            try inUse(grip) { try $0.click(at: place, isRight: true) }
         }
         let places = [element, table, self.element, grip.view.top].compactMap { $0 }
         @Sendable func find() -> Element? {
@@ -590,6 +590,13 @@ extension Desk {
         while menu == nil, ContinuousClock.now - start < .seconds(2) {
             usleep(10_000)
             menu = find()
+            // Now and then a menu goes again in the moment in which it comes. An app that still says what is in it isn't
+            // busy, so nothing will open later by itself, and a second time opens it.
+            if menu == nil, let again = action, ContinuousClock.now - start > .milliseconds(500) {
+                action = nil
+                try perform(again, on: element, grip)
+                menu = find()
+            }
         }
         guard let menu else {
             // An app that is busy opens it later, when nobody waits for it any more. It must not stay open. One that comes
@@ -762,7 +769,8 @@ extension Desk {
             }
         }
         try grip.begin()
-        if try events(grip).drag(from: start, to: end) { answer.notes.append(.systemDrag) }
+        // Like a click, or nothing would be picked up.
+        if try inUse(grip, { try $0.drag(from: start, to: end) }) { answer.notes.append(.systemDrag) }
         return "drag"
     }
 
