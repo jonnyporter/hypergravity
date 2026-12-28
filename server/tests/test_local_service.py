@@ -1291,3 +1291,42 @@ async def test_a_failed_preparation_releases_the_dead_engine(
     await asyncio.wait_for(models._reading_ahead, 4)
     assert models.went and models.went["line"] in (words.ENGINE_STOPPED, words.ENGINE_SILENT)
     assert models._loaded is None and not child.own.exists()
+
+
+async def test_a_busy_mac_offers_help_before_loading_a_short_agent(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    models = make()
+    await models.load_model("one", 8192)
+    entry = models.library.get("two")
+    assert entry and entry.found.uses_tools
+    entry.found.size = 20 * 10**9
+    entry.found.shape = {"per_token": 65536}
+    room = fit.Room(27 * GIB, int(6.5 * GIB), 14 * GIB)
+    monkeypatch.setattr(fit, "room_now", lambda given_back: room)
+    monkeypatch.setattr(fit, "is_memory_critical", lambda: False)
+    row = next(m for m in await models.list_models() if m.id == "two")
+    assert row.context_auto == fit.USEFUL and row.fit == "tight"
+    assert row.memory_bytes == fit.needed(entry.found, fit.USEFUL)
+    with pytest.raises(EngineError, match="32K.*Close other apps"):
+        await models.load_model("two", 0)
+    assert await models.is_model_loaded("one", 8192)
+
+    room = fit.Room(27 * GIB, fit.needed(entry.found, 8192))
+    await models.load_model("two", 8192)
+    assert models.context_in_use(0) == 8192 and not await models.is_model_loaded("two", 0)
+    # The next measurement sees memory given back. Both turns use the same engine.
+    recovered = fit.Room(27 * GIB, fit.needed(entry.found, fit.USEFUL))
+    readings = iter((room, recovered))
+    monkeypatch.setattr(fit, "room_now", lambda given_back: next(readings, recovered))
+    await ask(models, model="two", context_length=0)
+    loaded = models._loaded
+    assert loaded and loaded.engine.context_length == fit.USEFUL
+    await ask(models, model="two", context_length=0)
+    assert models._loaded is loaded
+
+
+async def test_critical_pressure_blocks_a_new_load_even_with_an_optimistic_count(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    models = make()
+    monkeypatch.setattr(fit, "is_memory_critical", lambda: True)
+    with pytest.raises(EngineError, match="Close other apps"):
+        await models.load_model("one", 0)
+    assert models._loaded is models._starting is None

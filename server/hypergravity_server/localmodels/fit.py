@@ -133,10 +133,13 @@ def fits(found: Found, tokens: int, room: Room) -> Literal["yes", "tight", "no"]
     return "yes" if need <= room.free else "tight"
 
 
+def can_make_room(found: Found, tokens: int, room: Room) -> bool:
+    """What is free now plus the estimated share other apps can release."""
+    return needed(found, tokens) <= min(room.limit, room.free + room.from_others)
+
+
 def longest(found: Found, room: Room) -> int:
-    """What a model gets by itself: as much as is free now. A short conversation, or one that needs
-    memory from other apps, only where nothing better fits, and then no more than they can give, or
-    the least there is. 0 when nothing fits."""
+    """Automatic length. Check current pressure separately before loading."""
     most = found.context or STEPS[0]
     steps = [s for s in STEPS if s <= most] or [most]
     for step in steps:
@@ -145,7 +148,11 @@ def longest(found: Found, room: Room) -> int:
         if step >= USEFUL and fits(found, step, both) == "yes":
             return step
     tight = [step for step in steps if step <= USEFUL and fits(found, step, room) != "no"]
-    given = (step for step in tight if needed(found, step) <= room.free + room.from_others)
+    # An agent needs room for tool results too. Temporary pressure should
+    # prompt the person before the first message, not strand the second one.
+    if found.uses_tools and USEFUL in tight:
+        return USEFUL
+    given = (step for step in tight if can_make_room(found, step, room))
     return next(given, tight[-1] if tight else 0)
 
 

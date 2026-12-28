@@ -156,6 +156,13 @@ def length_does_not_fit(name: str, wished: int, fitting: int) -> str:
     )
 
 
+def need_room(name: str, length: int) -> str:
+    return (  # words: draft
+        f"There isn’t enough memory right now for {name} at {thousands(length)}. "
+        "Close other apps and try again, or choose a smaller model."
+    )
+
+
 def thousands(tokens: int) -> str:
     return f"{round(tokens / 1024)}K" if tokens >= 1024 else str(tokens)
 
