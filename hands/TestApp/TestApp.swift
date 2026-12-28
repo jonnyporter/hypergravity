@@ -21,7 +21,7 @@ final class TestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         self.corner = corner
         table = TablePage(rows: rows)
         odd = OddPage(folder: folder)
-        level = isOnTop ? .floating : .normal
+        level = isOnTop ? .floating : NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
         super.init()
     }
 
@@ -47,7 +47,7 @@ final class TestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         tabs.autoresizingMask = [.width, .height]
         window.contentView = tabs
         // Behind everything. The person who works on this Mac sees it only where nothing else is.
-        window.orderFrontRegardless()
+        window.orderBack(nil)
         window.makeMain()
         Report.did("ready", ["window": window.windowNumber])
     }
@@ -60,7 +60,8 @@ final class TestApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
     private func place(of size: NSSize) -> NSPoint {
         let room = (NSScreen.screens.first?.visibleFrame) ?? NSRect(x: 0, y: 0, width: 1400, height: 800)
         return NSPoint(
-            x: 470, y: room.minY + 330
+            x: room.maxX - size.width - CGFloat(corner % 4) * 40,
+            y: room.minY + CGFloat(corner / 4) * 40
         )
     }
 

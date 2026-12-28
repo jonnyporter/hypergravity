@@ -236,7 +236,7 @@ private final class PointerPanel: NSPanel {
             panel.hidesOnDeactivate = false
             panel.isReleasedWhenClosed = false
             panel.ignoresMouseEvents = true
-            panel.sharingType = .readOnly  // only for the film
+            panel.sharingType = .none
             panel.animationBehavior = .none
             panel.level = NSWindow.Level(rawValue: Self.level)
             panel.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
