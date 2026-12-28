@@ -2,6 +2,28 @@ import AVFAudio
 import Combine
 import Foundation
 import Speech
+#if os(macOS)
+import CoreAudio
+
+/// The default microphone can change without a change of sample rate or channel count.
+private final class DefaultMicrophone {
+    private let system = AudioObjectID(kAudioObjectSystemObject)
+    private var address = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    private let listener: AudioObjectPropertyListenerBlock
+
+    init?(changed: @escaping @Sendable () -> Void) {
+        listener = { _, _ in changed() }
+        guard AudioObjectAddPropertyListenerBlock(system, &address, .main, listener) == noErr else { return nil }
+    }
+
+    deinit {
+        AudioObjectRemovePropertyListenerBlock(system, &address, .main, listener)
+    }
+}
+#endif
 
 /// On-device dictation controller using `SpeechAnalyzer` on OS 26+ and `SFSpeechRecognizer`
 /// with `requiresOnDeviceRecognition = true` on earlier OS versions.
@@ -26,6 +48,9 @@ final class SpeechInput: ObservableObject {
     var onConfigurationChange: (() -> Void)?
     private var liveEngine: AVAudioEngine?
     private var configurationObserver: NSObjectProtocol?
+    #if os(macOS)
+    private var microphone: DefaultMicrophone?
+    #endif
     private var levels: Task<Void, Never>?
     private var flush: (() async -> Void)?
 
@@ -280,6 +305,9 @@ final class SpeechInput: ObservableObject {
     func endLiveInput() {
         cancelListening()
         liveEngine = nil
+        partialTranscript = ""
+        finalTranscript = ""
+        onFinal = nil
         onConfigurationChange = nil
         onSegment = nil
         onLevel = nil
@@ -396,6 +424,7 @@ final class SpeechInput: ObservableObject {
             return false
         }
 
+        guard !Task.isCancelled else { return false }
         let speechStatus = SFSpeechRecognizer.authorizationStatus()
         switch speechStatus {
         case .authorized:
@@ -767,14 +796,18 @@ final class SpeechInput: ObservableObject {
         audioEngine = engine
         guard liveEngine != nil else { return }
         // Never tear down the engine on its own notification queue.
-        configurationObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
-        ) { [weak self] _ in
+        let changed: @Sendable () -> Void = { [weak self] in
             Task { @MainActor in
                 guard let self, self.sessionGeneration == generation else { return }
                 self.onConfigurationChange?()
             }
         }
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { _ in changed() }
+        #if os(macOS)
+        microphone = DefaultMicrophone(changed: changed)
+        #endif
     }
 
     private func meter(generation: Int) -> @Sendable (Float) -> Void {
@@ -797,6 +830,9 @@ final class SpeechInput: ObservableObject {
     private func stopAudioEngine() {
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         configurationObserver = nil
+        #if os(macOS)
+        microphone = nil
+        #endif
         flush = nil
         levels?.cancel()
         levels = nil

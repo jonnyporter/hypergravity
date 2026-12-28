@@ -71,9 +71,11 @@ final class SlingshotHold {
 final class SlingshotReader {
     private let now: () -> TimeInterval
     private var waiting = false
+    private var asking = false
     private var previous: String?
     private var message: String?
     private var spoken = 0
+    private var lastContent = ""
     private var queue: [String] = []
     private var playing: SpeechPlayback?
     private var recent = ""
@@ -95,14 +97,18 @@ final class SlingshotReader {
     }
 
     func cancel() {
+        asking = false
         waiting = false
         message = nil
+        lastContent = ""
         queue.removeAll()
         playing?.stop()
     }
 
     func interrupt() {
-        if playing != nil { cancel() }
+        guard let playing else { return }
+        if asking { playing.stop() }
+        else { cancel() }
     }
 
     func repeats(_ transcript: String) -> Bool {
@@ -124,10 +130,14 @@ final class SlingshotReader {
               answer.toolCalls.isEmpty else { return }
         if final { waiting = false }
         guard enabled else { return }
+        let content = String(answer.content.prefix(4096))
         if message != answer.id {
             spoken = 0
             message = answer.id
+        } else if !final, content == lastContent {
+            return
         }
+        lastContent = content
         let sentences = SpeechScript.liveSentences(answer.content, final: final)
         guard sentences.count > spoken else { return }
         queue.append(contentsOf: sentences.dropFirst(spoken).prefix(max(0, 12 - queue.count)))
@@ -144,6 +154,7 @@ final class SlingshotReader {
         queue.removeAll()
         playing?.stop()
         queue = SpeechScript.liveSentences(words, final: true)
+        asking = !queue.isEmpty
         next(in: session, playback: playback)
     }
 
@@ -154,9 +165,11 @@ final class SlingshotReader {
             guard let self, let playback else { return }
             self.playing = nil
             self.endedAt = self.now()
-            if finished { self.next(in: session, playback: playback) }
-            else { self.queue.removeAll() }
+            if !finished { self.queue.removeAll() }
+            if self.queue.isEmpty { self.asking = false }
+            else { self.next(in: session, playback: playback) }
         }) else {
+            asking = false
             queue.removeAll()
             return
         }

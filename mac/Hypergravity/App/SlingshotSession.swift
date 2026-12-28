@@ -1,0 +1,143 @@
+import Foundation
+import Observation
+
+@MainActor
+protocol SlingshotService: AnyObject {
+    func create(_ request: NewSession, readyID: String) async throws -> String
+    func front(_ id: String, app: String?) async throws -> Bool
+    func post(_ text: String, to id: String, interrupt: Bool) async throws
+    func stopRun(_ id: String) async
+}
+
+struct SlingshotProblem: LocalizedError {
+    let line: String
+    var errorDescription: String? { line }
+}
+
+extension AppModel: SlingshotService {
+    func create(_ request: NewSession, readyID: String) async throws -> String {
+        guard let id = await startSession(request, isQuick: true, readyID: readyID, sendFirst: false) else {
+            throw SlingshotProblem(line: problem ?? Copy.Slingshot.disconnected)
+        }
+        return id
+    }
+
+    func front(_ id: String, app: String?) async throws -> Bool {
+        guard let client else { throw SlingshotProblem(line: Copy.Slingshot.disconnected) }
+        return try await client.takeOver(id, front: app, live: app != nil).live == true
+    }
+
+    /// A side chat has no attachments or offline outbox. Leave any main window draft alone.
+    func post(_ text: String, to id: String, interrupt: Bool) async throws {
+        guard let socket = conversation(id)?.socket, isConnected, !Task.isCancelled else {
+            throw SlingshotProblem(line: Copy.Slingshot.disconnected)
+        }
+        let sent: Bool
+        if interrupt || socket.agentState.canSteer {
+            sent = await socket.sendSteer(content: text, mode: .interrupt)
+        } else {
+            sent = await socket.sendMessage(content: text, images: [])
+        }
+        if !sent { throw SlingshotProblem(line: socket.problem ?? Copy.Slingshot.disconnected) }
+    }
+
+    func stopRun(_ id: String) async {
+        await conversation(id)?.socket.stopGeneration()
+    }
+}
+
+/// A spoken correction can arrive during creation, or Stop during the front request.
+@Observable @MainActor
+final class SlingshotSession {
+    private let service: SlingshotService
+    private(set) var id: String?
+    private(set) var live = false
+    private(set) var sending = false
+    private(set) var pending = ""
+    var problem: String?
+    @ObservationIgnored var attached: (String) -> Void = { _ in }
+    @ObservationIgnored var willSend: () -> Void = {}
+    @ObservationIgnored private var turns: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var cleanup: Task<Void, Never>?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var sequence = 0
+
+    init(service: SlingshotService) {
+        self.service = service
+    }
+
+    func submit(_ request: NewSession, readyID: String, front: String, working: Bool) {
+        let earlier = turns[sequence]
+        let cleanup = cleanup
+        let ticket = generation
+        sequence &+= 1
+        let number = sequence
+        let interrupt = working || sending
+        sending = true
+        pending = request.text
+        problem = nil
+        turns[number] = Task { [weak self] in
+            await earlier?.value
+            await cleanup?.value
+            guard let self, generation == ticket else { return }
+            defer {
+                turns[number] = nil
+                if sequence == number, generation == ticket {
+                    sending = false
+                    pending = ""
+                }
+            }
+            do {
+                if id == nil {
+                    let created = try await service.create(request, readyID: readyID)
+                    guard generation == ticket else { return }
+                    id = created
+                    attached(created)
+                }
+                guard let id, generation == ticket else { return }
+                if !live {
+                    let granted = try await service.front(id, app: front)
+                    guard generation == ticket else { return }
+                    guard granted else {
+                        problem = Copy.Slingshot.needsUpdate
+                        _ = try? await service.front(id, app: nil)
+                        return
+                    }
+                    live = true
+                }
+                willSend()
+                try await service.post(request.text, to: id, interrupt: interrupt)
+            } catch {
+                guard generation == ticket else { return }
+                problem = error.localizedDescription
+            }
+        }
+    }
+
+    /// A spoken stop only ends the run. Sleep or loss of the helper also gives up the screen.
+    func halt(release: Bool, close: Bool = false) {
+        generation &+= 1
+        let unfinished = turns[sequence]
+        for task in turns.values { task.cancel() }
+        turns.removeAll()
+        let requestingAccess = !live && sending
+        pending = ""
+        sending = false
+        if release { live = false }
+        guard let id else { return }
+        if close { self.id = nil }
+        let last = cleanup
+        cleanup = Task { [service] in
+            await last?.value
+            await service.stopRun(id)
+            if release && !requestingAccess { _ = try? await service.front(id, app: nil) }
+            await unfinished?.value
+            if requestingAccess { _ = try? await service.front(id, app: nil) }
+        }
+    }
+
+    func settled() async {
+        await cleanup?.value
+        await turns[sequence]?.value
+    }
+}

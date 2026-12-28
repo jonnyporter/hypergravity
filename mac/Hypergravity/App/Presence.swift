@@ -12,8 +12,8 @@ final class Presence {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
     private var wasConnected = false
-    private var isScreenSleeping = false
-    private var isLocked = false
+    var screenChanged: (Bool, Bool) -> Void = { _, _ in }
+    private var screen = ScreenActivity()
     private var isSending = false
     private var inFlightActive = false
     private var sendTask: Task<Void, Never>?
@@ -91,40 +91,25 @@ final class Presence {
         }
 
         let workspaceCenter = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
+        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification,
+                     NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification,
+                     NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             workspaceObservers.append(workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in
-                    self?.isScreenSleeping = true
-                    await self?.tick()
-                }
+                MainActor.assumeIsolated { self?.changed(name) }
             })
         }
-        for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification] {
-            workspaceObservers.append(workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in
-                    self?.isScreenSleeping = false
-                    await self?.tick()
-                }
-            })
-        }
-
         let distributedCenter = DistributedNotificationCenter.default()
-        distributedObservers.append(distributedCenter.addObserver(
-            forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.isLocked = true
-                await self?.tick()
-            }
-        })
-        distributedObservers.append(distributedCenter.addObserver(
-            forName: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.isLocked = false
-                await self?.tick()
-            }
-        })
+        for name in [ScreenActivity.lock, ScreenActivity.unlock] {
+            distributedObservers.append(distributedCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.changed(name) }
+            })
+        }
+    }
+
+    private func changed(_ name: Notification.Name) {
+        screen.update(name)
+        screenChanged(screen.locked, screen.asleep)
+        Task { [weak self] in await self?.tick() }
     }
 
     private func tick() async {
@@ -139,7 +124,7 @@ final class Presence {
             && desk.app.notificationPermission != .denied
         guard let update = model.nextUpdate(
             isAppActive: NSApplication.shared.isActive,
-            isScreenLocked: isScreenSleeping || isLocked,
+            isScreenLocked: screen.asleep || screen.locked,
             idleSeconds: Self.idleSeconds(),
             activeSessionID: desk.current?.sessionID,
             canAlertOnMac: canAlert,
@@ -178,4 +163,30 @@ final class Presence {
         return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyEvent)
     }
     #endif
+}
+
+/// A wake or a session switch alone cannot undo a screen lock.
+struct ScreenActivity {
+    static let lock = Notification.Name("com.apple.screenIsLocked")
+    static let unlock = Notification.Name("com.apple.screenIsUnlocked")
+    private var screenLocked = false
+    private var sessionInactive = false
+    private var displayAsleep = false
+    private var macAsleep = false
+    var locked: Bool { screenLocked || sessionInactive }
+    var asleep: Bool { displayAsleep || macAsleep }
+
+    mutating func update(_ name: Notification.Name) {
+        switch name {
+        case Self.lock: screenLocked = true
+        case Self.unlock: screenLocked = false
+        case NSWorkspace.sessionDidResignActiveNotification: sessionInactive = true
+        case NSWorkspace.sessionDidBecomeActiveNotification: sessionInactive = false
+        case NSWorkspace.screensDidSleepNotification: displayAsleep = true
+        case NSWorkspace.screensDidWakeNotification: displayAsleep = false
+        case NSWorkspace.willSleepNotification: macAsleep = true
+        case NSWorkspace.didWakeNotification: macAsleep = false
+        default: break
+        }
+    }
 }

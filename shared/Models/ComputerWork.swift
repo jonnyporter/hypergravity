@@ -250,6 +250,8 @@ enum ComputerWait: Equatable, Sendable {
 
 /// The state, as `computer_changed` brings it, and with what is allowed and the last steps as the routes do.
 struct ComputerState: Decodable, Equatable, Sendable {
+    /// Absent on a helper that only supports single tasks.
+    let live: Bool?
     let isThere: Bool
     let isOn: Bool
     let isWorking: Bool
@@ -262,7 +264,7 @@ struct ComputerState: Decodable, Equatable, Sendable {
     var steps: [ComputerStep]?
 
     enum CodingKeys: String, CodingKey {
-        case isThere = "is_there", isOn = "is_on", isWorking = "is_working", app, now
+        case live, isThere = "is_there", isOn = "is_on", isWorking = "is_working", app, now
         case waitsFor = "waits_for", workList = "work_list", allowed, steps
     }
 
@@ -270,6 +272,7 @@ struct ComputerState: Decodable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         isThere = c.kindly(.isThere) ?? false
         isOn = c.kindly(.isOn) ?? false
+        live = c.kindly(.live)
         isWorking = c.kindly(.isWorking) ?? false
         app = c.kindly(.app)
         now = c.kindly(.now) ?? ""

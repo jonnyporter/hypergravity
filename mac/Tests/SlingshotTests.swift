@@ -1,0 +1,438 @@
+import AppKit
+import SwiftUI
+import XCTest
+
+@MainActor
+final class SlingshotTests: XCTestCase {
+    private final class Helper: SlingshotService {
+        var requests: [NewSession] = []
+        var operations: [String] = []
+        var pauseCreation: (() -> Void)?
+        var pauseGrant: (() -> Void)?
+        var beforePost: (() async -> Void)?
+        var available = true
+        var fail = false
+
+        func create(_ request: NewSession, readyID: String) async throws -> String {
+            XCTAssertFalse(readyID.isEmpty)
+            requests.append(request)
+            pauseCreation?()
+            return "room"
+        }
+        func front(_ id: String, app: String?) async throws -> Bool {
+            XCTAssertEqual(id, "room")
+            operations.append(app == nil ? "release" : "live")
+            if app != nil { pauseGrant?() }
+            return app != nil && available
+        }
+        func post(_ text: String, to id: String, interrupt: Bool) async throws {
+            XCTAssertEqual(id, "room")
+            await beforePost?()
+            try Task.checkCancellation()
+            if fail { throw SlingshotProblem(line: "Try again") }
+            operations.append((interrupt ? "interrupt " : "send ") + text)
+        }
+        func stopRun(_ id: String) async { operations.append("stop") }
+    }
+
+    private func make(_ mic: TestMicrophone, _ helper: Helper, listen: Bool = true) throws -> Slingshot {
+        let preferences = Preferences(defaults: try TestDefaults.make(in: self))
+        preferences.listensSlingshot = listen
+        let app = AppModel(preferences: preferences)
+        let sling = Slingshot(app: app, input: mic, service: helper, now: { mic.time })
+        sling.begin(connected: true)
+        return sling
+    }
+
+    func testFrontWireAndOldState() throws {
+        let body = ComputerFront(app: "", live: true)
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: Any])
+        XCTAssertEqual(sent["live"] as? Bool, true)
+        XCTAssertEqual(sent["app"] as? String, "")
+        let off = try JSONEncoder().encode(ComputerFront(app: nil, live: false))
+        XCTAssertEqual(String(decoding: off, as: UTF8.self), #"{"app":null}"#)
+        for (json, expected) in [(#"{"live":true}"#, true), (#"{"live":false}"#, false), ("{}", nil)] {
+            XCTAssertEqual(try JSONDecoder().decode(ComputerState.self, from: Data(json.utf8)).live, expected)
+        }
+    }
+
+    private actor Early: ReadyClient {
+        private(set) var calls: [ComingMessage] = []
+        func getModelReady(for message: ComingMessage) async throws -> String {
+            calls.append(message)
+            return "ready"
+        }
+    }
+
+    func testOnlyTheFirstTaskPreparesTheModelWhileSpeaking() async throws {
+        let mic = TestMicrophone()
+        let early = Early()
+        let app = AppModel(preferences: Preferences(defaults: try TestDefaults.make(in: self)))
+        let sling = Slingshot(app: app, input: mic, service: Helper(), readyClient: early, now: { mic.time })
+        sling.worker = Worker(modelID: "local-model")
+        sling.begin(connected: true)
+        await mic.ready(sling.ear)
+        mic.pause(90)
+        mic.onSegment?("Wait", true)
+        try await Task.sleep(for: .milliseconds(350))
+        let idle = await early.calls
+        XCTAssertTrue(idle.isEmpty)
+        mic.onSegment?("Open", false)
+        try await Task.sleep(for: .milliseconds(400))
+        let first = await early.calls
+        XCTAssertEqual(first.map(\.modelID), ["local-model"])
+        XCTAssertNil(sling.session.id)
+        mic.onSegment?("Open Notes", true)
+        mic.pause(0.8)
+        await sling.session.settled()
+        mic.onSegment?("Next", true)
+        try await Task.sleep(for: .milliseconds(350))
+        let next = await early.calls
+        XCTAssertEqual(next, first)
+        sling.stop()
+        await sling.session.settled()
+    }
+
+    func testFirstMessageCorrectionsAndSpokenStop() async throws {
+        let helper = Helper()
+        let mic = TestMicrophone()
+        let sling = try make(mic, helper)
+        await mic.ready(sling.ear)
+        mic.onSegment?("Open Notes", true)
+        mic.pause(0.8)
+        sling.text = "Make it blue"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertEqual(helper.requests.count, 1)
+        XCTAssertEqual(helper.requests.first?.folder, WithoutProject.folder)
+        XCTAssertEqual(helper.operations, ["live", "send Open Notes", "interrupt Make it blue"])
+        sling.show(nil, isStarting: true)
+        mic.onSegment?("Make it green", true)
+        mic.pause(0.8)
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations.last, "interrupt Make it green")
+        mic.onSegment?("Cancel", true)
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations.last, "stop")
+        XCTAssertTrue(sling.active && sling.session.live && mic.isListening)
+        sling.show(nil)
+        mic.onSegment?("Next task", true)
+        mic.pause(1)
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations.last, "send Next task")
+        XCTAssertEqual(helper.requests.count, 1)
+        sling.toggle()
+        await sling.session.settled()
+        XCTAssertFalse(mic.isListening || sling.active || sling.session.live)
+        XCTAssertEqual(helper.operations.suffix(2), ["stop", "release"])
+    }
+
+    func testSleepLockAndHelperRestartDoNotReplayWords() async throws {
+        let mic = TestMicrophone()
+        let helper = Helper()
+        let sling = try make(mic, helper)
+        await mic.ready(sling.ear)
+        sling.text = "First"
+        sling.submit()
+        await sling.session.settled()
+        let late = mic.onSegment
+        sling.screen(asleep: true)
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations.suffix(2), ["stop", "release"])
+        XCTAssertFalse(mic.isListening)
+        sling.screen(locked: true)
+        sling.screen(asleep: false)
+        late?("Do not send", true)
+        mic.pause(5)
+        sling.text = "Blocked"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertFalse(mic.isListening)
+        XCTAssertEqual(helper.operations.count, 4)
+        sling.screen(locked: false)
+        for _ in 0..<100 where !mic.isListening { await Task.yield() }
+        XCTAssertTrue(mic.isListening)
+        sling.text = "Second"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations.suffix(2), ["live", "send Second"])
+        mic.onSegment?("partial", false)
+        sling.helper(connected: false)
+        await sling.session.settled()
+        XCTAssertFalse(mic.isListening)
+        XCTAssertTrue(sling.ear.partial.isEmpty)
+        sling.helper(connected: true)
+        for _ in 0..<100 where !mic.isListening { await Task.yield() }
+        mic.pause(2)
+        XCTAssertEqual(helper.operations.suffix(2), ["stop", "release"])
+        mic.onSegment?("Third", true)
+        mic.pause(1)
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations.suffix(2), ["live", "send Third"])
+        XCTAssertEqual(helper.requests.count, 1)
+        XCTAssertTrue(sling.active)
+        sling.stop()
+        await sling.session.settled()
+    }
+
+    func testSocketStreamsWorkAndSpeechThenStopsOnTheWindowMark() async throws {
+        let app = AppModel(preferences: Preferences(defaults: try TestDefaults.make(in: self)))
+        let mic = TestMicrophone()
+        let output = SpeakingMacTests.FakeSpeechOutput()
+        let helper = Helper()
+        let sling = Slingshot(app: app, input: mic, service: helper, playback: SpeechPlayback(output: output), now: { mic.time })
+        sling.begin(connected: true)
+        await mic.ready(sling.ear)
+        sling.text = "Find the report"
+        sling.submit()
+        await sling.session.settled()
+
+        let client = APIClient(config: ConnectionConfig(macName: "Example", lanURL: "http://127.0.0.1:1", token: "fixture"))
+        let conversation = Conversation(id: "room", client: client, startedAt: nil)
+        let socket = conversation.socket
+        socket.setConnectedForTesting()
+        sling.observe(conversation)
+        func event(_ json: String) { socket.handleIncomingData(Data(json.utf8)) }
+        event(#"{"type":"status","state":"streaming"}"#)
+        event(#"{"type":"computer_changed","computer":{"live":true,"now":"Searching"}}"#)
+        event(#"{"type":"message_created","message":{"id":"m","session_id":"room","role":"assistant","content":"Looking"}}"#)
+        event(#"{"type":"content_delta","message_id":"m","delta":" for it. Next"}"#)
+        event(#"{"type":"status","state":"thinking"}"#)
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(sling.action, "Searching")
+        XCTAssertEqual(sling.messages.last?.content, "Looking for it. Next")
+        XCTAssertTrue(sling.working && output.isSpeaking)
+        XCTAssertEqual(output.spokenTexts, ["Looking for it."])
+
+        socket.disconnect()
+        try await Task.sleep(for: .milliseconds(30))
+        await sling.session.settled()
+        XCTAssertTrue(sling.active && sling.paused)
+        XCTAssertFalse(output.isSpeaking || mic.isListening)
+        socket.setConnectedForTesting()
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(sling.active && mic.isListening)
+        XCTAssertFalse(sling.paused)
+        sling.text = "Keep going"
+        sling.submit()
+        await sling.session.settled()
+        event(#"{"type":"computer_changed","computer":{"live":true}}"#)
+        try await Task.sleep(for: .milliseconds(30))
+        event(#"{"type":"computer_changed","computer":{"live":false}}"#)
+        try await Task.sleep(for: .milliseconds(30))
+        await sling.session.settled()
+        XCTAssertFalse(sling.active || mic.isListening)
+        XCTAssertEqual(helper.operations.suffix(2), ["stop", "release"])
+    }
+
+    func testWakeSignalsCannotUndoAnIndependentLockOrSleep() {
+        var screen = ScreenActivity()
+        screen.update(ScreenActivity.lock)
+        screen.update(NSWorkspace.sessionDidResignActiveNotification)
+        screen.update(NSWorkspace.willSleepNotification)
+        screen.update(NSWorkspace.screensDidSleepNotification)
+        screen.update(NSWorkspace.didWakeNotification)
+        screen.update(NSWorkspace.sessionDidBecomeActiveNotification)
+        XCTAssertTrue(screen.asleep && screen.locked)
+        screen.update(NSWorkspace.screensDidWakeNotification)
+        XCTAssertTrue(screen.locked)
+        screen.update(ScreenActivity.unlock)
+        XCTAssertFalse(screen.asleep || screen.locked)
+    }
+
+    func testLockCancelsTheConnectingMessageAndQueuedCorrection() async throws {
+        let helper = Helper()
+        let sling = try make(TestMicrophone(), helper, listen: false)
+        var resume: CheckedContinuation<Void, Never>?
+        helper.beforePost = { await withCheckedContinuation { resume = $0 } }
+        sling.text = "First"
+        sling.submit()
+        for _ in 0..<100 where resume == nil { await Task.yield() }
+        let pending = try XCTUnwrap(resume)
+        sling.text = "Correction"
+        sling.submit()
+        sling.screen(locked: true)
+        pending.resume()
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations, ["live", "stop", "release"])
+        XCTAssertFalse(sling.session.sending)
+        sling.stop()
+        await sling.session.settled()
+    }
+
+    func testNoLateMessageOnStopDuringStart() async throws {
+        for atGrant in [true, false] {
+            let helper = Helper()
+            let mic = TestMicrophone()
+            let sling = try make(mic, helper)
+            let stop = { [weak sling] in sling?.stop() }
+            if atGrant { helper.pauseGrant = { stop() } }
+            else { helper.pauseCreation = { stop() } }
+            sling.text = "Start"
+            sling.submit()
+            await sling.session.settled()
+            await sling.session.settled()
+            XCTAssertFalse(sling.active)
+            XCTAssertFalse(helper.operations.contains("send Start"))
+            if atGrant { XCTAssertEqual(helper.operations.last, "release") }
+        }
+    }
+
+    func testFailureAndOldHelperKeepModeButDoNotGiveUpPointer() async throws {
+        let mic = TestMicrophone()
+        let helper = Helper()
+        let sling = try make(mic, helper)
+        helper.available = false
+        sling.text = "Start"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations, ["live", "release"])
+        XCTAssertEqual(sling.session.problem, Copy.Slingshot.needsUpdate)
+        helper.available = true
+        helper.fail = true
+        sling.text = "Try"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertEqual(sling.session.problem, "Try again")
+        helper.fail = false
+        sling.text = "Again"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertNil(sling.session.problem)
+        XCTAssertEqual(helper.operations.last, "send Again")
+        XCTAssertTrue(sling.active)
+        sling.stop()
+        await sling.session.settled()
+    }
+
+    func testStartMutedAndRemainMutedAfterUnlock() async throws {
+        let mic = TestMicrophone()
+        let helper = Helper()
+        let sling = try make(mic, helper, listen: false)
+        XCTAssertFalse(sling.ear.isOn)
+        sling.toggleMic()
+        for _ in 0..<100 where !mic.isListening { await Task.yield() }
+        XCTAssertTrue(mic.isListening)
+        sling.toggleMic()
+        XCTAssertFalse(mic.isListening)
+        sling.screen(locked: true)
+        sling.screen(locked: false)
+        XCTAssertFalse(sling.ear.isOn)
+        sling.text = "Typed"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations, ["live", "send Typed"])
+        sling.stop()
+        await sling.session.settled()
+    }
+
+    func testSpeechCannotApproveSeriousStepsOrLastingRights() throws {
+        for kind in ["app", "site", "files", "clipboard", "typing", "script", "step", "future"] {
+            let question = try XCTUnwrap(ComputerQuestion(json: """
+            {"kind":"\(kind)","title":"Use Notes?","choices":[{"decision":"approve_always","words":"Always"},
+            {"decision":"approve_session","words":"Allow"},{"decision":"reject","words":"No"}]}
+            """))
+            for (tag, list) in Copy.Slingshot.spoken {
+                let answer = Slingshot.spokenDecision(list.yes, question: question, language: tag)
+                XCTAssertEqual(answer, kind == "app" ? .approveSession : nil)
+                XCTAssertEqual(Slingshot.spokenDecision(list.no, question: question, language: tag), kind == "app" ? .reject : nil)
+            }
+            for text in ["Maybe", "Yes?", "Yes no", "Yes always", "Allow"] {
+                XCTAssertNil(Slingshot.spokenDecision(text, question: question, language: "en"))
+            }
+        }
+    }
+
+    func testPreferencesAndStopKeys() throws {
+        let defaults = try TestDefaults.make(in: self)
+        let prefs = Preferences(defaults: defaults)
+        XCTAssertTrue(prefs.listensSlingshot && prefs.readsSlingshot)
+        prefs.listensSlingshot = false
+        prefs.readsSlingshot = false
+        let saved = Preferences(defaults: defaults)
+        XCTAssertFalse(saved.listensSlingshot || saved.readsSlingshot)
+        var keys = SlingshotEscape()
+        for time in [0, 0.5, 2, 2.2] { XCTAssertFalse(keys.press(at: time, control: false)) }
+        XCTAssertTrue(keys.press(at: 2.4, control: false))
+        XCTAssertTrue(keys.press(at: 8, control: true))
+    }
+}
+
+extension SlingshotTests {
+    private func draw(_ view: NSView) throws -> NSBitmapImageRep {
+        view.layoutSubtreeIfNeeded()
+        let size = view.bounds.size
+        let image = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
+            pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        image.size = size
+        view.cacheDisplay(in: view.bounds, to: image)
+        return image
+    }
+
+    func testRealPanelHasNoPaintBehindTheCorners() async throws {
+        _ = NSApplication.shared
+        let sling = try make(TestMicrophone(), Helper(), listen: false)
+        let panel = sling.makePanel()
+        let view = try XCTUnwrap(panel.contentView)
+        defer { panel.contentViewController = nil; sling.stop() }
+        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(panel.becomesKeyOnlyIfNeeded)
+        XCTAssertTrue(panel.hasShadow)
+        var heights = Set<Int>()
+        for count in [0, 3, 20] {
+            sling.show(nil, messages: (0..<count).map { index in
+                ChatMessage(id: String(index), sessionID: "panel", role: index.isMultiple(of: 2) ? .user : .assistant,
+                            content: "Turn number \(index)")
+            })
+            await Task.yield()
+            panel.setContentSize(view.fittingSize)
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(40))
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertFalse(panel.isOpaque)
+            XCTAssertEqual(panel.backgroundColor.alphaComponent, 0)
+            XCTAssertEqual(view.layer?.cornerRadius, 26)
+            let image = try draw(view)
+            heights.insert(image.pixelsHigh)
+            XCTAssertEqual(image.pixelsHigh, Int(panel.frame.height * 2))
+            XCTAssertEqual(image.pixelsWide, 680)
+            for x in [0, image.pixelsWide - 1] {
+                for y in [0, image.pixelsHigh - 1] {
+                    XCTAssertEqual(try XCTUnwrap(image.colorAt(x: x, y: y)).alphaComponent, 0)
+                }
+            }
+            XCTAssertGreaterThan(try XCTUnwrap(image.colorAt(x: 340, y: image.pixelsHigh / 2)).alphaComponent, 0.95)
+        }
+        XCTAssertEqual(heights.count, 3)
+    }
+
+    func testPanelStaysInTheVisibleFrame() {
+        let screen = NSRect(x: -640, y: 25, width: 640, height: 380)
+        let size = NSSize(width: 340, height: 340)
+        for point in [NSPoint.zero, NSPoint(x: 600, y: 600), NSPoint(x: -800, y: -400)] {
+            let origin = Slingshot.fit(point, size: size, in: screen)
+            XCTAssertTrue(screen.contains(NSRect(origin: origin, size: size)))
+        }
+    }
+
+    func testSideChatPictures() async throws {
+        guard let path = ProcessInfo.processInfo.environment["X_SLINGSHOT_PICTURES"] else { return }
+        try PictureBookTests.registerFonts()
+        let disk = try OpeningDisk()
+        BlackHoleView.bookPicture = { _, size in
+            do { return try disk.picture(Int(size * 2)).resizable() }
+            catch { XCTFail(String(describing: error)); return Image(systemName: "xmark") }
+        }
+        defer { BlackHoleView.bookPicture = nil }
+        for scene in Driver.SideChat.allCases {
+            let renderer = ImageRenderer(content: Driver.slingshot(scene).environment(\.displayScale, 2))
+            renderer.scale = 2
+            let image = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+            XCTAssertEqual(image.pixelsWide, 680)
+            XCTAssertLessThanOrEqual(image.pixelsHigh, 1120)
+            let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            try data.write(to: URL(fileURLWithPath: path).appending(path: scene.rawValue + ".png"))
+        }
+    }
+}

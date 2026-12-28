@@ -5,6 +5,7 @@ import XCTest
 final class TestMicrophone: SlingshotInput {
     var isListening = false
     var error: VoiceControlError?
+    var onFinal: ((String) -> Void)?
     var onSegment: ((String, Bool) -> Void)?
     var onLevel: ((Float) -> Void)?
     var onConfigurationChange: (() -> Void)?
@@ -152,6 +153,23 @@ final class SlingshotEarTests: XCTestCase {
         ear.stop()
         try? await Task.sleep(for: .milliseconds(180))
         XCTAssertEqual(mic.starts, 4)
+    }
+
+    func testLegacyFinalRearmsBeforeTheWatchdogAndSendsOnlyOnce() async {
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var words: [String] = []
+        ear.sent = { words.append($0) }
+        await mic.ready(ear)
+        mic.onSegment?("Go home", true)
+        mic.onFinal?("Go home")
+        mic.isListening = false
+        for _ in 0..<100 where mic.starts < 2 { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(mic.starts, 2)
+        mic.pause(0.8)
+        mic.pause(2)
+        XCTAssertEqual(words, ["Go home"])
+        ear.stop()
     }
 
     func testHoursOfSimulatedInputAndOversizeUtterance() async {

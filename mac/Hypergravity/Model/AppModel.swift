@@ -390,6 +390,8 @@ final class AppModel {
 
     @ObservationIgnored private var activityTask: Task<Void, Never>?
     var activeApps: [ComputerActivity] = []
+    var slingshotIsOn = false
+    @ObservationIgnored var stopSlingshot: () -> Void = {}
 
     /// The session can be on a phone or in a closed window. Keep Stop through a brief connection loss.
     private func readActivity() async -> Duration {
@@ -404,6 +406,7 @@ final class AppModel {
     }
 
     func stopApps() {
+        stopSlingshot()
         guard let client else { return }
         Task {
             do { activeApps = try await client.stopComputer().active }
@@ -2330,7 +2333,7 @@ final class AppModel {
 
     /// Which sessions work on something, for the question before quitting.
     var usingVoice: Bool {
-        conversations.values.contains {
+        slingshotIsOn || conversations.values.contains {
             switch $0.voice.state.phase {
             case .idle, .failed: false
             default: true
@@ -2531,10 +2534,10 @@ final class AppModel {
     /// Starts a session and sends its first message. `nil` when it did not work, with the
     /// reason in `problem`.
     /// - Parameter isQuick: a quick question leaves the choices for the next session alone.
-    /// - Parameter before: comes right before the first message goes out.
+    /// Slingshot sends its own first message once the helper has confirmed live control.
     func startSession(
         _ new: NewSession, isQuick: Bool = false, audio: AudioPayload? = nil, readyID: String? = nil,
-        before: ((String) async -> Void)? = nil
+        sendFirst: Bool = true
     ) async -> String? {
         problem = nil
         guard let client, isConnected else {
@@ -2578,7 +2581,7 @@ final class AppModel {
             if !isQuick { preferences.lastMode = preferences.lastMode.remembered(after: start.mode, in: start.path) }
             savedCount += 1
             replace(session)
-            await before?(session.id)
+            guard sendFirst else { return session.id }
             if let conversation = conversation(session.id) {
                 hold(conversation)
                 conversation.draft = new.text

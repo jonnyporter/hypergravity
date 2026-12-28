@@ -106,7 +106,7 @@ final class SpeakingMacTests: XCTestCase {
         }
     }
 
-    private final class FakeSpeechOutput: SpeechSpeaking {
+    final class FakeSpeechOutput: SpeechSpeaking {
         var isSpeaking = false
         var isPreparing = false
         var currentText: String?
@@ -353,6 +353,19 @@ final class SpeakingMacTests: XCTestCase {
         mic.pause(0.8)
         XCTAssertEqual(tasks.last, "I found it")
         ear.stop()
+    }
+
+    func testSpeakingOverAQuestionStillAllowsTheResultToBeRead() {
+        let (_, _, _, output, playback) = makeModel()
+        let reader = SlingshotReader()
+        reader.begin(after: nil)
+        reader.question("Use Notes? This time only.", in: "s", playback: playback)
+        reader.interrupt()
+        XCTAssertFalse(output.isSpeaking)
+        let answer = ChatMessage(id: "a", sessionID: "s", role: .assistant, content: "Opened Notes.")
+        reader.ended(.completed, answer: answer, in: "s", enabled: true, playback: playback)
+        XCTAssertEqual(output.spokenTexts, ["Use Notes?", "Opened Notes."])
+        output.finishNaturally()
     }
 
     func testQuestionReplacesPendingSpeechAndDoesNotStartTheMicrophone() {

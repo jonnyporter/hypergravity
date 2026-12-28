@@ -42,6 +42,7 @@ enum SlingshotPause: Equatable {
 protocol SlingshotInput: AnyObject {
     var isListening: Bool { get }
     var error: VoiceControlError? { get }
+    var onFinal: ((String) -> Void)? { get set }
     var onSegment: ((String, Bool) -> Void)? { get set }
     var onLevel: ((Float) -> Void)? { get set }
     var onConfigurationChange: (() -> Void)? { get set }
@@ -122,6 +123,14 @@ final class SlingshotEar {
         self.now = now
     }
 
+    #if HG_TESTING
+    func show(listening: Bool, words: String = "") {
+        isListening = listening
+        isOn = listening
+        partial = words
+    }
+    #endif
+
     func start() {
         guard !isOn else { return }
         isOn = true
@@ -138,10 +147,11 @@ final class SlingshotEar {
     }
 
     func recover() async {
+        let ticket = generation
         if case let .missingLanguage(_, identifier) = error {
             guard await input.downloadLanguagePack(for: Locale(identifier: identifier)) else { return }
         }
-        start()
+        if ticket == generation, !Task.isCancelled { start() }
     }
 
     private func reset() {
@@ -165,6 +175,13 @@ final class SlingshotEar {
             input.onSegment = { [weak self] words, final in
                 guard let self, generation == ticket else { return }
                 heard(words, final: final)
+            }
+            // A legacy final ends the request. Rearm as soon as the callback unwinds.
+            input.onFinal = { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.generation == ticket else { return }
+                    self.checkInput()
+                }
             }
             input.onLevel = { [weak self] rms in
                 guard let self, generation == ticket else { return }

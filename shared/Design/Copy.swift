@@ -5430,11 +5430,30 @@ enum Copy {
         // words: draft
         static var learned: String { tr("Slingshot.learned", "Learned Slingshot tasks") } // words: draft
         static var learnedNote: String { tr("Slingshot.learnedNote", "This Mac can suggest steps for similar tasks. Each task needs fresh entries.") } // words: draft
+        static var earlier: String { tr("Slingshot.earlier", "Earlier messages") } // words: draft
+        static var listen: String { tr("Slingshot.listen", "Listen when Slingshot opens") } // words: draft
+        static var listenNote: String { tr("Slingshot.listenNote", "Speech stays on this Mac. A pause sends your words.") } // words: draft
+        static var listening: String { tr("Slingshot.listening", "Listening") } // words: draft
+        static var hearing: String { tr("Slingshot.hearing", "Hearing you") } // words: draft
+        static var micOff: String { tr("Slingshot.micOff", "Microphone off") } // words: draft
+        static var micOn: String { tr("Slingshot.micOn", "Turn microphone on") } // words: draft
+        static var mute: String { tr("Slingshot.mute", "Turn microphone off") } // words: draft
+        static var stop: String { tr("Slingshot.stop", "Stop Slingshot") } // words: draft
+        static var waiting: String { tr("Slingshot.waiting", "Waiting for you") } // words: draft
+        static var paused: String { tr("Slingshot.paused", "Paused") } // words: draft
+        static var resumed: String { tr("Slingshot.resumed", "Work stopped while you were away. Tell me what to do next.") } // words: draft
+        static var disconnected: String { tr("Slingshot.disconnected", "The helper is unavailable. Waiting to reconnect.") } // words: draft
+        static var connected: String { tr("Slingshot.connected", "Reconnected. Repeat your last request.") } // words: draft
+        static var needsUpdate: String { tr("Slingshot.needsUpdate", "Update the helper to use live Slingshot.") } // words: draft
+        static var choose: String { tr("Slingshot.choose", "Choose on the card to continue.") } // words: draft
+        static var type: String { tr("Slingshot.type", "Type a message") } // words: draft
+        static var you: String { tr("Slingshot.you", "You") } // words: draft
+        static var working: String { tr("Slingshot.working", "Working") } // words: draft
         static var readAloud: String { tr("Slingshot.readAloud", "Read Slingshot answers aloud") } // words: draft
-        static var readAloudNote: String { tr("Slingshot.readAloudNote", "Hear the final answer on this Mac.") } // words: draft
+        static var readAloudNote: String { tr("Slingshot.readLiveNote", "Hear questions and answers as they arrive.") } // words: draft
         static var name: String { tr("Slingshot.name", "Slingshot") }
         static var title: String { tr("Slingshot.title", "Take over my Mac") }
-        static var note: String { tr("Slingshot.note", "Say what to do from any app. An agent does it on your screen. Move the mouse to take back control.") }
+        static var note: String { tr("Slingshot.liveNote", "Speak or type from any app. Slingshot stays on until you stop it.") } // words: draft
         static var open: String { tr("Slingshot.open", "Open") }
         static var ask: String { tr("Slingshot.ask", "What should I do on your Mac?") }
         static var askMore: String { tr("Slingshot.askMore", "What next?") }

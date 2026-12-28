@@ -1,166 +1,467 @@
 import AppKit
+import Combine
 import Observation
 import SwiftUI
 
-/// A task for the whole Mac, from any app. The agent works in front of the person, with their pointer, until it is done or
-/// until they move the mouse. It is an ordinary session without a project, so it also stands in the list.
-@MainActor
-@Observable
+/// One conversation from the shortcut until Stop. The screen and microphone have shorter lives.
+@MainActor @Observable
 final class Slingshot {
     let app: AppModel
-    /// For the list of models, which belongs to a window.
-    let window: WindowModel
-    let voice = VoiceControlsModel()
+    let window = WindowModel()
+    let ear: SlingshotEar
+    let session: SlingshotSession
     var text = ""
     var worker: Worker?
     var effort = ReasoningEffort.low
     var context = 0
     var isFast = false
-    private(set) var sessionID: String?
-    private(set) var isStarting = false
-    private(set) var focusRequest = 0
+    var about: ComputerAbout?
+    var notice: String?
+    private(set) var active = false
+    private(set) var asleep = false
+    private(set) var locked = false
+    private(set) var offline = false
+    private(set) var conversation: Conversation?
+    private(set) var wantsMic = false
+    private(set) var approval: ApprovalRequest?
+    private(set) var hasQuestion = false
+    private(set) var messages: [ChatMessage] = []
+    private(set) var working = false
+    private(set) var action = ""
+    private(set) var failure: String?
+    private(set) var maxHeight: CGFloat = 560
+    private(set) var width: CGFloat = 340
 
-    /// What this Mac allows. `nil` until it is known, and then nothing stands in the way.
-    fileprivate(set) var about: ComputerAbout?
-
-    /// macOS asks once by itself. After that the same button leads to its settings.
-    @ObservationIgnored private var hasAsked = false
-    @ObservationIgnored private var looking: Task<Void, Never>?
-    @ObservationIgnored private var panel: NSPanel?
-    @ObservationIgnored private var pointedAt: String?
     @ObservationIgnored private let preparation = MessagePreparation()
     @ObservationIgnored private var readyID = UUID().uuidString
-    @ObservationIgnored private lazy var hold = SlingshotHold(voice)
-    @ObservationIgnored fileprivate let reader = SlingshotReader()
-    @ObservationIgnored private lazy var key = HotKey(onRelease: { [weak self] in self?.hold.release() }) { [weak self] in
-        self?.pressed()
-    }
+    @ObservationIgnored private var pointedAt = ""
+    @ObservationIgnored private let reader = SlingshotReader()
+    @ObservationIgnored private let playback: SpeechPlayback
+    @ObservationIgnored private var asked = Set<String>()
+    @ObservationIgnored private var watching = false
+    @ObservationIgnored private let readyClient: (any ReadyClient)?
+    @ObservationIgnored private var looking: Task<Void, Never>?
+    @ObservationIgnored private var observing: AnyCancellable?
+    @ObservationIgnored private var panel: SlingshotPanel?
+    @ObservationIgnored private var spokenApproval: ApprovalRequest?
+    @ObservationIgnored private var approvalSince = ContinuousClock.now
+    @ObservationIgnored private var lastRun: LastRun?
+    @ObservationIgnored private var confirmed = false
+    @ObservationIgnored private var reconnecting = false
+    @ObservationIgnored private var wasConnected = false
+    @ObservationIgnored private var keyMonitors: [Any] = []
+    @ObservationIgnored private var escapes = SlingshotEscape()
+    @ObservationIgnored private lazy var key = HotKey(onRelease: {}) { [weak self] in self?.toggle() }
+    @ObservationIgnored private lazy var stopKey = HotKey(onRelease: {}) { [weak self] in self?.stop() }
 
-    init(app: AppModel) {
+    init(
+        app: AppModel, input: SlingshotInput? = nil, service: SlingshotService? = nil, playback: SpeechPlayback? = nil,
+        readyClient: (any ReadyClient)? = nil, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
         self.app = app
-        window = WindowModel()
+        self.readyClient = readyClient
+        self.playback = playback ?? .shared
+        ear = SlingshotEar(input: input ?? SpeechInput(), now: now)
+        session = SlingshotSession(service: service ?? app)
+        reader.connect(ear)
+        ear.began = { [weak self] in self?.firstWord() }
+        ear.sent = { [weak self] in self?.heard($0) }
+        ear.stopped = { [weak self] in self?.stopTask() }
+        session.attached = { [weak self] id in self?.attach(id) }
+        session.willSend = { [weak self] in
+            guard let self else { return }
+            preparation.close()
+            reader.begin(after: conversation?.socket.messages.last?.id)
+        }
     }
 
-    /// What the person has in front. This window leaves it there.
-    private var front: String {
-        guard let other = NSWorkspace.shared.frontmostApplication, other != .current else { return "" }
-        return other.bundleIdentifier ?? ""
-    }
-
-    /// The permission of macOS that is still missing.
+    var paused: Bool { locked || asleep || offline || reconnecting }
     var missing: ComputerPermission? { about?.permissions.first { $0.isNeeded && !$0.isGiven } }
     var isOff: Bool { about.map { !$0.isThere || $0.isOn == false } ?? false }
-    var isReady: Bool { !isOff && missing == nil }
+    var ready: Bool { active && !paused && !isOff && missing == nil }
+    var isWorking: Bool { working || session.sending }
 
-    var isWorking: Bool { isStarting || sessionID.flatMap(app.session)?.isActive == true }
-
-    /// Follows the setting.
     func follow() {
         let choice = withObservationTracking {
             app.preferences.hasSlingshot ? app.preferences.slingshotKey : nil
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
-        #if HG_TESTING
-        _ = choice
-        #else
-        hold.cancel()
-        if !key.set(choice) { app.problem = Copy.Screen.labelAnotherAppUsesChooseAnotherShortcutFor("\(choice?.text ?? "this shortcut")") }
+        app.stopSlingshot = { [weak self] in self?.stop() }
+        if choice == nil { stop() }
+        #if !HG_TESTING
+        if !key.set(choice) { app.problem = Copy.Screen.labelAnotherAppUsesChooseAnotherShortcutFor(choice?.text ?? Copy.Slingshot.name) }
         #endif
     }
 
-    /// The same keys bring it, and stop it while it works.
-    private func pressed() {
-        guard panel?.isVisible != true else { return toggle() }
-        open()
-        guard canDictate else { return }
-        hold.press(ready: { [weak self] in self?.canDictate == true }, onHold: { [weak self] in
-            self?.prepare(speaking: true)
-        }) { [weak self] words in
-            guard let self, canDictate else { return }
-            text = words
-            send()
+    func toggle() {
+        if active { stop() } else { open() }
+    }
+
+    func open() {
+        guard !active, !locked, !asleep else { return }
+        if let other = NSWorkspace.shared.frontmostApplication, other != .current {
+            pointedAt = other.bundleIdentifier ?? ""
+        }
+        begin(connected: app.isConnected)
+        #if !HG_TESTING
+        let panel = panel ?? makePanel()
+        self.panel = panel
+        place(panel)
+        panel.orderFrontRegardless()
+        observeKeys()
+        #endif
+        watchHelper()
+    }
+
+    /// Also used by tests, without creating or ordering a window.
+    func begin(connected: Bool) {
+        guard !active else { return }
+        active = true
+        app.slingshotIsOn = true
+        offline = !connected
+        wantsMic = app.preferences.listensSlingshot
+        readyID = UUID().uuidString
+        notice = nil
+        session.problem = nil
+        if connected { prepareInput() }
+    }
+
+    private func watchHelper() {
+        guard active, !watching else { return }
+        watching = true
+        let connected = withObservationTracking {
+            if !app.preferences.readsSlingshot { reader.cancel() }
+            return app.isConnected
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.watching = false
+                self?.watchHelper()
+            }
+        }
+        helper(connected: connected)
+    }
+
+    func helper(connected: Bool) {
+        guard active, connected == offline else { return }
+        offline = !connected
+        if offline {
+            suspend()
+            detach()
+        } else {
+            notice = Copy.Slingshot.connected
+            if let id = session.id { attach(id) }
+            if !paused { prepareInput() }
         }
     }
 
-    private var canDictate: Bool { panel?.isVisible == true && isReady && !isWorking && text.isEmpty }
-
-    func toggle() {
-        guard panel?.isVisible == true else { return open() }
-        if isWorking { stop() } else { close() }
+    func screen(locked: Bool? = nil, asleep: Bool? = nil) {
+        let wasPaused = paused
+        if let locked { self.locked = locked }
+        if let asleep { self.asleep = asleep }
+        guard active, paused != wasPaused else { return }
+        if paused {
+            suspend()
+        } else {
+            notice = Copy.Slingshot.resumed
+            prepareInput()
+        }
     }
 
-    fileprivate var coming: ComingMessage? {
+    private func suspend() {
+        looking?.cancel()
+        preparation.close()
+        reader.forget()
+        ear.stop()
+        confirmed = false
+        approval = nil
+        spokenApproval = nil
+        hasQuestion = false
+        session.halt(release: true)
+        working = false
+        action = ""
+    }
+
+    private func prepareInput() {
+        guard active, !paused else { return }
+        if wantsMic && ready { ear.start() }
+        guard app.client != nil else { return }
+        looking?.cancel()
+        looking = Task { [weak self] in await self?.lookUntilReady() }
+    }
+
+    private func lookUntilReady() async {
+        while active, !paused, !Task.isCancelled {
+            do {
+                let found = try await app.client?.fetchComputerAbout()
+                guard !Task.isCancelled, active, !paused else { return }
+                about = found
+                if ready {
+                    if wantsMic && !ear.isOn && ear.error == nil { ear.start() }
+                    return
+                }
+                ear.stop()
+            } catch {
+                if !Task.isCancelled { session.problem = error.localizedDescription }
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    func allow(_ permission: ComputerPermission) {
+        guard asked.insert(permission.name).inserted else { return Outside.openComputerPermission(permission.name) }
+        Task {
+            do { about = try await app.client?.askForComputerPermission(permission.name) ?? about }
+            catch { session.problem = error.localizedDescription }
+        }
+    }
+
+    func toggleMic() {
+        guard ready else { return }
+        wantsMic = !ear.isOn
+        if wantsMic { ear.start() } else { ear.stop() }
+    }
+
+    func recoverMic() {
+        guard ready, let error = ear.error else { return }
+        if error.recoveryAction == .openSettings { return VoiceSystem.openPrivacySettings(for: error) }
+        Task { if ready && wantsMic { await ear.recover() } }
+    }
+
+    private func firstWord() {
+        reader.interrupt()
+        spokenApproval = approval
+        if Copy.Slingshot.spoken[AppLanguage.current]?.stop.contains(SlingshotPause.words(ear.partial)) != true {
+            prepare(speaking: true)
+        }
+    }
+
+    var coming: ComingMessage? {
         ComingMessage(
             worker: worker ?? app.suggestedWorker, folder: WithoutProject.folder, mode: .auto, effort: effort,
             contextLength: context, readyID: app.status?.startsAgentsEarly == true ? readyID : nil, fast: isFast
         )
     }
 
-    fileprivate func prepare(speaking: Bool = false) {
-        guard panel?.isVisible == true, sessionID == nil, isReady, !isStarting else { return }
-        preparation.tell(coming, text: text, speaking: speaking || voice.isListening, client: app.client)
+    func prepare(speaking: Bool = false) {
+        guard ready, session.id == nil, !session.sending else { return }
+        preparation.tell(coming, text: text, speaking: speaking, client: readyClient ?? app.client)
     }
 
-    func open() {
-        readyID = UUID().uuidString
-        pointedAt = front
-        voice.updateSystem(.live(client: app.client))
-        voice.attachPlaybackListener()
-        if !isWorking { sessionID = nil }
-        let panel = panel ?? makePanel()
-        self.panel = panel
-        place(panel)
-        #if HG_TESTING
-        Driver.show(panel)
-        #else
-        panel.makeKeyAndOrderFront(nil)
-        #endif
-        focusRequest += 1
-        looking?.cancel()
-        looking = Task { [weak self] in await self?.lookUntilReady() }
-    }
-
-    /// A yes in the settings of macOS shows here by itself.
-    private func lookUntilReady() async {
-        while !Task.isCancelled, panel?.isVisible == true {
-            if let found = try? await app.client?.fetchComputerAbout() { about = found }
-            if isReady { return }
-            try? await Task.sleep(for: .seconds(1))
+    private func heard(_ words: String) {
+        guard ready else { return }
+        if approval != nil || spokenApproval != nil || hasQuestion {
+            guard let shown = approval, shown == spokenApproval, let question = ComputerQuestion(shown),
+                  let choice = Self.spokenDecision(words, question: question, language: AppLanguage.current) else {
+                notice = Copy.Slingshot.choose
+                return
+            }
+            decide(shown, choice)
+            return
         }
+        send(words)
     }
 
-    func allow(_ permission: ComputerPermission) {
-        guard !hasAsked else { return Outside.openComputerPermission(permission.name) }
-        hasAsked = true
+    static func spokenDecision(_ words: String, question: ComputerQuestion, language: String) -> ApprovalDecision? {
+        guard question.kind == .app, let list = Copy.Slingshot.spoken[language],
+              !words.contains("?"), !words.contains("？") else { return nil }
+        let answer = SlingshotPause.words(words)
+        guard answer == list.yes || answer == list.no else { return nil }
+        let yes: ApprovalDecision = question.choices.contains { $0.decision == .approve } ? .approve : .approveSession
+        let choice: ApprovalDecision = answer == list.no ? .reject : yes
+        return question.choices.contains { $0.decision == choice } ? choice : nil
+    }
+
+    func decide(_ shown: ApprovalRequest, _ choice: ApprovalDecision) {
+        guard ready, approval == shown, ContinuousClock.now - approvalSince >= ApprovalGuard.delay,
+              let socket = conversation?.socket, ComputerStanding(shown: shown, pending: socket.pendingApprovals) == .open,
+              ComputerQuestion(shown)?.choices.contains(where: { $0.decision == choice }) == true else { return }
+        reader.interrupt()
+        notice = nil
         Task {
-            do { about = try await app.client?.askForComputerPermission(permission.name) ?? about } catch { app.say(error) }
+            guard ready, approval == shown else { return }
+            if !(await app.decide(shown, choice)) { session.problem = app.problem ?? socket.problem }
         }
     }
 
-    /// At the bottom, where it covers the least. It grows upwards.
-    private func place(_ panel: NSPanel) {
-        guard let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
-        panel.setFrameOrigin(NSPoint(x: screen.midX - panel.frame.width / 2, y: screen.minY + 28))
+    func submit() {
+        guard ready else { return }
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let approval, words.isEmpty, let choice = ComputerQuestion(approval)?.choices.first(where: \.isFilled) {
+            decide(approval, choice.decision)
+            return
+        }
+        guard !words.isEmpty else { return }
+        if approval != nil || hasQuestion {
+            notice = Copy.Slingshot.choose
+            return
+        }
+        text = ""
+        send(words)
     }
 
-    func close() {
-        preparation.close()
-        hold.cancel()
-        voice.detach()
+    private func send(_ words: String) {
+        guard ready else { return }
         reader.cancel()
-        if let sessionID, SpeechPlayback.shared.isReading(.answer(sessionID: sessionID)) { SpeechPlayback.shared.stop() }
-        looking?.cancel()
-        panel?.orderOut(nil)
+        notice = nil
+        failure = nil
+        preparation.sendingMessage()
+        var new = NewSession()
+        new.text = words
+        new.folder = WithoutProject.folder
+        new.worker = worker
+        new.effort = effort
+        new.contextLength = context
+        new.isFast = isFast
+        new.mode = .auto
+        session.submit(new, readyID: readyID, front: session.id == nil ? pointedAt : "", working: working)
+        pointedAt = ""
+    }
+
+    private func attach(_ id: String) {
+        guard active, let conversation = app.conversation(id) else { return }
+        detach()
+        app.hold(conversation)
+        observe(conversation)
+    }
+
+    func observe(_ conversation: Conversation) {
+        self.conversation = conversation
+        let socket = conversation.socket
+        lastRun = socket.lastRun
+        observing = socket.objectWillChange.sink { [weak self, weak socket] _ in
+            Task { @MainActor in
+                guard let self, let socket, self.conversation?.socket === socket else { return }
+                self.refresh(socket)
+            }
+        }
+        refresh(socket)
+    }
+
+    private func detach() {
+        observing = nil
+        if let conversation { app.letGo(conversation) }
+        conversation = nil
+        reconnecting = false
+        wasConnected = false
+        confirmed = false
+    }
+
+    private func refresh(_ socket: SessionSocket) {
+        guard active, !offline else { return }
+        if socket.connectionState.isConnected {
+            wasConnected = true
+            if reconnecting {
+                reconnecting = false
+                notice = Copy.Slingshot.connected
+                if !paused { prepareInput() }
+            }
+        } else if wasConnected {
+            wasConnected = false
+            reconnecting = true
+            suspend()
+            notice = Copy.Slingshot.disconnected
+            return
+        }
+        guard !paused else { return }
+        if session.live || session.sending, socket.computer.state?.live == true { confirmed = true }
+        if confirmed, socket.computer.state?.live == false { return stop() }
+
+        let last = socket.messages.last
+        working = socket.agentState.isActive
+        if working { lastRun = nil }
+        action = working ? socket.computer.state?.now ?? "" : ""
+        messages = socket.messages
+        failure = socket.problem ?? (socket.lastRun?.outcome == .error ? socket.lastRun?.detail : nil)
+        if failure != nil { reader.cancel() }
+        let enabled = app.preferences.readsSlingshot
+        if let last, working {
+            reader.update(last, in: socket.sessionID, enabled: enabled, playback: playback)
+        } else if let last, let run = socket.lastRun, run != lastRun, last.role == .assistant {
+            lastRun = run
+            reader.ended(run.outcome, answer: last, in: socket.sessionID, enabled: enabled, playback: playback)
+        }
+        hasQuestion = !socket.pendingQuestions.isEmpty
+        let pending = socket.pendingApprovals.first
+        if approval != pending {
+            approval = pending
+            approvalSince = .now
+            notice = nil
+            if enabled, let pending, let question = ComputerQuestion(pending) {
+                reader.question([question.title, question.text].joined(separator: " "), in: socket.sessionID, playback: playback)
+            }
+        }
+    }
+
+    func stopTask() {
+        guard active else { return }
+        preparation.close()
+        reader.cancel()
+        session.halt(release: false)
+        notice = nil
     }
 
     func stop() {
-        reader.cancel()
-        guard let sessionID, let conversation = app.conversation(sessionID) else { return }
-        Task { await conversation.socket.stopGeneration() }
+        guard active else { return }
+        active = false
+        app.slingshotIsOn = false
+        looking?.cancel()
+        preparation.close()
+        ear.stop()
+        reader.forget()
+        session.halt(release: true, close: true)
+        detach()
+        panel?.orderOut(nil)
+        keyMonitors.forEach(NSEvent.removeMonitor)
+        keyMonitors.removeAll()
+        stopKey.set(nil)
+        text = ""
+        wantsMic = false
+        asked.removeAll()
+        pointedAt = ""
+        messages = []
+        working = false
+        action = ""
+        failure = nil
+        spokenApproval = nil
+        approval = nil
+        hasQuestion = false
+        about = nil
     }
 
-    private func makePanel() -> NSPanel {
+    func openInWindow() {
+        guard let id = session.id else { return }
+        Desk.shared.show(id)
+    }
+
+    private func observeKeys() {
+        stopKey.set(KeyChoice(code: 53, modifiers: NSEvent.ModifierFlags.control.rawValue, character: ""))
+        escapes = SlingshotEscape()
+        let see: (NSEvent) -> Void = { [weak self] event in
+            guard event.keyCode == 53, !event.isARepeat, let self else { return }
+            if self.escapes.press(at: event.timestamp, control: event.modifierFlags.contains(.control)) { self.stop() }
+        }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: see) { keyMonitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { see($0); return $0 }) {
+            keyMonitors.append(local)
+        }
+    }
+
+    #if HG_TESTING
+    func show(_ about: ComputerAbout?, isStarting: Bool = false, action: String = "", messages: [ChatMessage] = [],
+              question: ApprovalRequest? = nil, in conversation: Conversation? = nil, error: String? = nil) {
+        self.active = true
+        self.about = about
+        self.working = isStarting
+        self.action = action
+        self.messages = messages
+        self.approval = question
+        self.conversation = conversation
+        self.failure = error
+    }
+    #endif
+
+    func makePanel() -> SlingshotPanel {
         let host = NSHostingController(rootView: SlingshotView(sling: self).environment(app).environment(window).appLanguage())
         host.sizingOptions = [.preferredContentSize]
         host.safeAreaRegions = []
@@ -170,242 +471,30 @@ final class Slingshot {
         return panel
     }
 
-    func send() {
-        let task = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !task.isEmpty, !isStarting, isReady else { return }
-        hold.cancel()
-        reader.begin(after: sessionID.flatMap(app.conversation)?.socket.messages.last?.id)
-        // A follow-up typed in the panel has no new shortcut press.
-        let front = pointedAt ?? ""
-        pointedAt = nil
-        let readyID = readyID
-        preparation.sendingMessage()
-        isStarting = true
-        Task {
-            defer {
-                isStarting = false
-                if self.readyID == readyID { preparation.close() }
-            }
-            if let sessionID, let conversation = app.conversation(sessionID) {
-                await app.takeOver(sessionID, from: front)?.value
-                text = ""
-                conversation.draft = task
-                await conversation.send()
-                return
-            }
-            var new = NewSession()
-            new.text = task
-            new.folder = WithoutProject.folder
-            new.worker = worker
-            new.effort = effort
-            new.contextLength = context
-            new.isFast = isFast
-            new.mode = .auto
-            guard let id = await app.startSession(new, isQuick: true, readyID: readyID, before: { [app] id in await app.takeOver(id, from: front)?.value }) else { return }
-            if text.trimmingCharacters(in: .whitespacesAndNewlines) == task { text = "" }
-            sessionID = id
-        }
+    private func place(_ panel: NSPanel) {
+        guard let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+        width = min(340, screen.width - 16)
+        maxHeight = min(560, screen.height - 24)
+        let home = NSPoint(x: screen.maxX - width - 20, y: screen.minY + 20)
+        let saved = panel.setFrameUsingName("Slingshot") ? panel.frame.origin : home
+        let visible = NSScreen.screens.first { $0.visibleFrame.contains(saved) }?.visibleFrame ?? screen
+        panel.setFrameOrigin(Self.fit(saved, size: panel.frame.size, in: visible))
+        panel.setFrameAutosaveName("Slingshot")
     }
 
-    func openInWindow() {
-        guard let sessionID else { return }
-        close()
-        Desk.shared.show(sessionID)
+    static func fit(_ origin: NSPoint, size: NSSize, in screen: NSRect) -> NSPoint {
+        NSPoint(x: max(screen.minX, min(origin.x, screen.maxX - size.width)),
+                y: max(screen.minY, min(origin.y, screen.maxY - size.height)))
     }
 }
 
-/// It keeps its lower edge where it is when it grows.
-final class SlingshotPanel: NSPanel {
-    convenience init(contentViewController: NSViewController) {
-        self.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: true)
-        self.contentViewController = contentViewController
-        isFloatingPanel = true
-        isReleasedWhenClosed = false
-        hidesOnDeactivate = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        appearance = NSAppearance(named: .darkAqua)
-        backgroundColor = .clear
-        isOpaque = false
-        hasShadow = true
-        contentViewController.view.wantsLayer = true
-        contentViewController.view.layer?.cornerRadius = 26
-        contentViewController.view.layer?.cornerCurve = .continuous
-        contentViewController.view.layer?.masksToBounds = true
-    }
+struct SlingshotEscape {
+    private var last = -Double.infinity
+    private var presses = 0
 
-    override var canBecomeKey: Bool { true }
-
-    override func setFrame(_ new: NSRect, display: Bool) {
-        var new = new
-        let isOther = new.size != frame.size
-        if isVisible, isOther { new.origin.y = frame.minY }
-        super.setFrame(new, display: display)
-        // The shadow follows the round corners at the new size.
-        if isOther { DispatchQueue.main.async { [weak self] in self?.invalidateShadow() } }
-    }
-}
-
-#if HG_TESTING
-extension Slingshot {
-    func show(_ about: ComputerAbout?, isStarting: Bool = false) { (self.about, self.isStarting) = (about, isStarting) }
-}
-#endif
-
-struct SlingshotView: View {
-    @Environment(AppModel.self) private var app
-    @Bindable var sling: Slingshot
-    @State private var fieldHeight: CGFloat = 20
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let problem = app.problem {
-                ProblemLine(text: problem) { app.problem = nil }.padding(.horizontal, 20).padding(.top, 14)
-            }
-            if let id = sling.sessionID, let conversation = app.conversation(id) {
-                SlingshotWork(sling: sling, conversation: conversation, socket: conversation.socket)
-            }
-            HStack(alignment: .center, spacing: 14) {
-                BlackHoleView(state: sling.isWorking ? .running : .opening, size: 54, framing: .open)
-                    .frame(width: 54, height: 54)
-                    .accessibilityHidden(true)
-                if sling.isWorking { working } else if sling.isReady { asking } else { setUp }
-            }
-            .padding(.leading, 12)
-            .padding(.trailing, 16)
-            .padding(.vertical, 8)
-        }
-        .frame(width: 540)
-        .background(HG.raised)
-        .windowLife(isPanel: true)
-        .macLook()
-        .onChange(of: sling.text) { sling.prepare() }
-        .onChange(of: sling.coming) { sling.prepare() }
-        .onChange(of: sling.voice.isListening) { sling.prepare() }
-        .onExitCommand(perform: sling.close)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Copy.Slingshot.name)
-    }
-
-    /// The one thing that is still to do before the first task.
-    private var setUp: some View {
-        HStack(spacing: 12) {
-            if let missing = sling.missing, !sling.isOff {
-                MacRowText(title: missing.title, note: missing.text, noteLines: nil)
-                Button(Copy.Computer.allow) { sling.allow(missing) }.buttonStyle(.macPill(isFilled: true))
-            } else {
-                MacRowText(title: Copy.Computer.switchName, note: sling.about?.isThere == false ? sling.about?.text ?? "" : Copy.Computer.offHere, noteLines: nil)
-                Button(Copy.Screen.labelSettings) { Desk.shared.openSettings(.computer) }.buttonStyle(.macPill(isFilled: true))
-            }
-        }
-    }
-
-    private var asking: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 10) {
-                MessageField(
-                    text: $sling.text,
-                    height: $fieldHeight,
-                    maxHeight: 96,
-                    label: prompt,
-                    focusRequest: sling.focusRequest,
-                    onSend: sling.send,
-                    onPictures: { _ in },
-                    onFiles: { sling.text += $0.map(\.path).joined(separator: " ") + " " }
-                )
-                .frame(height: fieldHeight)
-                .overlay(alignment: .topLeading) {
-                    if sling.text.isEmpty {
-                        Text(prompt).type(.macBody).foregroundStyle(HG.dim).allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
-                VoiceMicControl(
-                    voice: sling.voice, source: .project(path: nil, workspaceName: nil), currentDraft: $sling.text,
-                    acceptsAudio: false, isImportedPhoneSession: false, showModeMenu: false
-                )
-                if !sling.text.isEmpty { IconButton(.send, Copy.Slingshot.start, color: HG.accent, action: sling.send) }
-            }
-            if sling.sessionID == nil {
-                WorkerChoice(worker: sling.worker ?? app.suggestedWorker, effort: $sling.effort, context: $sling.context, isFast: $sling.isFast) {
-                    sling.worker = $0
-                }
-            }
-        }
-    }
-
-    private var prompt: String { sling.sessionID == nil ? Copy.Slingshot.ask : Copy.Slingshot.askMore }
-
-    private var working: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: now).type(.macRow).foregroundStyle(HG.ink).lineLimit(1).truncationMode(.middle)
-                Text(Copy.Slingshot.takeBack).type(.macNote).foregroundStyle(HG.dim).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            IconButton(.stop, Copy.Computer.stop, color: HG.ink, action: sling.stop)
-        }
-    }
-
-    private var now: String {
-        let line = sling.sessionID.flatMap(app.conversation)?.socket.computer.state?.now ?? ""
-        return line.isEmpty ? Copy.Slingshot.thinking : line
-    }
-}
-
-/// What it asks, and what it says in the end.
-private struct SlingshotWork: View {
-    @Environment(AppModel.self) private var app
-    let sling: Slingshot
-    let conversation: Conversation
-    @ObservedObject var socket: SessionSocket
-
-    private var answer: String { socket.messages.last.flatMap { $0.role == .assistant ? $0.content : nil } ?? "" }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let approval = socket.pendingApprovals.first {
-                if let question = ComputerQuestion(approval) {
-                    ComputerCard(approval: approval, question: question, socket: socket) { decision in
-                        Task { await app.decide(approval, decision) }
-                    }
-                    .id(approval.id)
-                } else {
-                    asksInWindow
-                }
-            } else if !socket.pendingQuestions.isEmpty {
-                asksInWindow
-            } else if !sling.isWorking {
-                if !answer.isEmpty {
-                    ScrollView { MessageText(text: answer).equatable().opensFiles(nil).frame(maxWidth: .infinity, alignment: .leading) }
-                        .frame(maxHeight: 220)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let error = socket.problem ?? socket.lastRun?.detail { Text(error).type(.macRow).foregroundStyle(HG.bad) }
-                Button(Copy.Screen.labelOpenInWindow, .outside, action: sling.openInWindow).buttonStyle(.macQuiet())
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .onAppear { app.hold(conversation) }
-        .onChange(of: socket.messages.last) { _, message in
-            guard socket.agentState.isActive, let message, let id = sling.sessionID else { return }
-            sling.reader.update(message, in: id, enabled: app.preferences.readsSlingshot, playback: .shared)
-        }
-        .onChange(of: socket.lastRun, initial: true) { _, run in
-            guard let run, let id = sling.sessionID, let last = socket.messages.last, !socket.agentState.isActive else { return }
-            sling.reader.ended(run.outcome, answer: last, in: id, enabled: app.preferences.readsSlingshot, playback: .shared)
-        }
-        .onChange(of: app.preferences.readsSlingshot) { _, enabled in
-            if !enabled { sling.reader.cancel() }
-        }
-        .onDisappear { app.letGo(conversation) }
-    }
-
-    /// Questions about files and commands have their place in the conversation.
-    private var asksInWindow: some View {
-        HStack(spacing: 10) {
-            Text(Copy.Screen.labelWaitingForYourAnswer).type(.macRow).foregroundStyle(HG.ink)
-            Spacer(minLength: 0)
-            Button(Copy.Screen.labelOpenInWindow, .outside, action: sling.openInWindow).buttonStyle(.macPill(isFilled: true))
-        }
+    mutating func press(at now: Double, control: Bool) -> Bool {
+        presses = now - last < 0.7 ? presses + 1 : 1
+        last = now
+        return control || presses == 3
     }
 }

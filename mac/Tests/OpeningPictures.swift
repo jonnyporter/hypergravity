@@ -80,7 +80,7 @@ extension PictureBookTests {
     }
 }
 
-@MainActor private final class OpeningDisk {
+@MainActor final class OpeningDisk {
     let device: MTLDevice
     let pipeline: MTLComputePipelineState
     var pictures: [Int: Image] = [:]
