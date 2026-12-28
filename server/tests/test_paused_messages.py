@@ -62,7 +62,9 @@ async def test_stop_keeps_waiting_messages_paused_and_only_a_person_sends_them(d
     assert queued(other, sid) == [("second, better", True)]
 
 
-async def test_a_paused_message_sent_during_other_work_goes_next(desk: Desk) -> None:  # noqa: F811
+async def test_a_paused_message_sent_during_other_work_goes_next(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runner = desk.runner
     await runner.agents.settled()
     session = await desk.session("claude")
@@ -76,10 +78,29 @@ async def test_a_paused_message_sent_during_other_work_goes_next(desk: Desk) -> 
     await runner.handle_user_message(sid, "long")
     await desk.until(lambda: runner.is_running(sid), "the second run")
     item = runner.get_queued_steers(sid)[0]
+    writing, release = asyncio.Event(), asyncio.Event()
+    original = runner.db.add_message
+
+    async def slow_save(message: Any, **kwargs: Any) -> Any:
+        if message.content == "waiting":
+            writing.set()
+            await release.wait()
+        saved = await original(message, **kwargs)
+        if message.content == "waiting":
+            assert not (await runner.db.all_held()).get(sid)
+        return saved
+
+    monkeypatch.setattr(runner.db, "add_message", slow_save)
     assert await runner.change_steer(sid, item.id, "waiting", None, True)
-    await desk.until(lambda: not runner.get_queued_steers(sid), "it is sent")
-    await runner.stop(sid)
-    assert "waiting" in [m.content for m in await desk.messages(session)]
+    try:
+        await asyncio.wait_for(writing.wait(), 10)
+        assert not runner.get_queued_steers(sid)
+        assert [m["id"] for m in (await runner.db.all_held()).get(sid, [])] == [item.id]
+    finally:
+        release.set()
+        await runner.stop(sid)
+    assert [m.content for m in await desk.messages(session)].count("waiting") == 1
+    assert not (await runner.db.all_held()).get(sid)
 
 
 async def test_move_keeps_worker_and_paused_order_after_restart(desk: Desk) -> None:  # noqa: F811
@@ -128,6 +149,8 @@ async def test_stop_waits_for_a_message_already_leaving_the_queue(
     monkeypatch.setattr(runner.db, "add_message", slow_save)
     await runner.handle_steer(sid, "keep me", mode="interrupt")
     await asyncio.wait_for(writing.wait(), timeout=5)
+    drafts = (await runner.db.all_held())[sid]
+    assert [(m["content"], m["paused"]) for m in drafts] == [("keep me", True)]
     stopping = asyncio.create_task(runner.stop(sid))
     await asyncio.sleep(0)
     release.set()

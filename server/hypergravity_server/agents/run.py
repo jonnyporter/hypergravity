@@ -641,6 +641,10 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
                 )
             return await driver.prompt(_full(fallback_earlier), images)
 
+    async def next_prompt() -> Ending | None:
+        # An interrupt during driver startup can close this step before it starts.
+        return await turn.until_plan(prompt(new, before))
+
     async def remember() -> None:
         nonlocal seen
         if driver.ref:
@@ -663,7 +667,7 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             if not looking and new and turn.apps_note():
                 looking = FirstLook(runner, fresh, new)
             interrupted, ending = await runner._run_cancellable_step(
-                session_id, run_id, turn.until_plan(prompt(new, before))
+                session_id, run_id, next_prompt()
             )
             if not interrupted and ending is None:
                 return

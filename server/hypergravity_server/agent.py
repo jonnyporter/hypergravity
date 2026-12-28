@@ -1122,7 +1122,7 @@ class _SessionRuntime:
         return pending
 
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    saving_steers: int = 0
+    saving_steers: dict[str, QueuedSteer] = field(default_factory=dict)
     steers_saved: asyncio.Condition = field(init=False)
 
     def __post_init__(self) -> None:
@@ -1690,7 +1690,7 @@ class AgentRunner:
         await self.db.close_open_runs()
         for session_id, messages in (await self.db.all_held()).items():
             held = [QueuedSteer.model_validate(message) for message in messages]
-            self._rt(session_id).held = [s for s in held if s.content.strip() or s.image_data_urls or s.attachments]
+            self._rt(session_id).held = [s for s in held if s.content.strip() or s.image_data_urls or s.attachments or s.pins]
         return await self.db.cancel_all_pending()
 
     def _hold(self, rt: _SessionRuntime) -> list[str]:
@@ -1711,8 +1711,13 @@ class AgentRunner:
         return [steer.id for steer in waiting]
 
     async def _keep_held(self, session_id: str) -> bool:
-        """So that a restart of the helper does not lose them."""
-        messages = [s.model_dump(exclude={"audio_clips"}) for s in self._rt(session_id).held]
+        """Recover unsent messages as paused. Keep in-flight writes until history owns them."""
+        rt = self._rt(session_id)
+        messages = []
+        for item in (*rt.held, *rt.saving_steers.values(), *rt.steer_queue, *rt.following):
+            draft = item.model_dump(exclude={"audio_clips"})
+            draft.update(paused=True, mode="queue", content=self.nets.out_of(session_id, item.content))
+            messages.append(draft)
         try:
             await self.db.save_held(session_id, messages)
             return True
@@ -1915,6 +1920,8 @@ class AgentRunner:
                     kept.append(steer)
             rt.steer_queue = kept
             rt.pending_steer_audio.clear()
+            if removed_ids:
+                await self._keep_held(session_id)
         for steer_id in removed_ids:
             await self.broadcaster.broadcast(
                 session_id,
@@ -2276,7 +2283,7 @@ class AgentRunner:
         rt = self._rt(session_id)
         async with rt.steers_saved:
             # Once a batch leaves the queue, cancellation must not cut off its database writes.
-            await rt.steers_saved.wait_for(lambda: rt.saving_steers == 0)
+            await rt.steers_saved.wait_for(lambda: not rt.saving_steers)
             target_run_id = rt.active_run_id
             target_task = rt.active_task
             rt.stopping_run_id = target_run_id or "__stopping__"
@@ -2342,7 +2349,8 @@ class AgentRunner:
             await self.asked.stop(session_id)
         await self.helping.stop_for(session_id)
         if held:
-            await self._keep_held(session_id)
+            async with rt.lock:
+                await self._keep_held(session_id)
             await self._say_queued(session_id, held)
 
         # Before a new message can come in, which is refused until the lines below.
@@ -3301,10 +3309,12 @@ class AgentRunner:
                 else:
                     rt.steer_queue.append(steer)
                 if not separate and scrubbed_pins:
+                    steer.pins = list(scrubbed_pins)
                     rt.steer_pins[steer.id] = list(scrubbed_pins)
                 if not separate and audio_input is not None:
                     rt.pending_steer_audio[steer.id] = [audio_input]
 
+                await self._keep_held(session_id)
                 if steer_mode == "interrupt":
                     fut_app_ids, fut_q_ids, fut_secret_ids = self._interrupt_step(session_id, rt)
 
@@ -3385,7 +3395,7 @@ class AgentRunner:
                 return False  # The next worker may already be starting.
             items.insert(end, items.pop(start))
             ids = [item.id for item in (*rt.steer_queue, *rt.following, *rt.held)]
-            if group == "paused" and not await self._keep_held(session_id):
+            if not await self._keep_held(session_id):
                 items.insert(start, items.pop(end))
                 return False
         await self.broadcaster.broadcast(session_id, {"type": "steers_reordered", "ids": ids})
@@ -3426,6 +3436,7 @@ class AgentRunner:
                     cancelled = self._interrupt_step(session_id, rt)
                 elif content is not None:
                     item.content = content
+                    await self._keep_held(session_id)
                 changed = self.get_queued_steers(session_id)[idx]
                 break
             else:
@@ -3481,7 +3492,8 @@ class AgentRunner:
                         rt.following.remove(item)
                         item.paused, item.mode = True, "queue"
                         rt.held.insert(0, item)
-        await self._keep_held(session_id)
+        async with rt.lock:
+            await self._keep_held(session_id)
         await self._say_queued(session_id, [steer_id])
         if cancelled:
             await self._finish_interrupt(session_id, *cancelled)
@@ -3510,8 +3522,9 @@ class AgentRunner:
                     rt.pending_steer_audio.pop(steer_id, None)
                     removed = True
                     break
+            if removed:
+                await self._keep_held(session_id)
         if removed:
-            await self._keep_held(session_id)
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "steer_cancelled", "steer_id": steer_id},
@@ -3583,7 +3596,7 @@ class AgentRunner:
                 model_rev = rt.model_revision
                 if not needs_scan and not has_audio:
                     pending = list(rt.steer_queue)
-                    rt.saving_steers += 1
+                    rt.saving_steers.update((s.id, s) for s in pending)
                     pending_pins = {item.id: rt.steer_pins.pop(item.id, []) for item in pending}
                     rt.steer_queue.clear()
                     rt.steer_pins.clear()
@@ -3670,13 +3683,14 @@ class AgentRunner:
                                 if not (steer.audio_clips or steer.id in rt.pending_steer_audio)
                             ]
                             rt.steer_queue = remaining
+                            await self._keep_held(session_id)
                             has_remaining = bool(remaining)
                             for steer in rejected_steers:
                                 rt.pending_steer_audio.pop(steer.id, None)
                                 rt.steer_pins.pop(steer.id, None)
                     else:
                         pending = all_pending
-                        rt.saving_steers += 1
+                        rt.saving_steers.update((s.id, s) for s in pending)
                         pending_pins = {item.id: rt.steer_pins.pop(item.id, []) for item in pending}
                         rt.steer_queue.clear()
                         rt.steer_pins.clear()
@@ -3702,15 +3716,32 @@ class AgentRunner:
                 raise AgentProblem(app_words.AUDIO_UNSUPPORTED)
             break
 
+        finished = False
         try:
-            return await self._save_steers(
+            applied = await self._save_steers(
                 session_id, rt, run_id, session, pending, pending_pins, pending_audio,
                 pins_scan_failed, fresh_values, attach_comments, scrub_comment,
             )
+            finished = True
+            return applied
         finally:
-            async with rt.steers_saved:
-                rt.saving_steers -= 1
-                rt.steers_saved.notify_all()
+            await self._finish_saving(session_id, rt, pending, finished)
+
+    async def _finish_saving(
+        self, session_id: str, rt: _SessionRuntime, pending: list[QueuedSteer], finished: bool,
+    ) -> None:
+        async with rt.steers_saved:
+            for item in pending:
+                rt.saving_steers.pop(item.id)
+            rt.steers_saved.notify_all()
+            if not finished and session_id not in self.db.disk_paused:
+                # Cancellation can arrive on either side of a commit, even mid-batch.
+                unsent = {m["id"] for m in (await self.db.all_held()).get(session_id, [])}
+                for item in pending:
+                    if item.id in unsent:
+                        item.paused, item.mode = True, "queue"
+                        rt.held.append(item)
+            await self._keep_held(session_id)
 
     async def _save_steers(
         self, session_id: str, rt: _SessionRuntime, run_id: str | None, session: SessionSummary | None,
@@ -3778,7 +3809,7 @@ class AgentRunner:
                 else []
             )
             steer_msg = ChatMessage(
-                id=str(uuid.uuid4()),
+                id=steer.id,
                 session_id=session_id,
                 role="steer",
                 content=steer.content,
@@ -4193,6 +4224,7 @@ class AgentRunner:
                 if not rt.following or rt.following[0] is not queued:
                     return
                 content = queued.content
+                rt.saving_steers[queued.id] = queued
                 rt.following.pop(0)
                 rt.following_audio.pop(queued.id, None)
             rt.worker = selected
@@ -4216,6 +4248,7 @@ class AgentRunner:
             rt.guard_cancelled_secrets.clear()
 
         saving = False
+        committed = False
         try:
             session = await self.db.get_session(session_id)
             if session is None or session.agent_id == "phone":
@@ -4345,7 +4378,7 @@ class AgentRunner:
                 await self.finish_run(session_id, run_id, "error", error_msg)
                 return
             user_msg = ChatMessage(
-                id=str(uuid.uuid4()),
+                id=queued.id if queued else str(uuid.uuid4()),
                 session_id=session_id,
                 role="user",
                 worker=selected,
@@ -4375,6 +4408,7 @@ class AgentRunner:
                         rt.active_state = "idle"
                         rt.active_started_at = None
                 return
+            committed = True
             user_msg = saved
             if pending is not None and pending.asked == asked:
                 pending.message_id = user_msg.id
@@ -4462,6 +4496,9 @@ class AgentRunner:
                     rt.active_state = "idle"
                     rt.active_started_at = None
             raise
+        finally:
+            if queued:
+                await self._finish_saving(session_id, rt, [queued], committed)
 
     async def _pause_for_disk(self, session_id: str, run_id: str) -> None:
         rt = self._rt(session_id)
