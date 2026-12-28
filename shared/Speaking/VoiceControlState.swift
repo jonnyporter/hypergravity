@@ -33,6 +33,7 @@ enum ListeningOrigin: Equatable, Sendable {
     case userDictateTap
     case userDictateHold
     case userVoiceAnswer
+    case userSlingshot
     case automatic
 
     var isUserInitiated: Bool {
