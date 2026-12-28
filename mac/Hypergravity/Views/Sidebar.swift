@@ -956,6 +956,7 @@ enum MacStepRunner {
     @MainActor
     static func run(
         _ action: Work.Action,
+        model: String? = nil,
         session: SessionSummary,
         liveWork: Work?,
         app: AppModel,
@@ -974,6 +975,7 @@ enum MacStepRunner {
                     sessionID: session.id,
                     shown: shown,
                     agent: agent,
+                    model: model,
                     clean: action == .cleanSwitch
                 )
             } else {
@@ -1709,15 +1711,11 @@ struct SessionActionControls: View {
         if step.action == .stop {
             stopButton(isBusy: isBusy)
         } else if isPrimary && !step.isQuiet {
-            Button(step.title) {
-                runStep(step)
-            }
+            HandoverButton(step: step, agents: app.agents) { runStep($0) }
             .buttonStyle(.macPill(isFilled: isFirstFilled, height: pillHeight))
             .disabled(isBusy)
         } else {
-            Button(step.title) {
-                runStep(step)
-            }
+            HandoverButton(step: step, agents: app.agents) { runStep($0) }
             .buttonStyle(.macQuiet(HG.muted, .macNote, height: pillHeight))
             .disabled(isBusy)
         }
@@ -1814,6 +1812,7 @@ struct SessionActionControls: View {
             defer { busyLabel = nil }
             await MacStepRunner.run(
                 action,
+                model: step.modelID,
                 session: session,
                 liveWork: baseWork,
                 app: app,

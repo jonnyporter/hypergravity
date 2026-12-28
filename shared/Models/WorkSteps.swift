@@ -121,7 +121,8 @@ final class WorkSteps: ObservableObject {
     ///   - agent: who takes over, where somebody has chosen another one than the session offers.
     @discardableResult
     func run(
-        _ step: Work.Action, work: Work?, approval: ApprovalRequest? = nil, message: String? = nil, agent: String? = nil
+        _ step: Work.Action, work: Work?, approval: ApprovalRequest? = nil, message: String? = nil,
+        agent: String? = nil, model: String? = nil
     ) async -> Bool {
         guard running == nil else { return false }
         running = step
@@ -151,7 +152,7 @@ final class WorkSteps: ObservableObject {
         default:
             // Whatever it is at by now, stopping it is what was meant.
             let shown = step == .stop ? nil : work
-            if work != nil, let isDone = await socket.carryOut(step, shown: shown, message: message, agent: agent) { return isDone }
+            if work != nil, let isDone = await socket.carryOut(step, shown: shown, message: message, agent: agent, model: model) { return isDone }
             return await runTheOldWay(step, message)
         }
     }

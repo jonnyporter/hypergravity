@@ -437,6 +437,13 @@ class AgentCatalog:
             self.offers[id] = offer
         return offer
 
+    def offers_model(self, agent_id: str, model_id: str) -> bool:
+        return any(
+            info.id == agent_id and info.state == "ready"
+            and (model_id == info.default_model or any(model.id == model_id for model in info.models))
+            for info in self.infos()
+        )
+
     def infos(self) -> list[AgentInfo]:
         """What is known now. Checks again in the background when that is old."""
         for id, known in list(self._known.items()):

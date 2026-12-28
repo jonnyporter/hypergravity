@@ -138,6 +138,7 @@ struct Work: Codable, Equatable, Hashable, Sendable {
         var isQuiet = false
         /// Who takes over, for `switch`.
         var agentID: String?
+        var modelID: String?
 
         var id: String { name }
         var action: Action? { Action(rawValue: name) }

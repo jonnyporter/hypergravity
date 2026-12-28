@@ -1094,6 +1094,7 @@ struct NightTaskCreateRequest: Encodable, Equatable, Sendable {
     var source: NightTaskSource
     var sourceRef: String?
     var preferredAgent: String?
+    var preferredModel: String?
     var agentMode: AgentMode
     var sandboxPolicy: SandboxPolicy
     var autoApprove: Bool
@@ -1102,6 +1103,7 @@ struct NightTaskCreateRequest: Encodable, Equatable, Sendable {
         case project, prompt, title, source
         case sourceRef = "source_ref"
         case preferredAgent = "preferred_agent"
+        case preferredModel = "preferred_model"
         case agentMode = "agent_mode"
         case sandboxPolicy = "sandbox_policy"
         case autoApprove = "auto_approve"
@@ -1133,6 +1135,7 @@ struct NightTaskCreateRequest: Encodable, Equatable, Sendable {
     init(project: String, prompt: String, worker: Worker?) {
         let agent = worker.flatMap { $0.isPhone || !$0.isOnThisMac ? nil : $0.agentID }
         self.init(project: project, prompt: prompt, preferredAgent: agent)
+        preferredModel = worker?.chosenAgentModel
     }
 }
 

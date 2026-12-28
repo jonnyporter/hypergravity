@@ -1375,13 +1375,13 @@ private struct NextStep: View {
                 isReady: isReady,
                 showsWholeSentence: now.question != nil,
                 stopsBelow: MessageButton(row: now.row, hasDraft: conversation.hasDraft) == .stop,
-                onOpen: more.map { more in { more() } }
+                onOpen: more.map { more in { more() } }, agents: app.agents
             ) { choice in
                 switch choice {
                 case let .step(step):
                     if step.action == .cleanSwitch {
                         guard app.workersSupported else { return }
-                        Task { _ = await conversation.steps.run(.cleanSwitch, work: now.work) }
+                        Task { _ = await conversation.steps.run(.cleanSwitch, work: now.work, agent: step.agentID, model: step.modelID) }
                     } else if step.action == .keepRace || step.action == .removeLoser {
                         window.open(.race)
                     } else if step.action == .splitPlan || step.action == .startGroup || step.action == .landGroup {

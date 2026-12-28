@@ -195,7 +195,7 @@ struct ComposerBar: View {
                 WorkRowView(
                     row: row, running: chat.running, isInReach: chat.isInReach, subject: chat.need?.id,
                     stopsBelow: button == .stop,
-                    onOpen: more.map { route in { navigator.open(route) } }
+                    onOpen: more.map { route in { navigator.open(route) } }, agents: appState.agents
                 ) { choice in
                     switch choice {
                     case let .step(step):

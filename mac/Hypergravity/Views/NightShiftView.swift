@@ -11,10 +11,10 @@ extension WindowModel {
         Task {
             defer { queuingNight = false }
             do {
-                _ = try await client.addNightTask(.init(
-                    project: session.effectiveProjectPath, prompt: text, source: .openPoint,
-                    sourceRef: "\(session.id):\(index)"
-                ))
+                var task = NightTaskCreateRequest(project: session.effectiveProjectPath, prompt: text, worker: session.worker)
+                task.source = .openPoint
+                task.sourceRef = "\(session.id):\(index)"
+                _ = try await client.addNightTask(task)
                 nightNotice = Copy.Night.addedToTonight
                 await app.refreshNight()
             } catch { nightNotice = NightSupport.errorMessage(for: error) }

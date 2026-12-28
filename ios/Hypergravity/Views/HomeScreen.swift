@@ -1553,6 +1553,7 @@ extension SessionSummary {
 
 /// One session: how it stands, its name, and inline actions that stay safe on a narrow screen.
 private struct SessionRow: View {
+    @EnvironmentObject private var appState: AppState
     let session: SessionSummary
     var need: SessionNeed?
     var sameInProject: [PendingWork.SameCommand] = []
@@ -1955,15 +1956,11 @@ private struct SessionRow: View {
         if step.action == .stop {
             stopButton(isBusy: isBusy)
         } else if isPrimary && !step.isQuiet {
-            Button(step.title) {
-                runStep(step)
-            }
+            HandoverButton(step: step, agents: appState.agents) { runStep($0) }
             .mainButton(isFilled: isFirst, size: .small)
             .disabled(isBusy || isBlocked)
         } else {
-            Button(step.title) {
-                runStep(step)
-            }
+            HandoverButton(step: step, agents: appState.agents) { runStep($0) }
             .plainButton()
             .disabled(isBusy || isBlocked)
         }

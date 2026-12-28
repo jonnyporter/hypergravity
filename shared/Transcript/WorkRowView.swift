@@ -55,6 +55,7 @@ struct WorkRowView: View {
     var stopsBelow = false
     /// Set where a tap on the sentence shows more.
     var onOpen: (() -> Void)?
+    var agents: [AgentInfo] = []
     let onChoose: (WorkRow.Choice) -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -279,9 +280,18 @@ struct WorkRowView: View {
     }
 
     private func button(_ choice: WorkRow.Choice) -> some View {
-        Button(choice.title) {
-            guard armed == key else { return }
-            onChoose(choice)
+        Group {
+            if case let .step(step) = choice, step.action == .switch || step.action == .cleanSwitch {
+                HandoverButton(step: step, agents: agents) {
+                    guard armed == key else { return }
+                    onChoose(.step($0))
+                }
+            } else {
+                Button(choice.title) {
+                    guard armed == key else { return }
+                    onChoose(choice)
+                }
+            }
         }
         .lineLimit(1)
         .disabled(!isInReach || running != nil || !isReady(choice))
@@ -298,5 +308,38 @@ struct WorkRowView: View {
     private func stop(_ choice: WorkRow.Choice) -> some View {
         RoundButton(.stop, Copy.Row.stopSpoken, size: Sized.roundSmall, isFilled: false) { onChoose(choice) }
             .disabled(!isInReach || running != nil || !isReady(choice))
+    }
+}
+
+struct HandoverButton: View {
+    let step: Work.Step
+    let agents: [AgentInfo]
+    let choose: (Work.Step) -> Void
+    @State private var showing = false
+
+    var body: some View {
+        if step.action == .switch || step.action == .cleanSwitch,
+           let agent = agents.first(where: { $0.id == step.agentID && $0.worker.isOnThisMac }),
+           agent.kind == .acp || agent.kind == .api, agent.models.count > 1 {
+            let choices = ModelChoices(.init(agents: [agent]), chosen: [], rules: .init(takesModels: false))
+            Button(step.title) { showing = true }
+                #if os(macOS)
+                .popover(isPresented: $showing) {
+                    ModelChooser(choices, onTake: take, onClose: { showing = false })
+                }
+                #else
+                .sheet(isPresented: $showing) { ModelChooserSheet(choices, onTake: take) }
+                #endif
+        } else {
+            Button(step.title) { choose(step) }
+        }
+    }
+
+    private func take(_ worker: Worker) {
+        showing = false
+        guard worker.agentID == step.agentID else { return }
+        var picked = step
+        picked.modelID = worker.chosenAgentModel
+        choose(picked)
     }
 }

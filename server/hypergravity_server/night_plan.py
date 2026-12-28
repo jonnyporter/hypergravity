@@ -411,6 +411,7 @@ def _plan_hash(
         str(task["id"]): hashlib.sha256(str(task.get("prompt") or "").encode("utf-8")).hexdigest()
         for task in tasks
     }
+    models = {str(task["id"]): task["preferred_model"] for task in tasks if task.get("preferred_model")}
     payload = {
         "morning_target": morning_target_iso,
         "not_touched": list(not_touched),
@@ -421,6 +422,7 @@ def _plan_hash(
                 "project": item.project,
                 "title": item.title,
                 "prompt_sha256": prompt_hashes.get(item.id, ""),
+                **({"preferred_model": models[item.id]} if item.id in models else {}),
                 "assigned_agent": item.assigned_agent,
                 "agent_mode": item.agent_mode,
                 "sandbox_policy": item.sandbox_policy,

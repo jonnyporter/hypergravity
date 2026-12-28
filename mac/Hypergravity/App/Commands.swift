@@ -420,7 +420,7 @@ extension WindowModel {
                 let answer: ApprovalDecision = approval.isHook && action == .alwaysAllow ? .approveHook : decision
                 Task { await app.decide(approval, answer) }
             } else {
-                Task { await conversation.steps.run(action, work: now.work) }
+                Task { await conversation.steps.run(action, work: now.work, agent: step.agentID, model: step.modelID) }
             }
         }
     }

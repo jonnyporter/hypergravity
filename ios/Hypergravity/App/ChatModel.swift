@@ -607,7 +607,7 @@ final class ChatModel: ObservableObject, Hashable {
     func run(_ step: Work.Step) {
         guard let action = step.action else { return }
         let (work, approval) = (work, need?.approval)
-        Task { await steps.run(action, work: work, approval: approval) }
+        Task { await steps.run(action, work: work, approval: approval, agent: step.agentID, model: step.modelID) }
     }
 
     @discardableResult
@@ -1176,7 +1176,7 @@ final class ChatModel: ObservableObject, Hashable {
     func choose(_ change: SessionChanges) { save(change) }
 
     /// The one that is chosen goes on with a summary instead of the whole conversation.
-    func cleanHandOver(to worker: Worker) async { await steps.run(.cleanSwitch, work: work, agent: worker.agentID) }
+    func cleanHandOver(to worker: Worker) async { await steps.run(.cleanSwitch, work: work, agent: worker.agentID, model: worker.chosenAgentModel) }
 
     /// The folder of its own becomes a project, and the conversation stays in it.
     func makeProject() {

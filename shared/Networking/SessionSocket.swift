@@ -764,7 +764,7 @@ final class SessionSocket: ObservableObject {
     /// - Parameters:
     ///   - shown: how the session stood on screen.
     ///   - agent: who takes over, instead of the one that was offered.
-    func carryOut(_ step: Work.Action, shown: Work?, message: String? = nil, agent chosen: String? = nil) async -> Bool? {
+    func carryOut(_ step: Work.Action, shown: Work?, message: String? = nil, agent chosen: String? = nil, model: String? = nil) async -> Bool? {
         do {
             let reply: Work?
             if step == .switch || step == .cleanSwitch {
@@ -775,6 +775,7 @@ final class SessionSocket: ObservableObject {
                     shown: shown,
                     message: message,
                     agent: agent,
+                    model: model,
                     clean: step == .cleanSwitch
                 )
             } else {

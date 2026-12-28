@@ -1641,6 +1641,7 @@ final class AppModel {
                 sessionID: sessionID,
                 shown: shown,
                 agent: worker.agentID,
+                model: worker.chosenAgentModel,
                 clean: true
             ) {
                 conversation.socket.take(updated)

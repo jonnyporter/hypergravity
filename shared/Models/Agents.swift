@@ -9,6 +9,11 @@ struct Worker: Equatable, Hashable, Sendable {
 
     var agentID = Worker.local
     var modelID: String
+
+    var chosenAgentModel: String? {
+        guard isOnThisMac, !isLocal, !isPhone, !modelID.isEmpty, modelID != Self.anyModel else { return nil }
+        return modelID
+    }
     /// Nil for this Mac, otherwise the ID of the remote place running this worker.
     var placeID: String? = nil
 
