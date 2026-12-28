@@ -439,6 +439,8 @@ struct QueuePosition: View {
                 }
             }
             .fixedSize()
+            .accessibilityLabel("\(Copy.List.reorder), \(place)")
+            .accessibilityValue(Copy.Screen.labelOf2("\(index + 1)", "\(items.count)"))
             .disabled(busy)
             .draggable(QueueDrag(id: item.id, order: order))
             .dropDestination(for: QueueDrag.self) { drops, _ in
@@ -492,11 +494,14 @@ struct QueuedMessage: View {
             } else {
                 if canChange {
                     Button(Copy.Screen.labelSendNow) { Task { _ = await onChange(text, nil) } }
+                        .accessibilityValue(place)
                     IconButton(.edit, Copy.Screen.labelEdit, size: Sized.iconSmall) {
                         draft = QueueEdit(text)
                     }
+                    .accessibilityValue(place)
                 }
                 IconButton(.close, Copy.Screen.labelRemove, size: Sized.iconSmall, action: onRemove)
+                    .accessibilityValue(place)
             }
         }
         .fixedSize()
@@ -563,6 +568,7 @@ struct QueuedMessage: View {
         .frame(maxWidth: 290, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 40)
+        .accessibilityElement(children: .contain)
         .onDisappear { draft.leave(recover: onRecover) }
     }
 }

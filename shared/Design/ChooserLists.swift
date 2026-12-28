@@ -139,6 +139,7 @@ struct ModelRow: View {
     let look: ChooserLook
     /// Where the keys or the pointer stand.
     let spot: ModelChooserState.Spot?
+    var owner: String?
     let onTake: (Worker) -> Void
     var onPoint: (ModelChooserState.Spot) -> Void = { _ in }
 
@@ -152,7 +153,7 @@ struct ModelRow: View {
         .disabled(!choice.canTake)
         .padding(.horizontal, look.inset)
         .help(choice.note.map { "\(choice.name)\n\($0)" } ?? choice.name)
-        .accessibilityLabel(choice.spoken)
+        .accessibilityLabel([owner, choice.spoken].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(choice.isChosen ? .isSelected : [])
         #if os(macOS)
         .onHover { isOver in if isOver, choice.canTake { onPoint(own) } }

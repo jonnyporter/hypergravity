@@ -306,7 +306,8 @@ struct ModelChooser: View {
                                     }
                                     .frame(width: edge, height: look.row)
                                 if let choice = line.choice {
-                                    ModelRow(choice: choice, columns: columns, look: look, spot: state.spot, onTake: take, onPoint: stand)
+                                    ModelRow(choice: choice, columns: columns, look: look, spot: state.spot,
+                                             owner: choices.row(.init(choice.worker))?.name, onTake: take, onPoint: stand)
                                 } else {
                                     Spacer(minLength: 0)
                                 }

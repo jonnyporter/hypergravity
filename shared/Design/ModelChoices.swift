@@ -352,7 +352,8 @@ struct ModelChoices: Equatable, Sendable {
         var id: Who { who }
 
         var spoken: String {
-            [name, need?.word ?? left?.spoken].compactMap { $0 }.joined(separator: ", ")
+            [name, isLooking ? Copy.Transcript.labelLoading : need?.word ?? left?.spoken]
+                .compactMap { $0 }.joined(separator: ", ")
         }
     }
 

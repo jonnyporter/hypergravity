@@ -181,12 +181,13 @@ struct ComputerStepLines: View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
                 if let app = step.app, !app.name.isEmpty, index == 0 || steps[index - 1].app?.id != app.id {
-                    MacLabel(app.name)
+                    MacLabel(app.name).accessibilityAddTraits(.isHeader)
                 }
                 if let picture = step.pictures.best {
                     Button { open = open == step.n ? nil : step.n } label: { line(step) }
                         .buttonStyle(.row)
-                        .accessibilityAddTraits(open == step.n ? .isSelected : [])
+                        .accessibilityValue(open == step.n ? Copy.Files.isOpen : Copy.Files.isClosed)
+                        .accessibilityHint(Copy.Computer.pictureOfWindow)
                     if open == step.n { ComputerPicture(name: picture, socket: socket) }
                 } else {
                     line(step)
@@ -327,6 +328,8 @@ struct ComputerGrantRows: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button(Copy.Computer.takeBack) { onRevoke(one) }.buttonStyle(.macQuiet()).fixedSize()
+                    .accessibilityLabel([Copy.Computer.takeBack, one.allowed.line, one.title, one.project]
+                        .filter { !$0.isEmpty }.joined(separator: ", "))
             }
             .padding(.vertical, 8)
             .overlay(alignment: .top) { Rule() }

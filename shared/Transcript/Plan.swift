@@ -120,41 +120,50 @@ struct PlanStrip: View {
         }
     }
 
+    @ViewBuilder
     private func line(isShort: Bool) -> some View {
-        Button {
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { isOpen.toggle() }
-        } label: {
-            VStack(alignment: .leading, spacing: isSlim ? 7 : 9) {
-                if !isSlim { segments }
-                let isLarge = typeSize.isAccessibilitySize && !isShort
-                let layout = isLarge
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-                layout {
-                    // Open, the list below names the step itself.
-                    Text(isOpen || repeatsQuestion ? Copy.Screen.labelPlan : progress.title)
-                        .foregroundStyle(isOpen ? HG.muted : HG.ink)
-                        .lineLimit(isLarge ? nil : 1)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if !isShort, let count = progress.count {
-                        Text(count).foregroundStyle(HG.dim).fixedSize()
-                    }
-                }
-                .type(.label)
-                if isSlim { segments }
+        if progress.steps.isEmpty {
+            heading(isShort: isShort)
+                .accessibilityElement(children: .combine)
+        } else {
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { isOpen.toggle() }
+            } label: {
+                heading(isShort: isShort)
             }
-            .padding(.top, isSlim ? 6 : 0)
-            .padding(.bottom, isSlim ? (isOpen ? 8 : 0) : 14)
-            .contentShape(Rectangle())
+            .buttonStyle(.row)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(isOpen || repeatsQuestion ? Copy.Screen.labelPlan : progress.title)
+            .accessibilityValue([progress.count, isOpen ? Copy.Files.isOpen : Copy.Files.isClosed]
+                .compactMap { $0 }.joined(separator: ", "))
+            .accessibilityHint(isOpen ? Copy.Screen.labelHidesThePlan : Copy.Screen.labelShowsThePlan)
         }
-        .buttonStyle(.row)
-        // It never runs into the line above it, however little room there is.
-        .fixedSize(horizontal: false, vertical: true)
-        .disabled(progress.steps.isEmpty)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(isOpen ? Copy.Files.isOpen : Copy.Files.isClosed)
-        .accessibilityHint(isOpen ? Copy.Screen.labelHidesThePlan : Copy.Screen.labelShowsThePlan)
+    }
+
+    private func heading(isShort: Bool) -> some View {
+        VStack(alignment: .leading, spacing: isSlim ? 7 : 9) {
+            if !isSlim { segments }
+            let isLarge = typeSize.isAccessibilitySize && !isShort
+            let layout = isLarge
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+            layout {
+                // Open, the list below names the step itself.
+                Text(isOpen || repeatsQuestion ? Copy.Screen.labelPlan : progress.title)
+                    .foregroundStyle(isOpen ? HG.muted : HG.ink)
+                    .lineLimit(isLarge ? nil : 1)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !isShort, let count = progress.count {
+                    Text(count).foregroundStyle(HG.dim).fixedSize()
+                }
+            }
+            .type(.label)
+            if isSlim { segments }
+        }
+        .padding(.top, isSlim ? 6 : 0)
+        .padding(.bottom, isSlim ? (isOpen ? 8 : 0) : 14)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder
