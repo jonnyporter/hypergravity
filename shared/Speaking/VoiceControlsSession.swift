@@ -180,6 +180,7 @@ final class SpeechPlayback {
     private(set) var isPreparing = false
     private(set) var error: VoiceControlError?
 
+    @ObservationIgnored private var sentenceEnded: ((Bool) -> Void)?
     @ObservationIgnored private let output: any SpeechSpeaking
     @ObservationIgnored private var cancellables: Set<AnyCancellable> = []
     @ObservationIgnored private var playbackListeners: [UUID: (Bool) -> Void] = [:]
@@ -195,8 +196,8 @@ final class SpeechPlayback {
         }
         let resolvedOutput = output ?? SpeechOutput()
         self.output = resolvedOutput
-        resolvedOutput.onFinished = { [weak self] _ in
-            self?.handlePlaybackFinished()
+        resolvedOutput.onFinished = { [weak self] finished in
+            self?.handlePlaybackFinished(finished)
         }
         if let concrete = resolvedOutput as? SpeechOutput {
             concrete.$isSpeaking
@@ -297,7 +298,18 @@ final class SpeechPlayback {
         return start(target: .morningReport) { output.speakMorningReport(report, language: language) }
     }
 
+    /// Plain text has already passed through the live speech filter.
+    func playSentence(_ text: String, in session: String, ended: @escaping (Bool) -> Void) -> Bool {
+        guard !isActive, start(target: .answer(sessionID: session), invoke: {
+            output.speakPlain(text, language: nil)
+        }) else { return false }
+        sentenceEnded = ended
+        return true
+    }
+
     func stop() {
+        let ended = sentenceEnded
+        sentenceEnded = nil
         let hadTarget = activeTarget != nil || isActive
         output.stop(immediate: true)
         activeTarget = nil
@@ -306,6 +318,7 @@ final class SpeechPlayback {
         if hadTarget {
             notifyPlaybackListeners()
         }
+        ended?(false)
     }
 
     func clearError() {
@@ -333,12 +346,15 @@ final class SpeechPlayback {
         return true
     }
 
-    private func handlePlaybackFinished() {
+    private func handlePlaybackFinished(_ finished: Bool) {
+        let ended = sentenceEnded
+        sentenceEnded = nil
         activeTarget = nil
         isSpeaking = output.isSpeaking
         isPreparing = output.isPreparing
         error = output.error
         notifyPlaybackListeners()
+        ended?(finished)
     }
 
     private func notifyPlaybackListeners() {

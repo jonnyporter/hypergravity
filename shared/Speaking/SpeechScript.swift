@@ -216,6 +216,27 @@ enum SpeechScript {
 
     // MARK: - Public entry points
 
+    /// A streaming answer may end inside a sentence, a link or a code span.
+    static func liveSentences(_ text: String, final: Bool) -> [String] {
+        let limit = 4096
+        let prefix = String(text.prefix(limit))
+        let complete = final && prefix.utf8.count == text.utf8.count
+        let prose = stripBlocksAndFormatLines(prefix, live: true).text
+        return SpeechParts.sentences(of: prose).compactMap { sentence in
+            let end = sentence.last { !$0.isWhitespace && !"”’\"')*".contains($0) }
+            guard complete || ".?!。？！".contains(end ?? " ") else { return nil }
+            guard !sentence.contains("`"), !sentence.contains("/"), !sentence.contains("\\"),
+                  !sentence.contains("["), !sentence.contains("]"), !sentence.contains("{"),
+                  !sentence.contains("}"), !sentence.contains(" = "), !sentence.contains("()"),
+                  sentence.range(of: #"(?:\b\w+\(|^\s*(?:func|def|class|import|const|var|let)\s+\w+\s*[:=(])"#,
+                                 options: .regularExpression) == nil else { return nil }
+            let result = answer(sentence)
+            guard result.contains(where: { $0.isLetter || $0.isNumber }),
+                  result != Copy.Screen.labelCodeOmitted, result != Copy.Screen.labelTableOmitted else { return nil }
+            return result
+        }
+    }
+
     static func answer(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -371,7 +392,7 @@ enum SpeechScript {
     }
 
     private static func stripBlocksAndFormatLines(
-        _ text: String
+        _ text: String, live: Bool = false
     ) -> (text: String, removedCode: Bool, removedTable: Bool) {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var out: [String] = []
@@ -447,6 +468,17 @@ enum SpeechScript {
                     cleaned.removeFirst()
                 }
                 cleaned = cleaned.trimmingCharacters(in: .whitespaces)
+            }
+            if live {
+                if !line.hasPrefix("    "), !line.hasPrefix("\t"),
+                   bulletPrefixRegex.firstMatch(in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned)) == nil,
+                   !trimmed.hasPrefix("•"), !trimmed.hasPrefix("#"), !trimmed.hasPrefix("$ ") {
+                    let safe = replacing(inlineCodeRegex, in: cleaned) { _, _ in removedMark }
+                    let prose = safe.prefix { $0 != "`" }
+                    out.append(String(prose) + "\n")
+                }
+                i += 1
+                continue
             }
             let quoted = cleaned
             cleaned = replacing(headingPrefixRegex, in: cleaned) { _, _ in "" }

@@ -33,7 +33,7 @@ enum SpeechParts {
         return parts
     }
 
-    private static func sentences(of paragraph: String) -> [String] {
+    static func sentences(of paragraph: String) -> [String] {
         let tokenizer = NLTokenizer(unit: .sentence)
         tokenizer.string = paragraph
         return tokenizer.tokens(for: paragraph.startIndex..<paragraph.endIndex)

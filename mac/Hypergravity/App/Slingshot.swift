@@ -31,7 +31,7 @@ final class Slingshot {
     @ObservationIgnored private let preparation = MessagePreparation()
     @ObservationIgnored private var readyID = UUID().uuidString
     @ObservationIgnored private lazy var hold = SlingshotHold(voice)
-    @ObservationIgnored fileprivate var reader = SlingshotReader()
+    @ObservationIgnored fileprivate let reader = SlingshotReader()
     @ObservationIgnored private lazy var key = HotKey(onRelease: { [weak self] in self?.hold.release() }) { [weak self] in
         self?.pressed()
     }
@@ -386,14 +386,16 @@ private struct SlingshotWork: View {
         .padding(.horizontal, 20)
         .padding(.top, 16)
         .onAppear { app.hold(conversation) }
+        .onChange(of: socket.messages.last) { _, message in
+            guard socket.agentState.isActive, let message, let id = sling.sessionID else { return }
+            sling.reader.update(message, in: id, enabled: app.preferences.readsSlingshot, playback: .shared)
+        }
         .onChange(of: socket.lastRun, initial: true) { _, run in
             guard let run, let id = sling.sessionID, let last = socket.messages.last, !socket.agentState.isActive else { return }
             sling.reader.ended(run.outcome, answer: last, in: id, enabled: app.preferences.readsSlingshot, playback: .shared)
         }
         .onChange(of: app.preferences.readsSlingshot) { _, enabled in
-            if !enabled, let id = sling.sessionID, SpeechPlayback.shared.isReading(.answer(sessionID: id)) {
-                SpeechPlayback.shared.stop()
-            }
+            if !enabled { sling.reader.cancel() }
         }
         .onDisappear { app.letGo(conversation) }
     }
