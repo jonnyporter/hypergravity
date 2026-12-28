@@ -26,6 +26,8 @@ enum WorkspaceImages {
 
 extension EnvironmentValues {
     @Entry var inlineImageLoader: InlineImageLoader? = nil
+    /// The folder of the session. Agents often name a picture by its whole path, and inside this folder that is the same file.
+    @Entry var pictureFolder: String? = nil
 }
 
 /// Classifies markdown image destinations without ever triggering network access.
@@ -148,7 +150,25 @@ enum InlineImageSource: Equatable, Hashable, Sendable {
         return .dataRaster(mime: mime, data: data)
     }
 
-    private static func classifyLocalPath(_ raw: String) -> InlineImageSource {
+    /// A whole path that lies in `folder`, as a path of that folder. `nil` for every other one.
+    static func inside(_ folder: String?, _ raw: String) -> InlineImageSource? {
+        // macOS has two names for the same place.
+        func plain(_ path: String) -> String {
+            for place in ["/private/tmp/", "/private/var/"] where path.hasPrefix(place) { return String(path.dropFirst("/private".count)) }
+            return path
+        }
+        let path = plain(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let folder, folder.hasPrefix("/"), folder != "/", path.hasPrefix("/") else { return nil }
+        let place = plain(folder.hasSuffix("/") ? folder : folder + "/")
+        guard path.hasPrefix(place), !path.unicodeScalars.contains(where: { isHiddenOrControl($0) }) else { return nil }
+        let found = classifyLocalPath(String(path.dropFirst(place.count)))
+        if case .local = found { return found }
+        return nil
+    }
+
+    private static func classifyLocalPath(_ written: String) -> InlineImageSource {
+        // The only sign that agents write this way in the name of a file.
+        let raw = written.replacingOccurrences(of: "%20", with: " ")
         guard !raw.hasPrefix("/"),
               !raw.hasPrefix("~"),
               !raw.contains("\\"),
@@ -421,6 +441,7 @@ struct InlineMediaView: View {
     var allowsSandbox = true
 
     @Environment(\.inlineImageLoader) private var loader
+    @Environment(\.pictureFolder) private var folder
     @Environment(\.openURL) private var openURL
 
     @State private var loadedData: Data?
@@ -490,11 +511,16 @@ struct InlineMediaView: View {
             }
         case let .remote(_, validatedURL, host):
             remotePlaceholder(validatedURL: validatedURL, host: host)
-        case .rejected:
-            Text(Copy.Docs.couldNotOpenFile)
-                .type(.label)
-                .foregroundStyle(HG.muted)
-                .padding(.vertical, 6)
+        case let .rejected(raw):
+            // A drawing in SVG runs in a frame of its own, and those are counted before this is known. So it stays a link.
+            if case let .local(path, isSVG) = InlineImageSource.inside(folder, raw) {
+                if isSVG { localLinkPlaceholder(path: path) } else { localView(path: path, isSVG: false) }
+            } else {
+                Text(Copy.Docs.couldNotOpenFile)
+                    .type(.label)
+                    .foregroundStyle(HG.muted)
+                    .padding(.vertical, 6)
+            }
         }
     }
 
@@ -623,13 +649,15 @@ struct InlineMediaView: View {
     @ViewBuilder
     private func rasterView(data: Data) -> some View {
         if let image = Self.decodeImage(data) {
-            image
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: 640, maxHeight: 420, alignment: .leading)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(HG.rule, lineWidth: 1) }
-                .accessibilityLabel(alt.isEmpty ? Copy.Screen.labelImage2 : alt)
+            OpenPicture(all: [.data(data)]) {
+                image
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 640, maxHeight: 420, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(HG.rule, lineWidth: 1) }
+                    .accessibilityLabel(alt.isEmpty ? Copy.Screen.labelImage2 : alt)
+            }
         } else {
             Text(Copy.Docs.couldNotOpenFile)
                 .type(.label)

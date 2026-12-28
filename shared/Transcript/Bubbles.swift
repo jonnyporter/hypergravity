@@ -146,13 +146,7 @@ struct OwnMessage: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            if !pictures.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(Array(pictures.enumerated()), id: \.offset) { _, picture in
-                        AttachedPicture(dataURL: picture, width: 92, height: 72)
-                    }
-                }
-            }
+            if !pictures.isEmpty { MessagePictures(pictures: pictures, maxWidth: maxWidth) }
             ClipLabels(clips: audio)
             let windows = attachments.filter { $0.knownKind != .file }
             if !windows.isEmpty {
@@ -185,7 +179,7 @@ struct OwnMessage: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 20)
         // Keep interactive attachment chips reachable individually in VoiceOver.
-        .accessibilityElement(children: attachments.isEmpty ? .combine : .contain)
+        .accessibilityElement(children: attachments.isEmpty && pictures.isEmpty ? .combine : .contain)
     }
 }
 

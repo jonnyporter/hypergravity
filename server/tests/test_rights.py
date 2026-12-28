@@ -128,6 +128,7 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "POST /api/lmstudio/start": "mac_only",
     "GET /api/models/loading": "look",
     "POST /api/models/load/cancel": "all",
+    "POST /api/models/ready": "all",
     "GET /api/pending": "look",
     # files/api.py
     "GET /api/files/open": "look",

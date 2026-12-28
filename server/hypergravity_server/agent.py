@@ -4795,6 +4795,37 @@ class AgentRunner:
             ),
         )
 
+    async def get_ready(self, session: SessionSummary, *, is_new: bool = False) -> str:
+        """Somebody types a message in this session, or in one that `is_new` and only made up so far. A model on this
+        Mac gets ready for it. See `LocalModels.get_ready` for the answer."""
+        if session.agent_id != LOCAL_AGENT or (not is_new and self._rt(session.id).active_run_id):
+            return ""
+        await self.lmstudio.look_for(session.model_id)
+        ready = getattr(self.lmstudio, "get_ready", None)
+        if ready is None or not self.lmstudio.is_ours(session.model_id):
+            return ""
+
+        async def coming() -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], str]:
+            history = [] if is_new else await self._model_history(session.id, None)
+            message = ChatMessage(
+                id="", session_id=session.id, role="user", content=".", agent_mode=session.agent_mode,
+                created_at=utc_now(), instructions=None if is_new and session.without_project else await self._new_instructions(session),
+            )
+            tools = await self._tools_for(session)
+            messages = conversation.write_out(
+                session, [*history, message], modes=MODE_INSTRUCTIONS, room=self.lmstudio.context_in_use(session.context_length),
+                stretch=1.0 if is_new else self._rt(session.id).stretch,
+                is_vision=await self._is_model_vision_capable(session.model_id),
+                agreed=None if is_new else await self._prepare_agreed(session),
+                prompt=self.computer.prompt(session.id) if self.computer else "",
+                pictures=partial(pictures_for, self.computer, session.id),
+            )
+            if is_new and self.computer:
+                await self.computer.forget(session.id)
+            return "" if is_new else session.id, messages, tools, session.reasoning_effort
+
+        return str(await ready(session.model_id, session.context_length, coming))
+
     async def _run_cancellable_step(
         self, session_id: str, run_id: str, coro: Any
     ) -> tuple[bool, Any]:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -17,6 +18,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, StrictBool
 
 from . import __version__, words
+from .agents.catalog import LOCAL_AGENT
 from .before import Before
 from .clients import is_this_mac, route_of
 from .config import (
@@ -30,9 +32,10 @@ from .config import (
     rotate_pairing_secrets,
     update_saved_config,
 )
-from .db import Database
+from .db import Database, utc_now
 from .devices import _device_allow_terminal, _device_kind, _device_rights
 from .lmstudio import LMStudioClient, start_local_server
+from .models import ModelReadyRequest, SessionSummary
 from .notifications import PRESENCE_TTL_SECONDS, Notifications, PresenceRequest, PushRegistrationRequest
 from .rights import ALL, RIGHTS_RANK, VALID_DEVICE_RIGHTS, allow, caller_rights
 from .work import can_bundle_approval
@@ -366,6 +369,29 @@ def register_overview_routes(
     @app.post("/api/models/load/cancel", dependencies=[Depends(require_auth), allow("all")])
     async def cancel_load(request: Request) -> dict[str, bool]:
         return {"stopped": request.app.state.lmstudio.cancel_load()}
+
+    @app.post("/api/models/ready", dependencies=[Depends(require_auth), allow("all")])
+    async def get_model_ready(body: ModelReadyRequest, request: Request) -> dict[str, str]:
+        """Somebody types a message. The model on this Mac that will get it goes into memory and reads what comes before it."""
+        agent: AgentRunner = request.app.state.agent
+        if body.session_id:
+            session = await request.app.state.db.get_session(body.session_id)
+            if session is None:
+                raise HTTPException(404, "Session not found")
+            return {"state": await agent.get_ready(session)}
+        folder = Path(body.workspace_path).expanduser() if body.workspace_path.startswith(("/", "~")) else None
+        if folder is not None and not await asyncio.to_thread(folder.is_dir):
+            return {"state": ""}
+        lm: LMStudioClient = request.app.state.lmstudio
+        now = utc_now()
+        session = SessionSummary(
+            id=str(uuid.uuid4()), title="", agent_id=LOCAL_AGENT,
+            workspace_path=str(await asyncio.to_thread(folder.resolve)) if folder else "", without_project=folder is None,
+            model_id=body.model_id or await lm.default_model(request.app.state.config.default_model),
+            agent_mode=body.agent_mode, reasoning_effort=body.reasoning_effort, context_length=body.context_length,
+            created_at=now, updated_at=now,
+        )
+        return {"state": await agent.get_ready(session, is_new=True)}
 
     @app.get("/api/pending", dependencies=[Depends(require_auth), allow("look")])
     async def get_pending(request: Request) -> dict[str, Any]:

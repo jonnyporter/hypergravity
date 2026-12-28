@@ -1340,6 +1340,7 @@ private struct Conversation: View {
                 }
                 .scrollPosition(id: $readingID, anchor: .top)
                 .keeps(end)
+                .environment(\.pictureFolder, chat.session.workspacePath)
                 .environment(\.inlineImageLoader, WorkspaceImages.loader(PhoneFiles.of(chat.client).service, sessionID: chat.session.id))
                 .environment(\.mcpAppHost, appHost)
                 .environment(\.putBackStep) { [socket = chat.socket] id in Task { await socket.putBack(id) } }

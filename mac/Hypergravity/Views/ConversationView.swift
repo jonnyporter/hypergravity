@@ -604,6 +604,7 @@ struct ConversationView: View {
                 .standsAt(end)
             }
             .keeps(end)
+            .environment(\.pictureFolder, session.workspacePath)
             .environment(\.inlineImageLoader, app.files.map { WorkspaceImages.loader($0.service, sessionID: session.id) })
             .environment(\.mcpAppHost, appHost)
             .environment(\.putBackStep) { [socket] id in Task { await socket.putBack(id) } }
@@ -897,6 +898,7 @@ struct ConversationView: View {
             acceptsAudio: acceptsAudio,
             isImportedPhoneSession: session.isImportedPhone,
             documents: app.takesDocuments,
+            coming: isWorking ? nil : ComingMessage(in: session),
             onSend: { send(now: false) }
         ) {
             ModeChoice(

@@ -76,6 +76,10 @@ _A_LITTLE = 0.02
 # A list that is older is read again in the background when somebody asks for it.
 LOOK_AGAIN_AFTER = 30.0
 # Seconds that others wait for a session whose tool runs. After that it loses its turn.
+# A model that was used this short ago stays, while somebody only types to another one.
+ALONE_BEFORE = 120.0
+# So long nothing comes back early, after a person stopped a model or took it out of memory.
+LEFT_ALONE = 600.0
 PATIENCE = 4.0
 PATIENCE_WHEN_DEAR = 45.0
 # What a model has read is kept on the disk when reading it again would take longer than this.
@@ -166,6 +170,10 @@ class Read:
     kept: int = 0
 
 
+# What a model reads before the next message: which conversation, its words, the tools and how hard to think.
+Coming = Callable[[], Awaitable[tuple[str, list[dict[str, Any]], list[dict[str, Any]] | None, str]]]
+
+
 @dataclass
 class Loaded:
     """The model that is in memory, and what it does right now."""
@@ -250,6 +258,10 @@ class LocalModels(LMStudioClient):
         self._start_task: asyncio.Task[None] | None = None
         self._turns = Turns(self._patience)
         self._reading_ahead: asyncio.Task[None] | None = None
+        # The model somebody types to, on its way into memory before the message is sent.
+        self._early: asyncio.Task[None] | None = None
+        self._loads_early = ""
+        self._not_early_until = 0.0
         self.kept = Kept(library.folder / "read")
         # Which model went out of memory last, and why. Until the next one comes.
         self._went: dict[str, str] | None = None
@@ -279,7 +291,7 @@ class LocalModels(LMStudioClient):
 
     async def _close(self) -> None:
         await self._turns.stop()
-        for task in (self._watching, self._looking, self._asking_lm_studio):
+        for task in (self._early, self._watching, self._looking, self._asking_lm_studio):
             if task is not None:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
@@ -690,6 +702,7 @@ class LocalModels(LMStudioClient):
         return idle
 
     def cancel_load(self) -> bool:
+        self._not_early_until = _now() + LEFT_ALONE
         if self._starting is None:
             return super().cancel_load()
         if not self._load_cancelled:
@@ -700,6 +713,7 @@ class LocalModels(LMStudioClient):
         return True
 
     async def _unload_all_unlocked(self) -> None:
+        self._not_early_until = _now() + LEFT_ALONE
         if self._loaded is not None:
             await self._end_engine(words.UNLOADED)
         elif self._asks_lm_studio():
@@ -827,6 +841,15 @@ class LocalModels(LMStudioClient):
         tools: list[dict[str, Any]] | None, temperature: float, who: str, effort: str,
         context_length: int,
     ) -> AsyncGenerator[StreamEvent, None]:
+        if self._loads_early and self._loads_early != entry.id:
+            # Somebody only typed to that one, and this message is real.
+            until = self._not_early_until
+            self.cancel_load()
+            self._not_early_until = until
+        # It is on its way since the message was being typed.
+        while self._loads_early == entry.id:
+            yield StreamEvent(kind="loading", figures={"progress": (self.loading or {}).get("progress") or 0.0})
+            await asyncio.sleep(0.2)
         if self._turns.must_wait(who, entry.id) or self._pending_model_change:
             yield StreamEvent(kind="waiting")
         async with self._turns.take(who, entry.id) as turn:
@@ -1000,11 +1023,17 @@ class LocalModels(LMStudioClient):
         ):
             return
 
+        self._read_in_advance(loaded, conversation, lambda: loaded.engine.read_ahead(messages, tools, conversation, effort))
+
+    def _read_in_advance(
+        self, loaded: Loaded, conversation: str, begin: Callable[[], AsyncGenerator[StreamEvent, None]]
+    ) -> None:
+        entry = loaded.entry
+
         async def read() -> None:
             why = words.ENGINE_STOPPED
             try:
-                ahead = loaded.engine.read_ahead(messages, tools, conversation, effort)
-                async with aclosing(ahead) as steps:
+                async with aclosing(begin()) as steps:
                     async for _ in steps:
                         pass
             except EngineError as exc:
@@ -1021,6 +1050,81 @@ class LocalModels(LMStudioClient):
         loaded.doing, loaded.session = "preparing", conversation
         self._reading_ahead = asyncio.create_task(read())
         self._reading_ahead.add_done_callback(end)
+
+    async def get_ready(self, model_id: str, context_length: int, coming: Coming) -> str:
+        """Somebody types a message to this model. It goes into memory and reads what will certainly stand
+        before that message, so that the answer begins sooner. `coming` writes that out, once it is
+        known how long it can be. Answers "loading", "reading", or "" when nothing is to be done, or when
+        it would take something away from others. A message that comes in the meantime goes on with it."""
+        entry = await self._find(model_id)
+        if entry is None or self.engine_for(entry) in ("", "lmstudio"):
+            return ""
+        if self._early is not None and not self._early.done():
+            return "loading" if self._loads_early == entry.id else ""
+        if self._is_wanted():
+            return ""
+        if is_there := self._has(entry, context_length):
+            pass
+        elif not await self._may_come_early(entry, context_length) or self._is_wanted() or self._loads_early:
+            return ""
+        else:
+            self._loads_early = entry.id
+        self._early = asyncio.create_task(self._come_early(entry, context_length, coming))
+        self._early.add_done_callback(_log_trouble)
+        return "reading" if is_there else "loading"
+
+    def _is_wanted(self) -> bool:
+        """Whether there is real work, or it is just being changed."""
+        return bool(
+            self._closed or self._pending_model_change or self._turns.is_taken or self._turns.others_wait
+            or (self._loaded is not None and self._loaded.doing)
+        )
+
+    async def _may_come_early(self, entry: Entry, context_length: int) -> bool:
+        """Other apps may have to give back memory, as they will for the message. What LM Studio holds stays:
+        nobody has sent anything yet."""
+        loaded = self._loaded
+        if _now() < self._not_early_until or (loaded is not None and _now() - loaded.used_at < ALONE_BEFORE):
+            return False
+        if await asyncio.to_thread(fit.is_memory_critical):
+            return False
+        room = await self._room()
+        try:
+            room_there = fit.fits(entry.found, _length_for(entry, context_length, room), room)
+        except EngineError:
+            return False
+        if room_there == "tight" and self._lm_studio_is_here:
+            return not await self._held_by_lm_studio()
+        return room_there != "no"
+
+    async def _come_early(self, entry: Entry, context_length: int, coming: Coming) -> None:
+        try:
+            if self._loads_early:
+                await self.load_model_streaming(entry.id, context_length)
+        except (LoadCancelled, EngineError) as exc:
+            # The message says it, when it comes and meets the same trouble.
+            logger.info("A model did not come early: %s", type(exc).__name__)
+            return
+        finally:
+            self._loads_early = ""
+        conversation, messages, tools, effort = await coming()
+        loaded = self._loaded
+        if loaded is None or loaded.entry.id != entry.id or self._is_wanted():
+            return
+
+        async def read() -> AsyncGenerator[StreamEvent, None]:
+            name = conversation or "early"
+            turning = self._turn_to(loaded, name, messages, tools, effort, ReadFirst())
+            async with aclosing(turning) as steps:  # type: ignore[type-var]
+                async for event in steps:
+                    yield event
+            # Of a new session only its beginning is known.
+            if conversation:
+                async with aclosing(loaded.engine.read_ahead(messages, tools, conversation, effort)) as steps:
+                    async for event in steps:
+                        yield event
+
+        self._read_in_advance(loaded, conversation or "", read)
 
     async def _stop_reading_ahead(self) -> None:
         task, self._reading_ahead = self._reading_ahead, None

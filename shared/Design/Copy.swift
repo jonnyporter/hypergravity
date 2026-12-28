@@ -10304,6 +10304,9 @@ extension Copy {
         static var labelAsksBeforeEditingFilesOrRunningCommands: String { tr("Screen.labelAsksBeforeEditingFilesOrRunningCommands", "Asks before editing files or running commands.") }
         static var labelAtHome: String { tr("Screen.labelAtHome", "At home") }
         static var labelAttachedImage: String { tr("Screen.labelAttachedImage", "Attached image") }
+        // words: draft
+        /// Read aloud after a small picture. Longest: 60.
+        static var opensLarge: String { tr("Screen.opensLarge", "Opens it large") }
         static var labelAuthentication: String { tr("Screen.labelAuthentication", "Sign-in") }
         static var labelAuto: String { tr("Screen.labelAuto", "Auto") }
         static var labelAutoTrashIntervalMustBeAtLeast: String { tr("Screen.labelAutoTrashIntervalMustBeAtLeast", "Auto-trash interval must be at least 1 hour.") }

@@ -267,6 +267,7 @@ struct ComposerBar: View {
         }
         .modifier(SnippetMenu(client: chat.client, text: PastedDraft(chat.draft).said))
         .looksForKeys(in: chat.draft, keys)
+        .getsModelReady(for: chat.isWorking ? nil : ComingMessage(in: chat.session), text: chat.draft, client: chat.client)
         .onChange(of: pendingTrustAction != nil) { _, covered in
             if covered { chat.voice.cancelAll() }
         }
@@ -557,7 +558,9 @@ struct ComposerBar: View {
         ScrollView(.horizontal) {
             HStack(spacing: 10) {
                 ForEach(chat.pictures, id: \.self) { picture in
-                    AttachedPicture(dataURL: picture, width: 72, height: 56)
+                    OpenPicture(all: chat.pictures.map(PictureSource.dataURL), index: chat.pictures.firstIndex(of: picture) ?? 0) {
+                        AttachedPicture(dataURL: picture, width: 72, height: 56)
+                    }
                         .overlay(alignment: .topTrailing) {
                             Button { chat.pictures.removeAll { $0 == picture } } label: {
                                 RemoveMark()

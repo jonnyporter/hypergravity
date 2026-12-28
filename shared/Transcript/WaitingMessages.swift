@@ -87,7 +87,9 @@ private struct WaitingRow: View {
             if let images = row.images {
                 HStack {
                     ForEach(images.indices, id: \.self) { index in
-                        AttachedPicture(dataURL: images[index], width: 56, height: 44)
+                        OpenPicture(all: images.map(PictureSource.dataURL), index: index) {
+                            AttachedPicture(dataURL: images[index], width: 56, height: 44)
+                        }
                     }
                 }
             }

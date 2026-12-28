@@ -97,6 +97,7 @@ A helper is no row of its own. It is fetched along with a new model where the me
 | `GET /api/models` | The list. `?again=1` looks again. The first call answers from what was kept, and `looking` is true while it looks |
 | `POST /api/models/load` | `{"model_id": …, "context_length": 0}`. 0 or nothing means automatic. Answers when it is loaded, with the `context_length` it has now |
 | `GET /api/models/loading`, `POST /api/models/load/cancel` | As before |
+| `POST /api/models/ready` | Somebody types, and nothing is sent yet: `{"session_id": …}`, or for a new session `{"model_id", "workspace_path", "agent_mode", "reasoning_effort", "context_length"}`. The model of this Mac that will get the message goes into memory and reads what stands before it. Answers at once with `state`: `loading`, `reading`, or empty. Empty when there is nothing to do, and always when it would disturb something: another model that works or was used in the last two minutes, a model that LM Studio holds and that would have to go, too little memory, or ten minutes after a person took a model out of memory. The message itself goes on with what was begun |
 | `POST /api/models/unload` | Ends the engine. What was read is kept |
 | `POST /api/models/trash` | `{"model_id": …, "confirmed": false}`. Without `confirmed` it answers 409 with `question` to ask and `apps` that use it too. A 409 without `question` says in `detail` why it can't go: it is loaded, or it belongs to Ollama |
 | `POST /api/models/reveal` | `{"model_id": …}`. Shows it in the Finder. Only from this Mac |
