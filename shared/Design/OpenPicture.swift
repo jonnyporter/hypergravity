@@ -57,6 +57,9 @@ struct OpenPicture<Small: View>: View {
     var body: some View {
         Button(action: open) { small.contentShape(Rectangle()) }
             .buttonStyle(.plain)
+            .overlay {
+                if isOpening { ProgressView().accessibilityLabel(Copy.Docs.loadingPreview) }
+            }
             .quickLookPreview($shown, in: files)
             .onChange(of: shown) { before, now in
                 guard before != nil, now == nil else { return }

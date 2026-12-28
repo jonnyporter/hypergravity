@@ -146,6 +146,7 @@ struct OwnMessage: View {
     var maxWidth: CGFloat = 330
 
     var body: some View {
+        let pasted = PastedDraft(text)
         VStack(alignment: .trailing, spacing: 8) {
             if !pictures.isEmpty { MessagePictures(pictures: pictures, maxWidth: maxWidth) }
             ClipLabels(clips: audio)
@@ -157,13 +158,12 @@ struct OwnMessage: View {
                     }
                 }
             }
-            let pasted = PastedDraft(text)
             // On its way it still stands in the words.
             GivenRow(files: MessageAttachment.files(in: attachments) + pasted.given, alignment: .trailing)
-            ForEach(pasted.files) { file in
-                DisclosureGroup(file.name) {
-                    Text(verbatim: file.text).textSelection(.enabled)
-                }
+            if let summary = pasted.groupTitle {
+                DisclosureGroup(summary) { pastes(pasted.files) }
+            } else {
+                pastes(pasted.files)
             }
             if !pasted.prompt.isEmpty {
                 SaidText(text: pasted.prompt)
@@ -180,7 +180,16 @@ struct OwnMessage: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 20)
         // Keep interactive attachment chips reachable individually in VoiceOver.
-        .accessibilityElement(children: attachments.isEmpty && pictures.isEmpty ? .combine : .contain)
+        .accessibilityElement(children: attachments.isEmpty && pictures.isEmpty && pasted.files.isEmpty && pasted.given.isEmpty
+                              ? .combine : .contain)
+    }
+
+    private func pastes(_ files: [PastedDraft.File]) -> some View {
+        ForEach(files) { file in
+            DisclosureGroup(file.name) {
+                Text(verbatim: file.text).textSelection(.enabled)
+            }
+        }
     }
 }
 
@@ -617,6 +626,7 @@ struct PastedDraft {
     }
     var prompt: String
     var files: [File] = []
+    var groupTitle: String? { files.count > 1 ? CountWords.files(files.count) : nil }
     /// Documents, which go with the message and are no part of its words.
     var given: [GivenFile] = []
 

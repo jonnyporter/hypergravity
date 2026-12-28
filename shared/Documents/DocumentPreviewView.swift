@@ -235,7 +235,6 @@ struct DocumentPreviewView: View {
     var onOpenOutside: (() -> Void)?
 
     @State private var model: DocumentPreviewModel
-    @State private var showsSpinner = false
 
     init(
         file: FileKey,
@@ -286,14 +285,6 @@ struct DocumentPreviewView: View {
         .background(HG.background)
         .onAppear { model.prepare() }
         .onDisappear { model.cleanup() }
-        .task(id: model.isDownloading) {
-            guard model.isDownloading else {
-                showsSpinner = false
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(400))
-            if !Task.isCancelled, model.isDownloading { showsSpinner = true }
-        }
     }
 
     @ViewBuilder
@@ -335,12 +326,7 @@ struct DocumentPreviewView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else if model.isDownloading {
             VStack(alignment: .leading, spacing: Sized.blockGap) {
-                if showsSpinner {
-                    HStack(spacing: 10) {
-                        OrbitRing(size: 16, dotSize: 4.5, lineWidth: 1.3)
-                        Text(Copy.Docs.openingDocument).type(Sized.row).foregroundStyle(HG.muted)
-                    }
-                }
+                opening
                 if let progress = model.progressText {
                     Text(verbatim: progress).type(Sized.note).foregroundStyle(HG.dim)
                 }
@@ -364,6 +350,16 @@ struct DocumentPreviewView: View {
                 }
             } else {
                 QuickLookPreviewView(url: url)
+                    .background { Text(Copy.Docs.loadingPreview).type(Sized.note).foregroundStyle(HG.muted).accessibilityHidden(true) }
+                Rule()
+                Text(verbatim: file.name)
+                    .type(Sized.note)
+                    .foregroundStyle(HG.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, Sized.side)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else if model.isCancelled {
             VStack(alignment: .leading, spacing: Sized.blockGap) {
@@ -377,7 +373,14 @@ struct DocumentPreviewView: View {
             .padding(Sized.side)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
-            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+            opening.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var opening: some View {
+        HStack(spacing: 10) {
+            OrbitRing(size: 16, dotSize: 4.5, lineWidth: 1.3).accessibilityHidden(true)
+            Text(Copy.Docs.openingDocument).type(Sized.row).foregroundStyle(HG.muted)
         }
     }
 }
