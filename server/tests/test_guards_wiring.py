@@ -110,7 +110,10 @@ async def _wait_done(
     *,
     debug: Callable[[], str] | None = None,
 ) -> SessionSummary:
-    await _wait_until(lambda: not runner.is_running(session_id), "run to finish", debug=debug)
+    task = runner._rt(session_id).active_task
+    if task is not None:
+        await task
+    assert not runner.is_running(session_id), debug() if debug else "run still active"
     await runner.closed()
     ended = await runner.db.get_session(session_id)
     assert ended is not None
