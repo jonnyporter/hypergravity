@@ -6,6 +6,7 @@ import UIKit
 /// Computers list shown on `MacScreen` (both live and cached offline read-only).
 struct ComputersSection: View {
     var isOfflineReadOnly = false
+    var showsHeading = true
     let onSelectPlace: (PlaceInfo) -> Void
 
     @EnvironmentObject private var appState: AppState
@@ -33,8 +34,9 @@ struct ComputersSection: View {
 
         if !model.isEmpty || !search.isEmpty || (!isOfflineReadOnly && appState.placesProblem != nil && appState.placesSupport != .unsupported) {
         VStack(alignment: .leading, spacing: 0) {
-            SectionLabel(Copy.Places.otherComputers)
-                .padding(.bottom, 8)
+            if showsHeading {
+                SectionLabel(Copy.Places.otherComputers).padding(.bottom, 8)
+            }
 
             if isOfflineReadOnly {
                 NoteBox(text: Copy.Places.cachedPlacesNote)
@@ -59,7 +61,7 @@ struct ComputersSection: View {
                     .padding(.bottom, 10)
             }
 
-            if model.isEmpty {
+            if model.isEmpty && !search.isEmpty {
                 Text(Copy.Places.placeNoMatch)
                     .type(.small)
                     .foregroundStyle(HG.muted)
@@ -67,7 +69,7 @@ struct ComputersSection: View {
                     .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                     .overlay(alignment: .top) { Rule() }
                     .overlay(alignment: .bottom) { Rule() }
-            } else {
+            } else if !model.isEmpty {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(model.visiblePlaces.enumerated()), id: \.element.id) { index, place in
                         Button { onSelectPlace(place) } label: {

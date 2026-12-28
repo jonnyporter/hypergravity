@@ -44,6 +44,7 @@
 		15CBEF093DFF255888520684 /* ChooserLists.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8A00B6A974EEBE9C43FEC55 /* ChooserLists.swift */; };
 		16807FD3B67995C3BD705A3A /* PhoneEndpointKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CA56C45C2A5DF8D3494B35D /* PhoneEndpointKeychain.swift */; };
 		17BA5D00CA9EDE66C76CCF05 /* IconButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = E510AFE7F3C618A871BD1928 /* IconButton.swift */; };
+		17E67DF8B84116A3AA906C08 /* PhoneSettingsLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66CED1339D571F5403EE3BBC /* PhoneSettingsLinks.swift */; };
 		18079C1B2FD7394F445A5EAC /* LiveState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AD667F3EE2F1370E7DD1154 /* LiveState.swift */; };
 		18369F47D3D2FDF76D670941 /* MadeFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = F64426E9E1C088078789B121 /* MadeFiles.swift */; };
 		18AF0360852A8B2D2D2EAE0F /* Sure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1215E4C91642A8ABFF821A26 /* Sure.swift */; };
@@ -662,6 +663,7 @@
 		64FAB77A56CA1F5B504D603C /* Pictures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pictures.swift; sourceTree = "<group>"; };
 		662EFA77261F0E4F2F2A5ACA /* VoiceDecisionParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceDecisionParser.swift; sourceTree = "<group>"; };
 		664768E23946B7166B7D6230 /* mathFonts.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = mathFonts.bundle; sourceTree = "<group>"; };
+		66CED1339D571F5403EE3BBC /* PhoneSettingsLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSettingsLinks.swift; sourceTree = "<group>"; };
 		673B4D6B4B416E14E099385A /* ChooserParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChooserParts.swift; sourceTree = "<group>"; };
 		68C623E07E1AB4BF4A0B10C8 /* MovingInCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovingInCalls.swift; sourceTree = "<group>"; };
 		6B2057239DB44853ECA0EB9B /* MacStyles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStyles.swift; sourceTree = "<group>"; };
@@ -1253,6 +1255,7 @@
 				442F9EB5A1A264F1288C06E3 /* NotificationCopy.swift */,
 				D86777B4B6E645683E3AC6B8 /* OpenPicture.swift */,
 				040F1639F54B93B7BD69475B /* PermissionSheet.swift */,
+				66CED1339D571F5403EE3BBC /* PhoneSettingsLinks.swift */,
 				64FAB77A56CA1F5B504D603C /* Pictures.swift */,
 				9FCC4EA22354EC686FFAA83A /* Rows.swift */,
 				25FA5CA66EDDC7370F3F59D0 /* SavedViews.swift */,
@@ -2058,6 +2061,7 @@
 				68BCCB5D84181C504126EA58 /* PhoneLocalStore.swift in Sources */,
 				6C24B9ABF863D172D2C014E6 /* PhoneLocalViewState.swift in Sources */,
 				333AE83F337D55D05B5972E5 /* PhonePermissions.swift in Sources */,
+				17E67DF8B84116A3AA906C08 /* PhoneSettingsLinks.swift in Sources */,
 				0B7FAD8D36C6E800DB6DD721 /* PhoneStartBox.swift in Sources */,
 				3C0AC6E5D041EDD725F22B1D /* Pictures.swift in Sources */,
 				793D3DBA72250228FB01B727 /* PinLine.swift in Sources */,

@@ -62,7 +62,7 @@ extension PictureBookTests {
     func testSettingsPages() throws {
         guard ProcessInfo.processInfo.environment["HG_NEW_PICTURES"] != nil else { return }
         try Self.registerFonts()
-        for page in [SettingsPage.general, .colors, .agents, .computer, .connection, .voice] {
+        for page in [SettingsPage.general, .colors, .agents, .computer, .connection, .voice, .limits, .places] {
             let defaults = try TestDefaults.make(in: self)
             defaults.set(page.rawValue, forKey: SettingsPage.key)
             let app = AppModel(preferences: Preferences(defaults: defaults),

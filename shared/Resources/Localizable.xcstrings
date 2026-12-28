@@ -21954,6 +21954,17 @@
         }
       }
     },
+    "Places.addOnMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On your Mac, open Settings, then Other computers to add one."
+          }
+        }
+      }
+    },
     "Places.addPlace": {
       "extractionState": "manual",
       "localizations": {

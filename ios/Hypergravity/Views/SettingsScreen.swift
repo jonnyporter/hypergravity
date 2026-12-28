@@ -9,6 +9,8 @@ struct SettingsScreen: View {
     @AppStorage(NextPrompt.key) private var suggests = true
     @State private var showsWidgets = false
     @State private var showsPermissions = false
+    @State private var showsLimits = false
+    @State private var showsComputers = false
     @State private var showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
     @State private var apps: ComputerAbout?
 
@@ -25,18 +27,17 @@ struct SettingsScreen: View {
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
                     link(appState.connectionConfig?.macName ?? Copy.Screen.labelYourMac, connectionNote, to: .connection)
-                    Button { showsPermissions = true } label: {
-                        LinkRowLabel(title: Copy.Permissions.title)
-                    }
-                    .buttonStyle(.row)
-                    if let apps, apps.isThere, let isOn = apps.isOn {
-                        link(Copy.Computer.pageName, isOn ? (apps.asks?.now ?? Copy.Computer.nowOn) : Copy.Computer.nowOff, to: .appsHere)
-                    }
-                    if let voices = MacVoices.shared.now {
-                        link(Copy.Voices.title, voices.chosen?.name ?? Copy.Voices.system, to: .voice)
+                    PhoneSettingsLinks(computer: computerNote, voice: voiceNote) { page in
+                        switch page {
+                        case .permissions: showsPermissions = true
+                        case .computer: navigator.open(.appsHere)
+                        case .voice: navigator.open(.voice)
+                        case .colors: navigator.open(.colors)
+                        case .limits: showsLimits = true
+                        case .places: showsComputers = true
+                        }
                     }
                     link(NotificationCopy.title, notificationsNote, to: .notifications)
-                    link(Copy.Screen.labelColors, Copy.Screen.labelAccentBlackHoleChangedLines, to: .colors)
                     Button { showsWidgets = true } label: {
                         LinkRowLabel(title: GlanceCopy.privacyHeading, note: widgetsNote)
                     }
@@ -84,7 +85,9 @@ struct SettingsScreen: View {
         .screen()
         .task { await appState.loadPhoneLocalIfNeeded() }
         .task(id: "\(appState.isConnected) \(appState.pairingGeneration) \(navigator.path.last == .settings)") {
-            guard let client = appState.apiClient, let found = try? await client.fetchComputerAbout() else { return }
+            guard appState.isConnected, let client = appState.apiClient else { apps = nil; return }
+            let found = try? await client.fetchComputerAbout()
+            guard !Task.isCancelled, client === appState.apiClient else { return }
             apps = found
         }
         .task {
@@ -110,6 +113,8 @@ struct SettingsScreen: View {
                 showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
             }
         }
+        .sheet(isPresented: $showsLimits) { SettingsLimits() }
+        .sheet(isPresented: $showsComputers) { SettingsComputers() }
         .sheet(isPresented: $showsPermissions) {
             PhonePermissionSheet(app: appState, review: true)
         }
@@ -117,6 +122,16 @@ struct SettingsScreen: View {
             GlanceWidgetsScreen(showsPrivacyToggle: true)
                 .environmentObject(appState)
         }
+    }
+
+    private var computerNote: String? {
+        guard appState.isConnected, let apps, apps.isThere, let isOn = apps.isOn else { return nil }
+        return isOn ? (apps.asks?.now ?? Copy.Computer.nowOn) : Copy.Computer.nowOff
+    }
+
+    private var voiceNote: String? {
+        guard appState.isConnected, let voices = MacVoices.shared.now else { return nil }
+        return voices.chosen?.name ?? Copy.Voices.system
     }
 
     private var connectionNote: String {
@@ -168,6 +183,72 @@ struct SettingsScreen: View {
     }
 }
 
+private struct SettingsLimits: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var loading = true
+
+    var body: some View {
+        BottomSheet(title: Copy.Limits.heading) {
+            let limits = PlanLimits(agents: app.agents, workers: app.workers?.agents ?? [])
+            if !app.isConnected {
+                SheetText(Copy.Screen.labelNotConnected)
+            } else if !limits.isEmpty {
+                PlanLimitsTable(limits: limits, text: .small, note: .label, isNarrow: true).padding(.top, 14)
+            } else if loading {
+                ProgressView().padding(.top, 14)
+            } else {
+                SheetText(Copy.Chooser.limitUnknown)
+                Button(Copy.Agents.tryAgain) { Task { await load() } }.buttonStyle(.quiet())
+            }
+            Button(Copy.List.done) { dismiss() }.buttonStyle(.quiet())
+        }
+        .task(id: app.isConnected ? app.networkGeneration : nil) { await load() }
+    }
+
+    private func load() async {
+        guard app.isConnected else { return }
+        loading = true
+        async let agents: Void = app.lookForAgents()
+        await app.refreshWorkers()
+        await agents
+        if !Task.isCancelled { loading = false }
+    }
+}
+
+private struct SettingsComputers: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: PlaceInfo?
+
+    var body: some View {
+        BottomSheet(title: Copy.Places.otherComputers) {
+            if !app.isConnected && app.remotePlaces.isEmpty {
+                SheetText(Copy.Screen.labelNotConnected)
+            } else if app.placesSupport == .unsupported {
+                SheetText(Copy.Places.olderHelper)
+            } else if app.remotePlaces.isEmpty && app.placesProblem == nil {
+                if app.isLoadingPlaces {
+                    ProgressView().padding(.top, 14)
+                } else {
+                    SheetText(Copy.Places.addOnMac)
+                }
+            } else {
+                ComputersSection(isOfflineReadOnly: !app.isConnected, showsHeading: false) { selected = $0 }
+                    .padding(.top, 12)
+            }
+            Button(Copy.List.done) { dismiss() }.buttonStyle(.quiet())
+        }
+        .task(id: app.isConnected ? app.networkGeneration : nil) {
+            if app.isConnected { await app.refreshPlaces() }
+        }
+        .onChange(of: app.pairingGeneration) { _, _ in selected = nil }
+        .sheet(item: $selected) { place in
+            PlaceDetailSheet(placeID: place.id, initialPlace: place, isOfflineReadOnly: !app.isConnected)
+        }
+    }
+}
+
 /// Work in other apps, for the whole Mac: whether agents may, and how much they ask.
 struct AppsHereScreen: View {
     @EnvironmentObject private var appState: AppState
@@ -178,13 +259,23 @@ struct AppsHereScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: Copy.Computer.pageName)
+            ScreenHead(title: Copy.Computer.switchName)
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let about { page(about) } else if problem == nil {
-                        Text(Copy.Computer.loading).type(.small).foregroundStyle(HG.muted).padding(.top, 8)
+                    if !appState.isConnected || appState.apiClient == nil {
+                        SheetText(Copy.Screen.labelNotConnected)
+                    } else {
+                        if let about { page(about) } else if problem == nil { SheetText(Copy.Computer.loading) }
+                        if let problem {
+                            ProblemText(problem).padding(.top, 14)
+                            if problem != Copy.Computer.olderHelper {
+                                Button(Copy.Agents.tryAgain) {
+                                    Task { await change { try await $0.fetchComputerAbout() } }
+                                }
+                                .buttonStyle(.quiet()).disabled(isChanging)
+                            }
+                        }
                     }
-                    if let problem { ProblemText(problem).padding(.top, 14) }
                 }
                 .padding(.horizontal, Space.side)
                 .padding(.bottom, 24)
@@ -192,6 +283,9 @@ struct AppsHereScreen: View {
         }
         .screen()
         .task(id: "\(appState.isConnected) \(appState.pairingGeneration)") {
+            about = nil
+            problem = nil
+            isChanging = false
             await change { try await $0.fetchComputerAbout() }
         }
     }
@@ -246,16 +340,18 @@ struct AppsHereScreen: View {
     }
 
     private func change(_ call: (APIClient) async throws -> ComputerAbout?) async {
-        guard let client = appState.apiClient, !isChanging else { return }
+        guard appState.isConnected, let client = appState.apiClient, !isChanging else { return }
         isChanging = true
-        defer { isChanging = false }
+        defer { if client === appState.apiClient { isChanging = false } }
         do {
             let found = try await call(client)
+            guard client === appState.apiClient, !Task.isCancelled else { return }
             problem = found == nil ? Copy.Computer.olderHelper : nil
-            if let found { about = found }
+            about = found
         } catch is CancellationError {
             return
         } catch {
+            guard client === appState.apiClient, !Task.isCancelled else { return }
             problem = error.localizedDescription
         }
     }

@@ -4572,6 +4572,7 @@ enum Copy {
         // words: draft
         static var title: String { tr("Places.title", "Places") }
         // words: draft
+        static var addOnMac: String { tr("Places.addOnMac", "On your Mac, open Settings, then Other computers to add one.") } // words: draft
         static var addPlace: String { tr("Places.addPlace", "Add place") }
         // words: draft
         static var computersHeading: String { tr("Places.computersHeading", "Computers") }

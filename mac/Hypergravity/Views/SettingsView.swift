@@ -3,16 +3,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, permissions, thisMac, models, agents, voice, colors, connection, language, keyboard, computer, trackers
+    case general, permissions, thisMac, models, agents, voice, colors, connection, language, keyboard, computer, limits, places, trackers
 
     static var allCases: [Self] {
         pages(for: .shared)
     }
 
     static func pages(for language: AppLanguage) -> [Self] {
-        var pages: [Self] = [.general, .permissions, .thisMac, .models, .agents, .voice, .colors, .connection]
+        var pages: [Self] = [
+            .general, .permissions, .computer, .voice, .colors, .limits, .places,
+            .thisMac, .models, .agents, .connection
+        ]
         if language.available.count > 1 { pages.append(.language) }
-        return pages + [.keyboard, .computer, .trackers]
+        return pages + [.keyboard, .trackers]
     }
 
     var id: String { rawValue }
@@ -29,7 +32,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .connection: return Copy.Screen.labelConnection
         case .language: return Copy.Language.title
         case .keyboard: return Copy.Screen.labelKeyboard
-        case .computer: return Copy.Computer.pageName
+        case .computer: return Copy.Computer.switchName
+        case .limits: return Copy.Limits.heading
+        case .places: return Copy.Places.otherComputers
         case .trackers: return Copy.MovingIn.trackersTitle
         }
     }
@@ -43,16 +48,22 @@ struct SettingsView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 2) {
-                // Read here: inside the loop a change of the page was not always noticed.
-                let chosen = SettingsPage.allCases.contains(page) ? page : .general
-                ForEach(SettingsPage.allCases) { item in
-                    PageRow(title: item.title, isChosen: item == chosen) { page = item }
+            let chosen = SettingsPage.allCases.contains(page) ? page : .general
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(SettingsPage.allCases) { item in
+                            PageRow(title: item.title, isChosen: item == chosen) { page = item }
+                                .id(item)
+                        }
+                    }
+                    .padding(12)
                 }
-                Spacer()
+                .scrollBounceBehavior(.basedOnSize)
+                .onAppear { reader.scrollTo(chosen) }
+                .onChange(of: chosen) { _, next in reader.scrollTo(next) }
             }
-            .padding(12)
-            .frame(width: 170)
+            .frame(width: 216)
             HG.rule.frame(width: 1)
             Group {
                 switch page {
@@ -62,6 +73,8 @@ struct SettingsView: View {
                 case .models: ModelSettingsView()
                 case .agents: AgentsPage()
                 case .voice: VoiceSettingsPage()
+                case .limits: limits
+                case .places: PageScroll { PlacesView() }
                 case .colors: ColorsPage()
                 case .connection: ConnectionPage()
                 case .language:
@@ -77,6 +90,22 @@ struct SettingsView: View {
         .windowLife()
         .macLook()
     }
+
+    private var limits: some View {
+        PageScroll {
+            let limits = PlanLimits(agents: app.agents, workers: app.workers?.agents ?? [])
+            if !app.isConnected || app.client == nil {
+                Text(Copy.Screen.labelNotConnected).type(.macRow).foregroundStyle(HG.muted)
+                Button(Copy.Screen.labelConnection) { page = .connection }.plainButton(HG.accentText)
+            } else if limits.isEmpty {
+                Text(Copy.Chooser.limitUnknown).type(.macRow).foregroundStyle(HG.muted)
+                Button(Copy.Agents.name) { page = .agents }.plainButton(HG.accentText)
+            } else {
+                PlanLimitsTable(limits: limits, text: .macRow, note: .macNote)
+            }
+        }
+        .modifier(WatchAgents(andLimits: true))
+    }
 }
 
 private struct PageRow: View {
@@ -89,7 +118,10 @@ private struct PageRow: View {
             Text(title)
                 .type(isChosen ? .macRowStrong : .macRow)
                 .foregroundStyle(isChosen ? HG.ink : HG.muted)
-                .padding(.horizontal, 12)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                 .background { RoundedRectangle(cornerRadius: 9).fill(isChosen ? HG.accentSoft : .clear) }
         }
@@ -115,12 +147,17 @@ struct PageScroll<Content: View>: View {
 // MARK: - Voice
 
 private struct VoiceSettingsPage: View {
+    @Environment(AppModel.self) private var app
     private let voices = MacVoices.shared
 
     var body: some View {
         PageScroll {
-            VoicesPage(voices: voices)
-            VoicesFoot(voices: voices).padding(.top, 26)
+            if app.isConnected, app.client != nil {
+                VoicesPage(voices: voices)
+                VoicesFoot(voices: voices).padding(.top, 26)
+            } else {
+                Text(Copy.Screen.labelNotConnected).type(.macRow).foregroundStyle(HG.muted)
+            }
         }
     }
 }
@@ -190,11 +227,10 @@ private struct GeneralPage: View {
             )
             .onChange(of: preferences.keepsAwake) { _, _ in app.updateKeepAwake() }
 
+            SlingshotSettings()
             NotificationsSection()
             GlanceSettings()
             UpdateSettings(updates: MacUpdates.shared)
-
-            SlingshotSettings()
 
             MacLabel(Copy.Screen.labelQuickQuestion).padding(.top, 24).padding(.bottom, 6)
             SwitchRow(
