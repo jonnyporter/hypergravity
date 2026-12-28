@@ -581,6 +581,12 @@ struct NightCallsTests {
         #expect(try await client.fetchNightReport(shiftID: "ns-1").shiftID == "ns-1")
         #expect(try await client.markNightReportSeen().ok)
         #expect(try await client.markNightReportSeen(shiftID: "ns-1").ok)
+        let before = log.snapshot().count
+        #expect(try await client.markDisplayedReportSeen(.init(shiftID: "read")))
+        #expect(try await client.markDisplayedReportSeen(.init(isUnread: true)) == false)
+        #expect(log.snapshot().count == before)
+        #expect(try await client.markDisplayedReportSeen(.init(shiftID: "ns-1", isUnread: true)))
+        #expect(log.snapshot().count == before + 1)
         let stale = try JSONDecoder().decode(NightReportSeenResponse.self, from: Data(#"{"seen":false}"#.utf8))
         #expect(!stale.ok)
         #expect(try await client.fetchWeek(days: 7, path: "/work/app").inMain.sessions == 1)

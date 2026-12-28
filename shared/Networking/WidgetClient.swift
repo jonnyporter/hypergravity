@@ -181,19 +181,7 @@ struct WidgetClient: Sendable {
 
     /// Validates a session identifier before interpolating it into a request path.
     static func safeSessionID(_ raw: String) throws -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              trimmed != ".",
-              trimmed != "..",
-              !trimmed.contains("/"),
-              !trimmed.contains("\\"),
-              !trimmed.contains("?"),
-              !trimmed.contains("#"),
-              !trimmed.contains("%"),
-              trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
-              !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
-            throw WidgetClientError.invalidSessionID
-        }
+        guard let trimmed = LiveState.cleanSessionID(raw) else { throw WidgetClientError.invalidSessionID }
         return trimmed
     }
 

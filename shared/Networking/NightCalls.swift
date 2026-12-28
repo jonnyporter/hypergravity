@@ -199,6 +199,12 @@ extension APIClient: NightHelper {
         try await send(method: "POST", path: "/api/night/report/seen", timeout: 15)
     }
 
+    func markDisplayedReportSeen(_ report: NightReport) async throws -> Bool {
+        guard report.isUnread else { return true }
+        guard !report.shiftID.isEmpty else { return false }
+        return try await markNightReportSeen(shiftID: report.shiftID).ok
+    }
+
     func markNightReportSeen(shiftID: String) async throws -> NightReportSeenResponse {
         try await send(method: "POST", path: "/api/night/report/seen",
                        queryItems: [URLQueryItem(name: "shift_id", value: shiftID)], timeout: 15)

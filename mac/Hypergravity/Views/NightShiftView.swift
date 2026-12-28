@@ -229,7 +229,8 @@ struct NightShiftView: View {
             Text(Copy.Night.lastNight).type(.macBar)
             Text(report.countsLine)
                 .task(id: report.shiftID) {
-                    if report.isUnread { try? await client.markNightReportSeenSafely() }
+                    guard !Task.isCancelled else { return }
+                    _ = try? await client.markDisplayedReportSeen(report)
                 }
             if let reason = report.stopReason { Text(reason) }
             if !report.waitingSessionIDs.isEmpty {

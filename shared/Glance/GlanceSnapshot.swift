@@ -335,24 +335,7 @@ struct GlanceSnapshot: Codable, Equatable, Hashable, Sendable {
         lastFailedAt = seconds.isFinite && seconds > 0 ? seconds : nil
     }
 
-    var deepLinkURL: URL {
-        guard let raw = top?.sessionID.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty,
-              raw != ".",
-              raw != "..",
-              !raw.contains("/"),
-              !raw.contains("\\"),
-              !raw.contains("?"),
-              !raw.contains("#"),
-              raw.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
-            return URL(string: "hypergravity://session")!
-        }
-        var components = URLComponents()
-        components.scheme = "hypergravity"
-        components.host = "session"
-        components.path = "/\(raw)"
-        return components.url ?? URL(string: "hypergravity://session")!
-    }
+    var deepLinkURL: URL { LiveState.sessionLink(top?.sessionID) }
 
     /// Redacts private session and agent widget text on Lock Screen and StandBy unless allowed.
     ///
