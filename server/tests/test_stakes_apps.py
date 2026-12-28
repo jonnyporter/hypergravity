@@ -425,6 +425,15 @@ def test_only_document_controls_in_a_live_editor_get_the_narrower_meaning() -> N
         step.look.update(title="Presets", over="alert")
         assert stake in judge(step, []).stakes
 
+    # An editor that nobody has heard of. Its list of presets tells what the row is.
+    for around, asks in (("button Presets", False), ("tab Presets", False), ("button Devices", True)):
+        step = _step(_look("button Desert Sunset", around), 1, app={"id": "example.other", "name": "Halox"})
+        step.pointed = True
+        assert judge(step, []).needs_yes == asks
+    step = _step(_look("button Delete preset", "button Presets"), 1, app={"id": "example.other", "name": "Halox"})
+    step.pointed = True
+    assert judge(step, []).needs_yes
+
     for title, app, asks in (("Letter", _NOTES, False), ("Privacy", _NOTES, True), ("Settings", _SETTINGS, True)):
         step = _step(_look("slider Brightness", title=title), 1, app=app)
         step.said, step.pointed = "changes_setting", True

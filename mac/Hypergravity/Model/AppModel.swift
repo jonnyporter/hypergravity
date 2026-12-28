@@ -530,10 +530,13 @@ final class AppModel {
         if visibleWindows > 0, loading != nil { return 0.4 }
         let isWorking = sessions.contains { $0.isActive || $0.isWaiting }
         return Self.nextRead(visible: visibleWindows > 0, working: isWorking,
-                             watching: events?.watchesSessions == true, oldPhones: hadPhonesBefore)
+                             watching: events?.watchesSessions == true, oldPhones: hadPhonesBefore,
+                             checking: agents.contains { $0.state == .checking })
     }
 
-    static func nextRead(visible: Bool, working: Bool, watching: Bool, oldPhones: Bool) -> Double? {
+    static func nextRead(visible: Bool, working: Bool, watching: Bool, oldPhones: Bool, checking: Bool = false) -> Double? {
+        // No event tells when the helper has asked them all. Without a window nobody would look again.
+        if checking { return 1.5 }
         if visible { return working ? 1.5 : 3 }
         if watching && !oldPhones { return nil }
         return working ? 3 : 8
@@ -2557,6 +2560,11 @@ final class AppModel {
             return nil
         }
         let folder = new.folder ?? startFolder
+        // Right after the start the helper is still asking the agents. That is no reason to say no.
+        for _ in 0..<20 where agents.contains(where: { $0.id == (new.worker ?? suggestedWorker)?.agentID && $0.state == .checking }) {
+            if let new = try? await client.fetchAgentsResponse() { take(new) }
+            if agents.contains(where: { $0.state == .checking }) { try? await Task.sleep(for: .milliseconds(400)) }
+        }
         guard let worker = new.worker ?? suggestedWorker,
               Self.isWorkerStartable(
                   worker,

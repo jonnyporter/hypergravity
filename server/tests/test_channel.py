@@ -555,7 +555,7 @@ async def test_a_request_error_does_not_repeat_the_input(caplog: pytest.LogCaptu
         phone = await mac.phone()
         with pytest.raises(Left):
             await phone.request("POST", "/", body=b"private-input")
-    assert "ValueError" in caplog.text and "private-input" not in caplog.text
+    assert "ValueError in channel.py:" in caplog.text and "private-input" not in caplog.text
 
 
 @pytest.mark.parametrize("how", ["raises", "returns", "is not there"])
