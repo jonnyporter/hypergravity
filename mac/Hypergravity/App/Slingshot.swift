@@ -237,8 +237,11 @@ final class SlingshotPanel: NSPanel {
 
     override func setFrame(_ new: NSRect, display: Bool) {
         var new = new
-        if isVisible, new.size != frame.size { new.origin.y = frame.minY }
+        let isOther = new.size != frame.size
+        if isVisible, isOther { new.origin.y = frame.minY }
         super.setFrame(new, display: display)
+        // The shadow follows the round corners at the new size.
+        if isOther { DispatchQueue.main.async { [weak self] in self?.invalidateShadow() } }
     }
 }
 
