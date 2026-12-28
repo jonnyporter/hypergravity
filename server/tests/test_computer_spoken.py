@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from hypergravity_server.computer import spoken, words
-from hypergravity_server.computer.looks import lines, opened_list
+from hypergravity_server.computer.looks import lines, opened_list, says_so
 from hypergravity_server.computer.tools import definitions
 from hypergravity_server.lmstudio import AccumulatedToolCall, StreamEvent
 from hypergravity_server.localmodels.find import Found
@@ -190,6 +190,19 @@ def test_the_group_and_the_choice_are_different() -> None:
     assert not opened_list(look, dict(after, things=[group, choices[0]]), 5)
     choices[0]["states"] = ["selected"]
     assert opened_list(look, after, 5) == choices
+
+
+def test_the_window_says_that_it_worked() -> None:
+    app = {"id": "example.editor", "name": "Editor"}
+    button = dict(n=5, name="Warm Film", role="button", states=[], is_secret=False, is_web=False)
+    before = dict(window=1, app=app, things=[button])
+    told = dict(button, n=9, role="text", name='Applied "Warm Film"')
+    assert says_so(before, dict(before, things=[button, told]), "Warm Film") == "Applied 'Warm Film'"
+    assert says_so(before, dict(before, things=[button, dict(told, name="Jumped to Edits")]), "Edits, 5:02 AM") == "Jumped to Edits"
+    assert not says_so(before, dict(before, things=[button, dict(told, name="See the credits")]), "Edit")
+    for other in (dict(told, name="Warm Film"), dict(told, name="Saved"), dict(told, is_web=True), dict(told, is_secret=True)):
+        assert not says_so(before, dict(before, things=[button, other]), "Warm Film")
+    assert not says_so(dict(before, things=[button, told]), dict(before, things=[button, dict(told, n=10)]), "Warm Film")
 
 
 def test_duplicate_enabled_button_and_helper_warning() -> None:
@@ -406,6 +419,48 @@ async def test_only_a_refused_call_can_be_sampled_again(
         async for _ in engine.answer([{"role": "user", "content": "Try"}], TOOLS, 0.7, "live"):
             pytest.fail("A refusal should not produce an answer.")
     assert isinstance(problem.value, InvalidCall) is bad_call
+
+
+async def test_what_the_window_says_ends_an_earlier_doubt(
+    begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = ScriptedModel(("app_press", {"thing": "e901"}), ("app_press", {"thing": "e11"}), "Paid is on now.")
+    monkeypatch.setattr(model, "is_ours", lambda _: True)
+    session = await begin(model)
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    ask = session.computer.hands.ask
+
+    async def says(what: str, **given: Any) -> dict[str, Any]:
+        answer = await ask(what, **given)
+        if what == "press":
+            things = answer["state"]["things"]
+            things.append(dict(things[0], n=77, role="text", name="Applied Paid", states=[], value=None))
+        return answer
+
+    monkeypatch.setattr(session.computer.hands, "ask", says)
+    await session.says("Check Paid")
+    assert await session.done() == "completed"
+    calls = await session.calls()
+    assert calls[0].output.startswith("ERROR")
+    assert calls[1].output.startswith('OK The window now says "Applied Paid".')
+    assert [e["delta"] for e in session.of("content_delta")] == ["Paid is on now."]
+
+
+async def test_a_wish_ends_after_four_steps_that_did_not_work(
+    begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    steps = [("app_press", {"thing": f"e{n}"}) for n in (901, 11, 902, 24, 903, 904, 905)]
+    model = ScriptedModel(*steps, "Done.")
+    monkeypatch.setattr(model, "is_ours", lambda _: True)
+    session = await begin(model)
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    await session.says("Go back one step")
+    assert await session.done() == "completed"
+    assert len(await session.calls()) == len(model.requests) == 6
+    assert [e["delta"] for e in session.of("content_delta")] == [words.UNCONFIRMED]
+    assert not session.computer.desk(session.id).missed
 
 
 async def test_a_proved_field_cannot_confirm_that_a_file_was_sent(

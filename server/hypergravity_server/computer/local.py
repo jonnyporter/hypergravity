@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     from ..agent import AgentRunner
     from .computer import Computer
 
+# After so many steps that did not work, one spoken wish ends with a question.
+_MOST_MISSED = 4
 _STATUS = {"OK": "completed", "NO_CHANGE": "completed", "BLOCKED": "rejected", "ERROR": "error"}
 
 
@@ -244,6 +246,9 @@ async def do_in_apps(
         if desk.local_live:
             if done.status != "OK" or done.why:
                 desk.unconfirmed = words.UNCONFIRMED
+                desk.missed += done.status == "ERROR"
+                # Every other step can work, and still nothing comes of it.
+                desk.repeated = desk.repeated or desk.missed >= _MOST_MISSED
             elif done.unconfirmed:
                 desk.unconfirmed = done.unconfirmed
             elif desk.unconfirmed:
