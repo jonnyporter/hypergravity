@@ -20,6 +20,9 @@ _LONGEST_VALUE = 40
 _LONGEST_NAME = 60
 _LONGEST_TEXT = 120
 _MOST_THINGS = 100
+_SMALL_WINDOW = 30
+# A first look that leaves out less than this makes the model ask for the whole window and gains nothing.
+_WORTH_LEAVING_OUT = 0.4
 # When a larger part of a window is different, the whole window says it better than a list of changes.
 _NEW_PART = 0.4
 _READ = ("text", "heading", "row", "item")
@@ -102,6 +105,20 @@ def opened_list(before: Look, after: Look, number: int | None) -> list[Thing]:
             or group["name"].endswith(f", {len(added)}")):
         return added
     return []
+
+
+def shown_choices(look: Look, thing: Thing) -> list[Thing]:
+    """What stands below a group that is open already. Its name ends with their number, such as "Film, 3"."""
+    count = re.search(r", (\d{1,2})$", thing["name"])
+    at = next((i for i, t in enumerate(look["things"]) if t["n"] == thing["n"]), None)
+    if not count or at is None or not (most := int(count[1])):
+        return []
+    below = look["things"][at + 1 : at + 1 + most]
+    is_whole = len(below) == most and all(
+        t["role"] in ("button", "item", "row", "radio") and t.get("section") == thing.get("section")
+        and not t["is_secret"] and not re.search(r", \d{1,2}$", t["name"]) for t in below
+    )
+    return below if is_whole else []
 
 
 def says_so(before: Look, after: Look | None, name: str) -> str:
@@ -220,8 +237,38 @@ def extra_choices(look: Look, numbers: set[int], stakes: Mapping[int, str]) -> l
             if t["n"] in numbers and not t["is_secret"]][:20]
 
 
-def lines(look: Look, stakes: Mapping[int, str] | None = None, *, local_live: bool = False) -> list[str]:
-    """The first 100 things in the window, one line for each."""
+def _first_sections(look: Look, task: str, stakes: Mapping[int, str]) -> list[Thing]:
+    """Keep each named control with its neighbours. Leave uncertain views whole."""
+    things: list[Thing] = look["things"]
+    if (len(things) < _SMALL_WINDOW or look.get("over") or look["others"]
+            or {"modal", "loading", "incomplete"}.intersection(look["states"])):
+        return things
+    request = " ".join(task.casefold().split())
+    matched: set[str | None] = set()
+    keep: set[str | None] = set()
+    controls = {look.get("focused"), look.get("default"), look.get("cancel")}
+    for thing in things:
+        section = thing.get("section")
+        if section == "Popover" or thing.get("row") is not None:
+            return things
+        if thing["is_secret"] or is_from_outside(look, thing) or thing["role"] in ("password", "text"):
+            keep.add(section)
+            continue
+        if thing["n"] in stakes or thing["n"] in controls:
+            keep.add(section)
+        name = " ".join(thing["name"].casefold().split())
+        if thing["role"] not in _ONLY_READ and 3 <= len(name) <= _LONGEST_NAME and name in request:
+            if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", request):
+                matched.add(section)
+    if not matched:
+        return things
+    keep.update(matched)
+    kept = [t for t in things if t.get("section") in keep]
+    return kept if len(kept) <= len(things) * (1 - _WORTH_LEAVING_OUT) else things
+
+
+def lines(look: Look, stakes: Mapping[int, str] | None = None, *, local_live: bool = False, task: str = "") -> list[str]:
+    """Only the first local live look may show fewer than the usual first 100 things."""
     result = [head(look)]
     for other in look["others"]:
         marks = [*other["states"], *(["has to be answered first"] if other["is_modal"] else [])]
@@ -230,6 +277,10 @@ def lines(look: Look, stakes: Mapping[int, str] | None = None, *, local_live: bo
     row: int | None = None
     things, more = shown(look)
     disabled = {t["name"] for t in things if "disabled" in t["states"]} if local_live else set()
+    if local_live and task and not more:
+        things = _first_sections(look, task, stakes or {})
+        if len(things) < len(look["things"]):
+            result.append("Sections matching the request. Use app_look for the whole window.")
     for thing in things:
         line = _line(thing, look, (stakes or {}).get(thing["n"]), local_live=local_live)
         if thing["name"] and thing["name"] in disabled and "disabled" not in thing["states"]:
