@@ -30,7 +30,7 @@ from .kinds import App, kind_of
 from .learned import Template, without_entries, words as task_words
 from .looks import (
     Look, Thing, cut, difference, extra_choices, find, framed, in_short, lines, named, on_screen, opened_list,
-    outside_texts, proves, shown,
+    outside_texts, proves, says_so, shown,
 )
 from .record import Record
 from .sites import site_of
@@ -262,6 +262,7 @@ class Desk:
         self.local_live = False
         self.unconfirmed = ""
         self.repeated = False
+        self.missed = 0
         self._options: set[int] = set()
         self._pressed: Counter[tuple[str, int]] = Counter()
         self._last_read: tuple[int, float] | None = None
@@ -851,6 +852,12 @@ class Desk:
             elif number in self._options and done.status == "OK" and sure:
                 self._options.clear()
                 self.unconfirmed = ""
+            if sure and done.status == "OK" and not done.unconfirmed and thing and (
+                    seen := says_so(look, answer.get("state"), thing["name"])):
+                # An earlier step that did nothing says nothing about this one.
+                self.unconfirmed = ""
+                first, _, rest = done.text.partition("\n")
+                done.text = f'{first} The window now says "{seen}". If that is what was asked for, say so and stop.\n{rest}'.rstrip()
         if self._in_plan and sure:
             done.before, done.after = look, answer.get("state")
         return done
@@ -1585,6 +1592,7 @@ class Desk:
         self.local_live = False
         self.unconfirmed = ""
         self.repeated = False
+        self.missed = 0
         self._options.clear()
         self._pressed.clear()
         self._computer.allowed.end_run(self.session)

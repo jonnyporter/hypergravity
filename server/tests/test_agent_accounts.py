@@ -162,6 +162,9 @@ async def test_set_agent_ref_handles_colons_hyphens_and_updates(
                 return _fail_commit()
             return self._inner.execute(sql, *args)
 
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._inner, name)
+
     monkeypatch.setattr(db, "_connect", lambda **kw: _AutoRollbackConn(real_connect(**kw)))
     await db.set_agent_ref(session.id, "claude:retry-1", "ref-retry", "m10")
     assert failed_once is True

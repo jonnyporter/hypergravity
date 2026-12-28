@@ -125,7 +125,11 @@ def _mlx_as_it_was() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _without_the_models_of_this_mac(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """What a test says doesn't depend on the models somebody has downloaded. A test that wants some gives a home of its own."""
+    from hypergravity_server.localmodels import fit
     from hypergravity_server.localmodels.library import Library
+
+    # Nor on what else fills its memory just now.
+    monkeypatch.setattr(fit, "is_memory_critical", lambda: False)
 
     monkeypatch.setenv("HYPERGRAVITY_LMS_BIN", "none")
     real = Library.__init__

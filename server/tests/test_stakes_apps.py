@@ -451,6 +451,19 @@ def test_a_real_effect_in_a_live_photo_editor_still_counts(name: str, stake: str
     assert stake in judge(step, []).stakes
 
 
+def test_a_line_about_going_back_in_an_editor_says_nothing_about_its_other_controls() -> None:
+    hint = "text Click an earlier step to revert directly to that state."
+    for app, around, asks in (({"name": "Halox"}, "button Presets", False), ({"name": "Photo Editor"}, "button Look", False),
+                              ({"name": "Notes"}, "button Look", True)):
+        step = _step(_look("button Edits, 4:57:49 AM", hint, around, *(["button Look"] * 10)), 1, app=app)
+        step.pointed = True
+        assert judge(step, []).needs_yes == asks, app
+    for name, text in (("Revert to Saved", hint), ("Edits, 4:57:49 AM", "text This cannot be undone.")):
+        step = _step(_look(f"button {name}", text, "button Presets", *(["button Look"] * 10)), 1, app={"name": "Halox"})
+        step.pointed = True
+        assert judge(step, []).needs_yes, name
+
+
 def test_a_live_reset_can_still_erase_something() -> None:
     for look in (
         _look("button Reset", "text Your photos will be deleted."),

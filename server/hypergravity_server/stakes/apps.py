@@ -118,6 +118,8 @@ _NO_LOSS = re.compile(r"選択|选择|選擇|全选|选中|変更|更改|修改|
 _RUBS_OUT = re.compile(r"\b(?:delete|backspace|forward_delete|fwd_delete|del)\b|[⌫⌦]")
 _PHOTO = re.compile(r"\b(?:photos|photo editor|lightroom|photoshop|pixelmator|luminar|darkroom|photomator|affinity photo)\b")
 _PRESETS = re.compile(r"\b(?:(?:photo )?presets|photo preset|image adjustments?|photo effects?)\b")
+# "Click an earlier step to revert to that state." An editor says so beside its history, and means no other control.
+_STEP_BACK = re.compile(r"\brevert(?:s|ed|ing)?\b")
 _PROTECTED = re.compile(r"\b(?:accounts?|apple id|security|sign in|subscription|backup|sync|factory|device|disk|database|storage)\b")
 
 
@@ -234,7 +236,8 @@ class _Scene:
             return False
         if self.look.get("site") or thing.get("is_web") or any(t.get("is_web") for t in self.things):
             return False
-        around = plain(f"{self.title} | {thing.get('section') or ''} | {self.said}")
+        said = _STEP_BACK.sub("", plain(self.said)) if self.is_editor else self.said
+        around = plain(f"{self.title} | {thing.get('section') or ''} | {said}")
         context = plain(f"{thing.get('name') or ''} | {thing.get('identifier') or ''} | {around}")
         if self.is_settings(thing) or self.is_guard(context) or _PROTECTED.search(context):
             return False
@@ -249,10 +252,12 @@ class _Scene:
         role = thing.get("role")
         if self.do != "press" or self.kind or role not in ("slider", "button", "image", "item", "row") or not self.watched:
             return False
-        if role == "slider" and self.is_paper or _PHOTO.search(self.app):
-            return True
-        # A file's contents and the values in fields say nothing about the app.
-        return bool(_PRESETS.search(plain(str(thing.get("section") or "")))) or any(
+        return role == "slider" and self.is_paper or bool(_PRESETS.search(plain(str(thing.get("section") or "")))) or self.is_editor
+
+    @cached_property
+    def is_editor(self) -> bool:
+        """For photos, or with presets. A file's contents and the values in fields say nothing about the app."""
+        return bool(_PHOTO.search(self.app)) or any(
             t.get("role") in ("heading", "tab", "button") and _PRESETS.fullmatch(_said(t.get("name"))) for t in self.things
         )
 

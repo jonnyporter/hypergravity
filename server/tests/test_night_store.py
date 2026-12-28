@@ -84,6 +84,42 @@ def _all_db_bytes(db: Database) -> bytes:
     return data
 
 
+async def test_a_database_held_for_a_moment_is_asked_again(tmp_path: Path) -> None:
+    class Held:
+        def __init__(self, times: int, why: str) -> None:
+            self.left, self.why, self.asked = times, why, 0
+
+        async def executescript(self, script: str) -> None:
+            self.asked += 1
+            assert "synchronous = FULL" in script
+            if self.left:
+                self.left -= 1
+                raise sqlite3.OperationalError(self.why)
+
+    db = Database(tmp_path / "held.db")
+    brief = Held(2, "database is locked")
+    await db._configure_conn(brief, synchronous="full")  # type: ignore[arg-type]
+    assert brief.asked == 3
+    for conn, asked in ((Held(9, "database is locked"), 3), (Held(9, "disk I/O error"), 1)):
+        with pytest.raises(sqlite3.OperationalError):
+            await db._configure_conn(conn, synchronous="full")  # type: ignore[arg-type]
+        assert conn.asked == asked
+    with pytest.raises(ValueError):
+        await db._configure_conn(brief, synchronous="SOMETIMES")  # type: ignore[arg-type]
+
+
+async def test_an_open_connection_has_all_its_settings(tmp_path: Path) -> None:
+    db = Database(tmp_path / "set.db")
+    await db.init()
+    async with db._connect() as conn:
+        await db._configure_conn(conn, synchronous="FULL")
+        assert not conn.in_transaction
+        for name, value in (("foreign_keys", 1), ("synchronous", 2), ("busy_timeout", 5000), ("journal_size_limit", 4194304)):
+            async with conn.execute(f"PRAGMA {name}") as cursor:
+                assert await cursor.fetchone() == (value,), name
+
+
+
 async def test_lazy_schema_uses_run_write_no_extra_journal_no_session_fk(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -5,6 +5,7 @@ What a look holds is written down in `docs/plan/computer.md`.
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -101,6 +102,19 @@ def opened_list(before: Look, after: Look, number: int | None) -> list[Thing]:
             or group["name"].endswith(f", {len(added)}")):
         return added
     return []
+
+
+def says_so(before: Look, after: Look | None, name: str) -> str:
+    """A new text of the app with the name of what was pressed, such as "Applied Warm Film". What follows a comma in a name,
+    such as a time, is rarely repeated there."""
+    name = name.split(",")[0].strip()
+    if not after or before["window"] != after["window"] or len(name) < 4:
+        return ""
+    says = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.I)
+    old = {(t["role"], t["name"]) for t in before["things"]}
+    return next((cut(t["name"], 80) for t in after["things"] if t["role"] in ("text", "heading") and (t["role"], t["name"]) not in old
+                 and says.search(t["name"]) and name.casefold() != t["name"].casefold()
+                 and not t["is_secret"] and not is_from_outside(after, t)), "")
 
 
 _WRITTEN_INTO = ("field", "password", "textarea", "combobox", "search", "date", "slider", "stepper")

@@ -1492,14 +1492,26 @@ class Database:
         conn: aiosqlite.Connection,
         synchronous: str | None = None,
     ) -> None:
-        await conn.execute("PRAGMA journal_size_limit = 4194304")
-        await conn.execute("PRAGMA foreign_keys = ON")
-        await conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-        if synchronous is not None:
-            level = synchronous.upper()
-            if level not in _SYNCHRONOUS_MODES:
-                raise ValueError(f"Unsupported SQLite synchronous mode: {synchronous!r}")
-            await conn.execute(f"PRAGMA synchronous = {level}")
+        level = synchronous.upper() if synchronous is not None else None
+        if level is not None and level not in _SYNCHRONOUS_MODES:
+            raise ValueError(f"Unsupported SQLite synchronous mode: {synchronous!r}")
+        # The last connection that closes holds the whole file for a moment. On a busy Mac that took longer than
+        # the timeout, and a night task ended with it. The read at the end opens the file, so later ones can't meet it.
+        script = f"""
+            PRAGMA busy_timeout = {BUSY_TIMEOUT_MS};
+            PRAGMA journal_size_limit = 4194304;
+            PRAGMA foreign_keys = ON;
+            {f"PRAGMA synchronous = {level};" if level else ""}
+            SELECT 1 FROM sqlite_schema LIMIT 1;
+        """
+        for tries_left in (2, 1, 0):
+            try:
+                await conn.executescript(script)
+                return
+            except sqlite3.OperationalError as exc:
+                if not tries_left or "locked" not in str(exc).lower():
+                    raise
+                await asyncio.sleep(0.05)
 
     async def _run_write(self, fn: Callable[[], Awaitable[T]]) -> T:
         async with self._write_lock:
