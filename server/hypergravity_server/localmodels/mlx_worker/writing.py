@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -93,7 +93,7 @@ class Writer:
         self.guessed = 0
         self.steps = 0
 
-    def run(self) -> Iterator[list[int]]:
+    def run(self) -> Generator[list[int], None, None]:
         """New tokens as they come. Of the last one given the model has not read anything yet."""
         try:
             yield from self._run()
