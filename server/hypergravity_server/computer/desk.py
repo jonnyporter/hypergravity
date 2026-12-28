@@ -588,9 +588,10 @@ class Desk:
                     return ""
                 look = now
             look = self._clean_answer(look)
-            text = "\n".join(self._tell_whole(look, local_live=local_live))
+            private = self._private(look) or task != self._clean(task)
+            text = "\n".join(self._tell_whole(look, local_live=local_live, task="" if private else task))
             self._write_down(Done(text))
-            if not self._private(look) and task == self._clean(task):
+            if not private:
                 self._terms = task_words(task)
                 self._example = self._computer.learned.offer(app.id, self._terms)
                 if self._example:
@@ -1452,11 +1453,11 @@ class Desk:
         if (name := look.get("file")) and not Path(name).resolve().is_relative_to(self._project.folder.resolve()):
             self._note_outside(app, {f"{app.name}, file": [name, look["title"]]})
 
-    def _tell_whole(self, look: Look, *, local_live: bool = False) -> list[str]:
+    def _tell_whole(self, look: Look, *, local_live: bool = False, task: str = "") -> list[str]:
         self._keep(look)
         self._entry.window = self._entry.window or {"n": look["window"], "title": look["title"]}
         self._entry.files["after"] = self.record.keep_look(look)
-        return lines(look, self._warnings(look), local_live=local_live)
+        return lines(look, self._warnings(look), local_live=local_live, task=task)
 
     def _tell(self, look: Look) -> list[str]:
         """What is different from what the model knows of this window, or all of it."""
