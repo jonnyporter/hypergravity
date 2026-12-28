@@ -24,6 +24,23 @@ from .looks import cut
 
 Title = Sentence = Button = Line = str
 
+LIST_OPEN: Sentence = "A list opened. Which option would you like?"  # words: draft
+UNCONFIRMED: Sentence = "I couldn’t confirm the change in the window."  # words: draft
+NO_CALL: Sentence = "I couldn’t make that step clear enough to run."  # words: draft
+
+
+def observed(name: str, value: str | None, proposed: str) -> Sentence:
+    """Say just what the check established. Never add private text from the window to the reply."""
+    def brief(text: str) -> bool:
+        return (bool(text.strip()) and len(text) <= 40 and text.casefold() in proposed.casefold()
+                and all(c.isalnum() or c in " -" for c in text))
+
+    if value is None:
+        return f'The window now shows “{name}”.' if brief(name) else "A new item appeared in the window."  # words: draft
+    if brief(name) and brief(value):
+        return f"{name} is now {value}."  # words: draft
+    return "I can see the new value in the window."  # words: draft
+
 
 # ---------------------------------------------------------------- the mark on the window and in the menu bar
 

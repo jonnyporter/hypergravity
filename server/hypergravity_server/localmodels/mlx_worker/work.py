@@ -24,12 +24,17 @@ from .wire import Wire
 
 # Marks while a long text is read, so that a conversation can also be shortened in the middle.
 _EVERY = 8192
+_SENTENCE = re.compile(r'\w[.?!。？！]["”]?\s*$')
 
 Order = dict[str, Any]
 
 
 class Stopped(Exception):
     """Somebody wanted it to stop in the middle of reading."""
+
+
+class BadCall(Refused):
+    """The answer was invalid. The prompt itself was accepted."""
 
 
 class Tokens(Protocol):
@@ -152,6 +157,8 @@ class Worker:
             end = {"why": "unreadable"}
         except Refused as why:
             end = {"why": "refused", "text": str(why)}
+            if isinstance(why, BadCall):
+                end["invalid_call"] = True
         expects_picture = end.pop("expects_picture", False)
         self._wire.say(order, event="end", held=self._kept.sizes(), **end)
         if expects_picture and self._eyes:
@@ -219,6 +226,8 @@ class Worker:
         prose, asked = Prose(""), _asked(order["messages"])
         limit = order.get("thought_limit", 0)
         close = end_thought(self._known.style)
+        # With app tools, let the model finish its own sentence before closing the thought.
+        finish_sentence = bool(limit and "app_do" in schemas)
         until = 0
 
         def say(kind: str, text: str) -> None:
@@ -236,7 +245,7 @@ class Worker:
                 if kind == "call":
                     index, name = rest
                     if name not in schemas:
-                        raise Refused("The model asked for an unknown tool.")  # words: draft
+                        raise BadCall("The model asked for an unknown tool.")  # words: draft
                     said.calls.append([name, ""])
                     props = schemas[name].get("properties", {})
                     text_only = all(p.get("type") == "string" and "enum" not in p for p in props.values())
@@ -261,7 +270,7 @@ class Worker:
                         return True
                     # Stop on a complete thought token, never inside a mark or a call.
                     if (
-                        kind == "thought" and until and whole >= until
+                        kind == "thought" and until and whole >= until and not finish_sentence
                         and written.text.rstrip().endswith(rest[0])
                         and whole + len(self._tokens.encode(close)) < how.most
                     ):
@@ -281,6 +290,15 @@ class Worker:
                         for token in new:
                             written.tokens.append(token)
                             if text := reader(token):
+                                # Look ahead one token so a decimal point cannot end a sentence.
+                                if (finish_sentence and until and whole >= until and prose.kind == "thought"
+                                        and (text[0].isspace() or written.text[-1].isspace())
+                                        and _SENTENCE.search(written.text[-32:])
+                                        and whole + len(self._tokens.encode(close)) < how.most):
+                                    del written.tokens[whole:]
+                                    say("thought", prose.flush())
+                                    cut = True
+                                    break
                                 written.text += text
                                 whole = len(written.tokens)
                                 if token not in how.ends and tell(speech.feed(text)):
@@ -315,7 +333,7 @@ class Worker:
 
             if said.calls and not how.stopped():
                 if not ended or any(not valid(raw, schemas[name]) for name, raw in said.calls):
-                    raise Refused("The model could not complete a valid tool call.")  # words: draft
+                    raise BadCall("The model could not complete a valid tool call.")  # words: draft
                 for index, (name, raw) in enumerate(said.calls[shown:], shown):
                     self._wire.say(order, event="call", index=index, name=name)
                     self._wire.say(order, event="arguments", index=index, text=raw)

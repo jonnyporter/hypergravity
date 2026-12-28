@@ -23,7 +23,7 @@ from typing import Any
 
 from ..config import get_config_path
 from ..git_run import ask
-from ..git_work import TOOL_FOLDERS
+from ..git_work import TOOL_FOLDERS, empty_folder
 from ..preview.store import _is_valid_image_data_url
 from . import text as texts
 from .hiding import COULD_HOLD_KEYS, Stream, Values, looks_like_env, looks_secret
@@ -732,6 +732,9 @@ class Nets:
                     if real_root in seen_roots or _is_under_any(real_root, ro_real):
                         continue
                     seen_roots.add(real_root)
+                    # Already watched above. No subfolders or files to ask Git about in an empty session.
+                    if git_top is None and await asyncio.to_thread(empty_folder, root):
+                        continue
                     ro_inside = any(_is_under_any(ro, {real_root}) for ro in ro_real)
                     if git_top is None and ro_inside:
                         # Avoid files_with_keys() on an enclosing non-Git wrapper because it invokes Git in child repos.

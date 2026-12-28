@@ -346,6 +346,7 @@ def test_what_does_not_work() -> None:
     assert events[-1]["why"] == "too_long" and events[-1]["used"] > 800
     events = bench.answer([SYSTEM, {"role": "odd", "content": "word"}])
     assert events[-1]["why"] == "refused" and "odd messages" in events[-1]["text"]
+    assert not events[-1].get("invalid_call")
     events = bench.answer([SYSTEM, {"role": "user", "content": "word"}], longest=5)
     assert events[-1]["why"] == "length" and events[-1]["written"] == 5
 
@@ -679,6 +680,7 @@ def test_a_call_without_a_grammar_still_has_to_fit(name: str, key: str, value: s
     bench = Bench(lambda _: f"</think>\n<tool_call>{call}</tool_call><|im_end|>", context=10000)
     events = bench.answer([SYSTEM, {"role": "user", "content": "Try"}], tools=DEFINITIONS)
     assert events[-1]["why"] == "refused"
+    assert events[-1]["invalid_call"]
     assert not any(event["event"] in ("call", "arguments") for event in events)
 
 
@@ -851,6 +853,26 @@ def test_a_short_thought_leaves_the_answer_unlimited() -> None:
     bench = Bench(lambda _: "Blue.\n</think>\n\n" + text + "<|im_end|>")
     reply = message_of(bench.answer(_WISH, thought_limit=6))
     assert reply == {"role": "assistant", "reasoning_content": "Blue.", "content": text}
+
+
+@pytest.mark.parametrize("sums_up", [True, False])
+def test_limited_app_thought_keeps_the_models_last_sentence(sums_up: bool) -> None:
+    from hypergravity_server.computer.tools import DEFINITIONS
+
+    thought = "I should use 2.5 for the slider."
+    prompts = []
+
+    def rule(prompt: str) -> str:
+        prompts.append(prompt)
+        if prompt.endswith("</think>\n\n"):
+            return '<tool_call><function=app_write><parameter=thing>e11</parameter><parameter=text>2.5</parameter></function></tool_call><|im_end|>'
+        return thought + " More thoughts follow.\n</think>\n\nNo.<|im_end|>"
+
+    bench = Bench(rule, sums_up=sums_up, context=20000)
+    reply = message_of(bench.answer(_WISH, tools=DEFINITIONS, thought_limit=8))
+    assert reply["reasoning_content"] == thought
+    assert prompts == [prompts[0], prompts[0] + thought + "\n</think>\n\n"]
+    assert json.loads(reply["tool_calls"][0]["function"]["arguments"]) == {"thing": "e11", "text": "2.5"}
 
 
 def test_thought_ending_uses_the_room_its_tokens_need() -> None:

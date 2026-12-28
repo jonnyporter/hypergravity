@@ -32,6 +32,7 @@ from .process import (
     Engine,
     EngineError,
     Helper,
+    InvalidCall,
     ProgressCallback,
     copy_file,
     reading,
@@ -268,7 +269,8 @@ class MlxEngine(Engine):
         if why == "unreadable":
             raise EngineError(words.PICTURE_UNREADABLE)
         if why == "refused":
-            raise EngineError(words.model_refused(end["text"][:200]))
+            error = InvalidCall if end.get("invalid_call") else EngineError
+            raise error(words.model_refused(end["text"][:200]))
         yield StreamEvent(kind="speed", figures={name: end.get(name, 0) for name in _FIGURES})
         reason = "tool_calls" if calls and why == "stop" else why
         if whole := assemble_tool_calls(calls, reason):

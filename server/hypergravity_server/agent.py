@@ -45,9 +45,10 @@ from .agents.turn import (
     Ending, is_taint_gated,
     scan_file_baseline,
 )
+from .computer import spoken
 from .computer.local import FirstLook, do_in_apps, pictures_for
 from .computer.record import Timeline, arrival
-from .computer.tools import COMPUTER_TOOLS, LIVE, definitions as app_definitions
+from .computer.tools import COMPUTER_TOOLS, LIVE, LOCAL_LIVE, definitions as app_definitions
 from .db import Database, utc_now
 from .delivery import Delivery
 from .drafts import DraftFollower
@@ -4771,11 +4772,11 @@ class AgentRunner:
         if not agreed_loaded:
             agreed = self._agreed_of(session)
         if self.lmstudio.is_ours(session.model_id):
+            live = bool(self.computer and session.id in self.computer.live)
             messages = conversation.write_out(
                 session, history, modes=MODE_INSTRUCTIONS, room=room,
                 stretch=self._rt(session.id).stretch, is_vision=is_vision, agreed=agreed,
-                live=bool(self.computer and session.id in self.computer.live),
-                prompt=self.computer.prompt(session.id) if self.computer else "",
+                live=live, prompt=LOCAL_LIVE if live else self.computer.prompt(session.id) if self.computer else "",
                 pictures=partial(pictures_for, self.computer, session.id),
             )
         else:
@@ -4926,15 +4927,27 @@ class AgentRunner:
             tools = await self._tools_for(session)
             if rt.timeline:
                 rt.timeline.mark("prompt")
-            answer = self.lmstudio.stream_chat_completion(
-                model_id=session.model_id,
-                messages=write,
-                tools=tools,
-                conversation=session.id,
-                effort=session.reasoning_effort,
-                context_length=session.context_length,
-                **audio_arg,
-            )
+
+            def ask(retry: bool) -> AsyncIterator[StreamEvent]:
+                return self.lmstudio.stream_chat_completion(
+                    model_id=session.model_id,
+                    messages=write,
+                    tools=tools,
+                    conversation=session.id,
+                    effort="low" if retry and session.reasoning_effort == "none" else session.reasoning_effort,
+                    context_length=session.context_length,
+                    **audio_arg,
+                )
+
+            if self.computer and session.id in self.computer.live:
+                desk = self.computer.desk(session.id)
+                if desk.repeated:
+                    yield StreamEvent(kind="content_delta", text=desk.unconfirmed)
+                    yield StreamEvent(kind="done", finish_reason="stop")
+                    return
+                answer = spoken.answer(ask, tools, desk.unconfirmed)
+            else:
+                answer = ask(False)
             try:
                 async with aclosing(answer) as events:  # type: ignore[type-var]
                     async for event in events:
@@ -4993,14 +5006,14 @@ class AgentRunner:
             )
             can_see = await self._is_model_vision_capable(session.model_id)
             preparing_live = bool(live and is_new and self.computer and self.computer.is_on(session.id))
+            local_live = preparing_live or bool(self.computer and session.id in self.computer.live)
             tools = app_definitions(can_see=can_see) if preparing_live else self._definitions(session, can_see)
             messages = conversation.write_out(
                 session, [*history, message], modes=MODE_INSTRUCTIONS, room=self.lmstudio.context_in_use(session.context_length),
                 stretch=1.0 if is_new else self._rt(session.id).stretch,
                 is_vision=can_see,
                 agreed=None if is_new else await self._prepare_agreed(session),
-                live=preparing_live or bool(self.computer and session.id in self.computer.live),
-                prompt=LIVE if preparing_live else self.computer.prompt(session.id) if self.computer else "",
+                live=local_live, prompt=LOCAL_LIVE if local_live else self.computer.prompt(session.id) if self.computer else "",
                 pictures=partial(pictures_for, self.computer, session.id),
             )
             if is_new and self.computer and not preparing_live:
