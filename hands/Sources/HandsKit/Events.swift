@@ -113,7 +113,7 @@ struct Events {
 
     /// Whether the app gave the drag to the system, as with files and rows. Such a drag ends when it wants to, and lands
     /// where it was last.
-    func drag(from start: CGPoint, to end: CGPoint) throws -> Bool {
+    func drag(from start: CGPoint, to end: CGPoint, follow: (CGPoint) throws -> Void) throws -> Bool {
         let board = NSPasteboard(name: .drag), before = board.changeCount
         send(.mouseMoved, at: start, clicks: 0)
         try pause(15)
@@ -122,6 +122,7 @@ struct Events {
         defer {
             // Whoever stops this wants nothing dropped anywhere. Back where it came from is the only place that changes nothing.
             if !isDone {
+                try? follow(start)
                 for _ in 0..<4 {
                     send(.leftMouseDragged, at: start)
                     usleep(16_000)
@@ -135,12 +136,14 @@ struct Events {
         for step in 1...steps {
             let part = CGFloat(step) / CGFloat(steps)
             last = CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part)
+            try follow(last)
             send(.leftMouseDragged, at: last)
             try pause(12)
             if board.changeCount != before { break }
         }
         let isSystem = board.changeCount != before
         last = end
+        try follow(end)
         for _ in 0..<(isSystem ? 60 : 3) {
             send(.leftMouseDragged, at: end)
             try pause(16)

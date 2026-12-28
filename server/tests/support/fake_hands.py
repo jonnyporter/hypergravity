@@ -307,6 +307,7 @@ class Theatre:
         }
         self.allowed: dict[str, set[str]] = {}
         self.watched: set[str] = set()
+        self.live: set[str] = set()
         self.front: str | None = None
         self.halted: set[str] = set()
         self.touched: set[str] = set()
@@ -402,9 +403,17 @@ class Theatre:
             case "watch":
                 if question.get("on", True):
                     assert question["words"]["badge"] and question["words"]["stop"]
-                    self.watched.add(session)
+                    if question.get("idle") and question.get("live"):
+                        self.watched.discard(session)
+                    else:
+                        self.watched.add(session)
+                    if question.get("live"):
+                        self.live.add(session)
+                    else:
+                        self.live.discard(session)
                 else:
                     self.watched.discard(session)
+                    self.live.discard(session)
             case "go_on":
                 self.halted.discard(session)
                 self.touched.discard(session)
@@ -424,6 +433,8 @@ class Theatre:
         if session in self.halted:
             raise Trouble("stopped", "The work was stopped.")
         if session in self.touched:
+            if session in self.live:
+                self.touched.remove(session)
             raise Trouble("person", "The person works in this window.")
         if self.is_locked:
             raise Trouble("locked", "The screen is locked.")

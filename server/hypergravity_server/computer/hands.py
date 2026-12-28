@@ -122,8 +122,9 @@ class Hands:
         if self._watched.get(session) != options:
             try:
                 await self.ask("watch", session=session, on=True, **options)
-            except asyncio.CancelledError:
-                # The watch may have started just as the first look timed out.
+            except (asyncio.CancelledError, HandsProblem):
+                # The watch may have changed just as the first look timed out. Send the next state even if it was cached.
+                self._watched.pop(session, None)
                 self._handed_over.add(session)
                 raise
             self._watched[session] = options

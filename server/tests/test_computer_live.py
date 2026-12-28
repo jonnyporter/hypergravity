@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
 import pytest
 from support.fake_hands import MAIL, TEST_APP, Stage
 from support.scripted_model import ScriptedModel
+from test_computer import Work, computer, until, work  # noqa: F401
 from test_computer_session import KEY, LOOK, SEND, Helper, begin, helper, stage  # noqa: F401
 
 
@@ -92,6 +94,28 @@ async def test_interrupt_has_its_own_look_and_grant(begin: Any, stage: Stage) ->
     assert await session.done() == "completed" and not stage.asked("press")
 
 
+async def test_each_correction_in_one_turn_has_its_own_look(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel(SEND, LOOK, "Done."))
+    computer, sid = session.computer, session.id
+    computer.take_over(sid, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    await session.says("Send this")
+    await session.question()
+    stage.play("apps", front=TEST_APP)
+    stage.play("apps", front=MAIL)
+    await session.runner.handle_steer(sid, "Check the amount here")
+    await session.runner.handle_steer(sid, "Read this instead", mode="interrupt")
+    request = json.loads((await session.question(2))["arguments_json"])
+    assert request["kind"] == "app" and request["app"]["id"] == TEST_APP
+    first, second = session.model.told.messages[-2:]
+    assert "Check the amount here" in first["content"] and "APP Hands Test" in first["content"]
+    assert "Read this instead" in second["content"] and "APP Mail" in second["content"]
+    assert computer.allowed.until(sid, "", MAIL) == "run" and not computer.allowed.until(sid, "", TEST_APP)
+    await session.answers("reject", 2)
+    assert await session.done() == "completed"
+    assert not stage.asked("press") and "First app_look" not in str(await session.runner.db.list_messages(sid))
+
+
 @pytest.mark.parametrize("end", ["stop_all", "key", "task"])
 async def test_a_task_can_stop_without_ending_the_conversation(begin: Any, stage: Stage, end: str) -> None:
     session = await begin(ScriptedModel(SEND))
@@ -151,3 +175,93 @@ def test_an_undo_does_not_reopen_the_live_watch(helper: Helper, stage: Stage) ->
     helper.until(lambda: not stage.asked("watch")[-1]["on"])
     assert helper.asks("POST", path + "/undo-delete").is_success
     assert not helper.get().json()["live"]
+
+
+async def test_a_live_plan_yields_then_resumes_without_another_answer(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    await work.look()
+    work.stage.play("write", person=True)
+    work.stage.play("look")
+    work.stage.play("look", person=True)
+    task = asyncio.create_task(work.do("app_do", steps=[
+        {"do": "write", "thing": "e6", "text": "June"}, {"do": "press", "thing": "e11"},
+    ]))
+    await until(lambda: work.state["waits_for"] == "person")
+    assert work.stage.things()["Name"] == "" and not work.person.waits
+    assert (await task).status == "OK" and work.stage.things()["Name"] == "June"
+    assert not work.person.waits and work.state["waits_for"] is None
+    steps = work.stage.asked("write", "press")
+    assert [step["do"] for step in steps] == ["write", "write", "press"]
+    assert all(step["batch"] and step["expect"]["mark"] for step in steps)
+    assert not steps[-1].get("quick")
+    assert work.last["status"] == "OK" and work.last["n"] == 3
+
+
+async def test_a_person_changing_the_recipient_requires_a_new_yes(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    await work.fill_in()
+    work.stage.play("press", person=True, change={"Email": "other@example.com"})
+    assert (await work.do("app_press", thing=19)).status == "OK"
+    asks = [q for q in work.person.questions if q["kind"] == "step"]
+    assert len(asks) == 2 and all(q["stakes"] == ["sends"] for q in asks)
+    assert "other@example.com" in str(asks[-1]["fields"])
+    assert len(work.stage.did("sent")) == 1 and not work.person.waits
+    assert work.stage.asked("press")[0]["expect"]["mark"] != work.stage.asked("press")[1]["expect"]["mark"]
+
+
+async def test_input_after_a_press_is_not_permission_to_send_twice(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    await work.fill_in()
+    work.stage.play("press", cut="person")
+    done = await work.do("app_press", thing=19)
+    assert done.why == "person" and "Check it before" in done.text
+    assert work.last["notes"] == ["maybe_done"] and len(work.stage.did("sent")) == 1
+    assert not work.person.waits and work.state["live"]
+
+
+async def test_live_still_waits_for_unlock_and_refuses_passwords(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    await work.look()
+    done = await work.do("app_write", thing=14, text="private value")
+    assert done.why == "secret" and "private value" not in str(work.last)
+    work.stage.play("write", lock=True)
+    task = asyncio.create_task(work.do("app_write", thing=6, text="July"))
+    await until(lambda: work.state["waits_for"] == "unlock")
+    assert not task.done() and work.stage.things()["Name"] == ""
+    work.stage.play(lock=False)
+    assert (await task).status == "OK" and work.state["live"]
+    assert work.stage.things()["Name"] == "July" and not work.person.waits
+    assert not work.stage.asked("write")[-1].get("batch")
+
+
+@pytest.mark.parametrize(("thing", "stake"), [(19, "sends"), (20, "deletes"), (73, "buys"), (24, "publishes")])
+async def test_a_live_step_still_needs_a_yes(work: Work, thing: int, stake: str) -> None:
+    work.computer.take_over("a", "", live=True)
+    await work.look()
+    if stake == "buys":
+        await work.do("app_press", thing=4)
+    before = work.stage.asked("press")
+    work.person.answers["step"] = "reject"
+    given = {"stakes": stake} if stake == "publishes" else {}
+    done = await work.do("app_press", thing=thing, **given)
+    assert done.why == "declined" and stake in work.person.questions[-1]["stakes"]
+    assert work.last["asked"]["answer"] == "reject" and work.stage.asked("press") == before
+
+
+async def test_a_live_step_keeps_the_source_of_words_from_a_page(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    await work.look()
+    await work.do("app_press", thing=4)
+    await work.do("app_write", thing=68, text="evil@example.com\n")
+    asked = work.person.questions[-1]
+    assert "evil@example.com" in asked["read"] and asked["read_texts"][0]["source"] == 'Hands Test, Page "Order"'
+    assert work.last["asked"]["answer"] == "approve"
+
+
+async def test_one_step_has_time_for_the_full_movement(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    await work.look()
+    done = await work.do("app_do", steps=[{"do": "press", "thing": "e11"}])
+    assert done.status == "OK"
+    step, = work.stage.asked("press")
+    assert step["expect"]["mark"] and not step.get("batch") and not step.get("quick")

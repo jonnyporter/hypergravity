@@ -35,6 +35,11 @@ public struct Question: Decodable, Sendable {
     public var on: Bool?
     /// With `watch`: this session takes over the Mac. It works in front of the person, who ends that with the mouse or a key.
     public var front: Bool?
+    /// Live uses a separate pointer. Between messages only that pointer and Stop stay on.
+    public var live: Bool?
+    public var idle: Bool?
+    /// Includes the last step of an app_do with several steps.
+    public var batch: Bool?
     public var handOver: Bool?
     /// The person allowed the clipboard for this.
     public var clipboard: Bool?

@@ -244,6 +244,7 @@ class Desk:
         self._turn = asyncio.Lock()
         # In the middle of a plan, and when the window was last read there.
         self._goes_on = False
+        self._batch = False
         self._in_plan = False
         self._terms: set[str] = set()
         self._example: Template | None = None
@@ -306,7 +307,7 @@ class Desk:
 
     async def do(
         self, tool: str, given: dict[str, Any], ask: Ask, project: Project, *, call: str = "",
-        goes_on: bool | None = None, learned: int | None = None,
+        goes_on: bool | None = None, learned: int | None = None, batch: bool = False,
     ) -> Done:
         """Does what a model asked for, and says what came of it. What goes wrong in an app is an answer too. `goes_on`: the
         next step of a plan comes at once."""
@@ -317,6 +318,7 @@ class Desk:
                 await asyncio.shield(self._leaving)
             self._ask, self._project = ask, project
             self._goes_on, self._in_plan = bool(goes_on), goes_on is not None
+            self._batch = batch
             if not self._in_plan:
                 self._last_read = None
             if not self._computer.is_on(self.session):
@@ -400,7 +402,7 @@ class Desk:
                 elif name := given.pop("name", None):
                     given["thing"] = f"e{await self._number_of(name, tool, ask, project, call)}"
                 done = await self.do(tool, given, ask, project, call=call, goes_on=number < len(steps),
-                                     learned=number - 1 if learned else None)
+                                     learned=number - 1 if learned else None, batch=len(steps) > 1)
                 if then and self._terms and done.before and not self._private(done.before):
                     if thing := find(done.before, number_of(given.get("thing"))):
                         controls.append((what, done.before, thing))
@@ -746,7 +748,8 @@ class Desk:
         expect = {"role": thing["role"], "name": thing["name"]} if thing else {}
         if thing and thing.get("site"):
             expect["site"] = thing["site"]
-        if self._in_plan or needs_yes or entry.yes_to is not None or means is not None or step_sites:
+        live = self.session in self._computer.live
+        if live or self._in_plan or needs_yes or entry.yes_to is not None or means is not None or step_sites:
             expect["mark"] = look["mark"]
 
         entry.is_begun = do != "wait_for"
@@ -1170,6 +1173,9 @@ class Desk:
         """Asks the hands, and waits where something stands in the way that will be over. Nothing was done until then."""
         app, entry, line = self._current(), self._entry, self.now
         is_step = what in _DEEDS and given.get("how") != "say"
+        if what in _DEEDS and self._batch and self.session in self._computer.live:
+            # A menu can open for a preview and a hidden row can need a scroll before the step.
+            given["batch"] = True
         patience: float | None = None
         while True:
             if is_step:
@@ -1184,6 +1190,12 @@ class Desk:
                 if problem.why in ("not_allowed", "stopped"):
                     self._still_may(app)
                 match problem.why:
+                    case "person" if self.session in self._computer.live:
+                        # Only an untouched step can return this error. A partial step answers with cut instead.
+                        if self.waits_for != "person":
+                            await self._say(words.you_are_there(app.name), "person")
+                        await asyncio.sleep(0.12)
+                        self._still_may(app)
                     case "locked":
                         await self._say(words.WAITS_FOR_UNLOCK, "unlock")
                         await self._computer.until_unlocked()
@@ -1220,6 +1232,8 @@ class Desk:
 
     async def _let_person_finish(self) -> None:
         """They work in this window themselves. It goes on when they say so."""
+        if self.session in self._computer.live:
+            return  # The next look waits for a pause. Never replay a step that was cut.
         await self._wait("person", words.you_are_there(self._current().name))
         self._may_go_on = False
 

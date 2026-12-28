@@ -25,19 +25,34 @@ _STATUS = {"OK": "completed", "NO_CHANGE": "completed", "BLOCKED": "rejected", "
 class FirstLook:
     """Read only after Send. Check the window again if the program was still starting."""
 
-    def __init__(self, runner: AgentRunner, session: SessionSummary, message: ChatMessage) -> None:
+    def __init__(self, runner: AgentRunner, session: SessionSummary, messages: list[ChatMessage]) -> None:
         self._ready = asyncio.Event()
         self._ready_at = 0.0
-        self._task = asyncio.create_task(self._read(runner, session, message))
+        self._task = asyncio.create_task(self._looks(runner, session, messages))
 
     async def close(self) -> None:
         self._task.cancel()
         await asyncio.gather(self._task, return_exceptions=True)
 
-    async def result(self) -> str:
+    async def result(self) -> dict[str, str]:
         self._ready_at = asyncio.get_running_loop().time()
         self._ready.set()
         return await self._task
+
+    async def _looks(self, runner: AgentRunner, session: SessionSummary, messages: list[ChatMessage]) -> dict[str, str]:
+        # Two corrections can reach the same turn. Only the last app is still pointed at when the agent acts.
+        computer = runner.computer
+        if not computer or session.id not in computer.live:
+            messages = messages[-1:]
+        looks = {}
+        for index, message in enumerate(messages):
+            if index:
+                if not computer or session.id not in computer.live:
+                    return {}
+                computer.end_run(session.id)
+            if text := await self._read(runner, session, message):
+                looks[message.id] = text
+        return looks
 
     async def _read(self, runner: AgentRunner, session: SessionSummary, message: ChatMessage) -> str:
         computer, sid = runner.computer, session.id

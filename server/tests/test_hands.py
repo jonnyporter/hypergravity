@@ -110,6 +110,35 @@ async def test_no_step_without_the_mark(hands: Hands, stage: Stage) -> None:
     assert [question["on"] for question in stage.asked("watch")] == [True, False]
 
 
+async def test_cancelling_the_first_look_still_returns_the_pointer_to_rest(
+    hands: Hands, stage: Stage, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await hands.watch("a", WORDS, live=True, idle=True)
+    changed = asyncio.Event()
+    ask = hands.ask
+
+    async def delayed_reply(what: str, **given: Any) -> dict[str, Any]:
+        answer = await ask(what, **given)
+        if what == "watch" and given.get("idle") is False:
+            changed.set()
+            await asyncio.Event().wait()
+        return answer
+
+    monkeypatch.setattr(hands, "ask", delayed_reply)
+    pending = asyncio.create_task(hands.watch("a", WORDS, live=True))
+    await asyncio.wait_for(changed.wait(), 3)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    await hands.watch("a", WORDS, live=True, idle=True)
+    assert [q["idle"] for q in stage.asked("watch")] == [True, False, True]
+    stage.play(end=True)
+    await until(lambda: not hands.is_running)
+    await hands.ask("apps")
+    restored = stage.asked("watch")[-1]
+    assert restored["id"] == 0 and restored["idle"] and restored["live"] and not restored.get("front")
+
+
 async def test_new_hands_hear_first_what_the_old_ones_knew(hands: Hands, stage: Stage) -> None:
     await ready(hands)
     await hands.allow("b", PAGES)

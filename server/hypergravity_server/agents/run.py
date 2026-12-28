@@ -476,7 +476,7 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
     turn.first_message = bool(early and early.pending(session_id) and new and not before and not has_imported
                               and not ref and not seen and not session.worker and not session.copy_of and not session.helper_of)
     watch = bool(new and turn.apps_note())
-    looking = FirstLook(runner, session, new[-1]) if watch and turn.first_message else None
+    looking = FirstLook(runner, session, new[-1:]) if watch and turn.first_message else None
     try:
         if turn.first_message:
             await runner.early.wait(session_id)
@@ -513,6 +513,9 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             plan_steps, touched, failed_tries = (), (), ()
             scrub = lambda text: runner.nets.out_of(session_id, text)
         await _taint_attachments(runner, session_id, new)
+        looks = await looking.result() if looking else {}
+        note = turn.apps_note() if new else ""
+        look = looks.pop(new[-1].id, "") if note else ""
         body = "\n\n".join(
             part
             for m in new
@@ -523,13 +526,13 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
                 told_attachments(m, scrub=scrub),
                 told_files(m),
                 m.content,
+                looks.get(m.id) if note else "",
             )
             if part
         )
         if is_handover_turn:
             body = scrub(body)
-        look = await looking.result() if looking else ""
-        if new and (note := turn.apps_note()):
+        if note:
             body = f"{body}\n\n({scrub(note)})"
             if look:
                 body = f"{body}\n\n{PROMPT}\n\n{look}"
@@ -650,7 +653,7 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
 
     try:
         if watch and not looking:
-            looking = FirstLook(runner, session, new[-1])
+            looking = FirstLook(runner, session, new[-1:])
         await driver.open()
         while True:
             fresh = await runner.db.get_session(session_id)
@@ -658,7 +661,7 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
                 return
             turn.begins(fresh)
             if not looking and new and turn.apps_note():
-                looking = FirstLook(runner, fresh, new[-1])
+                looking = FirstLook(runner, fresh, new)
             interrupted, ending = await runner._run_cancellable_step(
                 session_id, run_id, turn.until_plan(prompt(new, before))
             )

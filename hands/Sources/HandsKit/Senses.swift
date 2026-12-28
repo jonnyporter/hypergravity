@@ -76,7 +76,10 @@ struct RealSenses: Senses {
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds),
                   // Some programs keep a clear window over everything.
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0.01 else { return nil }
-            return ScreenWindow(id: id, pid: pid, level: window[kCGWindowLayer as String] as? Int ?? 0, frame: frame)
+            let level = window[kCGWindowLayer as String] as? Int ?? 0
+            // The transparent pointer panels receive no clicks and cover no part of a drag.
+            if pid == getpid(), level == Pointer.level { return nil }
+            return ScreenWindow(id: id, pid: pid, level: level, frame: frame)
         }
     }
 

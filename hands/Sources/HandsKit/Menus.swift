@@ -93,6 +93,12 @@ struct Menus {
 
     var names: [Choice] { menus.map { Choice(title: $0.text(kAXTitleAttribute), states: ["more"]) } }
 
+    func point(at title: String) -> CGPoint? {
+        guard let index = Self.best(title, in: menus.map({ $0.text(kAXTitleAttribute) })),
+              let frame = menus[index].read([kAXPositionAttribute, kAXSizeAttribute]).frame, !frame.isEmpty else { return nil }
+        return CGPoint(x: frame.midX, y: frame.midY)
+    }
+
     /// The command at the end of a path such as `["File", "Export", "PDF"]`, with the path as it is written in the menus,
     /// or what there is to choose from.
     func find(_ path: [String]) throws -> (item: Item?, path: [String], choices: [Choice]) {

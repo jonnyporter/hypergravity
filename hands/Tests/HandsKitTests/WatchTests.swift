@@ -235,6 +235,93 @@ import Testing
         #expect(heard.all == [.cameToFront(app: "three")])
     }
 
+    // MARK: Live work
+
+    @Test func onlyTheShortcutUsesTheRealPointer() {
+        var actions: [String] = []
+        func point() {
+            watch.way("a").point(legacy: { actions.append("real") }, live: { actions.append("drawn") })
+        }
+        point()
+        #expect(actions.isEmpty && !watch.way("a").worksInFront)
+        watch.begin("a", inFront: true)
+        point()
+        #expect(actions == ["real"] && watch.way("a").worksInFront)
+        watch.begin("a", inFront: true, live: true)
+        point()
+        #expect(actions == ["real", "drawn"] && watch.way("a").worksInFront)
+        watch.rest("a")
+        point()
+        #expect(actions.count == 2 && watch.way("a") == .background)
+    }
+
+    @Test func theMouseAndOtherWindowsAreFreeWhileLive() throws {
+        watch.begin("a", live: true)
+        press()
+        click(550, 50)
+        senses.set { $0.front = 2 }
+        for n in 1...10 { move(to: CGFloat(n * 70), at: Double(n)) }
+        #expect(back.all.isEmpty && heard.all.isEmpty)
+        try watch.check("a")
+        escape(at: 11)
+        try watch.check("a")
+        escape(at: 11.4)
+        escape(at: 11.8)
+        #expect(heard.all == [.stopped(by: "escape", sessions: ["a"])])
+        #expect(throws: Trouble.self) { try watch.check("a") }
+    }
+
+    @Test func theStepWaitsForTheLastKeyInThisWindow() throws {
+        watch.begin("a", live: true)
+        senses.set { $0.front = 2 }
+        click(150, 150)
+        #expect(throws: Trouble.self) { try watch.check("a") }
+        press(at: 0.3)
+        press(at: 0.6)
+        watch.look(at: 0.92)
+        #expect(throws: Trouble(.person, "The person works in this window.")) { try watch.check("a") }
+        #expect(heard.all == [.person(session: "a", app: "two", window: 1)])
+        watch.look(at: 1.1)
+        try watch.check("a")
+        #expect(back.all.isEmpty)
+    }
+
+    @Test func theFirstLiveStepAlsoWaitsForTyping() {
+        watch.begin("a", live: true)
+        senses.set { $0.front = 2; $0.idle = 0.1 }
+        watch.work(at: Watch.Place(session: "a", app: "two", pid: 2, window: 1, ids: [20]), isTimed: false)
+        #expect(throws: Trouble(.person, "The person works in this window.")) { try watch.check("a") }
+    }
+
+    @Test func aClickBetweenTicksAlsoStopsALivePress() throws {
+        watch.begin("a", live: true)
+        try watch.checkLive("a")
+        senses.set { $0.sinceClick = 0.01; $0.idle = 0.01; $0.pointer = CGPoint(x: 120, y: 150) }
+        #expect(throws: Trouble(.person, "The person works in this window.")) { try watch.checkLive("a") }
+        senses.set { $0.pointer = CGPoint(x: 610, y: 150) }
+        try watch.checkLive("a")
+        senses.set { $0.isLocked = true }
+        #expect(throws: Trouble(.locked, "The screen is locked.")) { try watch.checkLive("a") }
+        senses.set { $0.isLocked = false }
+        watch.begin("a", live: true, idle: true)
+        #expect(throws: Trouble.self) { try watch.checkLive("a") }
+    }
+
+    @Test func escapeWorksBetweenTasksWithoutATimer() throws {
+        watch.begin("a", isTimed: true, live: true)
+        #expect(!watch.isIdle)
+        watch.begin("a", isTimed: true, live: true, idle: true)
+        #expect(watch.isIdle && watch.places.isEmpty)
+        #expect(throws: Trouble.self) { try watch.mustBeWatched("a") }
+        for time in [0, 0.3, 0.6] { watch.escapeWhileIdle(at: time) }
+        #expect(heard.all == [.stopped(by: "escape", sessions: ["a"])])
+        watch.goOn("a")
+        watch.stop(nil, by: "key")
+        #expect(heard.all.last == .stopped(by: "key", sessions: ["a"]))
+        watch.rest("a")
+        #expect(watch.isIdle)
+    }
+
     // MARK: Taking over the Mac
 
     private func takeOver() {

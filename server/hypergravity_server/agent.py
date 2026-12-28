@@ -5190,8 +5190,7 @@ class AgentRunner:
         rt = self._rt(session_id)
         session: SessionSummary | None = None
         current_assistant: ChatMessage | None = None
-        first_message: str | None = None
-        observation = ""
+        observations: dict[str, str] | None = None
         empty_replies = 0
         owns_guard = rt.guard is None or rt.guard_run_id != run_id
         try:
@@ -5225,26 +5224,24 @@ class AgentRunner:
                 history = await self._model_history(session_id, scrub_text)
                 if session.agent_id == LOCAL_AGENT:
                     looking = None
-                    if (first_message is None or steers) and history:
-                        first_message = history[-1].id
-                        observation = ""
+                    if (observations is None or steers) and history:
+                        observations = {}
                         if self.computer and self.computer.is_in_front(session_id):
-                            looking = FirstLook(self, session, history[-1])
+                            looking = FirstLook(self, session, steers or history[-1:])
                     try:
                         # Our own engines load the model when it is this session's turn.
                         await self.lmstudio.look_for(session.model_id)
                         if not self.lmstudio.is_ours(session.model_id):
                             await self._ensure_model_loaded(session)
                         if looking:
-                            observation = await looking.result()
+                            observations = await looking.result()
                     finally:
                         if looking:
                             await looking.close()
-                if observation and self.computer and self.computer.is_in_front(session_id):
+                if observations and self.computer and self.computer.is_in_front(session_id):
                     for i, message in enumerate(history):
-                        if message.id == first_message and message.role in ("user", "steer"):
+                        if message.role in ("user", "steer") and (observation := observations.get(message.id)):
                             history[i] = message.model_copy(update={"content": message.content + "\n\n" + observation})
-                            break
                 prepared = await prepare_step(session, history, bool(empty_replies))
 
                 await self._set_status_and_broadcast(
