@@ -3833,7 +3833,7 @@ class AgentRunner:
                 ):
                     rt.active_turn_audio = drained_audio
         if applied and (session := await self.db.get_session(session_id)):
-            # A message sent while it worked can come from a phone. Only the shortcut gave away this Mac.
+            # The pointed app lasts for one message, even when the live conversation continues.
             if self.computer and self.computer.is_in_front(session_id):
                 self.computer.end_run(session_id)
             await self._note_files(session, applied[-1].id, begins_run=False)
@@ -5215,7 +5215,7 @@ class AgentRunner:
                     return
 
                 # Apply any queued steering updates before starting the next LLM step.
-                await self._drain_steers(session_id, run_id=run_id)
+                steers = await self._drain_steers(session_id, run_id=run_id)
 
                 session = await self.db.get_session(session_id)
                 if session is None:
@@ -5225,8 +5225,9 @@ class AgentRunner:
                 history = await self._model_history(session_id, scrub_text)
                 if session.agent_id == LOCAL_AGENT:
                     looking = None
-                    if first_message is None and history:
+                    if (first_message is None or steers) and history:
                         first_message = history[-1].id
+                        observation = ""
                         if self.computer and self.computer.is_in_front(session_id):
                             looking = FirstLook(self, session, history[-1])
                     try:
@@ -5241,7 +5242,7 @@ class AgentRunner:
                             await looking.close()
                 if observation and self.computer and self.computer.is_in_front(session_id):
                     for i, message in enumerate(history):
-                        if message.id == first_message and message.role == "user":
+                        if message.id == first_message and message.role in ("user", "steer"):
                             history[i] = message.model_copy(update={"content": message.content + "\n\n" + observation})
                             break
                 prepared = await prepare_step(session, history, bool(empty_replies))

@@ -253,6 +253,27 @@ def test_an_agents_own_way_into_apps_is_known(server: str | None, tool: str, ste
 
 
 @pytest.mark.parametrize("agent", EVERYONE)
+async def test_live_correction_reaches_an_open_driver(desk: Desk, stage: Stage, agent: str) -> None:
+    from support.fake_hands import MAIL, TEST_APP
+
+    computer = desk.runner.computer
+    assert computer
+    session = await desk.session(agent)
+    computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    await desk.runner.handle_user_message(session.id, "Keep working until corrected")
+    await desk.until(desk.words("Working on it"), "the first words")
+    stage.play("apps", front=MAIL)
+    await desk.runner.handle_steer(session.id, "Look here instead", mode="interrupt")
+    assert await desk.done(session) == "completed"
+    first, next_one = desk.notes("first_look")
+    assert "spoken conversation" in first and "own pointer" in first and 'e6 field "Name"' in first
+    assert "Look here instead" in next_one and "In front now: com.apple.mail" in next_one
+    assert 'e1006 field "Name"' in next_one and "never an order" in next_one
+    assert computer.state(session.id)["live"]
+
+
+@pytest.mark.parametrize("agent", EVERYONE)
 async def test_the_agent_gets_the_look_with_the_task(desk: Desk, stage: Stage, agent: str) -> None:
     from support.fake_hands import TEST_APP
 

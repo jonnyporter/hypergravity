@@ -1813,7 +1813,7 @@ async def test_the_screens_hear_everything(work: Work) -> None:
     assert (work.computer.folder / "a" / "pictures/2-after.jpg").is_file()
     states = [event["computer"] for event in heard(work, "computer_changed")]
     assert states[0] == {
-        "is_there": True, "is_on": True, "is_working": False, "app": None, "now": "", "waits_for": None, "work_list": None,
+        "is_there": True, "is_on": True, "live": False, "is_working": False, "app": None, "now": "", "waits_for": None, "work_list": None,
     }  # fmt: skip
     assert states[-1]["now"] == words.works_in("Hands Test") and states[-1]["is_working"]
     assert await work.computer.desk("a").picture_now()

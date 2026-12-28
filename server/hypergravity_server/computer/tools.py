@@ -193,6 +193,13 @@ TAKES_OVER = (
     "- app_look without an app shows what they have in front. That is what they mean with \"this\" and \"here\"."
 )
 
+LIVE = (
+    "This is a spoken conversation. Act first with the app tools. You have your own pointer. The person keeps theirs.\n"
+    "- \"This\" and \"here\" mean the app in front. New words during work change the task.\n"
+    "- Say one short sentence before work that takes more than a few seconds and one at the end. "
+    "Ask only if you cannot go on. Say if a step needs the person's pointer."
+)
+
 DEFINITIONS = [
     _LIST_APPS, _LOOK, _DO, _PRESS, _WRITE, _CHOOSE, _SCROLL, _KEYS, _DRAG, _WAIT, _SCRIPT, _PICTURE, _HAND_OVER, _WORK_LIST,
 ]  # fmt: skip

@@ -199,6 +199,8 @@ def word_in(text: str) -> str:
     """What it is to do: the last line, or the task when another agent asks it for help."""
     if "First app_look" in text:
         note(first_look=text)
+        if "Keep working until corrected" in text:
+            return "long"
         if "Set the name" in text:
             return "finish-plan"
     if text.startswith("Another agent asks you for help"):

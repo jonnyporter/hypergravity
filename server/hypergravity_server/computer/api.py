@@ -50,6 +50,7 @@ class Revoke(BaseModel):
 
 class Front(BaseModel):
     app: str | None = Field(max_length=300)
+    live: bool = False
 
 
 class Allow(BaseModel):
@@ -118,7 +119,7 @@ def register_computer_routes(app: FastAPI, require_auth: Callable[..., Any]) -> 
 
     @app.post("/api/computer/stop", dependencies=local)
     async def stop(computer: Its) -> dict[str, Any]:
-        await asyncio.gather(*(computer.stop_session(row["session"]) for row in computer.active()))
+        await computer.stop_all()
         return {"active": computer.active()}
 
     @app.get("/api/computer/grants", dependencies=local)
@@ -180,7 +181,10 @@ def register_computer_routes(app: FastAPI, require_auth: Callable[..., Any]) -> 
     @app.post("/api/sessions/{session_id}/computer/front", dependencies=[Depends(require_auth), scope("mac_only")])
     async def take_over(session: Session, body: Front, computer: Its) -> dict[str, Any]:
         """Somebody at this Mac gives it to this session, or takes it back."""
-        computer.take_over(session.id, body.app)
+        stopping = body.app is None and session.id in computer.live
+        computer.take_over(session.id, body.app, live=body.live)
+        if stopping:
+            await computer.stop_session(session.id)
         return _shown(computer, session)
 
     @app.put("/api/sessions/{session_id}/computer/allowed/{what}", dependencies=changes)

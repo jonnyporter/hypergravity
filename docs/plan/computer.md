@@ -340,7 +340,7 @@ What the Mac app, the iPhone and `hyg` get from the helper, and what they send. 
 | `GET /api/computer/apps?search=num` | The apps that can be used. Without `search` those that run, with it also others on this Mac | `{"apps": [{"id": "com.example.expenses", "name": "Expenses", "is_running": true}]}` |
 | `GET /api/sessions/{id}/computer?last=200` | Everything beside a session. `last`: how many steps, 0 to 2,000 | The state, `allowed` and `steps` |
 | `PATCH /api/sessions/{id}/computer` with `{"is_on": true}` | The switch of this session alone. It asks first only while the switch for the whole Mac is off. Off ends the work in apps at once, also a script and a question that waits | The state and `allowed` |
-| `POST /api/sessions/{id}/computer/front` with `{"app": "com.example.expenses"}` | Mac only. This session takes over the Mac (Slingshot). `app`: what the person has in front. `null` ends that | The state and `allowed` |
+| `POST /api/sessions/{id}/computer/front` with `{"app": "com.example.expenses", "live": true}` | Mac only. Live Slingshot lasts until Stop or `app: null`. Without `live`, the shortcut points at this app for one message | The state and `allowed` |
 | `PUT /api/sessions/{id}/computer/allowed/{app id}` with `{"until": "session"}` or `"project"` | Allows an app before anybody asks. 404 when it is not there or never offered | The same |
 | `DELETE /api/sessions/{id}/computer/allowed/{what}` | Takes a yes back, however long it was meant for. `what` is percent encoded. A step under way there ends, and the agent does not ask for it again before the next message | The same |
 | `GET /api/sessions/{id}/computer/pictures/{name}` | A picture of a step or a question | JPEG, or 404 when it is not there yet or not any more |
@@ -359,7 +359,7 @@ When the person switches it off, an open question goes away with `approval_cance
 ### The state
 
 ```json
-{"is_there": true, "is_on": true, "is_working": true, "app": {"id": "com.example.expenses", "name": "Expenses"},
+{"is_there": true, "is_on": true, "live": false, "is_working": true, "app": {"id": "com.example.expenses", "name": "Expenses"},
  "now": "Press Send in Expenses?", "waits_for": "yes", "work_list": null,
  "allowed": [{"what": "com.example.expenses", "kind": "app", "name": "Expenses", "line": "Expenses", "until": "session"},
              {"what": "clipboard", "kind": "clipboard", "name": "", "line": "The clipboard", "until": "run"}],
@@ -370,6 +370,7 @@ When the person switches it off, an open question goes away with `approval_cance
 | --- | --- |
 | `is_there` | The part that works in apps is installed. If not, nothing of this is shown but the `text` of `GET /api/computer` |
 | `is_on` | Whether this session may use apps, as "Who may" above says. If not, the agent does not even know that it could |
+| `live` | Whether Slingshot is listening between tasks as well. Older helpers omit it |
 | `is_working` | True from the first step in an app until the work on the message is over |
 | `app` | The app it works in, or worked in last. `null` before the first one |
 | `now` | One line about this moment. The title of the question when it waits for one. Empty when nothing goes on |
@@ -386,7 +387,7 @@ They come over the websocket of the session, like all others.
 
 | Event | When | Example |
 | --- | --- | --- |
-| `computer_changed` | Anything in the state is different. What is allowed may be too, so an open list of it reads `GET ...?last=0` again | `{"type": "computer_changed", "computer": {"is_there": true, "is_on": true, "is_working": true, "app": {"id": "com.example.expenses", "name": "Expenses"}, "now": "Works in Expenses", "waits_for": null, "work_list": null}}` |
+| `computer_changed` | Anything in the state is different. What is allowed may be too, so an open list of it reads `GET ...?last=0` again | `{"type": "computer_changed", "computer": {"is_there": true, "is_on": true, "live": false, "is_working": true, "app": {"id": "com.example.expenses", "name": "Expenses"}, "now": "Works in Expenses", "waits_for": null, "work_list": null}}` |
 | `computer_step` | A step is over, however it ended | `{"type": "computer_step", "step": {"n": 12, ...}}` |
 | `computer_picture` | The picture after a step can be fetched now | `{"type": "computer_picture", "step": 12, "name": "pictures/12-after.jpg"}` |
 | `work_list_updated` | An item or the whole list is different | `{"type": "work_list_updated", "items": [...], "counts": {...}, "words": "1 of 3 done, 2 left"}` |

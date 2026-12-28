@@ -2354,6 +2354,8 @@ def create_app(
                     if delete_tokens.get(session_id) == delete_token:
                         delete_tokens.pop(session_id, None)
                     raise HTTPException(status_code=404, detail="Session not found")
+                # Undo can restore the conversation. It must never restore control of the Mac.
+                request.app.state.computer.take_over(session_id, None)
                 precheck: dict[str, str | None] = {"kept": None, "note": None}
 
                 async def _delayed_purge() -> None:

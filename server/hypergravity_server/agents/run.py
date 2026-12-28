@@ -528,9 +528,10 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         )
         if is_handover_turn:
             body = scrub(body)
+        look = await looking.result() if looking else ""
         if new and (note := turn.apps_note()):
             body = f"{body}\n\n({scrub(note)})"
-            if looking and new[-1].id == history[-1].id and (look := await looking.result()):
+            if look:
                 body = f"{body}\n\n{PROMPT}\n\n{look}"
         if looking:
             await looking.close()
@@ -656,6 +657,8 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             if fresh is None:
                 return
             turn.begins(fresh)
+            if not looking and new and turn.apps_note():
+                looking = FirstLook(runner, fresh, new[-1])
             interrupted, ending = await runner._run_cancellable_step(
                 session_id, run_id, turn.until_plan(prompt(new, before))
             )
@@ -681,6 +684,9 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
                 session_id, run_id, ending.outcome, ending.detail
             ):
                 return
+            if looking:
+                await looking.close()
+                looking = None
             new = await runner._drain_steers(session_id)
             if not new:  # The message was taken back in the meantime.
                 await runner.finish_run(session_id, run_id, "stopped", None)
