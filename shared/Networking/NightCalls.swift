@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 enum NightPath {
     static func segment(_ raw: String) throws -> String {
@@ -38,6 +39,55 @@ enum NightSupport {
             return text
         }
         return Copy.Night.couldNotSave
+    }
+}
+
+@MainActor @Observable
+final class NightComposer {
+    private(set) var saving = false
+    var notice: String?
+    private(set) var failed = false
+
+    static func matches(_ text: String) -> Bool {
+        text.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == Substring(Copy.Night.slashCommand)
+    }
+
+    static func marked(_ text: String) -> String {
+        guard !matches(text) else { return text }
+        var pending = PastedDraft(text)
+        pending.prompt = Copy.Night.slashCommand + " " + pending.prompt
+        return pending.message
+    }
+
+    func queue(_ text: String, project: String?, worker: Worker?, attached: Bool,
+               keys: KeyWatch, client: NightHelper?, accepted: @escaping () -> Void) {
+        guard !saving else { return }
+        failed = true
+        notice = nil
+        let draft = PastedDraft(text)
+        let words = draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = String(words.dropFirst(Self.matches(words) ? Copy.Night.slashCommand.count : 0))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !attached, draft.given.isEmpty, draft.files.isEmpty, !prompt.isEmpty else {
+            notice = Copy.Screen.labelEnterATextTaskWithoutAttachments
+            return
+        }
+        guard let project, !project.isEmpty, !WithoutProject.covers(project) else {
+            notice = Copy.Night.nonGitRefusal
+            return
+        }
+        guard let client else { notice = Copy.Night.couldNotSave; return }
+        guard keys.maySend(prompt) else { return }
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                _ = try await client.addNightTask(.init(project: project, prompt: prompt, worker: worker))
+                accepted()
+                failed = false
+                notice = Copy.Night.addedToTonight
+            } catch { notice = NightSupport.errorMessage(for: error) }
+        }
     }
 }
 

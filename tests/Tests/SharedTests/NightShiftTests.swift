@@ -474,6 +474,58 @@ struct NightShiftLogicTests {
 }
 
 struct NightCallsTests {
+    @MainActor @Test func phoneQueuesOnceAndOnlyClearsAfterAcceptance() async throws {
+        let (client, log) = makeNightClient(port: 19712) { request in
+            if request.url?.path == "/health" {
+                return (200, Data(#"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#.utf8))
+            }
+            return (200, Data(#"{"id":"nt-1","state":"queued"}"#.utf8))
+        }
+        let night = NightComposer()
+        var accepted = 0
+        func submit(_ text: String, attached: Bool = false, project: String? = "/repo") {
+            night.queue(text, project: project, worker: nil, attached: attached, keys: KeyWatch(), client: client) {
+                accepted += 1
+            }
+        }
+        #expect(NightComposer.marked("fix") == "/tonight fix")
+        #expect(NightComposer.marked("/tonight fix") == "/tonight fix")
+        #expect(!NightComposer.matches("/tonightly"))
+        let text = "  /tonight\n fix the tests "
+        #expect(NightComposer.matches(text))
+        submit("/tonight ")
+        submit(text, attached: true)
+        submit(text, project: nil)
+        #expect(night.notice == Copy.Night.nonGitRefusal)
+        #expect(!night.saving)
+        submit(text)
+        submit(text)
+        #expect(accepted == 0)
+        while night.saving { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(accepted == 1)
+        #expect(night.notice == Copy.Night.addedToTonight)
+        let requests = log.snapshot().filter { $0.method == "POST" }
+        #expect(requests.count == 1)
+        #expect(requests.first?.path == "/api/night/tasks")
+        #expect(requests.first?.jsonBody?["prompt"] as? String == "fix the tests")
+        #expect(requests.first?.jsonBody?["project"] as? String == "/repo")
+
+        let (old, _) = makeNightClient(port: 19713) { request in
+            if request.url?.path == "/health" {
+                return (200, Data(#"{"status":"ok","app":"Hypergravity","hostname":"Old","version":"0.9"}"#.utf8))
+            }
+            return (404, Data(#"{"detail":"Not Found"}"#.utf8))
+        }
+        night.queue(text, project: "/repo", worker: nil, attached: false, keys: KeyWatch(), client: old) {
+            accepted += 1
+        }
+        while night.saving { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(accepted == 1)
+        #expect(night.failed)
+        #expect(night.notice == Copy.Night.olderHelper)
+    }
+
+
     @Test func nightAndWeekCallsHitContractRoutesAndHandleOlderHelpers() async throws {
         let port = 19701
         let (client, log) = makeNightClient(port: port) { request in

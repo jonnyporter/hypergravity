@@ -123,6 +123,8 @@ struct ComposerBar: View {
     @ScaledMetric(relativeTo: .subheadline) private var leastName: CGFloat = 84
     /// Looks for keys in the message that is being written.
     @State private var keys = KeyWatch()
+    @State private var night = NightComposer()
+    private var tonight: Bool { NightComposer.matches(chat.draft) }
     @State private var slashSkills: [ToolSkill] = []
     @State private var didLoadSkills = false
     @State private var isLoadingSkills = false
@@ -153,7 +155,7 @@ struct ComposerBar: View {
     }
 
     private var slashItems: [ChatCommand.SlashItem] {
-        guard isCommand else { return [] }
+        guard isCommand, !tonight else { return [] }
         return ChatCommand.matching(
             chat.draft,
             skills: slashSkills,
@@ -177,7 +179,7 @@ struct ComposerBar: View {
 
     private var hasFooter: Bool { canSteer && !isTight }
     private var canSteer: Bool {
-        chat.isWorking && chat.canSend && !isCommand && chat.socket.connectionState.isConnected && chat.socket.waiting.isEmpty
+        chat.isWorking && chat.canSend && !tonight && !isCommand && chat.socket.connectionState.isConnected && chat.socket.waiting.isEmpty
     }
 
     var body: some View {
@@ -185,6 +187,9 @@ struct ComposerBar: View {
         // There is one filled button on the screen, and the next step comes first.
         let isFilled = isTight || row?.filled == nil
         VStack(alignment: .leading, spacing: 0) {
+            if let notice = night.notice {
+                NoticeLine(text: notice, isProblem: night.failed) { night.notice = nil }
+            }
             notices
             if !isTight, let row {
                 WorkRowView(
@@ -736,13 +741,19 @@ struct ComposerBar: View {
     }
 
     private func sendButton(_ isFilled: Bool) -> some View {
-        SendButton(does: button, isFilled: isFilled) {
+        SendButton(does: button, isFilled: isFilled, isForTonight: tonight) {
             switch button {
             case .send: send(nil)
             case .queue: send(.queue)
             case .stop: chat.stop()
             }
         }
+        .contextMenu {
+            if button != .stop {
+                Button(Copy.Night.queueForTonight, systemImage: "moon") { queueTonight() }
+            }
+        }
+        .disabled(night.saving)
         // Keys that send must never stop anybody.
         .keyboardShortcut(button == .send ? KeyboardShortcut(.return, modifiers: .command) : nil)
         .accessibilityHint(button == .queue ? Copy.Screen.labelSendsAfterTheCurrentRunFinishes : "")
@@ -750,13 +761,27 @@ struct ComposerBar: View {
     }
 
     private var button: MessageButton {
-        MessageButton(row: chat.row, hasDraft: chat.hasDraft, canSteer: canSteer)
+        tonight ? .send : MessageButton(row: chat.row, hasDraft: chat.hasDraft, canSteer: canSteer)
     }
 
     // MARK: Actions
 
+    private func queueTonight() {
+        guard chat.canSend, !chat.session.isImportedPhone else { return }
+        // A retry from the key warning must still go to the plan.
+        let text = NightComposer.marked(chat.draft)
+        if chat.draft != text { chat.draft = text }
+        night.queue(text, project: chat.session.hasNoProject ? nil : chat.session.effectiveProjectPath,
+                    worker: chat.session.worker,
+                    attached: !chat.pictures.isEmpty || !chat.pins.isEmpty || chat.voice.state.attachedClip != nil,
+                    keys: keys, client: chat.client) {
+            if chat.draft == text { chat.draft = "" }
+        }
+    }
+
     private func send(_ steer: SteerMode?) {
-        guard !chat.voice.isBusy, !chat.session.isImportedPhone else { return }
+        guard !night.saving, !chat.voice.isBusy, !chat.session.isImportedPhone else { return }
+        if tonight { queueTonight(); return }
         if chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/read" {
             _ = run("/read")
             return
