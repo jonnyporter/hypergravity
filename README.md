@@ -2,7 +2,11 @@
 
 Hypergravity runs coding agents on your Mac and lets you direct the same work from your Mac, iPhone or terminal.
 
+![The start page with the black hole, the message box and Slingshot](docs/look/pages/home.png)
+
 ![A conversation about delivery dates in the Harbor project](docs/pictures/mac.png)
+
+[Every page as it looks today](docs/look/README.md)
 
 - **Catch a misleading pass.** If an agent removes a test assertion, the [test guard](server/tests/test_tests_guard_loop.py) can stop the merge and show which check disappeared.
 - **See what made it into main.** The [Git engine](engine/) follows changes through a merge and can flag lines that go missing in later commits.

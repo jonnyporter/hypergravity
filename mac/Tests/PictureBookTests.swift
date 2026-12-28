@@ -780,7 +780,7 @@ import XCTest
         }
         if readme, let output {
             let pair = HStack(spacing: 32) {
-                shared[2].1.frame(width: 390, height: 760)
+                shared.first { $0.0 == "checks" }?.1.frame(width: 390, height: 760)
                     .background(HG.background).clipShape(RoundedRectangle(cornerRadius: 36))
                     .overlay(RoundedRectangle(cornerRadius: 36).stroke(.gray, lineWidth: 2))
                 VStack(alignment: .leading, spacing: 24) {
