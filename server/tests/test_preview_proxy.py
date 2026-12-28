@@ -63,6 +63,15 @@ def _program(
     )
 
 
+def test_ports_for_programs_skips_agents(tmp_path: Path) -> None:
+    from hypergravity_server.preview.proxy import ports_for_programs
+
+    project = str(tmp_path)
+    agent = _program(55481, project=project, session="s1").model_copy(update={"name": "agy", "command": "agy acp", "is_agent": True})
+    server = _program(5173, project=project, session="s1")
+    assert ports_for_programs([agent, server], project, session_id="s1") == [5173]
+
+
 class FakeProjects:
     def __init__(self, programs: list[Program] | None = None) -> None:
         self.programs = list(programs or [])

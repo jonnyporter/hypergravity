@@ -64,7 +64,7 @@ struct ProcessSafetyTests {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("deckel-classify-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("node_modules/.bin"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        for (name, label, isAgent) in [("node_modules/.bin/vite", "vite", false), ("aider", "aider", true), ("claude", "claude", true)] {
+        for (name, label, isAgent) in [("node_modules/.bin/vite", "vite", false), ("aider", "aider", true), ("claude", "claude", true), ("agy", "agy", true)] {
             let script = folder.appendingPathComponent(name)
             try Data("import time\ntime.sleep(30)\n".utf8).write(to: script)
             let child = try start("/usr/bin/python3", [script.path])

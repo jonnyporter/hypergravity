@@ -130,14 +130,6 @@ struct ConversationView: View {
                     guard status.isSupported, !Task.isCancelled, window.sessionID == session.id else { return }
                     if let info = status.value {
                         conversation.previewInfo = info
-                        if window.openApproval == nil, let port = conversation.newPreviewPort(info), conversation.previewURL == nil {
-                            if let url = info.url, URL(string: url)?.port == port {
-                                conversation.previewURL = url
-                            } else {
-                                conversation.previewURL = "http://127.0.0.1:\(port)/"
-                            }
-                            window.open(.preview)
-                        }
                     }
                 } catch { if error.isCancellation { return } }
                 try? await Task.sleep(for: .seconds(5))

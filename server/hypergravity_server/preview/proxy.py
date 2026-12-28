@@ -137,7 +137,7 @@ def ports_for_programs(
     resolved = os.path.realpath(project)
     found: set[int] = set()
     for program in programs:
-        if os.path.realpath(program.project) != resolved:
+        if program.is_agent or os.path.realpath(program.project) != resolved:
             continue
         if not include_all_sessions and program.session not in (None, session_id):
             continue
