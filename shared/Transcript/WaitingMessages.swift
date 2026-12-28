@@ -84,11 +84,13 @@ private struct WaitingRow: View {
         VStack(alignment: .leading, spacing: 6) {
             if let worker = row.worker { Text(verbatim: worker.chip).type(Sized.note) }
             Text(verbatim: reason).foregroundStyle(HG.muted)
-            if let images = row.images {
-                HStack {
-                    ForEach(images.indices, id: \.self) { index in
-                        OpenPicture(all: images.map(PictureSource.dataURL), index: index) {
-                            AttachedPicture(dataURL: images[index], width: 56, height: 44)
+            if let images = row.images, !images.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(images.indices, id: \.self) { index in
+                            OpenPicture(all: images.map(PictureSource.dataURL), index: index) {
+                                AttachedPicture(dataURL: images[index], width: 56, height: 44)
+                            }
                         }
                     }
                 }

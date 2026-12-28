@@ -28,13 +28,16 @@ enum PictureFiles {
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
             return pictures.map { _ in nil }
         }
-        return pictures.enumerated().map { index, picture in
+        let files: [URL?] = pictures.enumerated().map { index, picture in
             guard let data = picture.bytes, let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let kind = CGImageSourceGetType(source) as String?, let ending = UTType(kind)?.preferredFilenameExtension
+                  CGImageSourceGetCount(source) > 0, let kind = CGImageSourceGetType(source) as String?,
+                  let ending = UTType(kind)?.preferredFilenameExtension
             else { return nil }
             let file = folder.appendingPathComponent("\(Copy.Screen.labelImage2) \(index + 1)").appendingPathExtension(ending)
             return (try? data.write(to: file, options: .atomic)) == nil ? nil : file
         }
+        if files.allSatisfy({ $0 == nil }) { try? FileManager.default.removeItem(at: folder) }
+        return files
     }
 
     /// Takes away the folder that `write` made for them.
@@ -44,6 +47,25 @@ enum PictureFiles {
     }
 }
 
+/// Keep the originals until the preview closes, including when its message goes away.
+final class PicturePreview: Sendable {
+    let files: [URL]
+    let selected: URL
+
+    init?(_ pictures: [PictureSource], index: Int, in place: URL = PictureFiles.place) {
+        guard pictures.indices.contains(index) else { return nil }
+        let made = PictureFiles.write(pictures, to: place)
+        files = made.compactMap { $0 }
+        guard let file = made[index] else {
+            PictureFiles.remove(files)
+            return nil
+        }
+        selected = file
+    }
+
+    deinit { PictureFiles.remove(files) }
+}
+
 /// Opens large when somebody taps it: to look closely, to share it, and to go through the others beside it.
 struct OpenPicture<Small: View>: View {
     let all: [PictureSource]
@@ -51,36 +73,89 @@ struct OpenPicture<Small: View>: View {
     @ViewBuilder let small: Small
 
     @State private var shown: URL?
-    @State private var files: [URL] = []
-    @State private var isOpening = false
+    @State private var preview: PicturePreview?
+    @State private var opening: Task<Void, Never>?
+    @State private var failed = false
 
     var body: some View {
         Button(action: open) { small.contentShape(Rectangle()) }
             .buttonStyle(.plain)
             .overlay {
-                if isOpening { ProgressView().accessibilityLabel(Copy.Docs.loadingPreview) }
+                if opening != nil { ProgressView().accessibilityLabel(Copy.Docs.loadingPreview) }
             }
-            .quickLookPreview($shown, in: files)
-            .onChange(of: shown) { before, now in
-                guard before != nil, now == nil else { return }
-                PictureFiles.remove(files)
-                files = []
+            .quickLookPreview($shown, in: preview?.files ?? [])
+            .onChange(of: shown) { _, now in
+                if now == nil { preview = nil }
             }
+            .onDisappear(perform: cancel)
+            .onChange(of: all) { cancel() }
+            .alert(Copy.Screen.labelCouldnTReadThisImage, isPresented: $failed) {}
+            .accessibilityValue(all.count > 1 ? Copy.Screen.labelOf2("\(index + 1)", "\(all.count)") : "")
             .accessibilityHint(Copy.Screen.opensLarge)
     }
 
+    private func cancel() {
+        opening?.cancel()
+        opening = nil
+    }
+
     private func open() {
-        guard !isOpening, shown == nil else { return }
-        isOpening = true
-        Task {
-            let all = all
-            let made = await Task.detached(priority: .userInitiated) { PictureFiles.write(all) }.value
-            isOpening = false
-            files = made.compactMap { $0 }
-            // One that can't be read has no large view, and the others have.
-            shown = made.indices.contains(index) ? made[index] : nil
-            if shown == nil { PictureFiles.remove(files) }
+        guard opening == nil, shown == nil else { return }
+        opening = Task {
+            let made = await Task.detached(priority: .userInitiated) { [all, index] in
+                PicturePreview(all, index: index)
+            }.value
+            guard !Task.isCancelled else { return }
+            opening = nil
+            guard let made else { failed = true; return }
+            preview = made
+            shown = made.selected
         }
+    }
+}
+
+/// Opening or removing a second copy should act on that copy.
+struct DraftPictures: View {
+    @Binding var pictures: [String]
+    var adding = false
+
+    var body: some View {
+        let all = pictures.map(PictureSource.dataURL)
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
+                ForEach(Array(pictures.enumerated()), id: \.offset) { index, picture in
+                    OpenPicture(all: all, index: index) {
+                        #if os(macOS)
+                        AttachedPicture(dataURL: picture, width: 76, height: 58)
+                        #else
+                        AttachedPicture(dataURL: picture, width: 84, height: 60)
+                        #endif
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        Button { remove(picture, at: index) } label: {
+                            RemoveMark()
+                                #if os(iOS)
+                                .frame(width: 44, height: 44, alignment: .topTrailing)
+                                .contentShape(Rectangle())
+                                #endif
+                        }
+                        .buttonStyle(.plain)
+                        .offset(x: 6, y: -6)
+                        .accessibilityLabel(Copy.Screen.labelRemoveImage2("\(index + 1)"))
+                    }
+                }
+                if adding {
+                    StatusMark(kind: .working, size: 18).frame(width: 72, height: 56).accessibilityLabel(Copy.Box.addingPicture)
+                }
+            }
+            .padding([.top, .trailing], 6)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    func remove(_ picture: String, at index: Int) {
+        guard pictures.indices.contains(index), pictures[index] == picture else { return }
+        pictures.remove(at: index)
     }
 }
 
@@ -92,50 +167,32 @@ struct MessagePictures: View {
     var body: some View {
         let all = pictures.map(PictureSource.dataURL)
         if pictures.count == 1 {
-            OpenPicture(all: all) { WholePicture(dataURL: pictures[0], maxWidth: min(maxWidth, 260), maxHeight: 300) }
+            let size = PictureShape.fitting(PictureShape.size(of: pictures[0]), width: min(maxWidth, 260), height: 300)
+            OpenPicture(all: all) {
+                AttachedPicture(dataURL: pictures[0], width: size.width, height: size.height, style: .whole)
+            }
         } else {
             // Four stand as a square, so that none is left over in a row of its own.
             let columns = [2, 4].contains(pictures.count) ? 2 : 3
-            let side = min((maxWidth - 8 * CGFloat(columns - 1)) / CGFloat(columns), columns == 2 ? 132 : 104)
-            VStack(alignment: .trailing, spacing: 8) {
+            let side: CGFloat = columns == 2 ? 132 : 104
+            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                 ForEach(Array(stride(from: 0, to: pictures.count, by: columns)), id: \.self) { start in
-                    HStack(spacing: 8) {
-                        ForEach(start..<min(start + columns, pictures.count), id: \.self) { index in
-                            OpenPicture(all: all, index: index) { AttachedPicture(dataURL: pictures[index], width: side, height: side) }
+                    GridRow {
+                        let end = min(start + columns, pictures.count)
+                        ForEach((end - columns)..<end, id: \.self) { index in
+                            if index < start {
+                                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                            } else {
+                                OpenPicture(all: all, index: index) {
+                                    AttachedPicture(dataURL: pictures[index], width: side, height: side, style: .square)
+                                }
+                            }
                         }
                     }
                 }
             }
+            .frame(maxWidth: min(maxWidth, (side + 8) * CGFloat(columns) - 8), alignment: .trailing)
         }
-    }
-}
-
-/// A whole picture in its own shape, never cut off.
-private struct WholePicture: View {
-    let dataURL: String
-    let maxWidth: CGFloat
-    let maxHeight: CGFloat
-
-    @Environment(\.displayScale) private var displayScale
-    @State private var image: PlatformImage?
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14)
-        // Its size is known before it is drawn, so the conversation doesn't jump.
-        let size = PictureShape.fitting(PictureShape.size(of: dataURL), width: maxWidth, height: maxHeight)
-        ZStack {
-            HG.code
-            if let image { Image(platformImage: image).resizable().scaledToFit() }
-        }
-        .frame(width: size.width, height: size.height)
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(HG.rule, lineWidth: 1) }
-        .task(id: dataURL) {
-            let most = Int(max(size.width, size.height) * displayScale)
-            let decoded = await ImageEncodingHelper.decodeThumbnailOffMain(from: dataURL, maxPixelSize: most)
-            if !Task.isCancelled { image = decoded }
-        }
-        .accessibilityLabel(Copy.Screen.labelAttachedImage)
     }
 }
 

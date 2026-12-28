@@ -561,30 +561,7 @@ struct ComposerBar: View {
     }
 
     private var pictures: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 10) {
-                ForEach(chat.pictures, id: \.self) { picture in
-                    OpenPicture(all: chat.pictures.map(PictureSource.dataURL), index: chat.pictures.firstIndex(of: picture) ?? 0) {
-                        AttachedPicture(dataURL: picture, width: 72, height: 56)
-                    }
-                        .overlay(alignment: .topTrailing) {
-                            Button { chat.pictures.removeAll { $0 == picture } } label: {
-                                RemoveMark()
-                                    .frame(width: 44, height: 44, alignment: .topTrailing)
-                                    .padding(4)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Copy.Screen.labelRemoveImage)
-                        }
-                }
-                if chat.isAddingPictures {
-                    StatusMark(kind: .working, size: 18).frame(width: 72, height: 56).accessibilityLabel(Copy.Box.addingPicture)
-                }
-            }
-        }
-        .scrollIndicators(.hidden)
-        .padding(.bottom, 12)
+        DraftPictures(pictures: chat.socket.firstWords.inBox($chat.pictures), adding: chat.isAddingPictures).padding(.bottom, 12)
     }
 
     @State private var editor = PromptEditor()

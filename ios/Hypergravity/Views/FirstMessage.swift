@@ -323,30 +323,7 @@ struct FirstMessage<More: View>: View {
     }
 
     private var pictures: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 10) {
-                ForEach(draft.pictures, id: \.self) { picture in
-                    OpenPicture(all: draft.pictures.map(PictureSource.dataURL), index: draft.pictures.firstIndex(of: picture) ?? 0) {
-                        AttachedPicture(dataURL: picture, width: 72, height: 56)
-                    }
-                        .overlay(alignment: .topTrailing) {
-                            Button { draft.pictures.removeAll { $0 == picture } } label: {
-                                RemoveMark()
-                                    .frame(width: 44, height: 44, alignment: .topTrailing)
-                                    .padding(4)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Copy.Screen.labelRemoveImage)
-                        }
-                }
-                if isAddingPictures {
-                    StatusMark(kind: .working, size: 18).frame(width: 72, height: 56).accessibilityLabel(Copy.Box.addingPicture)
-                }
-            }
-        }
-        .scrollIndicators(.hidden)
-        .padding(.bottom, 12)
+        DraftPictures(pictures: said.inBox($draft.pictures), adding: isAddingPictures).padding(.bottom, 12)
     }
 
     private var ordinaryAttach: some View {

@@ -83,7 +83,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
                 }
                 .padding(.bottom, 8)
             }
-            if !pictures.isEmpty { pictureRow.padding(.bottom, 12) }
+            if !pictures.isEmpty { DraftPictures(pictures: $pictures).padding(.bottom, 12) }
             if let attachments, !attachments.wrappedValue.isEmpty {
                 attachmentRow(attachments).padding(.bottom, 12)
             }
@@ -380,27 +380,6 @@ struct MessageBox<Choices: View, Actions: View>: View {
             chipIDs.append()
             attachments.wrappedValue.append(result.attachment)
         }
-    }
-
-    private var pictureRow: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 10) {
-                ForEach(Array(pictures.enumerated()), id: \.element) { index, picture in
-                    OpenPicture(all: pictures.map(PictureSource.dataURL), index: index) { AttachedPicture(dataURL: picture, width: 76, height: 58) }
-                        .overlay(alignment: .topTrailing) {
-                            Button { pictures.remove(at: index) } label: {
-                                RemoveMark()
-                            }
-                            .buttonStyle(.row)
-                            .offset(x: 6, y: -6)
-                            .accessibilityLabel(Copy.Screen.labelRemoveImage2("\(index + 1)"))
-                        }
-                }
-            }
-            .padding(.top, 6)
-            .padding(.trailing, 8)
-        }
-        .scrollIndicators(.hidden)
     }
 
     // MARK: - Pictures and files

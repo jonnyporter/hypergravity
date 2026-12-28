@@ -14,6 +14,50 @@ extension PictureBookTests {
         }
     }
 
+    func testPicturesFitAConversation() throws {
+        try Self.registerFonts()
+        let picture = try pictureURL()
+        for count in [1, 2, 3, 4, 5, 20] {
+            let row = MessagePictures(pictures: Array(repeating: picture, count: count))
+            let measured = NSHostingController(rootView: row).sizeThatFits(in: CGSize(width: 260, height: 1800))
+            XCTAssertLessThanOrEqual(measured.width, 260, "\(count) pictures")
+            XCTAssertGreaterThanOrEqual(measured.height, 44)
+        }
+    }
+
+    func testPictures() async throws {
+        guard let path = ProcessInfo.processInfo.environment["HG_NEW_PICTURES"] else { return }
+        try Self.registerFonts()
+        let picture = try pictureURL()
+        let preview = try XCTUnwrap(PicturePreview([.dataURL(picture)], index: 0, in: URL(fileURLWithPath: path)))
+        let original = try XCTUnwrap(NSImage(contentsOf: preview.selected))
+        for phone in [true, false] {
+            try drawPage("original", phone: phone) {
+                Image(nsImage: original).resizable().scaledToFit().padding()
+            }
+            try await drawPictures(phone: phone) {
+                VStack(alignment: .trailing, spacing: 18) {
+                    OwnMessage(text: "", pictures: [picture, picture, picture])
+                    OwnMessage(text: "", pictures: [picture, picture, picture, picture])
+                    MessagePictures(pictures: ["data:image/png;base64,bm8="], maxWidth: 130)
+                }
+                .padding(.horizontal, 20)
+            }
+        }
+    }
+
+    private func pictureURL() throws -> String {
+        let content = VStack(alignment: .leading) {
+            Text("December").type(.label)
+            Text("28").type(.headline)
+        }
+        .padding(.horizontal, 50).padding(.vertical, 12)
+        .background(HG.accentSoft).foregroundStyle(HG.ink).environment(\.colorScheme, .dark)
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: content).cgImage))
+        let bytes = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        return "data:image/png;base64," + bytes.base64EncodedString()
+    }
+
     func testScreenSizes() throws {
         guard ProcessInfo.processInfo.environment["HG_NEW_PICTURES"] != nil else { return }
         try Self.registerFonts()
@@ -47,5 +91,39 @@ extension PictureBookTests {
                           missing: ["screen"], persistent: true, busy: false, failed: false, unavailable: false,
                           change: { _ in }, ask: { _ in }).frame(width: 500)
         }
+    }
+}
+
+@MainActor
+private func drawPictures<V: View>(phone: Bool, @ViewBuilder page: () -> V) async throws {
+    guard let path = ProcessInfo.processInfo.environment["HG_NEW_PICTURES"] else { return }
+    let large = ProcessInfo.processInfo.environment["HG_BOOK_VARIANT"] == "large"
+    let sizes = phone ? [(320, 568), (390, 844)] : [(820, 640), (1440, 900)]
+    for (width, height) in sizes {
+        let content = page()
+            .environment(\.colorScheme, .dark).environment(\.displayScale, 1)
+            .dynamicTypeSize(large ? .accessibility5 : .large)
+            .frame(width: CGFloat(width), height: CGFloat(height))
+            .background(HG.raised)
+        let controller = NSHostingController(rootView: content)
+        let host = controller.view
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        host.layoutSubtreeIfNeeded()
+        let surface = NSWindow(contentRect: host.bounds, styleMask: .borderless, backing: .buffered, defer: true)
+        surface.contentViewController = controller
+        defer { surface.contentViewController = nil }
+        controller.viewWillAppear()
+        host.layoutSubtreeIfNeeded()
+        controller.viewDidAppear()
+        try await Task.sleep(for: .milliseconds(300))
+        host.layoutSubtreeIfNeeded()
+        XCTAssertFalse(surface.isVisible)
+        let image = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        host.cacheDisplay(in: host.bounds, to: image)
+        let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+        try data.write(to: URL(fileURLWithPath: path).appending(path: "pictures-\(width).png"))
     }
 }
