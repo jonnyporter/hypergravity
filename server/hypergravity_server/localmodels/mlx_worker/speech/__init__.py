@@ -263,6 +263,17 @@ _THINKERS: dict[str, dict[str, Any]] = {
 }
 
 
+def end_thought(style: str) -> str:
+    """Finish this thought and leave the model free to speak or call a tool."""
+    if style == "muse":
+        return "<|eom|><|start|>assistant"
+    if style == "harmony":
+        return "<|end|><|start|>assistant"
+    if style == "inkling":
+        return "<|end_message|><|message_model|>"
+    return _THINKERS.get(style, {}).get("close_think", "\n</think>\n\n")
+
+
 class Speech:
     """Tells apart what a model writes: thoughts, text, and calls with their arguments as JSON."""
 

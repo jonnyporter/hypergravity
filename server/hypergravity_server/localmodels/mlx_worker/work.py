@@ -7,15 +7,17 @@ import json
 import re
 import shutil
 import time
-from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Generator, Iterable
+from contextlib import closing
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
 from .drafts import Costs, Guesser, Lookup, ProjectIndex, ProjectMatcher
 from .kept import Kept, Talk, places
-from .prompt import Message, Piece, Refused, Said, Template, Unreadable, common, whole, without_pictures
-from .speech import Speech
+from .prompt import Message, Piece, Refused, Said, Template, Unreadable, common, shared, whole, without_pictures
+from .prose import Prose
+from .speech import Speech, end_thought
 from .speech.check import valid
 from .speech.stream import parameters
 from .wire import Wire
@@ -62,7 +64,7 @@ class Writing(Protocol):
     guessed: int
     steps: int
 
-    def run(self) -> Iterator[list[int]]: ...
+    def run(self) -> Generator[list[int], None, None]: ...
 
 
 @dataclass(frozen=True)
@@ -178,17 +180,13 @@ class Worker:
             order.get("temperature", 0.0), self._known.top_p, self._known.top_k, order.get("seed", 0),
             self._known.rules(tools, opened.begun) if self._known.rules and tools else None,
         )
-        writing = self._brain.write(talk.state, first, how)
-        written = self._write(order, opened, how, writing)
-        ended = bool(written) and written[-1] in how.ends
+        result = self._write(order, opened, how, first)
         return {
-            "why": "stop" if ended else "stopped" if how.stopped() else "length",
-            "kept": kept, "read": len(tokens) - kept, "read_seconds": round(halfway - began, 3),
-            "written": len(written), "write_seconds": round(time.monotonic() - halfway, 3),
-            "guessed": writing.guessed, "steps": writing.steps,
+            **result, "kept": kept, "read": len(tokens) - kept, "read_seconds": round(halfway - began, 3),
+            "write_seconds": round(time.monotonic() - halfway, 3),
         }
 
-    def _write(self, order: Order, opened: Opened, how: How, writing: Writing) -> list[int]:
+    def _write(self, order: Order, opened: Opened, how: How, first: Any) -> dict[str, Any]:
         talk = opened.talk
         tools = order.get("tools")
         speech, reader = Speech(self._known.style, tools, opened.begun), self._tokens.reader()
@@ -200,10 +198,19 @@ class Worker:
         # Files and commands have live previews. Hold structured arguments
         # until checked, and keep subsequent calls in their original order.
         shown = 0
+        prose = Prose("")
+
+        def say(kind: str, text: str) -> None:
+            if text:
+                setattr(said, kind, getattr(said, kind) + text)
+                self._wire.say(order, event=kind, text=text)
 
         def tell(events: Iterable[tuple[Any, ...]]) -> None:
-            nonlocal shown
+            nonlocal shown, prose
             for kind, *rest in events:
+                if kind != prose.kind and prose.kind:
+                    say(prose.kind, prose.flush())
+                    prose = Prose("")
                 if kind == "call":
                     index, name = rest
                     if name not in schemas:
@@ -220,28 +227,72 @@ class Worker:
                     if index < shown:
                         self._wire.say(order, event="arguments", index=index, text=part)
                 else:
-                    setattr(said, kind, getattr(said, kind) + rest[0])
-                    self._wire.say(order, event=kind, text=rest[0])
+                    if not prose.kind:
+                        prose = Prose(kind)
+                    say(kind, prose.feed(rest[0]))
+                    if prose.cut:
+                        # The parser may also have kept space or part of a mark.
+                        end = written.text.rfind(rest[0]) + len(rest[0])
+                        written.text = written.text[:end - prose.cut]
+                        return
 
+        guessed = steps = count = 0
+        resumed = False
         try:
-            for new in writing.run():
-                for token in new:
-                    written.tokens.append(token)
-                    if text := reader(token):
-                        written.text += text
-                        whole = len(written.tokens)
-                        if token not in how.ends:
-                            tell(speech.feed(text))
-                self._take_hint(order, talk)
-            tell(speech.end(cut=how.stopped()))
+            while True:
+                writing = self._brain.write(talk.state, first, how)
+                with closing(writing.run()) as chunks:
+                    for new in chunks:
+                        count += len(new)
+                        for token in new:
+                            written.tokens.append(token)
+                            if text := reader(token):
+                                written.text += text
+                                whole = len(written.tokens)
+                                if token not in how.ends:
+                                    tell(speech.feed(text))
+                                    if prose.cut:
+                                        break
+                        if prose.cut:
+                            break
+                        self._take_hint(order, talk)
+                guessed += writing.guessed
+                steps += writing.steps
+                if not prose.cut:
+                    tell(speech.end(cut=how.stopped()))
+                if not prose.cut:
+                    say(prose.kind, prose.flush())
+                    ended = bool(written.tokens) and written.tokens[-1] in how.ends
+                    break
+
+                if how.stopped():
+                    raise Stopped
+                again = None
+                if prose.kind == "thought" and not resumed:
+                    close = end_thought(self._known.style)
+                    again = self._resume(order, opened, how, written, close)
+                if again is None:
+                    self._forget(order)
+                    note = "I started repeating myself, so I stopped."  # words: draft
+                    say("text", ("\n\n" if said.text else "") + note)
+                    ended = True
+                    break
+                first, how = again
+                resumed, whole = True, len(written.tokens)
+                prose, reader = Prose(""), self._tokens.reader()
+                speech.feed(close)
+
             if said.calls and not how.stopped():
-                if written.tokens[-1] not in how.ends or any(not valid(raw, schemas[name]) for name, raw in said.calls):
+                if not ended or any(not valid(raw, schemas[name]) for name, raw in said.calls):
                     raise Refused("The model could not complete a valid tool call.")  # words: draft
                 for index, (name, raw) in enumerate(said.calls[shown:], shown):
                     self._wire.say(order, event="call", index=index, name=name)
                     self._wire.say(order, event="arguments", index=index, text=raw)
-            return list(written.tokens)
-        except Refused:
+            return {
+                "why": "stop" if ended else "stopped" if how.stopped() else "length",
+                "written": count, "guessed": guessed, "steps": steps,
+            }
+        except (Refused, Stopped):
             # A rejected token can leave a speculative step ahead of the text.
             self._forget(order)
             raise
@@ -249,6 +300,27 @@ class Worker:
             talk.looked = len(opened.tokens) + len(written.tokens)
             # Half a letter at the end has no text, and so it is not there.
             del written.tokens[whole:]
+
+    def _resume(
+        self, order: Order, opened: Opened, how: How, written: Piece, close: str,
+    ) -> tuple[Any, How] | None:
+        """Go back before the copies, including in the model's memory and its guesses."""
+        talk, tools = opened.talk, order.get("tools")
+        kept, ending = self._tokens.encode(written.text), self._tokens.encode(close)
+        if len(kept) + len(ending) >= how.most:
+            return None
+        talk.go_back(*talk.reach(len(opened.tokens) + shared(written.tokens, kept)))
+        written.tokens = kept + ending
+        written.text += close
+        tokens = opened.tokens + written.tokens
+        talk.lookup, talk.looked, talk.files = Lookup(), 0, set()
+        self._look_into(talk, tokens, 0, order["messages"])
+        first = self._read(order, Opened(talk, tokens, ()), how.stopped)
+        return first, replace(
+            how, most=how.most - len(written.tokens),
+            guesser=Guesser(talk.lookup, self._costs, self._brain.helper_most, on=order.get("guess", True)),
+            rules=self._known.rules(tools, close) if self._known.rules and tools else None,
+        )
 
     def _ahead(self, order: Order) -> dict[str, Any]:
         """Reads what is sure to come, while nobody waits for anything."""

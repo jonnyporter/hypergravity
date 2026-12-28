@@ -652,3 +652,119 @@ def test_valid_calls_keep_their_order_and_free_text_without_a_grammar() -> None:
     assert [(call["name"], json.loads(call["arguments"])) for call in functions] == [
         ("app_write", {"text": "a!b"}), ("app_press", {"times": 2, "stakes": "changes_setting"}), ("read_file", {"path": "x"}),
     ]
+
+
+_WISH = [SYSTEM, {"role": "user", "content": "Check the colours."}]
+_CYCLE = 'The wish says "Show the colours." Check the toggle. Is it already on? '
+
+
+@pytest.mark.parametrize("sums_up", [False, True])
+def test_end_a_looping_thought_then_call_and_read_the_result(sums_up: bool, tmp_path: Path) -> None:
+    kept = "I need the file. " + _CYCLE.strip()
+    prompts: list[str] = []
+
+    def rule(prompt: str) -> str:
+        prompts.append(prompt)
+        if "<|im_start|>tool" in prompt:
+            return "Now I know.\n</think>\n\nBlue.<|im_end|>"
+        if prompt.endswith("</think>\n\n"):
+            return "<tool_call>\n<function=read_file>\n<parameter=path>\npaint\n</parameter>\n</function>\n</tool_call><|im_end|>"
+        return "I need the file. " + _CYCLE * 50
+
+    bench = Bench(rule, sums_up=sums_up)
+    events = bench.answer(_WISH)
+    reply = message_of(events)
+    assert events[-1]["why"] == "stop"
+    assert reply["reasoning_content"] == kept
+    assert json.loads(reply["tool_calls"][0]["function"]["arguments"]) == {"path": "paint"}
+    assert prompts[1] == prompts[0] + kept + "\n</think>\n\n"
+    file = str(tmp_path / "state")
+    assert bench.do({"do": "save", "file": file})[-1]["why"] == "stop"
+    other = Bench(rule, sums_up=sums_up)
+    other.brain.words = other.worker._tokens = bench.words
+    assert other.do({"do": "restore", "file": file})[-1]["why"] == "stop"
+    events = other.answer([*_WISH, reply, {"role": "tool", "content": "blue"}])
+    assert message_of(events)["content"] == "Blue."
+    assert prompts[2].count(_CYCLE.strip()) == 1
+
+
+@pytest.mark.parametrize(("style", "opened", "close", "answer"), [
+    *((style, "<think>", "\n</think>\n\n", "") for style in
+      ("plain", "json", "qwen", "glm", "kimi", "deepseek", "minimax")),
+    ("mistral", "[THINK]", "[/THINK]", ""),
+    ("gemma", "<|channel>thought", "<channel|>", ""),
+    ("inkling", "<|message_model|><|content_thinking|>", "<|end_message|><|message_model|>", "<|content_text|>"),
+    ("muse", "<|start|>assistant to=self<|message|>", "<|eom|><|start|>assistant", " to=user<|message|>"),
+    ("harmony", "<|start|>assistant<|channel|>analysis<|message|>", "<|end|><|start|>assistant", "<|channel|>final<|message|>"),
+])
+def test_a_loop_yields_to_an_answer_in_each_family(style: str, opened: str, close: str, answer: str) -> None:
+    class ChatOf(Chat):
+        def text(self, messages: Any, tools: Any, settings: Any, answer: bool = True) -> str:
+            return "Question." + (opened if answer else "")
+
+    def rule(prompt: str) -> str:
+        return answer + "Blue.<|im_end|>" if prompt.endswith(close) else _CYCLE * 20
+
+    bench = Bench(rule)
+    bench.worker._known = replace(bench.worker._known, template=ChatOf(), style=style)  # type: ignore[arg-type]
+    events = bench.answer(_WISH)
+    reply = message_of(events)
+    assert events[-1]["why"] == "stop"
+    assert reply["reasoning_content"] == _CYCLE.strip()
+    assert reply["content"] == "Blue."
+
+
+@pytest.mark.parametrize("first_thought", [True, False])
+def test_repeated_answer_ends_with_a_sentence_even_after_a_loop(first_thought: bool) -> None:
+    def rule(prompt: str) -> str:
+        if prompt.endswith("</think>\n\n"):
+            return _CYCLE * 50
+        return ("" if first_thought else "Done.\n</think>\n\n") + _CYCLE * 50
+
+    bench = Bench(rule)
+    events = bench.answer(_WISH)
+    assert events[-1]["why"] == "stop"
+    assert message_of(events)["content"] == _CYCLE.strip() + "\n\nI started repeating myself, so I stopped."
+    assert bench.do({"do": "save", "file": ""})[-1]["why"] == "missing"
+
+
+@pytest.mark.parametrize("line", [
+    "    Repeat this whole sentence.",
+    "- Repeat this whole sentence.",
+    "| Repeat this whole sentence. | Again. |",
+    'print("Repeat this whole sentence.")',
+    "A\tRepeat this whole sentence.",
+    "Repeat this whole sentence.\nMore to come.",
+])
+def test_leave_the_whole_file_in_code_and_in_a_call(line: str) -> None:
+    body = "\n".join([line] * 300)
+    text = f"```text\n{body}\n```" if "\n" in line else body
+    raw = f"OK.\n</think>\n\n{text}\n<tool_call>\n<function=read_file>\n<parameter=path>\n{body}\n</parameter>\n</function>\n</tool_call><|im_end|>"
+    events = Bench(lambda _: raw, context=60000).answer(_WISH)
+    reply = message_of(events)
+    assert events[-1]["why"] == "stop"
+    assert reply["content"] == text.strip()
+    assert json.loads(reply["tool_calls"][0]["function"]["arguments"]) == {"path": body}
+
+
+def test_a_second_loop_in_a_reopened_thought_stops() -> None:
+    prompts: list[str] = []
+
+    def rule(prompt: str) -> str:
+        prompts.append(prompt)
+        return "<|channel>thought\n" + _CYCLE * 20
+
+    bench = Bench(rule)
+    bench.worker._known = replace(bench.worker._known, style="gemma")
+    events = bench.answer(_WISH)
+    assert len(prompts) == 2
+    assert events[-1]["why"] == "stop"
+    assert message_of(events)["content"] == "I started repeating myself, so I stopped."
+
+
+def test_similar_lines_short_refrains_and_false_starts_survive() -> None:
+    text = _CYCLE * 2 + "The wish says something else.\n"
+    text += "".join(f"Item {i} is on. This is the same note.\n" for i in range(300))
+    text += "Blue. Blue. Blue. A different colour."
+    events = Bench(lambda _: "OK.\n</think>\n\n" + text + "<|im_end|>", context=30000).answer(_WISH)
+    assert message_of(events)["content"] == text
