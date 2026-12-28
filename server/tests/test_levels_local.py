@@ -342,16 +342,11 @@ def test_render_and_parse_empty_think_with_jinja() -> None:
         assert sp.feed("42.") + sp.end() == [("text", "42.")], style
 
 
-def test_only_live_work_has_a_thought_limit(tmp_path: Path) -> None:
+def test_no_thought_is_cut_short_yet(tmp_path: Path) -> None:
     engine = MlxEngine(tmp_path, Found(str(tmp_path), "mlx"), 4096, base=tmp_path)
     engine._template = SWITCH_ONLY
-    user = {"role": "user", "content": LIVE}
-    live = engine._to_read([{"role": "system", "content": LIVE}, user], None, "low")
-    assert live["thought_limit"] == 600
-    assert live["settings"] == {"enable_thinking": True}
-    assert "thought_limit" not in engine._to_read([user], None, "low")
-    ordinary = engine._to_read([{"role": "system", "content": "Notes\n" + LIVE}, user], None, "low")
-    assert "thought_limit" not in ordinary
+    live = engine._to_read([{"role": "system", "content": LIVE}, {"role": "user", "content": "Go."}], None, "low")
+    assert "thought_limit" not in live and live["settings"] == {"enable_thinking": True}
 
 
 # --- Discovery, ModelInfo, and cache migration --------------------------------------------------
