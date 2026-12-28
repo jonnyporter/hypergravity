@@ -41,42 +41,98 @@ struct ComputerSwitchRows: View {
 }
 
 /// A question about work in another app, with everything that a yes would do.
+extension ComputerQuestion {
+    var reviewLines: [(name: String, value: String)] {
+        func rank(_ name: String) -> Int {
+            switch name.lowercased().trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ":"))) {
+            case "to", "cc", "bcc", "recipient", "payee", "email", "name", "an", "empfänger": 0
+            case "amount", "total", "price", "sum", "betrag", "summe": 1
+            case "subject", "item", "description", "betreff", "message", "body": 2
+            default: 3
+            }
+        }
+        return lines.sorted { rank($0.name) < rank($1.name) }
+    }
+}
+
 struct ComputerCard: View {
     let approval: ApprovalRequest
     let question: ComputerQuestion
     @ObservedObject var socket: SessionSocket
     let onDecide: (ApprovalDecision) -> Void
     var compact = false
+    var still = false
+    var issue: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     // A button that has just appeared is not pressed by a click meant for something else.
     @State var isReady = false
 
     var body: some View {
         let standing = ComputerStanding(shown: approval, pending: socket.pendingApprovals)
-        VStack(alignment: .leading, spacing: 10) {
-            Text(question.title).type(compact ? .name : .headline).foregroundStyle(HG.ink).accessibilityAddTraits(.isHeader)
-            if !question.text.isEmpty { Text(question.text).type(.macRow).foregroundStyle(HG.muted) }
-            if !question.window.isEmpty { Text(question.window).type(.macNote).foregroundStyle(HG.dim) }
-            if let picture = question.picture {
-                ComputerPicture(name: picture, frame: question.frame, socket: socket)
-            }
-            ForEach(Array(question.lines.enumerated()), id: \.offset) { _, line in
-                VStack(alignment: .leading, spacing: 1) {
-                    if !line.name.isEmpty { Text(line.name).type(.macNote).foregroundStyle(HG.dim) }
-                    Text(verbatim: line.value).type(.macRow).foregroundStyle(HG.ink).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: compact ? Space.bottom : 10) {
+            Text(verbatim: question.title).type(compact ? .name : .headline).foregroundStyle(HG.ink)
+                .lineLimit(compact ? 2 : nil).truncationMode(.middle)
+                .accessibilityAddTraits(.isHeader).accessibilityLabel(question.title)
+                .help(question.title)
+                .fixedSize(horizontal: false, vertical: true)
+            if compact {
+                if question.kind != .app { Rule() }
+                ViewThatFits(in: .vertical) {
+                    details
+                    VStack(alignment: .leading, spacing: Space.bottom) {
+                        if still {
+                            GeometryReader { _ in details }.clipped()
+                        } else {
+                            ScrollView { details }.scrollIndicators(.visible)
+                        }
+                        Text(Copy.Slingshot.scroll).type(.macNote).foregroundStyle(HG.muted)
+                    }
                 }
-                .accessibilityElement(children: .combine)
+                .frame(maxHeight: question.kind == .app && issue == nil ? nil : .infinity, alignment: .top)
+            } else {
+                details
             }
-            if let read = question.read { quoted(read) }
             if case .changed = standing { Text(Copy.Computer.changed).type(.macNote).foregroundStyle(HG.bad) }
-            buttons
+            buttons.fixedSize(horizontal: false, vertical: true)
                 .disabled(!isReady || standing != .open || socket.submittingApprovalIDs.contains(approval.id))
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .fixedSize(horizontal: false, vertical: !compact)
         .frame(maxWidth: .infinity, alignment: .leading)
         .task {
             try? await Task.sleep(for: ApprovalGuard.delay)
             isReady = true
+        }
+    }
+
+    private var detailStyle: TypeStyle { compact && typeSize.isAccessibilitySize ? .heading : .macRow }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: compact ? Space.bottom : 10) {
+            if let issue { Text(verbatim: issue).type(detailStyle).foregroundStyle(HG.bad) }
+            if !question.text.isEmpty { Text(verbatim: question.text).type(detailStyle).foregroundStyle(HG.muted) }
+            if !compact { context }
+            ForEach(Array((compact ? question.reviewLines : question.lines).enumerated()), id: \.offset) { _, line in
+                VStack(alignment: .leading, spacing: 1) {
+                    if !line.name.isEmpty {
+                        Text(verbatim: line.name).type(compact && typeSize.isAccessibilitySize ? .macBar : .macNote)
+                            .foregroundStyle(HG.dim)
+                    }
+                    Text(verbatim: line.value).type(detailStyle).foregroundStyle(HG.ink).textSelection(.enabled)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if compact { context }
+            if let read = question.read { quoted(read) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var context: some View {
+        if !question.window.isEmpty { Text(verbatim: question.window).type(.macNote).foregroundStyle(HG.dim) }
+        if let picture = question.picture {
+            ComputerPicture(name: picture, frame: question.frame, socket: socket)
         }
     }
 

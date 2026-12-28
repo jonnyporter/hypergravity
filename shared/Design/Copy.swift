@@ -5401,6 +5401,8 @@ enum Copy {
 
     enum Slingshot {
         // words: draft
+        static var scroll: String { tr("Slingshot.scroll", "Scroll to review details") }
+        // words: draft
         struct Spoken: Sendable {
             let stop: Set<String>
             let yes: String
