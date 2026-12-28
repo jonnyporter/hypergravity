@@ -646,6 +646,28 @@ import XCTest
             store.set(page.rawValue, forKey: SettingsPage.key)
             desktop.append((page.rawValue, AnyView(SettingsView().defaultAppStorage(store))))
         }
+        func helperCall(_ id: String, _ arguments: String, _ status: ToolCallStatus, parent: String? = nil, output: String? = nil) -> ToolCallItem {
+            var call = ToolCallItem(id: id, name: "helper", argumentsJSON: arguments, status: status, diffPreview: nil, output: output)
+            call.parentCallID = parent
+            return call
+        }
+        var together = ChatMessage(id: "together", sessionID: "0", role: .assistant, content: "")
+        together.toolCalls = [
+            helperCall("swarm", #"{"kind":"swarm","swarm_action":"add","agent":"tests","provider":"codex","swarm_title":"Weekend delivery","swarm_workers":[{"name":"tests-1","task":"Test parcels that leave on a Friday evening"},{"name":"tests-2","task":"Test the public holidays of every country"}]}"#, .running),
+            helperCall("look", #"{"agent":"Look around","provider":"claude","task":"Find every place that counts delivery days and say which calendar it uses."}"#, .completed, output: "Three places. Two of them use the calendar of the Mac."),
+            helperCall("more", #"{"agent":"Look around","task":"Also look at the emails."}"#, .completed, parent: "look", output: "The emails count the same way."),
+            helperCall("words", #"{"agent":"Words","provider":"antigravity","task":"Write the note for customers."}"#, .running)
+        ]
+        func agentsPanel(_ chosen: String?) -> AgentsPanelView {
+            AgentsPanelView(messages: [together], parentAgentID: "claude", parentIsActive: true, parentSocket: c.socket, client: nil,
+                            selectedID: .constant(chosen), onOpenInMain: { _ in })
+        }
+        desktop.append(("agents", AnyView(HStack(spacing: 0) {
+            agentsPanel(nil).frame(width: 420)
+            Divider()
+            agentsPanel("look").frame(width: 420)
+            Spacer(minLength: 0)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))))
         typealias Page = (String, AnyView)
         let long = "Reconcile delivery windows for international orders across time zones and holiday calendars"
         let codex = AgentInfo(id: "codex", name: "Codex")

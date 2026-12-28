@@ -48,6 +48,7 @@ Metal only exists on Apple systems. On Windows the shader has to be written agai
 
 - **Start:** `pages/home.png` with work, `pages/empty.png` the first time.
 - **Conversation:** `pages/conversation.png`, `working.png`, `answer.png`, `asking.png` when one agent asks another.
+- **Agents that work together:** `pages/agents.png`, the panel beside a conversation: the list, and one of them opened.
 - **A change on its way into the project:** `pages/changes.png`, `checks.png`, `merge.png`, `pull-request.png`.
 - **Slingshot:** `slingshot/ready.png`, `listening.png`, `thinking.png`, `working.png`, `answer.png`, `error.png`. The window has round corners and nothing behind them. It asks only before it sends, buys, deletes, publishes or gives access.
 - **Settings:** `pages/settings-general.png` shows all pages in their order. `pages/colors.png`, `pages/voices-ready.png`.
