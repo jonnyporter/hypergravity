@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
+from ..computer.tools import LIVE
 from ..config import GIB
 from ..conversation import beginnings
 from ..lmstudio import StreamEvent, assemble_tool_calls
@@ -304,11 +305,14 @@ class MlxEngine(Engine):
 
     def _to_read(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, effort: str) -> Event:
         question = {"role": "user", "content": "."}
-        return {
+        order: Event = {
             "messages": messages, "tools": tools, "settings": thinking.settings_for(self._template, effort),
             # What other conversations begin with too. It marks the ends of that.
             "begins": beginnings(messages) if messages[0]["role"] == "system" else [[question]],
         }
+        if messages[0]["role"] == "system" and messages[0]["content"] == LIVE:
+            order["thought_limit"] = 600
+        return order
 
     # --- What it holds ---
 

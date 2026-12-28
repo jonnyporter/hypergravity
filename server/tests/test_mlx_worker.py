@@ -777,3 +777,40 @@ def test_similar_lines_short_refrains_and_false_starts_survive() -> None:
     text += "Blue. Blue. Blue. A different colour."
     events = Bench(lambda _: "OK.\n</think>\n\n" + text + "<|im_end|>", context=30000).answer(_WISH)
     assert message_of(events)["content"] == text
+
+
+@pytest.mark.parametrize("sums_up", [True, False])
+def test_limit_only_the_thought_and_keep_the_whole_call(sums_up: bool) -> None:
+    prompts: list[str] = []
+    thought = "I see the detail. " + "".join(f"Look at control {i}. " for i in range(40))
+    path = "blue/" * 100 + "file.txt"
+
+    def rule(prompt: str) -> str:
+        prompts.append(prompt)
+        if prompt.endswith("</think>\n\n"):
+            return f"<tool_call>\n<function=read_file>\n<parameter=path>\n{path}\n</parameter>\n</function>\n</tool_call><|im_end|>"
+        return thought + "\n</think>\n\nAll done.<|im_end|>"
+
+    bench = Bench(rule, sums_up=sums_up)
+    events = bench.answer(_WISH, thought_limit=600)
+    reply = message_of(events)
+    assert events[-1]["why"] == "stop"
+    assert reply["reasoning_content"] == thought[:600].strip()
+    assert prompts[1] == prompts[0] + thought[:600] + "\n</think>\n\n"
+    assert json.loads(reply["tool_calls"][0]["function"]["arguments"]) == {"path": path}
+    assert message_of(bench.answer(_WISH))["reasoning_content"] == thought.strip()
+
+
+def test_a_short_thought_leaves_the_answer_unlimited() -> None:
+    text = " ".join(f"Colour {i}." for i in range(70))
+    bench = Bench(lambda _: "Blue.\n</think>\n\n" + text + "<|im_end|>")
+    reply = message_of(bench.answer(_WISH, thought_limit=6))
+    assert reply == {"role": "assistant", "reasoning_content": "Blue.", "content": text}
+
+
+def test_thought_ending_uses_the_room_its_tokens_need() -> None:
+    close = "\n</think>\n\n"
+    bench = Bench(lambda prompt: "Y<|im_end|>" if prompt.endswith(close) else "I should think about this.")
+    events = bench.answer(_WISH, thought_limit=8, longest=8 + bench.count(close) + 2)
+    assert events[-1]["why"] == "stop"
+    assert message_of(events)["content"] == "Y"

@@ -207,14 +207,18 @@ class Worker:
         # until checked, and keep subsequent calls in their original order.
         shown = 0
         prose, asked = Prose(""), _asked(order["messages"])
+        limit = order.get("thought_limit", 0)
+        close = end_thought(self._known.style)
+        until = 0
 
         def say(kind: str, text: str) -> None:
             if text:
                 setattr(said, kind, getattr(said, kind) + text)
                 self._wire.say(order, event=kind, text=text)
 
-        def tell(events: Iterable[tuple[Any, ...]]) -> None:
-            nonlocal shown, prose
+        def tell(events: Iterable[tuple[Any, ...]]) -> bool:
+            """True when generation should break here, before the rest of a speculative step."""
+            nonlocal shown, prose, until
             for kind, *rest in events:
                 if kind != prose.kind and prose.kind:
                     say(prose.kind, prose.flush())
@@ -237,17 +241,29 @@ class Worker:
                 else:
                     if not prose.kind:
                         prose = Prose(kind, asked)
+                        if kind == "thought" and limit and not resumed:
+                            until = len(written.tokens) - 1 + limit
                     say(kind, prose.feed(rest[0]))
                     if prose.cut:
                         # The parser may also have kept space or part of a mark.
                         end = written.text.rfind(rest[0]) + len(rest[0])
                         written.text = written.text[:end - prose.cut]
-                        return
+                        return True
+                    # Stop on a complete thought token, never inside a mark or a call.
+                    if (
+                        kind == "thought" and until and whole >= until
+                        and written.text.rstrip().endswith(rest[0])
+                        and whole + len(self._tokens.encode(close)) < how.most
+                    ):
+                        say(kind, prose.flush())
+                        return True
+            return False
 
         guessed = steps = count = 0
         resumed = False
         try:
             while True:
+                cut = False
                 writing = self._brain.write(talk.state, first, how)
                 with closing(writing.run()) as chunks:
                     for new in chunks:
@@ -257,18 +273,15 @@ class Worker:
                             if text := reader(token):
                                 written.text += text
                                 whole = len(written.tokens)
-                                if token not in how.ends:
-                                    tell(speech.feed(text))
-                                    if prose.cut:
-                                        break
-                        if prose.cut:
+                                if token not in how.ends and tell(speech.feed(text)):
+                                    cut = True
+                                    break
+                        if cut:
                             break
                         self._take_hint(order, talk)
                 guessed += writing.guessed
                 steps += writing.steps
-                if not prose.cut:
-                    tell(speech.end(cut=how.stopped()))
-                if not prose.cut:
+                if not cut and not tell(speech.end(cut=how.stopped())):
                     say(prose.kind, prose.flush())
                     ended = bool(written.tokens) and written.tokens[-1] in how.ends
                     break
@@ -277,8 +290,8 @@ class Worker:
                     raise Stopped
                 again = None
                 if prose.kind == "thought" and not resumed:
-                    close = end_thought(self._known.style)
-                    again = self._resume(order, opened, how, written, close)
+                    kept = self._tokens.encode(written.text) if prose.cut else written.tokens
+                    again = self._resume(order, opened, how, written, kept, close)
                 if again is None:
                     self._forget(order)
                     note = "I started repeating myself, so I stopped."  # words: draft
@@ -286,7 +299,7 @@ class Worker:
                     ended = True
                     break
                 first, how = again
-                resumed, whole = True, len(written.tokens)
+                resumed, whole, until = True, len(written.tokens), 0
                 prose, reader = Prose(""), self._tokens.reader()
                 speech.feed(close)
 
@@ -310,11 +323,11 @@ class Worker:
             del written.tokens[whole:]
 
     def _resume(
-        self, order: Order, opened: Opened, how: How, written: Piece, close: str,
+        self, order: Order, opened: Opened, how: How, written: Piece, kept: list[int], close: str,
     ) -> tuple[Any, How] | None:
-        """Go back before the copies, including in the model's memory and its guesses."""
+        """Keep just the useful thought in the model's memory and its guesses, then read its ending."""
         talk, tools = opened.talk, order.get("tools")
-        kept, ending = self._tokens.encode(written.text), self._tokens.encode(close)
+        ending = self._tokens.encode(close)
         if len(kept) + len(ending) >= how.most:
             return None
         talk.go_back(*talk.reach(len(opened.tokens) + shared(written.tokens, kept)))
