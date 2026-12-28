@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import json
 import os
 import re
@@ -13,6 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from ..system import host as native
 from .. import __version__
 from ..update_activity import packaged_build
 from . import words
@@ -23,7 +23,9 @@ _LIMIT = 131072
 
 
 def _folder() -> int:
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+    if not hasattr(os, "getuid"):
+        raise PermissionError
+    flags = os.O_RDONLY | os.O_DIRECTORY | native.close_on_exec
     folder = os.open(Path.home() / ".hypergravity/updates", flags | getattr(os, "O_NOFOLLOW_ANY", os.O_NOFOLLOW))
     info = os.fstat(folder)
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -33,7 +35,7 @@ def _folder() -> int:
 
 
 def _read(directory: int, name: str) -> int:
-    file = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
+    file = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | native.close_on_exec, dir_fd=directory)
     info = os.fstat(file)
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077
             or info.st_uid != os.getuid() or info.st_size > _LIMIT):
@@ -55,7 +57,7 @@ def _version(data: Any) -> str:
 def _report(directory: int) -> tuple[str, dict[str, Any] | None]:
     with os.fdopen(_read(directory, "instance"), "rb") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            native.lock(lock.fileno())
         except BlockingIOError:
             pass
         else:

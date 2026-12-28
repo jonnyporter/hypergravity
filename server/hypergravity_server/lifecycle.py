@@ -9,10 +9,8 @@ first one was started by the app or in Terminal.
 from __future__ import annotations
 
 import errno
-import fcntl
 import json
 import os
-import resource
 import signal
 import socket
 import subprocess
@@ -24,6 +22,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from .system import host as native
 from . import __version__
 
 EXIT_ALREADY_RUNNING = 75
@@ -65,9 +64,9 @@ class InstanceLock:
 
     def acquire(self, *, port: int, server_id: str, started_by: str) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | native.close_on_exec, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            native.lock(fd)
         except OSError as exc:
             info = _read_json(fd)
             os.close(fd)
@@ -82,7 +81,7 @@ class InstanceLock:
             "version": __version__,
         }
         os.ftruncate(fd, 0)
-        os.pwrite(fd, json.dumps(payload).encode("utf-8"), 0)
+        native.write_at(fd, json.dumps(payload).encode("utf-8"), 0)
         self._fd = fd
 
     def release(self) -> None:
@@ -98,7 +97,7 @@ class InstanceLock:
 
 def _read_json(fd: int) -> dict[str, Any]:
     try:
-        parsed = json.loads(os.pread(fd, 4096, 0) or b"{}")
+        parsed = json.loads(native.read_at(fd, 4096, 0) or b"{}")
     except (OSError, ValueError):
         return {}
     return parsed if isinstance(parsed, dict) else {}
@@ -145,12 +144,7 @@ def open_listening_sockets(host: str, port: int) -> tuple[socket.socket, socket.
         raise
 
 
-def allow_many_connections(count: int = 4096) -> None:
-    """What the Dock starts may only have 256 files open, and every connection is one."""
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    if soft < count:
-        with suppress(OSError, ValueError):
-            resource.setrlimit(resource.RLIMIT_NOFILE, (count if hard < 0 else min(count, hard), hard))
+allow_many_connections = native.allow_many_connections
 
 
 def watch_owner(on_gone: Callable[[], None], committed: threading.Event | None = None) -> threading.Thread:
@@ -285,7 +279,7 @@ class CommandRegistry:
                     json.dumps({str(k): v for k, v in self._running.items()}),
                     encoding="utf-8",
                 )
-                os.chmod(self.path, 0o600)
+                native.permissions(self.path, 0o600)
             else:
                 self.path.unlink(missing_ok=True)
         except OSError:
@@ -293,9 +287,9 @@ class CommandRegistry:
 
 
 def _kill_group(pid: int) -> None:
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+    for sig in (signal.SIGTERM, native.force):
         try:
-            os.killpg(pid, sig)
+            native.signal_tree(pid, sig)
         except OSError:
             return
         time.sleep(0.2)

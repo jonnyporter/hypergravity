@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import errno
-import fcntl
 import os
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from ..system import host as native
 from .. import words
 from ..config import is_config_file
 
@@ -141,7 +141,7 @@ def _is_git(name: str) -> bool:
 
 def _path_of(opened: int) -> str:
     try:
-        return os.fsdecode(fcntl.fcntl(opened, fcntl.F_GETPATH, b"\0" * 1024).rstrip(b"\0"))
+        return os.fsdecode(native.opened_path(opened))
     except OSError as exc:
         # It was deleted since.
         raise refused(exc) from exc

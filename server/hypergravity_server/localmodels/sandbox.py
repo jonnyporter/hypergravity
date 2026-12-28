@@ -11,7 +11,10 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+from ..system import host as native
+
+
+SANDBOX_EXEC = native.sandbox_exec
 
 # Where people and apps keep their files.
 _PRIVATE = ("/Users", "/Volumes", "/private/var/folders", "/private/tmp", "/private/var/root")

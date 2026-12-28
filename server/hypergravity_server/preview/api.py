@@ -8,7 +8,6 @@ import binascii
 import json
 import os
 import re
-import signal
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import Any
@@ -20,6 +19,7 @@ from fastapi.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnected
 from pydantic import BaseModel, Field, StrictBool, ValidationError
 
+from ..system import host as native
 from .. import words
 from ..clients import ROUTE_LOCAL_NETWORK, ROUTE_RELAY, ROUTE_TAILSCALE, is_this_mac, route_of
 from ..git_api import Session
@@ -562,13 +562,13 @@ async def _capture_simulator_jpeg(sim_service: SimulatorService, udid: str) -> b
         )
     except TimeoutError:
         with suppress(OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
+            native.signal_tree(proc.pid, native.force)
         with suppress(BaseException):
             await proc.wait()
         return None
     except BaseException:
         with suppress(OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
+            native.signal_tree(proc.pid, native.force)
         with suppress(BaseException):
             await proc.wait()
         raise

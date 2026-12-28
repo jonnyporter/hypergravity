@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import signal
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+from ..system import host as native
 from ..files.hiding import without_secrets
 from ..lifecycle import CommandRegistry
 from ..words import clean_error, program_failed, strip_escapes
@@ -31,6 +31,8 @@ class SessionGone(Exception):
 
 async def run(argv: list[str], env: dict[str, str], limit: float = 20, *, cwd: str | None = None) -> tuple[int, str, str]:
     """For a program that says something and ends: its number, what it said, and its problems."""
+    if native.command_problem:
+        raise AgentProblem(native.command_problem)
     process = await asyncio.create_subprocess_exec(
         *argv,
         cwd=cwd,
@@ -44,7 +46,7 @@ async def run(argv: list[str], env: dict[str, str], limit: float = 20, *, cwd: s
         out, err = await asyncio.wait_for(process.communicate(), limit)
     except BaseException:
         try:
-            os.killpg(process.pid, signal.SIGKILL)
+            native.signal_tree(process.pid, native.force)
         except OSError:
             pass
         await process.wait()
@@ -62,6 +64,8 @@ class AgentProcess:
 
     @classmethod
     async def start(cls, argv: list[str], *, cwd: str, env: dict[str, str]) -> AgentProcess:
+        if native.command_problem:
+            raise AgentProblem(native.command_problem)
         try:
             process = await asyncio.create_subprocess_exec(
                 *argv,
@@ -134,7 +138,7 @@ class AgentProcess:
         """Lets it end by itself first, then ends it and everything it started."""
         if self._process.stdin is not None and not self._process.stdin.is_closing():
             self._process.stdin.close()
-        for number in (None, signal.SIGTERM, signal.SIGKILL):
+        for number in (None, signal.SIGTERM, native.force):
             if number is not None:
                 self._signal_group(number)
             try:
@@ -150,7 +154,7 @@ class AgentProcess:
 
     def _signal_group(self, number: signal.Signals) -> None:
         try:
-            os.killpg(self._process.pid, number)
+            native.signal_tree(self._process.pid, number)
         except (ProcessLookupError, PermissionError):
             pass
 

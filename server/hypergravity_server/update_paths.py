@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import pwd
 import re
 import shlex
 import sys
@@ -26,6 +25,8 @@ def roots() -> frozenset[Path]:
     app = bundle()
     homes = {Path.home()}
     if app:
+        import pwd
+
         homes.add(Path(pwd.getpwuid(os.getuid()).pw_dir))
     places = {Path("/Applications/Hypergravity.app")}
     if app:
@@ -37,6 +38,8 @@ def roots() -> frozenset[Path]:
 
 
 def shelves() -> set[str]:
+    if sys.platform == "win32":
+        return set()
     return {str(p.parent / f".hypergravity-update-{os.getuid()}-") for p in roots() if p.name != "updates"}
 
 

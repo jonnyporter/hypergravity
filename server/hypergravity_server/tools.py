@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .system import host as native
 from . import update_paths, words
 from .computer.tools import COMPUTER_TOOLS, checked
 from .config import get_config_path, get_db_path, is_config_file
@@ -2157,12 +2158,14 @@ def _probe_sandbox_exec() -> bool:
     run_command fail instantly. Probe once and cache the result.
     """
     global _sandbox_probe_cache
+    if not native.sandbox_exec:
+        return False
     if _sandbox_probe_cache is not None:
         return _sandbox_probe_cache
     try:
         result = subprocess.run(
             [
-                "/usr/bin/sandbox-exec",
+                native.sandbox_exec,
                 "-p",
                 "(version 1) (allow default)",
                 "/usr/bin/true",
@@ -2185,7 +2188,8 @@ def is_shell_sandbox_enabled(policy: str = "workspace") -> bool:
         return False
     return (
         sys.platform == "darwin"
-        and Path("/usr/bin/sandbox-exec").is_file()
+        and native.sandbox_exec is not None
+        and Path(native.sandbox_exec).is_file()
         and _probe_sandbox_exec()
     )
 
@@ -2525,6 +2529,8 @@ def command_profile(
     git_paths: Sequence[str | Path] = (),
 ) -> str | None:
     """A check runs in the engine's copy. Other commands run in their workspace."""
+    if native.command_problem:
+        raise WorkspaceSecurityError(native.command_problem)
     if is_rule_run and workspace is None:
         raise ValueError("is_rule_run requires a workspace path.")
     if sys.platform != "darwin":
@@ -2663,7 +2669,7 @@ def preview_run_command(
 
 def _pgid_alive(pgid: int) -> bool:
     try:
-        os.killpg(pgid, 0)
+        native.signal_tree(pgid, 0)
         return True
     except ProcessLookupError:
         return False
@@ -2684,7 +2690,7 @@ async def _terminate_process_group(
         return
 
     try:
-        os.killpg(pgid, signal.SIGTERM)
+        native.signal_tree(pgid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError, OSError):
         pass
 
@@ -2695,7 +2701,7 @@ async def _terminate_process_group(
 
     if _pgid_alive(pgid):
         try:
-            os.killpg(pgid, signal.SIGKILL)
+            native.signal_tree(pgid, native.force)
         except (ProcessLookupError, PermissionError, OSError):
             pass
 
@@ -2749,17 +2755,7 @@ async def run_command_detailed(
         read_only_paths=read_only_paths,
         git_paths=git_paths,
     )
-    if profile is not None:
-        exec_args = [
-            "/usr/bin/sandbox-exec",
-            "-p",
-            profile,
-            "/bin/zsh",
-            "-lc",
-            command,
-        ]
-    else:
-        exec_args = ["/bin/zsh", "-lc", command]
+    exec_args = native.command_args(command, profile)
 
     proc = await asyncio.create_subprocess_exec(
         *exec_args,

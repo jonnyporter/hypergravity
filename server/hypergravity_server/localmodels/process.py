@@ -23,6 +23,7 @@ from operator import gt
 from pathlib import Path
 from typing import Any
 
+from ..system import host as native
 from ..conversation import estimate
 from ..lmstudio import StreamEvent
 from . import drives, sandbox, words
@@ -133,6 +134,8 @@ class Child:
         return self._process.returncode if self._process else None
 
     async def start(self) -> None:
+        if native.command_problem:
+            raise PermissionError(native.command_problem)
         built = sandbox.built_by_macos(self.program, self._user_folders)
         rules = sandbox.profile(
             self.program, folders=self._folders, files=self._files, own=self.own, built=built
@@ -200,7 +203,7 @@ class Child:
                         process.stdin.write(goodbye.encode())
                     else:
                         process.stdin.close()
-                for step in (None, signal.SIGTERM, signal.SIGKILL):
+                for step in (None, signal.SIGTERM, native.force):
                     if step is not None:
                         with suppress(ProcessLookupError):
                             process.send_signal(step)
@@ -221,7 +224,7 @@ class Child:
 
     def ran_out_of_memory(self) -> bool:
         told = " ".join(self.complaints).lower()
-        return self.exit_code == -signal.SIGKILL or any(
+        return self.exit_code == -native.force or any(
             sign in told for sign in
             ("insufficient memory", "outofmemory", "out of memory", "failed to allocate", "unable to allocate")
         )

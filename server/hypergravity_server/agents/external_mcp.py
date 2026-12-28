@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from ..system import host as native
 from .. import words
 from ..callers import Callers
 from ..config import _write_private_file, get_config_path
@@ -132,8 +133,7 @@ def load_or_create_mcp_token() -> str:
     except OSError:
         raw = ""
     if _valid_token(raw):
-        with suppress(OSError):
-            os.chmod(path, 0o600)
+        native.protect(path, 0o600)
         return raw
     return rotate_mcp_token()
 

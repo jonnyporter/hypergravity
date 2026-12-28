@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ctypes
 import errno
-import fcntl
 import os
 import secrets
 import stat
@@ -14,15 +13,17 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..system import host as native
 from .. import words
 from ..config import get_db_path, is_config_file
 from .spots import Refused, Spot, find, held, parts_of, plain, refused
 from .text import unseen
 
-_libc = ctypes.CDLL(None, use_errno=True)
+_libc = ctypes.CDLL(None, use_errno=True) if os.name != "nt" else None
 _SWAP, _ONLY_NEW = 2, 4
 _RIGHTS, _ABOUT, _ATTRIBUTES, _CONTENT = 1, 2, 4, 8
 # Hands everything written so far to the disk before anything that comes after it.
+fcntl = native.fcntl
 _BARRIER = 85
 _QUARANTINE = b"com.apple.quarantine"
 _LOCKED = stat.UF_IMMUTABLE | stat.UF_APPEND | stat.SF_IMMUTABLE | stat.SF_APPEND
@@ -166,7 +167,7 @@ def put_back(opened: int | None, spot: Spot, *, is_folder: bool, led_to: str | N
             os.symlink(led_to or "", spot.name, dir_fd=folder)
             return
         if is_folder:
-            now = fcntl.fcntl(opened, fcntl.F_GETPATH, b"\0" * 1024).rstrip(b"\0")
+            now = native.opened_path(opened)
             _checked(_libc.renameatx_np(-2, now, folder, os.fsencode(spot.name), ctypes.c_uint(_ONLY_NEW)))
             return
         try:
@@ -253,12 +254,7 @@ def _fill(file: int, data: bytes) -> None:
     left = memoryview(data)
     while left:
         left = left[os.write(file, left) :]
-    try:
-        fcntl.fcntl(file, _BARRIER)
-    except OSError as exc:
-        if exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EIO):
-            raise
-        os.fsync(file)
+    native.barrier(file)
     if _all_of(file, len(data)) != data:
         raise OSError(errno.EIO, "Something else is on the disk than what was written")
 

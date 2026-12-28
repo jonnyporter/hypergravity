@@ -11,10 +11,10 @@ import asyncio
 import ctypes
 import os
 import re
-import signal
 from collections.abc import Iterator
 from typing import Literal
 
+from ..system import host as native
 from ..git_run import talk
 from ..tools import _key_rules
 
@@ -156,8 +156,10 @@ def may_steer(app: str) -> Literal["yes", "no", "not_running"]:
 
 async def run(script: str, *, limit: float = _LIMIT) -> tuple[bool, str]:
     """Whether it worked, and what it gave back or why not."""
+    if native.command_problem:
+        return False, native.command_problem
     process = await asyncio.create_subprocess_exec(
-        "/usr/bin/sandbox-exec", "-p", _PROFILE + _key_rules(), "/usr/bin/osascript", "-",
+        native.sandbox_exec, "-p", _PROFILE + _key_rules(), "/usr/bin/osascript", "-",
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         cwd="/", env={"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/")}, start_new_session=True,
     )  # fmt: skip
@@ -166,7 +168,7 @@ async def run(script: str, *, limit: float = _LIMIT) -> tuple[bool, str]:
             said, trouble = await talk(process, script.encode())
     except BaseException as exc:
         try:
-            os.killpg(process.pid, signal.SIGKILL)
+            native.signal_tree(process.pid, native.force)
         except ProcessLookupError:
             pass
         await process.wait()

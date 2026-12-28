@@ -25,6 +25,8 @@ from urllib.parse import urlparse
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from .system import host as native
+
 DEFAULT_CONFIG_DIR = Path.home() / ".hypergravity"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
@@ -362,17 +364,14 @@ def get_peers_path(config_path: Path | None = None) -> Path:
 def _ensure_config_parent_dir(parent: Path) -> None:
     """Create parent directory if missing; only chmod if newly created or app-owned."""
     parent_existed = parent.exists()
-    parent.mkdir(parents=True, exist_ok=True)
+    parent.mkdir(parents=True, exist_ok=True, mode=native.config_mode)
     is_default_app_dir = False
     try:
         is_default_app_dir = parent.resolve() == DEFAULT_CONFIG_DIR.resolve()
     except OSError:
         is_default_app_dir = False
     if not parent_existed or is_default_app_dir:
-        try:
-            os.chmod(parent, 0o700)
-        except OSError:
-            pass
+        native.protect(parent, 0o700)
 
 
 def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
@@ -545,10 +544,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
         )
         save_config(persisted, path)
     else:
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+        native.protect(path, 0o600)
 
     return cfg
 
@@ -570,19 +566,13 @@ def _write_private_file(path: Path, payload: str) -> None:
         )
         tmp_path = Path(tmp_name)
         try:
-            try:
-                os.chmod(tmp_path, 0o600)
-            except OSError:
-                pass
             with os.fdopen(fd, "w", encoding="utf-8") as f:
+                native.protect(tmp_path, 0o600)
                 f.write(payload)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp_path, path)
-            try:
-                os.chmod(path, 0o600)
-            except OSError:
-                pass
+            native.protect(path, 0o600)
         except Exception:
             try:
                 tmp_path.unlink(missing_ok=True)

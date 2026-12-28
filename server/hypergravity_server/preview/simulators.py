@@ -6,7 +6,6 @@ import asyncio
 import ctypes
 import json
 import math
-import os
 import re
 import signal
 import sys
@@ -16,6 +15,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, StrictBool, field_validator
 
+from ..system import host as native
 from .. import words
 from ..hyg.words import span
 
@@ -663,9 +663,9 @@ def _post_mac_text(text: str) -> None:
 
 
 async def _terminate(process: asyncio.subprocess.Process) -> None:
-    for sig, patience in ((signal.SIGTERM, 2.0), (signal.SIGKILL, None)):
+    for sig, patience in ((signal.SIGTERM, 2.0), (native.force, None)):
         try:
-            os.killpg(process.pid, sig)
+            native.signal_tree(process.pid, sig)
         except OSError:
             pass
         try:

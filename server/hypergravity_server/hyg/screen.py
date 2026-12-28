@@ -12,12 +12,11 @@ import os
 import select
 import shutil
 import sys
-import termios
 import time
-import tty
 from collections.abc import Callable
 from typing import Self, TextIO
 
+from ..system import host as native
 from .prose import Prose
 from .words import lines_changed, plain, span
 
@@ -201,6 +200,8 @@ class Keyboard:
 
     @classmethod
     def find(cls) -> Self | None:
+        if not native.terminal_available:
+            return None
         # Confirm only on a foreground terminal. An inherited terminal can still
         # report its foreground group when the device file cannot.
         for inherited in (False, True):
@@ -251,7 +252,7 @@ class Keyboard:
     async def key(self, allowed: str, *, wait: float = 0.6) -> str:
         """One of the keys in `allowed`. What was typed before the question came up, or in the
         first moment after, does not count: it was not meant for it."""
-        before = termios.tcgetattr(self._handle)
+        before = native.input_mode(self._handle)
         shown_at = time.monotonic()
 
         def take(data: bytes) -> str | None:
@@ -262,18 +263,15 @@ class Keyboard:
 
         try:
             # At once: waiting for the output to be read first can take for ever.
-            tty.setcbreak(self._handle, termios.TCSANOW)
-            termios.tcflush(self._handle, termios.TCIFLUSH)
+            native.single_key_mode(self._handle, native.immediate)
+            native.flush_input(self._handle, native.input_queue)
             return await self._read(take)
         finally:
-            termios.tcsetattr(self._handle, termios.TCSANOW, before)
-            # macOS sets PENDIN on returning to canonical mode.
-            if before[3] & termios.ICANON and not before[3] & getattr(termios, "PENDIN", 0):
-                termios.tcflush(self._handle, termios.TCIFLUSH)
+            native.reset_input(self._handle, before)
 
     async def line(self, *, or_empty: bool = False) -> str:
         """A line, ended with return."""
-        termios.tcflush(self._handle, termios.TCIFLUSH)
+        native.flush_input(self._handle, native.input_queue)
 
         def take(data: bytes) -> str | None:
             text = data.decode("utf-8", "replace").strip()

@@ -11,7 +11,6 @@ import asyncio
 from contextlib import nullcontext, suppress
 import hashlib
 import json
-import os
 import re
 import signal
 import tempfile
@@ -22,6 +21,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, PrivateAttr
 
+from ..system import host as native
 from .. import words
 from ..efforts import is_effort, ordered
 from ..lifecycle import CommandRegistry
@@ -241,6 +241,8 @@ async def _run_in_dir(
     argv: list[str], env: dict[str, str], *, cwd: str, limit: float = 20
 ) -> tuple[int, str, str]:
     """Run a short probe command in `cwd` so unrecognized flags cannot touch the helper folder."""
+    if native.command_problem:
+        raise AgentProblem(native.command_problem)
     process = await asyncio.create_subprocess_exec(
         *argv,
         cwd=cwd,
@@ -253,7 +255,7 @@ async def _run_in_dir(
     try:
         out, err = await asyncio.wait_for(process.communicate(), limit)
     except BaseException:
-        _signal_group(process.pid, signal.SIGKILL)
+        _signal_group(process.pid, native.force)
         await process.wait()
         raise
     return process.returncode or 0, *(text.decode("utf-8", "replace").strip() for text in (out, err))
@@ -505,7 +507,7 @@ def _always_a_model(info: AgentInfo) -> None:
 
 def _signal_group(pid: int, sig: signal.Signals) -> None:
     try:
-        os.killpg(pid, sig)
+        native.signal_tree(pid, sig)
     except (ProcessLookupError, PermissionError, OSError):
         pass
 
@@ -524,13 +526,13 @@ async def _end_claude_probe(process: asyncio.subprocess.Process, *, gently: bool
                 with suppress(TimeoutError):
                     await asyncio.wait_for(process.wait(), 0.3)
         if process.returncode is None:
-            _signal_group(process.pid, signal.SIGKILL)
+            _signal_group(process.pid, native.force)
             await process.wait()
         else:
             # Anything it started may still run.
             _signal_group(process.pid, signal.SIGTERM)
     except BaseException:
-        _signal_group(process.pid, signal.SIGKILL)
+        _signal_group(process.pid, native.force)
         if process.returncode is None:
             wait = asyncio.ensure_future(process.wait())
             with suppress(BaseException):
@@ -631,6 +633,8 @@ async def _ask_claude(program: str, env: dict[str, str], question: bytes) -> dic
     """One question to Claude Code over its control channel, without a message and so without a turn.
     What it answers also names the person's account. So whoever asks takes the part it needs, and
     nothing of it is logged. Empty when it does not answer."""
+    if native.command_problem:
+        raise AgentProblem(native.command_problem)
     argv = [
         program,
         "-p",

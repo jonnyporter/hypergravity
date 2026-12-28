@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import base64
-import errno
-import fcntl
 import json
 import os
 import re
@@ -19,6 +17,8 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from ..system import host as native
+
 _VERSION = b"\x01"
 _KEY_BYTES = 32
 _NONCE_BYTES = 12
@@ -26,7 +26,6 @@ _TAG_BYTES = 16
 _KEPT_FOR = 30 * 24 * 60 * 60
 _ID = re.compile(r"[0-9a-f]{32}", re.ASCII)
 # Hands everything written so far to the disk before anything that comes after it.
-_BARRIER = 85
 
 _SECURITY = "/usr/bin/security"
 _SERVICE = "Hypergravity"
@@ -198,12 +197,7 @@ def _fill(file: int, data: bytes) -> None:
     left = memoryview(data)
     while left:
         left = left[os.write(file, left) :]
-    try:
-        fcntl.fcntl(file, _BARRIER)
-    except OSError as exc:
-        if exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EIO):
-            raise
-        os.fsync(file)
+    native.barrier(file)
 
 
 def _read_all(file: int) -> bytes:

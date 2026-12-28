@@ -9,7 +9,6 @@ thread comes back or the drive was plugged in again.
 from __future__ import annotations
 
 import ctypes
-import fcntl
 import logging
 import os
 import random
@@ -20,6 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ..system import host as native
 from . import words
 
 logger = logging.getLogger(__name__)
@@ -202,8 +202,7 @@ def read_a_little(file: Path | str) -> None:
 
     def read() -> None:
         with open(file, "rb", buffering=0) as there:
-            fcntl.fcntl(there, fcntl.F_NOCACHE, 1)
             pages = os.fstat(there.fileno()).st_size // 4096
-            os.pread(there.fileno(), 4096, random.randrange(max(1, pages)) * 4096)
+            native.probe_drive(there.fileno(), 4096, random.randrange(max(1, pages)) * 4096)
 
     ask(file, read)

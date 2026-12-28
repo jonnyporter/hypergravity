@@ -5,13 +5,13 @@ States, lines and steps are those of the apps. The helper makes them, and they a
 
 from __future__ import annotations
 
+from ..system import host as native
 from .. import i18n
 
 import argparse
 import asyncio
 import contextlib
 import errno
-import fcntl
 import json
 import os
 import shlex
@@ -717,7 +717,7 @@ async def check_before_open() -> None:
     """Checks caller permission only when a helper actually holds the database lock."""
     lock_path = lock_path_for(get_db_path())
     try:
-        fd = os.open(lock_path, os.O_RDONLY | os.O_CLOEXEC)
+        fd = os.open(lock_path, os.O_RDONLY | native.close_on_exec)
     except FileNotFoundError:
         return
     except OSError:
@@ -725,7 +725,7 @@ async def check_before_open() -> None:
         return
     try:
         # Stale lock files left after a crash carry a pid without holding flock.
-        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        native.lock(fd, shared=True)
     except OSError as exc:
         if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
             async with await Mac.reach(start=False) as mac:
