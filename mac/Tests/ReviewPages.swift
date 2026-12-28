@@ -14,6 +14,39 @@ extension PictureBookTests {
         }
     }
 
+    func testAsking() throws {
+        guard ProcessInfo.processInfo.environment["HG_NEW_PICTURES"] != nil else { return }
+        try Self.registerFonts()
+        let args = #"{"agent":"Codex","task":"Check that the calendar remembers the date when you return from another project.\nTry a different month too.","session":"other"}"#
+        let call = ToolCallItem(id: "ask", name: "helper", argumentsJSON: args, status: .running)
+        var finished = call
+        finished.status = .completed
+        finished.output = "Codex has finished.\n\nThe calendar opens on the date you picked, including after you switch to another project and back."
+        var stopped = call
+        stopped.status = .error
+        stopped.output = "Codex ended early. The project folder could not be opened."
+        for phone in [true, false] {
+            for scene in ["asking", "answer", "away"] {
+                try drawPage(scene, phone: phone) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            if scene == "asking" {
+                                StepRow(step: .init(id: "running", tools: [call]), isOpen: false, onToggle: {})
+                                StepRow(step: .init(id: "watch", tools: [call]), isOpen: true, onToggle: {})
+                            } else {
+                                StepRow(step: .init(id: "done", tools: [scene == "away" ? stopped : finished]),
+                                        isOpen: true, onToggle: {})
+                            }
+                        }
+                        .environment(\.openAskedSession, { _ in })
+                        .environment(\.isMacInReach, scene != "away")
+                        .padding(20).frame(maxWidth: 640)
+                    }
+                }
+            }
+        }
+    }
+
     func testPicturesFitAConversation() throws {
         try Self.registerFonts()
         let picture = try pictureURL()

@@ -239,6 +239,10 @@ enum StepWords {
         let ending = Ending(tool)
         if tool.name == "ask_user" { return question(tool, ending) }
         let doing = doing(tool)
+        if let ending, askedSession(tool) != nil {
+            // The other session started, even if its work ended early.
+            return doing.text(doing.past, rest: ", " + ending.title, isBad: tool.status == .error)
+        }
         if let ending, ending.isNotDone {
             // What was stopped had begun.
             let plain = tool.name == "run_command" && ending == .stopped ? Copy.Transcript.labelFinish : doing.plain
@@ -409,9 +413,13 @@ enum StepWords {
             return Doing(now: Copy.Transcript.labelLoading, past: Copy.Transcript.labelLoaded, plain: Copy.Transcript.labelLoad, any: Copy.Transcript.labelASkill)
         case "helper":
             if let agent = trimmed(arguments, "agent") {
+                let task = trimmed(arguments, "task").map { task in
+                    let line = task.prefix { !$0.isNewline }
+                    return String(line) + (line.endIndex == task.endIndex ? "" : " …")
+                }
                 return Doing(
                     now: Copy.Transcript.labelAsking, past: Copy.Transcript.labelAsked, plain: Copy.Transcript.labelAsk,
-                    link: agent, name: value("task").map(shortCommand), any: agent
+                    link: agent, name: task, any: agent
                 )
             }
             return Doing(
@@ -563,8 +571,11 @@ enum StepWords {
 
     /// The session in which another agent does what this step asks for.
     static func askedSession(_ tool: ToolCallItem) -> String? {
-        guard tool.name == "helper", let id = tool.parsedArguments["session"] as? String, !id.isEmpty else { return nil }
-        return id
+        tool.name == "helper" ? trimmed(tool.parsedArguments, "session") : nil
+    }
+
+    static func askedTask(_ tool: ToolCallItem) -> String? {
+        askedSession(tool) == nil ? nil : trimmed(tool.parsedArguments, "task")
     }
 
     /// The output without the lines that only the model needs.
@@ -741,6 +752,7 @@ struct StepRow: View {
 
     var body: some View {
         let text = StepWords.describe(step, seconds: seconds)
+        let asks = step.tools.count == 1 && StepWords.askedSession(step.tools[0]) != nil
         VStack(alignment: .leading, spacing: 0) {
             if let spot, text.code != nil {
                 HStack(spacing: 12) {
@@ -764,8 +776,22 @@ struct StepRow: View {
                 Button(action: rowToggle) {
                     HStack(spacing: 12) {
                         mark
-                        StepSentence(text: text)
+                        if asks {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: text.words + text.rest).foregroundStyle(HG.ink)
+                                if !isOpen, let task = text.code {
+                                    Text(verbatim: task).foregroundStyle(HG.muted).lineLimit(2)
+                                }
+                            }
+                            .type(.small)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            StepSentence(text: text)
+                        }
                         StepTrailing(trailing: text.trailing, startedAt: step.isRunning ? step.startedAt : nil)
+                        if asks { IconView(isOpen ? .up : .down, size: 16).accessibilityHidden(true) }
                     }
                     .padding(.vertical, 4)
                     .frame(minHeight: minHeight)
@@ -1006,9 +1032,20 @@ private struct ToolDetails: View {
     @Environment(\.isMacInReach) private var isMacInReach
 
     var body: some View {
+        let asked = StepWords.askedSession(tool)
         VStack(alignment: .leading, spacing: 6) {
             if showsTitle {
                 StepSentence(text: StepWords.describe(tool))
+            }
+            if let asked, let openAsked {
+                Button(Copy.Screen.labelOpenSession) { openAsked(asked) }
+                    .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
+                    .disabled(!isMacInReach)
+                if !isMacInReach { Text(Copy.Screen.labelNotConnected).type(.label).foregroundStyle(HG.muted) }
+            }
+            if let task = StepWords.askedTask(tool) {
+                Text(verbatim: task).type(.small).foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
             if tool.name == "run_command", let command = tool.parsedArguments["command"] as? String {
                 CommandBox(command: command)
@@ -1019,12 +1056,8 @@ private struct ToolDetails: View {
                     OutputBox(text: output, isRunning: false, isBad: false)
                 }
             } else if let output = StepWords.readableOutput(tool) {
-                OutputBox(text: output, isRunning: tool.status == .running, isBad: tool.status == .error && tool.name != "run_command")
-            }
-            if let asked = StepWords.askedSession(tool), let openAsked {
-                Button(Copy.Screen.labelOpenSession) { openAsked(asked) }
-                    .buttonStyle(.quiet(HG.ink, .small, alignment: .leading))
-                    .disabled(!isMacInReach)
+                OutputBox(text: output, isRunning: tool.status == .running,
+                          isBad: tool.status == .error && tool.name != "run_command", wraps: asked != nil)
             }
             if tool.kept != nil, let putBack {
                 Button(Copy.Screen.labelUndo) { putBack(tool.id) }

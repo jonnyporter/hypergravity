@@ -26,6 +26,26 @@ struct HelpingTests {
         #expect(!StepWords.hasDetails(step(#"{"task": "Look around"}"#)))
     }
 
+    @Test func keepsTheWholeTaskAndOnlyOpensAnExistingSession() {
+        let asked = step(#"{"task":" cd Calendar && run checks\nTry February too. ","agent":"Codex","session":" s2 "}"#)
+        #expect(StepWords.askedSession(asked) == "s2")
+        #expect(StepWords.describe(asked).code == "cd Calendar && run checks …")
+        #expect(StepWords.askedTask(asked) == "cd Calendar && run checks\nTry February too.")
+        let missing = step(#"{"task":"Look around","session":" "}"#)
+        #expect(StepWords.askedSession(missing) == nil)
+        #expect(StepWords.askedTask(missing) == nil)
+        #expect(!StepWords.hasDetails(missing))
+        #expect(StepWords.askedTask(step(#"{"task":" ","session":"s2"}"#)) == nil)
+    }
+
+    @Test func anEarlyEndDoesNotMeanNobodyAsked() {
+        let asked = step(#"{"task":"Look around","agent":"Codex","session":"s2"}"#, output: "Codex ended early.", status: .error)
+        let text = StepWords.describe(asked)
+        #expect(text.words == "\(Copy.Transcript.labelAsked) Codex")
+        #expect(text.rest.contains(Copy.Transcript.labelFailed))
+        #expect(text.isBad)
+    }
+
     @Test func staysOutOfTheListUntilItNeedsThePerson() throws {
         let asker = try Made.session("asker")
         let quiet = try Made.session("quiet", with: ["helper_of": "asker", "is_active": true, "active_state": "running"])
