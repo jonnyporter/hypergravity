@@ -165,3 +165,22 @@ def test_short_mixture_read_keeps_both_groups_together(rows: int, length: int) -
     mx.eval(expected)
     actual = window._mixture_attention(q, k, v, scale=0.0625, mask="causal")
     assert mx.array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("count", [20, 64])
+def test_sparse_and_tied_rows_keep_the_best_words(count: int) -> None:
+    from hypergravity_server.localmodels.mlx_worker.writing import Taste
+
+    # The first row has only five legal continuations of "changes".
+    scores = mx.full((3, 248321), -mx.inf, mx.bfloat16)
+    scores[0, mx.array([62, 625, 2516, 3343, 19696])] = mx.array([13.5, 13.688, 12.062, 11.375, 27.625])
+    scores[1, -1] = 30
+    # Even without a grammar, more than a thousand words can tie below the winner.
+    scores[2] = 0
+    scores[2, -2] = 40
+    ids, values = best(scores, count)
+    exact = mx.argsort(-scores.astype(mx.float32), axis=-1)[:, :count]
+    assert ids.tolist() == exact.tolist()
+    assert mx.array_equal(values, mx.take_along_axis(scores, exact, axis=-1))
+    for seed in (0, 7):
+        assert Taste(0.7, 0.95, count, seed)(scores, 129).tolist() == [19696, 248320, 248319]

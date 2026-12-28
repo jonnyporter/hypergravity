@@ -12,6 +12,7 @@ import numpy as np
 
 from .best import best
 from .drafts import MOST, NOTHING, Plan
+from .prompt import Refused
 from .state import Mark, State
 
 if TYPE_CHECKING:
@@ -35,7 +36,13 @@ class Taste:
         guesses. So guesses do not change what is written, only how fast.
         """
         if self.temperature <= 0 or self.top_p <= 0:
-            return mx.argmax(logits, axis=-1)
+            chosen = mx.argmax(logits, axis=-1)
+        else:
+            chosen = self._sample(logits, number)
+        score = mx.take_along_axis(logits, chosen[:, None], axis=-1)[:, 0]
+        return mx.where(mx.isfinite(score), chosen.astype(mx.int32), -1)
+
+    def _sample(self, logits: mx.array, number: int) -> mx.array:
         # What stands behind these has no chance in practice, also where the model sets no limit.
         ids, kept = best(logits, min(self.top_k or 64, 64, logits.shape[-1]))
         kept = kept.astype(mx.float32)
@@ -61,7 +68,8 @@ def _dice(words: mx.array, places: mx.array, seed: mx.array) -> mx.array:
     """What luck adds to each of these words at its place. The largest sum wins, and that chooses each word as
     often as its chance says (the Gumbel trick)."""
     share = (_mixed(words + _mixed(places + _mixed(seed))).astype(mx.float32) + 0.5) / 2**32
-    return -mx.log(-mx.log1p(-share))
+    # Rounding to one would add infinity even to a word with no chance.
+    return -mx.log(-mx.log1p(-mx.minimum(share, 1 - 2**-24)))
 
 
 class Coming(NamedTuple):
@@ -133,24 +141,27 @@ class Writer:
         best of all, if it fits, is also the best of those that do.
         """
         rules = self._rules
+        if token < 0:
+            raise Refused("The model gave no usable score for the next word.")  # words: draft
         if rules is None or rules.take(token):
             return token
+        fitting = rules.allowed()
         allowed = np.zeros(logits.shape[-1], np.bool_)
-        fitting = rules.allowed()[: len(allowed)]
-        allowed[: len(fitting)] = fitting
-        if not allowed.any():
-            self._rules = None
-            return token
-        token = int(self._taste(mx.where(mx.array(allowed), logits, -mx.inf), number).item())
-        rules.take(token)
-        return token
+        if fitting is not None:
+            allowed[: len(fitting)] = fitting[: len(allowed)]
+        if allowed.any():
+            token = int(self._taste(mx.where(mx.array(allowed), logits, -mx.inf), number).item())
+            if token >= 0 and rules.take(token):
+                return token
+        raise Refused("The model could not complete a valid tool call.")  # words: draft
 
     def _one(self, token: int, coming: Coming | None) -> tuple[int, Coming | None]:
         """The next token. While it is computed, the one after it is prepared already."""
         began = time.perf_counter()
         if coming is None:
             coming = self._launch(mx.array([token]), self.written)
-        after = self._launch(coming.chosen, self.written + 1) if self.written + 1 < self._most else None
+        # A failed choice must never reach the embedding table as an index.
+        after = self._launch(mx.maximum(coming.chosen, 0), self.written + 1) if self.written + 1 < self._most else None
         wished = int(coming.chosen.item())
         self._guesser.learn(NOTHING, 0, time.perf_counter() - began)
         value = self._fitting(wished, coming.logits, coming.number)

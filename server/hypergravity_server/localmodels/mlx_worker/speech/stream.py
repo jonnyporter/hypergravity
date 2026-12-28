@@ -38,9 +38,9 @@ def could_match(text: str, targets: tuple[str, ...]) -> bool:
     return any(t.startswith(text) for t in targets)
 
 
-def _build_schemas(tools: list[dict] | None) -> dict[str, dict[str, dict[str, Any]]]:
+def parameters(tools: list[dict] | None) -> dict[str, dict[str, Any]]:
     """The parameters of each tool, by its name."""
-    out: dict[str, dict[str, dict[str, Any]]] = {}
+    out: dict[str, dict[str, Any]] = {}
     for tool in tools or ():
         if not isinstance(tool, dict):
             continue
@@ -50,9 +50,7 @@ def _build_schemas(tools: list[dict] | None) -> dict[str, dict[str, dict[str, An
             fn = one.get("function", one) if isinstance(one, dict) else None
             if not isinstance(fn, dict) or not isinstance(fn.get("name"), str):
                 continue
-            properties = (fn.get("parameters") or {}).get("properties")
-            if isinstance(properties, dict):
-                out[prefix + fn["name"]] = properties
+            out[prefix + fn["name"]] = fn.get("parameters") or {}
     return out
 
 
@@ -158,7 +156,7 @@ class Stream:
     """The text that has not been understood yet, and the events that came out of the rest."""
 
     def __init__(self, tools: list[dict] | None) -> None:
-        self.schemas = _build_schemas(tools)
+        self.schemas = {name: schema.get("properties", {}) for name, schema in parameters(tools).items()}
         self.buf = ""
         # No more text comes. If `cut`, the model was stopped in the middle of something.
         self.eof = self.cut = False

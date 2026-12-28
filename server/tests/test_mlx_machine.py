@@ -529,3 +529,45 @@ def test_it_starts_without_the_packages_that_the_app_leaves_out(tmp_path: Path) 
         told = program.stderr.read()
     # It comes as far as looking for the weights, which are not there.
     assert "in load_model" in told and "not in the app" not in told, told[-900:]
+
+
+@pytest.mark.parametrize("fault", ["empty", "rejected", "no score", "no rules"])
+def test_a_word_without_a_score_or_permission_cannot_leave_the_writer(tiny: Any, fault: str) -> None:
+    from hypergravity_server.localmodels.mlx_worker.prompt import Refused
+
+    class Rules:
+        def take(self, token: int) -> bool:
+            return token == 1 and fault == "no score"
+
+        def allowed(self) -> Any:
+            return [False, fault != "empty"]
+
+        def certain(self, most: int) -> list[int]:
+            return []
+
+    first = mx.array([[3.0, -mx.inf]] if fault != "no rules" else [[-mx.inf, -mx.inf]])
+    how = How(Guesser(Lookup(), Costs()), frozenset(), 1, lambda: False, rules=None if fault == "no rules" else Rules())
+    with pytest.raises(Refused):
+        list(tiny.write(tiny.fresh(), first, how).run())
+
+
+@pytest.mark.parametrize(("family", "prefix"), [
+    ("qwen", "<tool_call><function=app_press><parameter=stakes>changes"),
+    ("muse", '<atem:function_calls><atem:invoke name="app_press"><atem:parameter name="stakes">changes'),
+])
+def test_a_fixed_value_on_dense_models(family: str, prefix: str, tmp_path: Path) -> None:
+    from hypergravity_server.computer.tools import DEFINITIONS
+    from hypergravity_server.localmodels.mlx_worker.grammar import Grammar
+    from support.tiny_mlx import machine
+
+    mx.set_default_device(mx.cpu)
+    model = machine(tmp_path / family, family)
+    prompt = _VOCABULARY.encode(prefix)
+    expected = _VOCABULARY.encode("_setting")
+    for guess in (Never, Guesser):
+        rules = Grammar(family, DEFINITIONS, _VOCABULARY)
+        rules.took(prompt)
+        state = model.fresh()
+        first = model.read(state, prompt, lambda done: None)
+        how = How(guess(Lookup(), Costs()), frozenset(), len(expected), lambda: False, 0.7, 0.95, 20, rules=rules)
+        assert [word for row in model.write(state, first, how).run() for word in row] == expected

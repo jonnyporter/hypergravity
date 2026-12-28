@@ -17,7 +17,7 @@ _THING = "Number from the last look."
 _STAKES = {
     "type": "string",
     "enum": list(STAKES),
-    "description": "Say it if this step does one of these for real. The person is asked first.",
+    "description": "Say which effect this step has, if any.",
 }
 
 
@@ -28,6 +28,9 @@ def _tool(name: str, description: str, needed: tuple[str, ...] = (), **propertie
         for key, value in properties.items()
     }
     parameters = {"type": "object", "properties": shown, "required": list(needed)}
+    if "stakes" in shown:
+        # A misspelled argument could hide a warning from the judge.
+        parameters["additionalProperties"] = False
     return {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
 
 
@@ -51,7 +54,7 @@ _PRESS = _tool(
     "Press one button, link, tab, checkbox or row. For a sequence use app_do.",
     thing=(str, _THING),
     times=(int, "2 to open something, such as a row."),
-    x=(int, "Only for a place without a number: how far from the left in the last picture."),
+    x=(int, "From left in last picture, only for unnumbered places."),
     y=(int, "How far from the top in the last picture."),
     stakes=_STAKES,
 )
@@ -59,7 +62,7 @@ _WRITE = _tool(
     "app_write",
     "Replace a single field, slider or stepper. For a form or a following Return use one app_do.",
     ("text",),
-    thing=(str, f"{_THING} Leave it out only in a table or drawing without fields: then it types where the cursor is."),
+    thing=(str, f"{_THING} Omit only to type at the cursor in a table or drawing without fields."),
     text=(str, "The text."),
     append=(bool, "Add it at the end instead."),
 )
@@ -72,7 +75,7 @@ _CHOOSE = _tool(
         "description": 'The way through the menu bar, such as ["File", "Export", "PDF"].',
     },
     thing=(str, "The popup or the thing with the menu, such as e7."),
-    option=(str, "The entry to choose, in the words of the menu. Leave it out to see all entries."),
+    option=(str, "Exact entry. Omit to list entries."),
     stakes=_STAKES,
 )
 _SCROLL = _tool(
@@ -163,7 +166,7 @@ _DO = _tool(
     },
     steps={
         "type": "array",
-        "description": "Up to 25 in order. Use the usual arguments. Each step keeps its permissions.",
+        "description": "Up to 25 in order. Use the usual arguments.",
         "items": {
             "type": "object",
             "properties": {
@@ -176,7 +179,7 @@ _DO = _tool(
                 "keys": {"type": "string"},
                 "to": {"type": "string"},
                 "app": {"type": "string"},
-                "stakes": {"type": "string"},
+                "stakes": {"type": "string", "enum": list(STAKES)},
             },
             "required": ["do"],
         },

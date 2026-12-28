@@ -16,6 +16,8 @@ from .drafts import Costs, Guesser, Lookup, ProjectIndex, ProjectMatcher
 from .kept import Kept, Talk, places
 from .prompt import Message, Piece, Refused, Said, Template, Unreadable, common, whole, without_pictures
 from .speech import Speech
+from .speech.check import valid
+from .speech.stream import parameters
 from .wire import Wire
 
 # Marks while a long text is read, so that a conversation can also be shortened in the middle.
@@ -188,10 +190,39 @@ class Worker:
 
     def _write(self, order: Order, opened: Opened, how: How, writing: Writing) -> list[int]:
         talk = opened.talk
-        speech, reader = Speech(self._known.style, order.get("tools"), opened.begun), self._tokens.reader()
+        tools = order.get("tools")
+        speech, reader = Speech(self._known.style, tools, opened.begun), self._tokens.reader()
+        schemas = parameters(tools)
         said = Said()
         written, whole = Piece([], "", said), 0
         talk.pieces.append(written)
+
+        # Files and commands have live previews. Hold structured arguments
+        # until checked, and keep subsequent calls in their original order.
+        shown = 0
+
+        def tell(events: Iterable[tuple[Any, ...]]) -> None:
+            nonlocal shown
+            for kind, *rest in events:
+                if kind == "call":
+                    index, name = rest
+                    if name not in schemas:
+                        raise Refused("The model asked for an unknown tool.")  # words: draft
+                    said.calls.append([name, ""])
+                    props = schemas[name].get("properties", {})
+                    text_only = all(p.get("type") == "string" and "enum" not in p for p in props.values())
+                    if index == shown and (text_only or how.rules and name == "run_command"):
+                        self._wire.say(order, event="call", index=index, name=name)
+                        shown += 1
+                elif kind == "arguments":
+                    index, part = rest
+                    said.calls[index][1] += part
+                    if index < shown:
+                        self._wire.say(order, event="arguments", index=index, text=part)
+                else:
+                    setattr(said, kind, getattr(said, kind) + rest[0])
+                    self._wire.say(order, event=kind, text=rest[0])
+
         try:
             for new in writing.run():
                 for token in new:
@@ -200,10 +231,20 @@ class Worker:
                         written.text += text
                         whole = len(written.tokens)
                         if token not in how.ends:
-                            self._tell(order, speech.feed(text), said)
+                            tell(speech.feed(text))
                 self._take_hint(order, talk)
-            self._tell(order, speech.end(cut=how.stopped()), said)
+            tell(speech.end(cut=how.stopped()))
+            if said.calls and not how.stopped():
+                if written.tokens[-1] not in how.ends or any(not valid(raw, schemas[name]) for name, raw in said.calls):
+                    raise Refused("The model could not complete a valid tool call.")  # words: draft
+                for index, (name, raw) in enumerate(said.calls[shown:], shown):
+                    self._wire.say(order, event="call", index=index, name=name)
+                    self._wire.say(order, event="arguments", index=index, text=raw)
             return list(written.tokens)
+        except Refused:
+            # A rejected token can leave a speculative step ahead of the text.
+            self._forget(order)
+            raise
         finally:
             talk.looked = len(opened.tokens) + len(written.tokens)
             # Half a letter at the end has no text, and so it is not there.
@@ -389,18 +430,6 @@ class Worker:
 
     def _encode(self, text: str) -> list[int]:
         return self._eyes.encode(text, self._tokens.encode) if self._eyes else self._tokens.encode(text)
-
-    def _tell(self, order: Order, events: Iterable[tuple[Any, ...]], said: Said) -> None:
-        for kind, *rest in events:
-            if kind == "call":
-                said.calls.append([rest[1], ""])
-                self._wire.say(order, event="call", index=rest[0], name=rest[1])
-            elif kind == "arguments":
-                said.calls[rest[0]][1] += rest[1]
-                self._wire.say(order, event="arguments", index=rest[0], text=rest[1])
-            else:
-                setattr(said, kind, getattr(said, kind) + rest[0])
-                self._wire.say(order, event=kind, text=rest[0])
 
     def _look_into(self, talk: Talk, tokens: list[int], kept: int, messages: list[Message]) -> None:
         """What the answer may repeat: all that was said, and files as they would look inside a call."""
