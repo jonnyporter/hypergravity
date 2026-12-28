@@ -17,7 +17,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .system import host as native
 from . import copy_packages, git_run, project_text, words
 from .agents.programs import search_path, surroundings
 from .config import is_config_file
@@ -1307,8 +1306,6 @@ async def _run_shell_command(
     values: Values,
     timeout: float,
 ) -> _CommandOutcome:
-    if native.command_problem:
-        return _CommandOutcome(-1, "", "", native.command_problem)
     env = without_secret_env(surroundings(await search_path()))
     env["T3CODE_PROJECT_ROOT"] = project_root
     env["T3CODE_WORKTREE_PATH"] = copy_path

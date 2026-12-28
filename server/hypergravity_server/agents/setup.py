@@ -23,9 +23,14 @@ How that goes is one `Way` for each maker. It stands only here, so that it can b
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import os
+import pty
 import re
 import select
+import signal
+import struct
+import termios
 import textwrap
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -36,7 +41,6 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
-from ..system import host as native
 from .. import words
 from ..lifecycle import CommandRegistry
 from .acp import start_acp
@@ -212,9 +216,9 @@ async def _let_go(peer: RpcPeer, login: str | None = None) -> None:
 
 async def _as_typed(argv: list[str], env: dict[str, str], hears: Callable[[str], None]) -> int:
     """Runs a program in a terminal that nobody sees, tells what it says, and gives the number it ends with."""
-    ours, theirs = native.open_terminal()
+    ours, theirs = pty.openpty()
     # So wide that an address stays in one line.
-    native.resize(theirs, 50, 4000)
+    fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 4000, 0, 0))
     loop = asyncio.get_running_loop()
     ended = False
 
@@ -248,7 +252,7 @@ async def _as_typed(argv: list[str], env: dict[str, str], hears: Callable[[str],
     finally:
         if process.returncode is None:
             with suppress(OSError):
-                native.signal_tree(process.pid, native.force)
+                os.killpg(process.pid, signal.SIGKILL)
         ended = True
         await asyncio.shield(asyncio.gather(process.wait(), listening, return_exceptions=True))
         os.close(ours)

@@ -31,8 +31,8 @@ _UNSAFE = project_text._SECRET_FOLDERS | {
     ".git", ".build", "deriveddata", "cmakecache.txt", "cmakefiles", "build.db", "xcbuilddata",
     "modulecache.noindex", ".envrc", ".config",
 }
-_LIB = ctypes.CDLL(None, use_errno=True) if os.name != "nt" else None
-_NOFOLLOW = getattr(os, "O_NOFOLLOW_ANY", getattr(os, "O_NOFOLLOW", None))
+_LIB = ctypes.CDLL(None, use_errno=True)
+_NOFOLLOW = getattr(os, "O_NOFOLLOW_ANY", os.O_NOFOLLOW)
 _CLONE_NOFOLLOW = 1
 _RENAME_EXCL = 4
 

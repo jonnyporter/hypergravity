@@ -3406,6 +3406,18 @@ final class AppModel {
             statusLoadedContext = nil
             reading = nil
             refresh(all: true)
+        } else if change.useHelperModels != nil {
+            refresh(all: true)
+        }
+    }
+
+    /// Opts in or out of helper models, and starts fetching the helper if turning on for a model whose helper is missing.
+    func setHelperModels(enabled: Bool, for modelID: String) async {
+        guard let work = modelsWork else { return }
+        await changeModelSettings(ModelSettingsChange(useHelperModels: enabled))
+        guard enabled, work.settings?.useHelperModels == true else { return }
+        if let row = work.rows.first(where: { $0.id == modelID }), row.helper?.state == .missing {
+            await performModelOffer(.getHelper(modelID: modelID))
         }
     }
 

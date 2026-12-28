@@ -24,7 +24,6 @@ import httpx
 
 from .files.env import is_risky
 from .lifecycle import CommandRegistry
-from .system import host as native
 from .tools import MAX_OUTPUT_CHARS, _terminate_process_group, truncate_output, without_secrets
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
@@ -723,10 +722,6 @@ class StdioMcpClient:
 
     async def _start_locked(self) -> dict[str, Any]:
         await self._shutdown_locked(mark_stopped=False)
-        if native.command_problem:
-            self.state = "failed"
-            self.last_error = native.command_problem
-            raise McpError(self.last_error)
         if not self.command.strip():
             self.state = "failed"
             self.last_error = "The MCP server command can’t be empty."  # words: draft

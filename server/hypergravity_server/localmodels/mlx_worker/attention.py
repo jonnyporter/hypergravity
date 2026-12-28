@@ -367,11 +367,14 @@ def fits(q: mx.array, k: Any, v: Any, *, window: bool) -> bool:
         return False
     heads, tokens, size = q.shape[1:]
     shared, length = k.shape[1], k.shape[2]
-    parts = 2 if size > 128 else 1
+    wanted = heads // shared * tokens
     return (
-        3 <= tokens <= MOST_ROWS and length >= _LEAST_KEYS and (window or heads // shared < 16)
+        3 <= tokens <= MOST_ROWS and length >= _LEAST_KEYS
+        # Splitting heads larger than 128 across two SIMD groups adds a barrier per 16 keys and loses to MLX 0.33 SDPA.
+        # For head sizes <= 128, MLX switches at 48 total query rows per KV head: faster for full attention, slower for windows.
+        and size <= 128 and size % 8 == 0 and heads % shared == 0
+        and (wanted >= 48 if window else wanted < 48)
         and k.dtype == v.dtype == q.dtype and k.shape == v.shape and k.shape[-1] == size
-        and size % 8 == 0 and size <= 256 and heads % shared == 0
         # A group of threads may have 1024 of them.
-        and -(-(heads // shared * tokens) // 8) * parts <= 32
+        and -(-wanted // 8) <= 32
     )

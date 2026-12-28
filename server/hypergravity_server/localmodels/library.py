@@ -47,6 +47,7 @@ DEFAULTS: dict[str, Any] = {
     "folder": "",
     "keep_read_gb": 8,
     "run_with": "own",
+    "use_helper_models": False,
 }
 _TIDY_RE = re.compile(
     r"(?:^|[-_. ])(?:mlx|gguf|safetensors|\d+(?:\.\d+)?-?bits?|int[48]|oq\d\w*|"

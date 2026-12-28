@@ -18,7 +18,6 @@ from urllib.parse import urlparse
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from .system import host as native
 from . import copy_setup, git_run, words
 from .agents.programs import search_path, surroundings
 from .clients import is_this_mac
@@ -204,8 +203,6 @@ def _hash_matches(actual: str, expected: str) -> bool:
 
 
 def _spawn_detached(command: str, cwd: str, env: dict[str, str]) -> subprocess.Popen[bytes]:
-    if native.command_problem:
-        raise PermissionError(native.command_problem)
     return subprocess.Popen(
         ["/bin/sh", "-c", command],
         cwd=cwd,

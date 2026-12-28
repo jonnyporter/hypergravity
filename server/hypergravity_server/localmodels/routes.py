@@ -32,6 +32,7 @@ class ModelSettings(BaseModel):
     folder: str | None = None
     keep_read_gb: int | None = Field(default=None, ge=0, le=500)
     run_with: Literal["own", "lmstudio"] | None = None
+    use_helper_models: bool | None = None
 
 
 class PlaceRequest(BaseModel):
@@ -165,7 +166,10 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         if entry is None:
             raise HTTPException(status_code=404, detail=words.not_found(body.model_id))
         with _trouble_told():
-            return (await lm.getting.get_helper(entry)).row()
+            download = await lm.getting.get_helper(entry)
+        if not lm.use_helper_models:
+            await lm.change_settings({"use_helper_models": True})
+        return download.row()
 
     @app.post("/api/models/downloads/{id}", dependencies=all_guards)
     async def change_download(id: str, body: DownloadChange, request: Request) -> dict[str, Any]:

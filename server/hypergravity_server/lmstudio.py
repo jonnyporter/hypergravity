@@ -633,6 +633,9 @@ class LMStudioClient:
     def hint(self, conversation: str, path: str, text: str) -> None:
         """The model is about to rewrite this file."""
 
+    def prepare_project(self, conversation: str, workspace: str) -> None:
+        """Collects project files in the background for speculative lookup."""
+
     async def forget(self, conversation: str) -> None:
         """A session was deleted."""
 

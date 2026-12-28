@@ -16,7 +16,13 @@ import pytest
 
 from hypergravity_server.conversation import as_told, beginnings
 from hypergravity_server.localmodels.mlx_worker import wire as wires
-from hypergravity_server.localmodels.mlx_worker.drafts import NOTHING, Costs, Guesser, Lookup
+from hypergravity_server.localmodels.mlx_worker.drafts import (
+    NOTHING,
+    Costs,
+    Guesser,
+    Lookup,
+    ProjectIndex,
+)
 from hypergravity_server.localmodels.mlx_worker.kept import places
 from hypergravity_server.localmodels.mlx_worker.prompt import Piece, Refused, Template, common, fit, shared
 from hypergravity_server.localmodels.mlx_worker.wire import Wire
@@ -551,3 +557,61 @@ def test_the_mixture_uses_the_helper_for_weak_matches_and_rests_when_it_misses()
     assert probes[-1] > 50
     lookup.begin([18, 19])
     assert guesser.plan(7).tokens == (20,)
+
+
+def test_project_file_lookup_requires_six_tokens_and_tracks_recent_file() -> None:
+    def encode(text: str) -> list[int]:
+        return [ord(ch) for ch in text]
+
+    index = ProjectIndex.build(
+        [
+            ("a.py", "def alpha(x): return x + 1\n"),
+            ("b.py", "def alpha(x): return x + 2\n"),
+        ],
+        encode,
+    )
+    matcher = index.matcher()
+    # Five tokens is below the strict 6-token threshold.
+    matcher.begin(encode("def a"))
+    assert matcher.guess(8) == ([], 0)
+    # Six or more tokens matches cleanly.
+    matcher.begin(encode("def alpha(x):"))
+    found, length = matcher.guess(8)
+    assert length == 12 and found == encode(" return ")
+    # Once b.py is marked used on a unique suffix, ties prefer b.py.
+    matcher.begin(encode("return x + 2"))
+    matcher.guess(4)
+    matcher.mark_hit(1)
+    matcher.begin(encode("def alpha(x): return x + "))
+    found, _ = matcher.guess(2)
+    assert found == encode("2\n")
+
+    # Guesser uses project lookup when conversation lookup has nothing.
+    guesser = Guesser(Lookup(), Costs(), project=matcher)
+    matcher.begin(encode("def alpha(x):"))
+    plan = guesser.plan(10)
+    assert plan.source == "project" and plan.count >= 4 and plan.tokens[:4] == tuple(encode(" ret"))
+
+
+def test_wire_accepts_project_files_and_worker_builds_index() -> None:
+    lines = [
+        {"do": "project", "project": "/repo", "files": [["a.py", "def compute_total(items):\n    return sum(items)\n"]]},
+        {"do": "answer", "id": 1},
+    ]
+    wire = Wire(io.StringIO("".join(json.dumps(line) + "\n" for line in lines)), io.StringIO())
+    order = wire.next()
+    assert order and order["id"] == 1
+    assert wire.projects == {"/repo": [("a.py", "def compute_total(items):\n    return sum(items)\n")]}
+
+
+async def test_project_files_collect_skips_secrets_and_binaries(tmp_path: Path) -> None:
+    from hypergravity_server.localmodels import project_files
+
+    (tmp_path / "app.py").write_text("def hello():\n    return 'world'\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("API_KEY=secret123\n", encoding="utf-8")
+    (tmp_path / "blob.bin").write_bytes(b"\x00\x01\x02binary")
+    files = await project_files.collect(str(tmp_path))
+    names = {path for path, _ in files}
+    assert "app.py" in names
+    assert ".env" not in names
+    assert "blob.bin" not in names

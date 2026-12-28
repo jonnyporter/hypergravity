@@ -120,7 +120,7 @@ class Writer:
 
     def _new(self, tokens: list[int]) -> list[int]:
         self.written += len(tokens)
-        self._guesser.lookup.said(tokens)
+        self._guesser.said(tokens)
         return tokens
 
     def _arrived(self, coming: Coming) -> int:

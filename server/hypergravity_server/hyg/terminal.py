@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from ..system import host as native
 from .. import i18n
 
 import argparse
@@ -17,6 +16,8 @@ import select
 import shutil
 import signal
 import sys
+import termios
+import tty
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote
@@ -269,10 +270,8 @@ async def _safe_send(send_frame: Callable[[dict[str, Any]], Awaitable[None]], fr
 
 
 async def _attach_live(desk: Desk, ws: Any, *, cols: int, rows: int) -> int:
-    if not native.terminal_available:
-        raise OSError("Interactive input needs a supported terminal.")  # words: draft
     fd = sys.stdin.fileno()
-    before = native.input_mode(fd)
+    before = termios.tcgetattr(fd)
     awake, wake = os.pipe()
     os.set_blocking(awake, False)
     os.set_blocking(wake, False)
@@ -344,7 +343,7 @@ async def _attach_live(desk: Desk, ws: Any, *, cols: int, rows: int) -> int:
                     desk.screen.err.write(f"\r\n{message}\r\n")
                     desk.screen.err.flush()
 
-    native.raw_input_mode(fd, native.immediate)
+    tty.setraw(fd, termios.TCSANOW)
     with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
         loop.add_signal_handler(signal.SIGWINCH, on_resize)
     try:
@@ -375,7 +374,12 @@ async def _attach_live(desk: Desk, ws: Any, *, cols: int, rows: int) -> int:
             loop.remove_signal_handler(signal.SIGWINCH)
         with contextlib.suppress(OSError):
             os.write(wake, b"\x01")
-        native.restore_input(fd, before)
+        with contextlib.suppress(OSError, termios.error):
+            termios.tcsetattr(fd, termios.TCSANOW, before)
+        # Clear PENDIN that macOS sets on lflag when switching back to canonical mode.
+        if before[3] & termios.ICANON and not (before[3] & getattr(termios, "PENDIN", 0)):
+            with contextlib.suppress(termios.error, OSError):
+                termios.tcflush(fd, termios.TCIFLUSH)
         for task in list(resize_tasks):
             task.cancel()
         try:

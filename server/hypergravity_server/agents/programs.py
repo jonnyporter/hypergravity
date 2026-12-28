@@ -12,12 +12,12 @@ import asyncio
 import os
 import re
 import shlex
+import signal
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..system import host as native
 from ..config import get_config_path
 from .adapters import ADAPTERS
 
@@ -74,8 +74,6 @@ _login_path_lock = asyncio.Lock()
 
 async def _ask_shell_for_path() -> str:
     """The PATH the person has in Terminal. Empty if their shell does not say it in time."""
-    if native.command_problem:
-        return ""
     shell = os.environ.get("SHELL") or "/bin/zsh"
     if Path(shell).name not in _KNOWN_SHELLS or not Path(shell).exists():
         return ""
@@ -96,7 +94,7 @@ async def _ask_shell_for_path() -> str:
         out, _ = await asyncio.wait_for(proc.communicate(), 6)
     except BaseException as exc:
         try:
-            native.signal_tree(proc.pid, native.force)
+            os.killpg(proc.pid, signal.SIGKILL)
         except OSError:
             pass
         await proc.wait()
@@ -223,14 +221,14 @@ def _claude_desktop() -> list[Place]:
             staged = marker.read_text(encoding="ascii").strip()
     except (OSError, UnicodeError):
         pass
-    candidates: list[tuple[tuple[int, ...], Path]] = []
+    native: list[tuple[tuple[int, ...], Path]] = []
     for program in versions.glob(f"*/*/{binary}"):
         version = program.relative_to(versions).parts[0]
         if version == staged or not re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){2}", version):
             continue
         if program.is_file() and os.access(program, os.X_OK):
-            candidates.append((tuple(map(int, version.split("."))), program))
-    return [Place(str(max(candidates)[1]), "Claude")] if candidates else []
+            native.append((tuple(map(int, version.split("."))), program))
+    return [Place(str(max(native)[1]), "Claude")] if native else []
 
 
 def find_places(name: str, path: str) -> list[Place]:
@@ -310,28 +308,28 @@ def create_account_dir(kind: str, label: str, *, base_dir: Path | None = None) -
         raise ValueError(f"Unsupported account kind: {kind}")
     root = base_dir if base_dir is not None else get_config_path().parent / "accounts"
     root_abs = Path(os.path.abspath(root))
-    if any(":" in part for path in (root_abs, root_abs.resolve()) for part in path.parts[1:]):
+    if ":" in str(root_abs) or ":" in str(root_abs.resolve()):
         raise ValueError("Account directory can’t contain colons.")
     root_existed = root_abs.exists()
     root_abs.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Leave permissions alone on an existing caller-supplied directory.
     if base_dir is None or not root_existed:
-        native.permissions(root_abs, 0o700)
+        os.chmod(root_abs, 0o700)
     folder_name = f"{_slug_part(kind, 'agent', 16)}-{_slug_part(label, 'account', 24)}-{uuid.uuid4().hex[:8]}"
     account_dir = Path(os.path.abspath(root_abs / folder_name))
-    if any(":" in part for path in (account_dir, account_dir.resolve()) for part in path.parts[1:]):
+    if ":" in str(account_dir) or ":" in str(account_dir.resolve()):
         raise ValueError("Account directory can’t contain colons.")
     resolved_root = root_abs.resolve()
     resolved_dir = account_dir.resolve()
     if resolved_dir.parent != resolved_root:
         raise ValueError("Invalid account directory path.")
     account_dir.mkdir(mode=0o700, parents=False, exist_ok=False)
-    native.permissions(account_dir, 0o700)
+    os.chmod(account_dir, 0o700)
     if spec.account_env == "xdg":
         for sub in ("config", "data", "state"):
             sub_dir = account_dir / sub
             sub_dir.mkdir(mode=0o700, exist_ok=True)
-            native.permissions(sub_dir, 0o700)
+            os.chmod(sub_dir, 0o700)
     return account_dir
 
 

@@ -5,16 +5,21 @@ from __future__ import annotations
 import asyncio
 import base64
 import codecs
+import errno
+import fcntl
 import logging
 import os
+import pty
 import re
 import select
 import shutil
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 import uuid
@@ -26,7 +31,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .system import host as native
 from . import words
 from .config import get_db_path
 from .db import utc_now
@@ -63,6 +67,14 @@ _SAFE_ID = re.compile(r"^[A-Za-z0-9._-]+$")
 _END_TAG = re.compile(r"<(/\s*terminal_output\b)", re.IGNORECASE)
 _STRIPPED_ENV_PREFIXES = ("HYPERGRAVITY_", "CLAUDE_CODE_", "CLAUDE_AGENT_")
 _STRIPPED_ENV_KEYS = frozenset({"CLAUDECODE", "CLAUDE_EFFORT", "CLAUDE_PID"})
+_PTY_TRAMPOLINE = (
+    "import fcntl, os, sys, termios; "
+    "os.setsid(); "
+    "fcntl.ioctl(0, termios.TIOCSCTTY, 0); "
+    "os.execve(sys.argv[1], sys.argv[1:], os.environ)"
+)
+
+
 class TerminalError(RuntimeError):
     """Base error for PTY management failures."""
 
@@ -164,11 +176,22 @@ def terminal_env(
     return env
 
 
+def _set_winsize(fd: int, rows: int, cols: int) -> None:
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
 def _skip_utf8_continuation(data: bytes) -> bytes:
     start = 0
     while start < len(data) and start < 3 and (data[start] & 0xC0) == 0x80:
         start += 1
     return data[start:]
+
+
+def _make_private_dir(path: Path, *, chmod_existing: bool = False) -> None:
+    existed = path.exists()
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not existed or chmod_existing:
+        os.chmod(path, 0o700)
 
 
 def _ensure_log_file(path: Path) -> int:
@@ -464,8 +487,8 @@ class TerminalSession:
         slave_fd: int | None = None
         proc: subprocess.Popen[bytes] | None = None
         try:
-            master_fd, slave_fd = native.open_terminal()
-            native.resize(slave_fd, rows, cols)
+            master_fd, slave_fd = pty.openpty()
+            _set_winsize(slave_fd, rows, cols)
             env = terminal_env(cwd, project_root)
             args = ["-l"]
             if setup_command:
@@ -474,7 +497,7 @@ class TerminalSession:
                 env["PATH"] = setup_path or os.defpath
             # Spawn a minimal trampoline without `preexec_fn` so the parent stays on `posix_spawn`.
             proc = subprocess.Popen(
-                [sys.executable, "-S", "-c", native.trampoline, shell_path, *args],
+                [sys.executable, "-S", "-c", _PTY_TRAMPOLINE, shell_path, *args],
                 cwd=cwd,
                 env=env,
                 stdin=slave_fd,
@@ -494,7 +517,7 @@ class TerminalSession:
             os.close(wake_w)
             if proc is not None and proc.returncode is None:
                 with suppress(OSError):
-                    native.signal_tree(proc.pid, native.force)
+                    os.killpg(proc.pid, signal.SIGKILL)
                 with suppress(subprocess.TimeoutExpired, OSError):
                     proc.wait(timeout=1.0)
             raise
@@ -569,7 +592,7 @@ class TerminalSession:
             if fd is None:
                 return
             with suppress(OSError):
-                native.resize(fd, new_rows, new_cols)
+                _set_winsize(fd, new_rows, new_cols)
 
     async def refresh_secrets(self, *, force: bool = False) -> None:
         await self._tracker.refresh(force=force)
@@ -828,12 +851,12 @@ class TerminalSession:
         if self._proc.returncode is not None:
             return
         # Interactive shells ignore SIGTERM; SIGHUP ends them promptly and propagates to child jobs.
-        for sig, timeout in ((signal.SIGHUP, TERMINATE_TIMEOUT_SECONDS), (native.force, 1.0)):
+        for sig, timeout in ((signal.SIGHUP, TERMINATE_TIMEOUT_SECONDS), (signal.SIGKILL, 1.0)):
             if self._proc.returncode is not None:
                 return
             for pgid in self._target_pgids():
                 try:
-                    native.signal_tree(pgid, sig)
+                    os.killpg(pgid, sig)
                 except ProcessLookupError:
                     # Handle the brief window before the trampoline calls `os.setsid()`.
                     if pgid == self._proc.pid:
@@ -923,8 +946,8 @@ class TerminalManager:
         """Keep a completed setup step alongside shell history without starting a shell."""
         tid = uuid.uuid4().hex
         path = self._log_path(session_id, tid)
-        native.private_dir(self.logs_dir, chmod_existing=self._chmod_root)
-        native.private_dir(path.parent)
+        _make_private_dir(self.logs_dir, chmod_existing=self._chmod_root)
+        _make_private_dir(path.parent)
         data = _skip_utf8_continuation(scrubbed.encode()[-self._max_log_bytes:])
         _write_ring_log_atomic(path, data)
         return self._history_info(session_id, tid, path)
@@ -970,8 +993,6 @@ class TerminalManager:
         setup_command: str | None = None,
         setup_path: str | None = None,
     ) -> TerminalSession:
-        if native.command_problem:
-            raise TerminalError(native.command_problem)
         safe_session = validate_id(session_id, "session_id")
         safe_tid = validate_id(terminal_id, "terminal_id") if terminal_id is not None else uuid.uuid4().hex
         if safe_tid in self._sessions:
@@ -999,9 +1020,9 @@ class TerminalManager:
         if self._active_count(safe_session) >= self._max_per_session:
             raise TooManyTerminals(words.TOO_MANY_TERMINALS)
 
-        native.private_dir(self.logs_dir, chmod_existing=self._chmod_root)
+        _make_private_dir(self.logs_dir, chmod_existing=self._chmod_root)
         session_dir = self._session_dir(safe_session)
-        native.private_dir(session_dir, chmod_existing=True)
+        _make_private_dir(session_dir, chmod_existing=True)
         log_path = self._log_path(safe_session, safe_tid)
 
         shell_path = resolve_shell(shell)

@@ -2364,6 +2364,15 @@ enum Copy {
         // words: draft
         /// Where: one sentence under the heading explaining what a helper model does. Longest: 120.
         static var helperNote: String { tr("Models.helperNote", "A small second model guesses the next words ahead so replies arrive faster. Answers stay the same.") }
+        // words: draft
+        /// Where: switch label inside the helper model section on a model's page. Longest: 24.
+        static var useHelperModel: String { tr("Models.useHelperModel", "Use helper model") }
+        // words: draft
+        /// Where: switch label in Model Settings to opt in to helper models. Longest: 24.
+        static var useHelperModels: String { tr("Models.useHelperModels", "Use helper models") }
+        // words: draft
+        /// Where: note under the opt-in switch in Model Settings. Longest: 140.
+        static var useHelperModelsNote: String { tr("Models.useHelperModelsNote", "Download and run small helper models alongside compatible models for faster replies. Answers stay the same.") }
 
         // MARK: Trash
 

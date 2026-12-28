@@ -58,7 +58,7 @@ def version(text: str) -> tuple[int, ...]:
 
 def writable(folder: Path) -> bool:
     try:
-        return hasattr(os, "getuid") and os.access(folder, os.W_OK) and folder.stat().st_uid == os.getuid()
+        return os.access(folder, os.W_OK) and folder.stat().st_uid == os.getuid()
     except OSError:
         return False
 

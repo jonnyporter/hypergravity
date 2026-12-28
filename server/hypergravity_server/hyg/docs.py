@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from ..system import host as native
 from .. import i18n
 
 import argparse
@@ -383,11 +382,11 @@ async def _read_table(
 async def _stop_proc_group(proc: asyncio.subprocess.Process) -> None:
     if proc.returncode is not None:
         return
-    for sig, wait in ((signal.SIGTERM, extract._HELPER_EXIT_GRACE), (native.force, 1.0)):
+    for sig, wait in ((signal.SIGTERM, extract._HELPER_EXIT_GRACE), (signal.SIGKILL, 1.0)):
         if proc.returncode is not None:
             return
         with contextlib.suppress(OSError):
-            native.signal_tree(proc.pid, sig)
+            os.killpg(proc.pid, sig)
         try:
             await asyncio.wait_for(proc.wait(), timeout=wait)
             return
@@ -395,7 +394,7 @@ async def _stop_proc_group(proc: asyncio.subprocess.Process) -> None:
             continue
         except asyncio.CancelledError:
             with contextlib.suppress(OSError):
-                native.signal_tree(proc.pid, native.force)
+                os.killpg(proc.pid, signal.SIGKILL)
             raise
 
 

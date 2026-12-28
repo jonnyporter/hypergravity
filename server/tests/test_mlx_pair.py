@@ -589,3 +589,210 @@ def test_missing_library_falls_back_to_graphics_chip(
     assert mx.array_equal(got, expected).item()
     assert state.length == 600
     assert pair_after is None
+
+
+def test_qwen35_reads_with_both_chips_and_falls_back(neural_lib: Path, tmp_path: Path) -> None:
+    """Dense 4-bit Qwen3.5 models use both chips for prefill, match GPU-only output, and fall back cleanly."""
+    del neural_lib
+    from mlx.utils import tree_flatten, tree_unflatten
+    from mlx_vlm.models.qwen3_5 import Model, ModelConfig, TextConfig, VisionConfig
+
+    qwen_cfg: dict[str, Any] = {
+        "model_type": "qwen3_5",
+        "text_config": {
+            "model_type": "qwen3_5_text", "vocab_size": WORDS, "hidden_size": 1024, "intermediate_size": 7168,
+            "num_hidden_layers": 4, "num_attention_heads": 8, "num_key_value_heads": 2, "head_dim": 128,
+            "full_attention_interval": 4, "linear_num_key_heads": 4, "linear_num_value_heads": 8,
+            "linear_key_head_dim": 64, "linear_value_head_dim": 64, "linear_conv_kernel_dim": 4,
+            "rms_norm_eps": 1e-6, "max_position_embeddings": 4096, "eos_token_id": 299,
+        },
+        "vision_config": {
+            "depth": 1, "hidden_size": 32, "intermediate_size": 32, "num_heads": 2, "out_hidden_size": 1024,
+        },
+    }
+    folder = tmp_path / "small_qwen35"
+    folder.mkdir()
+    (folder / "config.json").write_text(json.dumps({**qwen_cfg, "quantization": {"group_size": 64, "bits": 4}}))
+    mx.random.seed(13)
+    cfg = ModelConfig.from_dict(qwen_cfg)
+    cfg.text_config = TextConfig.from_dict(qwen_cfg["text_config"])
+    cfg.vision_config = VisionConfig.from_dict(qwen_cfg["vision_config"])
+    network = Model(cfg)
+    named = [
+        (
+            name,
+            (
+                mx.random.normal(a.shape) * (a.shape[-1] ** -0.5)
+                if a.ndim > 1
+                else 1.0 + mx.random.normal(a.shape) * 0.05
+            ).astype(mx.bfloat16),
+        )
+        for name, a in tree_flatten(network.parameters())
+    ]
+    network.update(tree_unflatten(named))
+    nn.quantize(
+        network,
+        group_size=64,
+        bits=4,
+        class_predicate=lambda _, module: hasattr(module, "to_quantized") and module.weight.shape[-1] % 64 == 0,
+    )
+    weights = {
+        name: a.astype(mx.float16) if name.endswith((".scales", ".biases")) else a
+        for name, a in tree_flatten(network.parameters())
+    }
+    mx.eval(weights)
+    mx.save_safetensors(str(folder / "model.safetensors"), weights, {"format": "mlx"})
+
+    machine = machines.Machine(folder, lambda share: None)
+    assert machine._quick is None and machine._pair_model is not None and machine._pair_model.pair is not None
+    both = machine._pair_model.pair
+    wait(both._programs.values())
+    try:
+        tokens = _words(1100, seed=5)
+        # GPU-only reference across two chunks
+        machine._pair_model.pair = None
+        ref_state = machine.fresh()
+        machine.read(ref_state, tokens[:200], lambda done: None)
+        ref = machine.read(ref_state, tokens[200:], lambda done: None)
+        assert ref is not None
+        mx.eval(ref)
+
+        # Dual-chip ANE+GPU path
+        machine._pair_model.pair = both
+        used: list[int] = []
+        orig_read = both.read
+        both.read = lambda *given, **kw: used.append(given[0].shape[1]) or orig_read(*given, **kw)  # type: ignore[method-assign]
+        pair_state = machine.fresh()
+        machine.read(pair_state, tokens[:200], lambda done: None)
+        got = machine.read(pair_state, tokens[200:], lambda done: None)
+        assert got is not None
+        mx.eval(got)
+        assert used == [900]
+        assert pair_state.length == 1100
+        assert _error(got.astype(mx.float32), ref.astype(mx.float32)) < 0.02
+
+        # Next decode token after dual-chip prefill also matches GPU-only
+        next_tok = mx.array([_words(1, seed=9)[0]])
+        ref_next = machine.step(ref_state, next_tok)
+        got_next = machine.step(pair_state, next_tok)
+        mx.eval(ref_next, got_next)
+        assert _error(got_next.astype(mx.float32), ref_next.astype(mx.float32)) < 0.02
+
+        # NoNeural fallback restores ArraysCache + KVCache cleanly
+        both.read = lambda *given, **kw: (_ for _ in ()).throw(neural.NoNeural("test"))  # type: ignore[method-assign]
+        fb_state = machine.fresh()
+        machine.read(fb_state, tokens[:200], lambda done: None)
+        fb = machine.read(fb_state, tokens[200:], lambda done: None)
+        assert fb is not None
+        mx.eval(fb)
+        assert machine._pair_model.pair is None
+        assert mx.array_equal(fb, ref).item()
+    finally:
+        both._runners.shutdown(wait=True)
+        both._filler.shutdown(wait=True)
+        both._programs.clear()
+        both.rest()
+
+
+def test_gemma4_reads_with_both_chips_and_falls_back(neural_lib: Path, tmp_path: Path) -> None:
+    """Dense 4-bit Gemma 4 models use both chips (GeGLU) for prefill, match GPU-only output, and fall back cleanly."""
+    del neural_lib
+    from mlx.utils import tree_flatten, tree_unflatten
+    from mlx_vlm.models.gemma4 import Model, ModelConfig, TextConfig, VisionConfig
+
+    gemma_cfg: dict[str, Any] = {
+        "model_type": "gemma4",
+        "hidden_size": 1024,
+        "vocab_size": WORDS,
+        "text_config": {
+            "model_type": "gemma4_text", "vocab_size": WORDS, "hidden_size": 1024, "intermediate_size": 7168,
+            "num_hidden_layers": 4, "num_attention_heads": 8, "num_key_value_heads": 4,
+            "num_global_key_value_heads": 2, "head_dim": 128, "global_head_dim": 128,
+            "sliding_window": 128, "sliding_window_pattern": 2, "num_kv_shared_layers": 0,
+            "hidden_size_per_layer_input": 0, "use_double_wide_mlp": False, "enable_moe_block": False,
+            "hidden_activation": "gelu_pytorch_tanh", "rms_norm_eps": 1e-6, "max_position_embeddings": 4096,
+        },
+        "vision_config": {
+            "model_type": "gemma4_vision", "hidden_size": 64, "intermediate_size": 128,
+            "num_hidden_layers": 1, "num_attention_heads": 2, "num_key_value_heads": 2,
+            "head_dim": 32, "global_head_dim": 32,
+        },
+    }
+    folder = tmp_path / "small_gemma4"
+    folder.mkdir()
+    (folder / "config.json").write_text(json.dumps({**gemma_cfg, "quantization": {"group_size": 64, "bits": 4}}))
+    mx.random.seed(17)
+    cfg = ModelConfig.from_dict(gemma_cfg)
+    cfg.text_config = TextConfig.from_dict(gemma_cfg["text_config"])
+    cfg.vision_config = VisionConfig.from_dict(gemma_cfg["vision_config"])
+    network = Model(cfg)
+    named = [
+        (
+            name,
+            (
+                mx.random.normal(a.shape) * (a.shape[-1] ** -0.5)
+                if a.ndim > 1
+                else 1.0 + mx.random.normal(a.shape) * 0.05
+            ).astype(mx.bfloat16),
+        )
+        for name, a in tree_flatten(network.parameters())
+    ]
+    network.update(tree_unflatten(named))
+    nn.quantize(
+        network,
+        group_size=64,
+        bits=4,
+        class_predicate=lambda _, module: hasattr(module, "to_quantized") and module.weight.shape[-1] % 64 == 0,
+    )
+    weights = {
+        name: a.astype(mx.float16) if name.endswith((".scales", ".biases")) else a
+        for name, a in tree_flatten(network.parameters())
+    }
+    mx.eval(weights)
+    mx.save_safetensors(str(folder / "model.safetensors"), weights, {"format": "mlx"})
+
+    machine = machines.Machine(folder, lambda share: None)
+    assert machine._quick is None and machine._pair_model is not None and machine._pair_model.pair is not None
+    both = machine._pair_model.pair
+    wait(both._programs.values())
+    try:
+        tokens = _words(1100, seed=7)
+        machine._pair_model.pair = None
+        ref_state = machine.fresh()
+        machine.read(ref_state, tokens[:200], lambda done: None)
+        ref = machine.read(ref_state, tokens[200:], lambda done: None)
+        assert ref is not None
+        mx.eval(ref)
+
+        machine._pair_model.pair = both
+        used: list[int] = []
+        orig_read = both.read
+        both.read = lambda *given, **kw: used.append(given[0].shape[1]) or orig_read(*given, **kw)  # type: ignore[method-assign]
+        pair_state = machine.fresh()
+        machine.read(pair_state, tokens[:200], lambda done: None)
+        got = machine.read(pair_state, tokens[200:], lambda done: None)
+        assert got is not None
+        mx.eval(got)
+        assert used == [900]
+        assert pair_state.length == 1100
+        assert _error(got.astype(mx.float32), ref.astype(mx.float32)) < 0.02
+
+        next_tok = mx.array([_words(1, seed=11)[0]])
+        ref_next = machine.step(ref_state, next_tok)
+        got_next = machine.step(pair_state, next_tok)
+        mx.eval(ref_next, got_next)
+        assert _error(got_next.astype(mx.float32), ref_next.astype(mx.float32)) < 0.02
+
+        both.read = lambda *given, **kw: (_ for _ in ()).throw(neural.NoNeural("test"))  # type: ignore[method-assign]
+        fb_state = machine.fresh()
+        machine.read(fb_state, tokens[:200], lambda done: None)
+        fb = machine.read(fb_state, tokens[200:], lambda done: None)
+        assert fb is not None
+        mx.eval(fb)
+        assert machine._pair_model.pair is None
+        assert mx.array_equal(fb, ref).item()
+    finally:
+        both._runners.shutdown(wait=True)
+        both._filler.shutdown(wait=True)
+        both._programs.clear()
+        both.rest()

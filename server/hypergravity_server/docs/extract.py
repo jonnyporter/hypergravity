@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
-from ..system import host as native
 from .. import words
 from ..files.spots import Refused, refused
 from . import ooxml_read, tables
@@ -175,11 +174,11 @@ def _verify_regular_file(path: str | os.PathLike[str]) -> str:
 
 
 def _stop_process_group(proc: subprocess.Popen[bytes]) -> None:
-    for sig, wait in ((signal.SIGTERM, _HELPER_EXIT_GRACE), (native.force, 1.0)):
+    for sig, wait in ((signal.SIGTERM, _HELPER_EXIT_GRACE), (signal.SIGKILL, 1.0)):
         if proc.poll() is not None:
             return
         try:
-            native.signal_tree(proc.pid, sig)
+            os.killpg(proc.pid, sig)
         except OSError:
             pass
         try:

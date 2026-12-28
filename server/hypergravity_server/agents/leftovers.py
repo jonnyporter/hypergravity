@@ -16,8 +16,6 @@ _OLD_NAME = re.compile(r"hypergravity-[A-Za-z0-9_]+\.json")
 
 def remove_leftovers(folder: str | os.PathLike[str] | None = None) -> int:
     """Remove stale bridge config files from the temporary folder. Returns how many went."""
-    if not hasattr(os, "getuid"):
-        return 0
     uid = os.getuid()
     now = time.time()
     removed = 0

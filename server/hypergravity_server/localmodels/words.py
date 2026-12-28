@@ -274,6 +274,8 @@ TRASH_FAILED = "Couldn’t move this model to the Trash."
 
 # It is there and is used, or it is a part of the model itself.
 HELPER_USED = "Faster replies with a helper model"
+# It is there, but helper models are turned off in settings.
+HELPER_OFF = "Off, turn on for faster replies"
 # It is there, but is left out because the memory is needed for the model itself.
 HELPER_NO_ROOM = "Not enough free memory for its helper model"
 

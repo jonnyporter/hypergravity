@@ -72,6 +72,8 @@ class MlxEngine(Engine):
         # When the program said something, the last time.
         self._heard = time.monotonic()
         self._hints: set[asyncio.Task[None]] = set()
+        self._projects_sent: dict[str, int] = {}
+        self._conversation_project: dict[str, str] = {}
         # For measuring: the most tokens of an answer, and whether it guesses ahead.
         self.longest_answer = 0
         self.guesses = True
@@ -228,10 +230,12 @@ class MlxEngine(Engine):
     ) -> AsyncIterator[StreamEvent]:
         calls: list[dict[str, str]] = []
         end: Event = {}
+        project = self._conversation_project.get(conversation, "")
+        extra = {"project": project} if project and project in self._projects_sent else {}
         order = self._order(
             "answer", conversation, **self._to_read(messages, tools, effort),
             **self._what_may_go(conversation, tokens_about(messages, tools)), temperature=temperature,
-            seed=secrets.randbits(30), longest=self.longest_answer, guess=self.guesses,
+            seed=secrets.randbits(30), longest=self.longest_answer, guess=self.guesses, **extra,
         )
         async with order as events:
             async for event in events:
@@ -268,6 +272,22 @@ class MlxEngine(Engine):
         task = asyncio.create_task(self._send(do="hint", conversation=conversation, path=path, text=text))
         self._hints.add(task)
         task.add_done_callback(self._hints.discard)
+
+    def set_project(self, conversation: str, project: str, files: list[tuple[str, str]]) -> None:
+        if not project or not files or not self.alive:
+            return
+        self._conversation_project[conversation] = project
+        marker = id(files)
+        if self._projects_sent.get(project) == marker:
+            return
+        self._projects_sent[project] = marker
+        task = asyncio.create_task(self._send_project(project, files))
+        self._hints.add(task)
+        task.add_done_callback(self._hints.discard)
+
+    async def _send_project(self, project: str, files: list[tuple[str, str]]) -> None:
+        with suppress(EngineError):
+            await self._send(do="project", project=project, files=[[p, t] for p, t in files])
 
     async def read_ahead(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
@@ -336,6 +356,7 @@ class MlxEngine(Engine):
 
     async def erase(self, conversation: str) -> None:
         self._left.discard(conversation)
+        self._conversation_project.pop(conversation, None)
         if conversation in self._held:
             await self._do("forget", conversation)
 

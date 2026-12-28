@@ -231,6 +231,7 @@ final class ModelsWork {
         case folderForNew
         case idleMinutes
         case keepReadGB
+        case useHelperModels
         case runWith
     }
 
@@ -857,6 +858,9 @@ final class ModelsWork {
             return await runOutcomeOnRow(modelID) {
                 let started = try await helper.downloadHelper(modelID: modelID)
                 applyDownloadUpdate(started, refreshOnFinish: true)
+                if settings?.useHelperModels == false {
+                    await loadSettings()
+                }
                 return .succeeded
             }
         }
@@ -1642,7 +1646,7 @@ final class ModelsWork {
                 if change.runWith != nil {
                     self.now = nil
                 }
-                if change.runWith != nil || change.folder != nil {
+                if change.runWith != nil || change.folder != nil || change.useHelperModels != nil {
                     await self.refreshModels(again: change.folder != nil)
                 }
             } catch {
@@ -1691,6 +1695,7 @@ final class ModelsWork {
         }
         if let keep = change.keepReadGB { next.keepReadGB = keep }
         if let runWith = change.runWith { next.runWith = runWith }
+        if let useHelperModels = change.useHelperModels { next.useHelperModels = useHelperModels }
         return next
     }
 
@@ -1699,6 +1704,7 @@ final class ModelsWork {
         if change.folder != nil { result.append(.folderForNew) }
         if change.idleMinutes != nil { result.append(.idleMinutes) }
         if change.keepReadGB != nil { result.append(.keepReadGB) }
+        if change.useHelperModels != nil { result.append(.useHelperModels) }
         if change.runWith != nil { result.append(.runWith) }
         return result
     }

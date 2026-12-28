@@ -982,10 +982,14 @@ def _close_pair(both: Any) -> None:
         both.rest()
 
 
+def _pair_holder(machine: Any) -> Any:
+    return getattr(machine, "_quick", None) or getattr(machine, "_pair_model", None)
+
+
 def _probe_pair(machine: Any) -> tuple[Any, str]:
     from hypergravity_server.localmodels.mlx_worker.neural import NoNeural
 
-    quick = getattr(machine, "_quick", None)
+    quick = _pair_holder(machine)
     if quick is None or quick.pair is None:
         return None, "this model or Mac cannot read with both chips"
     both = quick.pair
@@ -1084,7 +1088,7 @@ def run_ways(
     token_limit = MAX_ANSWER_TOKENS if max_tokens is None else max_tokens
 
     prepared = prepare_prompts(code_text, questions, tokens, known)
-    quick = getattr(machine, "_quick", None)
+    quick = _pair_holder(machine)
     saved_pair, pair_reason = _probe_pair(machine)
     saved_helper = machine.helper
     saved_wanted = machine.watch.wanted
@@ -1385,7 +1389,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.out is not None:
             args.out.write_text(json.dumps(report, indent=2), "utf-8")
     finally:
-        quick = getattr(machine, "_quick", None)
+        quick = _pair_holder(machine)
         if quick is not None:
             _close_pair(quick.pair)
         machine.rest()

@@ -49,6 +49,9 @@ struct ModelPage: View {
             rememberIdentity()
             syncInitialContext()
             if model == nil { followOrClose() }
+            if let work, work.supportsLocalModels, work.settings == nil, !work.settingsUnsupported {
+                Task { await work.loadSettings() }
+            }
         }
         .onChange(of: model?.downloadID) { _, _ in rememberIdentity() }
         .onChange(of: model?.repo) { _, _ in rememberIdentity() }
@@ -193,6 +196,7 @@ struct ModelPage: View {
         let helperDownload = work?.helperDownload(for: model)
         let line = ModelRowWords.helperLine(for: helper, download: helperDownload)
         let offers = work?.helperOffer(for: model) ?? []
+        let canToggle = (work?.supportsLocalModels ?? false) && work?.settings != nil
 
         VStack(alignment: .leading, spacing: 6) {
             MacLabel(Copy.Models.helperHeading)
@@ -201,7 +205,30 @@ struct ModelPage: View {
                 .foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if typeSize.isAccessibilitySize {
+            if canToggle {
+                SwitchRow(
+                    title: Copy.Models.useHelperModel,
+                    note: line.isEmpty ? nil : line,
+                    hasRule: false,
+                    isOn: Binding(
+                        get: { work?.settings?.useHelperModels ?? false },
+                        set: { enabled in
+                            Task { await app.setHelperModels(enabled: enabled, for: model.id) }
+                        }
+                    )
+                )
+                .disabled(work?.isBusy(model) ?? false)
+                .padding(.top, 2)
+
+                if !offers.isEmpty {
+                    helperButtons(offers, helper: helper)
+                }
+
+                if let problem = work?.settingsProblem(for: .useHelperModels) {
+                    ProblemLine(text: problem) { work?.dismissSettingsProblem(for: .useHelperModels) }
+                        .padding(.top, 4)
+                }
+            } else if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
                     if !line.isEmpty {
                         Text(line)

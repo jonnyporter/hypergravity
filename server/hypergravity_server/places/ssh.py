@@ -28,7 +28,6 @@ from urllib.parse import unquote
 
 from starlette.types import ASGIApp, Message, Scope
 
-from ..system import host as native
 from .. import __version__, words
 from ..files.hiding import looks_secret
 from ..lifecycle import CommandRegistry
@@ -292,7 +291,7 @@ def _finish_registered(task: asyncio.Task[None], pid: int) -> None:
 
 def _kill_group(pid: int, sig: signal.Signals) -> None:
     try:
-        native.signal_tree(pid, sig)
+        os.killpg(pid, sig)
     except (ProcessLookupError, PermissionError, OSError):
         pass
 
@@ -307,8 +306,6 @@ async def run_ssh(
 ) -> SshResult:
     """Run one non-interactive command over strict SSH and return captured bytes."""
     argv = build_ssh_argv(host, remote_command, ssh_binary=ssh_binary)
-    if native.command_problem:
-        raise SshError(native.command_problem)
     try:
         process = await asyncio.create_subprocess_exec(
             *argv,
@@ -332,14 +329,14 @@ async def run_ssh(
         await asyncio.shield(register)
         stdout, stderr = await asyncio.wait_for(process.communicate(stdin_data), timeout=timeout)
     except TimeoutError as exc:
-        _kill_group(process.pid, native.force)
+        _kill_group(process.pid, signal.SIGKILL)
         await process.wait()
         raise SshError(
             f"SSH to {host} timed out.",  # words: draft
             kind="timeout",
         ) from exc
     except BaseException:
-        _kill_group(process.pid, native.force)
+        _kill_group(process.pid, signal.SIGKILL)
         if process.returncode is None:
             with suppress(BaseException):
                 await asyncio.shield(process.wait())
@@ -739,8 +736,6 @@ class SshStdioClient:
             build_stdio_command(self.version),
             ssh_binary=self._ssh_binary,
         )
-        if native.command_problem:
-            raise SshError(native.command_problem)
         try:
             process = await asyncio.create_subprocess_exec(
                 *argv,
@@ -836,7 +831,7 @@ class SshStdioClient:
                 if not process.stdin.is_closing():
                     with suppress(OSError):
                         process.stdin.close()
-                _kill_group(process.pid, native.force)
+                _kill_group(process.pid, signal.SIGKILL)
                 raise
 
     async def call(self, message: dict[str, Any], *, timeout: float = 30.0) -> dict[str, Any]:
@@ -909,7 +904,7 @@ class SshStdioClient:
             with suppress(OSError):
                 process.stdin.close()
         try:
-            for sig in (None, signal.SIGTERM, native.force):
+            for sig in (None, signal.SIGTERM, signal.SIGKILL):
                 if sig is not None:
                     _kill_group(process.pid, sig)
                 try:
@@ -919,7 +914,7 @@ class SshStdioClient:
                     continue
         finally:
             if process.returncode is None:
-                _kill_group(process.pid, native.force)
+                _kill_group(process.pid, signal.SIGKILL)
             register, self._register_task = self._register_task, None
             if register is not None:
                 if register.done():

@@ -11,7 +11,6 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-from .system import host as native
 from .agents.programs import search_path
 from .config import without_git_above
 from .hyg.words import span
@@ -40,8 +39,6 @@ def with_store(store: Path, folder: Path) -> Iterator[None]:
 async def start(
     argv: list[str], folder: str | Path, *, takes_input: bool = False, env: dict[str, str] | None = None
 ) -> asyncio.subprocess.Process:
-    if native.command_problem:
-        raise GitProblem(native.command_problem)
     if argv[0] == "git":
         # That setting names a program, and what is in a folder must not start one by itself.
         argv = ["git", "-c", "core.fsmonitor=false", *argv[1:]]
@@ -90,9 +87,9 @@ async def talk(process: asyncio.subprocess.Process, given: bytes | None = None) 
 
 async def end(process: asyncio.subprocess.Process) -> None:
     """Asked to end, git takes its lock files away. Killed, it leaves them behind."""
-    for how, patience in ((signal.SIGTERM, 2.0), (native.force, None)):
+    for how, patience in ((signal.SIGTERM, 2.0), (signal.SIGKILL, None)):
         try:
-            native.signal_tree(process.pid, how)
+            os.killpg(process.pid, how)
         except OSError:
             pass
         try:

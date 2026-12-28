@@ -160,6 +160,16 @@ async def test_it_comes_along_when_there_is_memory(
     make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch  # noqa: F811
 ) -> None:
     file, models = put_helper(tmp_path), make()
+    # Opt-in: off by default, even when the helper is already on disk.
+    await ask(models)
+    assert models._loaded and models._loaded.engine.helper is None
+    row = next(m for m in await models.list_models() if m.id == "one")
+    assert row.helper and row.helper.model_dump(exclude={"size_bytes"}) == {
+        "state": "there", "used": False, "line": words.HELPER_OFF, "download_id": None,
+    }
+    # Turning helper models on unloads the helperless instance so the next turn pairs them.
+    await models.change_settings({"use_helper_models": True})
+    assert models._loaded is None
     await ask(models)
     assert models._loaded and models._loaded.engine.helper
     child = models._loaded.engine.child
@@ -169,6 +179,10 @@ async def test_it_comes_along_when_there_is_memory(
     assert rows["one"].helper and rows["one"].helper.model_dump(exclude={"size_bytes"}) == {
         "state": "there", "used": True, "line": words.HELPER_USED, "download_id": None,
     }
+    # Turning helper models back off unloads the paired instance.
+    await models.change_settings({"use_helper_models": False})
+    assert models._loaded is None
+    await models.change_settings({"use_helper_models": True})
     # Too little is free for both.
     await models.unload_all()
     found = models.library.get("one").found  # type: ignore[union-attr]
@@ -184,6 +198,7 @@ async def test_what_guesses_may_be_a_part_of_the_model(
     make: Make, tmp_path: Path  # noqa: F811
 ) -> None:
     models = make()
+    await models.change_settings({"use_helper_models": True})
     file = make_gguf(lm(tmp_path) / "maker/one/one.gguf", "qwen35", qwen35__nextn_predict_layers=1)
     await models.look()
     assert (entry := models.library.get("one")) and entry.found.path == str(file)
@@ -215,6 +230,7 @@ async def test_a_model_starts_without_a_helper_that_does_not_work(
 ) -> None:
     put_helper(tmp_path)
     models = make(one={"no_helper": why})
+    await models.change_settings({"use_helper_models": True})
     assert [e.kind for e in await ask(models)][-1] == "done"
     assert models._loaded and models._loaded.engine.helper is None
     row = next(m for m in await models.list_models() if m.id == "one")
@@ -226,6 +242,10 @@ async def test_it_is_fetched_with_its_model(site: Site, desk: Desk, tmp_path: Pa
     site.add("maker/One-GGUF", {"one-Q4_K_M.gguf": model(tmp_path)})
     site.add("help/One-DFlash2-GGUF", {f"{NAME}.gguf": small, "other.gguf": b"no"})
     here = desk()
+    # Off by default: downloading a model does not bundle its helper unless opted in.
+    row_off = (await here.search("one-gguf"))["models"][0]
+    assert row_off["helper_bytes"] is None and row_off["helper_line"] is None
+    here.library.change_settings({"use_helper_models": True})
     row = (await here.search("one-gguf"))["models"][0]
     assert row["helper_bytes"] == len(small) and "helper model" in row["helper_line"]
     download = await here.get("maker/One-GGUF")
@@ -253,6 +273,7 @@ async def test_one_from_the_same_place_comes_along(site: Site, desk: Desk, tmp_p
         "mtp-wrong-12B.gguf": ahead(tmp_path / "made/other.gguf", width=96).read_bytes(),
     })
     here = desk()
+    here.library.change_settings({"use_helper_models": True})
     row, wrong = [(await here.search(name))["models"][0] for name in ("big-12b", "wrong-12b")]
     assert row["helper_bytes"] == len(small) + 5000 and len(row["variants"]) == 1
     assert wrong["helper_bytes"] is None
@@ -301,7 +322,25 @@ async def test_a_helper_that_does_not_work_is_tried_only_once(
 ) -> None:
     put_helper(tmp_path)
     models = make(one={"no_helper": "failed to load draft model"})
+    await models.change_settings({"use_helper_models": True})
     for _ in range(2):
         await models.load_model_streaming("one", 0, lambda share, detail: None)
         await models.unload_all()
     assert caplog.text.count("does not start with its helper") == 1
+
+
+async def test_helper_arrival_unloads_idle_loaded_model_so_next_use_pairs_them(
+    make: Make, tmp_path: Path  # noqa: F811
+) -> None:
+    models = make()
+    await ask(models)
+    assert models._loaded and models._loaded.engine.helper is None
+    await models.change_settings({"use_helper_models": True})
+    # Helper is not on disk yet, so the loaded model stays loaded while downloading.
+    assert models._loaded is not None
+    put_helper(tmp_path)
+    await models.look()
+    await models._on_helper_arrived("one")
+    assert models._loaded is None
+    await ask(models)
+    assert models._loaded and models._loaded.engine.helper is not None

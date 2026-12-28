@@ -7,6 +7,7 @@ Uses `files.keeping.key_of_this_mac` so Keychain isolation under `HYPERGRAVITY_D
 from __future__ import annotations
 
 import errno
+import fcntl
 import hashlib
 import json
 import logging
@@ -25,7 +26,6 @@ from urllib.parse import quote, unquote, urlparse
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .system import host as native
 from .config import get_config_path, get_db_path
 from .files import env, keeping
 from .files.hiding import _HAS_A_PASSWORD, Values
@@ -38,6 +38,7 @@ _KEY_BYTES = 32
 _NONCE_BYTES = 12
 _TAG_BYTES = 16
 # Flushes written bytes to disk before rename completes on macOS.
+_BARRIER = 85
 _FILE_ID = re.compile(r"[0-9a-f]{64}", re.ASCII)
 _LOCK_FILE = ".lock"
 _MAX_SCOPE_LEN = 256
@@ -292,7 +293,12 @@ def _fill(fd: int, data: bytes) -> None:
         if written <= 0:
             raise OSError(errno.EIO, "Short write")
         left = left[written:]
-    native.barrier(fd)
+    try:
+        fcntl.fcntl(fd, _BARRIER)
+    except OSError as exc:
+        if exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EIO):
+            raise
+        os.fsync(fd)
 
 
 def _read_all(fd: int) -> bytes:
@@ -559,11 +565,11 @@ class McpSecrets:
                 raise SecretStoreError("Couldn’t open the secrets folder.") from exc
             if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
                 os.fchmod(fd, 0o600)
-            native.lock(fd, wait=True)
+            fcntl.flock(fd, fcntl.LOCK_EX)
             try:
                 yield
             finally:
-                native.unlock(fd)
+                fcntl.flock(fd, fcntl.LOCK_UN)
         finally:
             if fd >= 0:
                 os.close(fd)

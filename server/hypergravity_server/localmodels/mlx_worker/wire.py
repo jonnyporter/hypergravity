@@ -27,6 +27,8 @@ class Wire:
         self._stopped: set[int] = set()
         # The texts of files that are about to be written, by conversation.
         self.hints: dict[str, tuple[str, str]] = {}
+        # Project file snapshots for speculative lookup, by project key.
+        self.projects: dict[str, list[tuple[str, str]]] = {}
         threading.Thread(target=self._read, args=(coming or sys.stdin, coming is None), daemon=True).start()
 
     def _read(self, coming: TextIO, ends_all: bool) -> None:
@@ -39,6 +41,15 @@ class Wire:
                 self._stopped.add(order["id"])
             elif order.get("do") == "hint":
                 self.hints[order["conversation"]] = (order["path"], order["text"])
+            elif order.get("do") == "project":
+                files = order.get("files")
+                project = order.get("project")
+                if isinstance(project, str) and project and isinstance(files, list):
+                    self.projects[project] = [
+                        (str(item[0]), str(item[1]))
+                        for item in files
+                        if isinstance(item, (list, tuple)) and len(item) == 2
+                    ]
             else:
                 self._orders.put(order)
         if ends_all:

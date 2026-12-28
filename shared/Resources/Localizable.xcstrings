@@ -56636,6 +56636,39 @@
           }
         }
       }
+    },
+    "Models.useHelperModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use helper model"
+          }
+        }
+      }
+    },
+    "Models.useHelperModels": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use helper models"
+          }
+        }
+      }
+    },
+    "Models.useHelperModelsNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download and run small helper models alongside compatible models for faster replies. Answers stay the same."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

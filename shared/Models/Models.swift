@@ -721,6 +721,7 @@ struct ModelSettings: Codable, Equatable, Sendable {
     var folderForNew: String
     var keepReadGB: Int
     var runWith: RunWith
+    var useHelperModels: Bool
 
     enum CodingKeys: String, CodingKey {
         case folder
@@ -728,6 +729,7 @@ struct ModelSettings: Codable, Equatable, Sendable {
         case folderForNew = "folder_for_new"
         case keepReadGB = "keep_read_gb"
         case runWith = "run_with"
+        case useHelperModels = "use_helper_models"
     }
 
     init(
@@ -735,13 +737,15 @@ struct ModelSettings: Codable, Equatable, Sendable {
         folder: String = "",
         folderForNew: String = "",
         keepReadGB: Int = 8,
-        runWith: RunWith = .own
+        runWith: RunWith = .own,
+        useHelperModels: Bool = false
     ) {
         self.idleMinutes = idleMinutes
         self.folder = folder
         self.folderForNew = folderForNew
         self.keepReadGB = keepReadGB
         self.runWith = runWith
+        self.useHelperModels = useHelperModels
     }
 
     init(from decoder: Decoder) throws {
@@ -751,6 +755,7 @@ struct ModelSettings: Codable, Equatable, Sendable {
         folderForNew = c.kindly(.folderForNew) ?? ""
         keepReadGB = c.kindly(.keepReadGB) ?? 8
         runWith = c.kindly(.runWith) ?? .own
+        useHelperModels = c.kindly(.useHelperModels) ?? false
     }
 }
 
@@ -760,12 +765,14 @@ struct ModelSettingsChange: Encodable, Equatable, Sendable {
     var folder: String?
     var keepReadGB: Int?
     var runWith: ModelSettings.RunWith?
+    var useHelperModels: Bool?
 
     enum CodingKeys: String, CodingKey {
         case folder
         case idleMinutes = "idle_minutes"
         case keepReadGB = "keep_read_gb"
         case runWith = "run_with"
+        case useHelperModels = "use_helper_models"
     }
 }
 

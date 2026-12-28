@@ -9,12 +9,12 @@ import os
 import select
 import stat
 import sys
+import termios
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from ..system import host as native
 from .. import words as texts
 from ..files.env import may_be_new
 from . import words
@@ -208,6 +208,12 @@ def _resolve(
         loop.call_soon_threadsafe(finish)
 
 
+def _cc_byte(cc: list[Any], index: int, fallback: int) -> int:
+    raw = cc[index]
+    value = raw[0] if isinstance(raw, (bytes, bytearray)) and raw else int(raw)
+    return fallback if value in (0, 0xFF) else value
+
+
 def _drain_tty(fd: int, awake: int) -> None:
     """Consumes remaining queued bytes of an oversized paste while echo is still off."""
     drained = 0
@@ -271,13 +277,23 @@ async def _read_piped() -> str:
 
 async def _read_secret(screen: Screen, prompt: str) -> str:
     """Reads a secret from the terminal without echoing it, restoring the terminal in every case."""
-    if not native.terminal_available:
-        raise HygProblem(words.ENV_NEEDS_TERMINAL)
     fd = sys.stdin.fileno()
     try:
-        before, hidden, eof_byte, erase_byte, kill_byte = native.secret_input(fd)
-    except OSError as exc:
+        if os.tcgetpgrp(fd) != os.getpgrp():
+            raise HygProblem(words.ENV_NEEDS_TERMINAL)
+        before = termios.tcgetattr(fd)
+    except (OSError, termios.error) as exc:
         raise HygProblem(words.ENV_NEEDS_TERMINAL) from exc
+    hidden = list(before)
+    # Use non-canonical VMIN=0/VTIME=0 input so os.read never blocks and multi-line pastes arrive whole.
+    hidden[3] = hidden[3] & ~(termios.ECHO | getattr(termios, "ECHONL", 0) | termios.ICANON)
+    cc = list(before[6])
+    cc[termios.VMIN] = 0
+    cc[termios.VTIME] = 0
+    hidden[6] = cc
+    eof_byte = _cc_byte(before[6], termios.VEOF, 0x04)
+    erase_byte = _cc_byte(before[6], termios.VERASE, 0x7F)
+    kill_byte = _cc_byte(before[6], termios.VKILL, 0x15)
     awake, wake = os.pipe()
     loop = asyncio.get_running_loop()
     done: asyncio.Future[bytes] = loop.create_future()
@@ -358,7 +374,7 @@ async def _read_secret(screen: Screen, prompt: str) -> str:
     try:
         try:
             # Disable echo before showing the prompt so fast typing never appears on screen.
-            native.hide_input(fd, native.immediate, hidden)
+            termios.tcsetattr(fd, termios.TCSANOW, hidden)
             screen.err.write(prompt)
             screen.err.flush()
             prompted = True
@@ -376,7 +392,15 @@ async def _read_secret(screen: Screen, prompt: str) -> str:
                 with contextlib.suppress(OSError):
                     os.close(awake)
     finally:
-        native.restore_input(fd, before, secret=True)
+        # Flush unread bytes while echo is still off so nothing leaks to the shell.
+        with contextlib.suppress(termios.error, OSError):
+            termios.tcflush(fd, termios.TCIFLUSH)
+        with contextlib.suppress(termios.error, OSError):
+            termios.tcsetattr(fd, termios.TCSANOW, before)
+        # Clear PENDIN that macOS sets on lflag when switching back to canonical mode.
+        if before[3] & termios.ICANON and not (before[3] & getattr(termios, "PENDIN", 0)):
+            with contextlib.suppress(termios.error, OSError):
+                termios.tcflush(fd, termios.TCIFLUSH)
         if prompted:
             with contextlib.suppress(OSError):
                 screen.err.write("\n")

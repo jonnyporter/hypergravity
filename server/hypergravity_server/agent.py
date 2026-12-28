@@ -4792,6 +4792,8 @@ class AgentRunner:
                     yield event
             return
         rt, estimated = self._rt(session.id), 1
+        if session.workspace_path:
+            self.lmstudio.prepare_project(session.id, session.workspace_path)
 
         def write() -> list[dict[str, Any]]:
             nonlocal estimated

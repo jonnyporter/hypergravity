@@ -8,11 +8,10 @@ Nothing is looked at again and again, and without open files nothing happens at 
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import os
 import select
 from collections.abc import Callable, Iterable
-
-from ..system import host as native
 
 _WHAT = (
     select.KQ_NOTE_WRITE
@@ -21,7 +20,7 @@ _WHAT = (
     | select.KQ_NOTE_RENAME
     | select.KQ_NOTE_ATTRIB
     | select.KQ_NOTE_REVOKE
-) if hasattr(select, "kqueue") else 0
+)
 _EVENTS_AT_ONCE = 256
 
 
@@ -63,7 +62,7 @@ class Watcher:
         try:
             if opened is None or not os.fstat(opened).st_nlink:
                 return None
-            return os.fsdecode(native.opened_path(opened))
+            return os.fsdecode(fcntl.fcntl(opened, fcntl.F_GETPATH, b"\0" * 1024).rstrip(b"\0"))
         except OSError:
             return None
 
@@ -76,8 +75,6 @@ class Watcher:
         self._queue = self._loop = None
 
     def _open(self, path: str) -> None:
-        if not _WHAT:
-            return
         opened = self._opened.get(path)
         if opened is not None:
             try:
