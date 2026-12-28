@@ -20,7 +20,7 @@ struct WorkerChoice: View {
 
     var body: some View {
         let dials = ModelDials(
-            worker, models: app.models, agents: app.agents, localEfforts: app.modelEfforts,
+            worker, models: app.chooserModels, agents: app.agents, localEfforts: app.modelEfforts,
             effort: $effort, length: $context, isFast: $isFast, isWorking: isWorking
         )
         ChoiceButton(
@@ -36,6 +36,12 @@ struct WorkerChoice: View {
                 window.focus()
             }
             .modifier(WatchAgents(andLimits: true))
+            .task {
+                while !Task.isCancelled {
+                    await app.refreshBorrowedModels()
+                    try? await Task.sleep(for: .seconds(3))
+                }
+            }
         }
     }
 
@@ -44,7 +50,7 @@ struct WorkerChoice: View {
             return ChosenWords(model: app.hasOverview ? Copy.Screen.labelNoModel : Copy.Box.worker)
         }
         return ChosenWords(
-            model: window.downloadName(of: worker, in: app) ?? worker.modelName(models: app.models, agents: app.agents),
+            model: window.downloadName(of: worker, in: app) ?? worker.modelName(models: app.chooserModels, agents: app.agents),
             levels: dials.levels, effort: effort, isFast: dials.fastPrice != nil && isFast
         )
     }
@@ -82,7 +88,7 @@ extension AppModel {
     /// Everything that is known about who could do the work.
     var chooserKnown: ModelChoices.Known {
         ModelChoices.Known(
-            agents: agents, models: modelsWork?.rows ?? models, usage: workers?.agents ?? [], memory: memory,
+            agents: agents, models: chooserModels, usage: workers?.agents ?? [], memory: memory,
             recent: sessions.sorted { $0.updatedAt > $1.updatedAt }.map(\.worker),
             hints: workersSupported ? workers?.hints ?? [:] : [:], noModels: noModelsLine
         )
@@ -97,7 +103,7 @@ extension AppModel {
 
     /// Loads the model somebody has picked, wherever that was.
     func load(picked worker: Worker) async {
-        guard worker.isLocal, worker.modelID != loadedModel?.id else { return }
+        guard worker.isLocal, worker.lender == nil, worker.modelID != loadedModel?.id else { return }
         if modelsWork == nil {
             await load(worker.modelID, contextLength: 0)
         } else {

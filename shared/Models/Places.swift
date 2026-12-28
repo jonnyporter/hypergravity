@@ -500,9 +500,10 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
     let placeName: String
     let sizeBytes: Int64?
     let isVision: Bool
+    let borrowed: ModelInfo?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, loaded, state
+        case id, name, loaded, state, borrowed
         case displayName = "display_name"
         case placeID = "place_id"
         case placeName = "place_name"
@@ -518,7 +519,8 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
         placeID: String = "",
         placeName: String = "",
         sizeBytes: Int64? = nil,
-        isVision: Bool = false
+        isVision: Bool = false,
+        borrowed: ModelInfo? = nil
     ) {
         self.id = id
         self.name = name
@@ -528,6 +530,7 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
         self.placeName = placeName
         self.sizeBytes = sizeBytes
         self.isVision = isVision
+        self.borrowed = borrowed
     }
 
     init(from decoder: Decoder) throws {
@@ -540,6 +543,7 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
         placeName = c.kindly(.placeName) ?? ""
         sizeBytes = c.kindly(.sizeBytes)
         isVision = c.kindly(.isVision) ?? false
+        borrowed = c.kindly(.borrowed)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -552,6 +556,7 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
         if !placeName.isEmpty { try c.encode(placeName, forKey: .placeName) }
         try c.encodeIfPresent(sizeBytes, forKey: .sizeBytes)
         try c.encode(isVision, forKey: .isVision)
+        try c.encodeIfPresent(borrowed, forKey: .borrowed)
     }
 
     var isLoaded: Bool { loaded || state == "loaded" }
@@ -570,8 +575,21 @@ struct PlaceModel: Codable, Equatable, Identifiable, Sendable {
             placeID: self.placeID.isEmpty ? placeID : self.placeID,
             placeName: self.placeName.isEmpty ? placeName : self.placeName,
             sizeBytes: sizeBytes,
-            isVision: isVision
+            isVision: isVision,
+            borrowed: borrowed
         )
+    }
+}
+
+extension Array where Element == PlaceInfo {
+    var borrowedModels: [ModelInfo] {
+        flatMap { place in
+            place.models.compactMap { model -> ModelInfo? in
+                guard var choice = model.borrowed, choice.computer != nil else { return nil }
+                choice.computerOS = place.os
+                return choice
+            }
+        }
     }
 }
 
@@ -685,7 +703,7 @@ struct PlaceInfo: Codable, Equatable, Identifiable, Sendable {
         var label: String {
             switch self {
             case .local: return Copy.Places.thisMac
-            case .mac: return Copy.Places.pairedMac
+            case .mac: return Copy.Places.pairedComputer
             case .ssh: return Copy.Places.ssh
             case .unknown: return Copy.Places.computer
             }
@@ -829,6 +847,14 @@ struct PlaceInfo: Codable, Equatable, Identifiable, Sendable {
 
     var isReady: Bool { state == .ready }
 
+    var isWindows: Bool { os?.lowercased() == "windows" }
+
+    var computerLabel: String {
+        if isWindows { return Copy.Places.windowsPC }
+        if kind == .mac, let os, ["darwin", "macos"].contains(os.lowercased()) { return Copy.Places.pairedMac }
+        return kind.label
+    }
+
     var routeSummary: String {
         if isLocal { return Copy.Places.here }
         if kind == .ssh {
@@ -837,9 +863,9 @@ struct PlaceInfo: Codable, Equatable, Identifiable, Sendable {
             return kind.label
         }
         if let route {
-            return "\(kind.label), \(Copy.Places.routeLabel(route))"
+            return "\(computerLabel), \(Copy.Places.routeLabel(route))"
         }
-        return state.label ?? kind.label
+        return isWindows ? computerLabel : state.label ?? computerLabel
     }
 
     var disabledReason: String? {
@@ -1595,7 +1621,7 @@ struct PlacePickerModel: Equatable, Sendable {
     }
 
     private func placeMetadataMatches(_ place: PlaceInfo, needle: String) -> Bool {
-        let fields: [String?] = [place.name, place.id, place.host, place.kind.label, place.os, place.arch]
+        let fields: [String?] = [place.name, place.id, place.host, place.computerLabel, place.os, place.arch]
         return fields.contains(where: { $0?.localizedStandardContains(needle) == true })
     }
 

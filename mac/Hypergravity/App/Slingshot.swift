@@ -68,6 +68,10 @@ final class Slingshot {
         ear.sent = { [weak self] in self?.heard($0) }
         ear.stopped = { [weak self] in self?.stopTask() }
         session.attached = { [weak self] id in self?.attach(id) }
+        session.unsent = { [weak self] words in
+            guard let self, active, text.isEmpty else { return }
+            text = words
+        }
         session.willSend = { [weak self] in
             guard let self else { return }
             preparation.close()
@@ -79,7 +83,7 @@ final class Slingshot {
     var missing: ComputerPermission? { about?.permissions.first { $0.isNeeded && !$0.isGiven } }
     var isOff: Bool { about.map { !$0.isThere || $0.isOn == false } ?? false }
     var ready: Bool { active && !paused && !isOff && missing == nil }
-    var isWorking: Bool { working || session.sending }
+    var isWorking: Bool { working || session.sending || !session.pending.isEmpty }
 
     func follow() {
         let choice = withObservationTracking {
@@ -185,6 +189,7 @@ final class Slingshot {
     private func prepareInput() {
         guard active, !paused else { return }
         if wantsMic && ready { ear.start() }
+        prepare()
         guard app.client != nil else { return }
         looking?.cancel()
         looking = Task { [weak self] in await self?.lookUntilReady() }
@@ -198,8 +203,10 @@ final class Slingshot {
                 about = found
                 if ready {
                     if wantsMic && !ear.isOn && ear.error == nil { ear.start() }
+                    prepare()
                     return
                 }
+                preparation.close()
                 ear.stop()
             } catch {
                 if !Task.isCancelled { session.problem = error.localizedDescription }
@@ -237,10 +244,12 @@ final class Slingshot {
     }
 
     var coming: ComingMessage? {
-        ComingMessage(
+        var message = ComingMessage(
             worker: worker ?? app.suggestedWorker, folder: WithoutProject.folder, mode: .auto, effort: effort,
             contextLength: context, readyID: app.status?.startsAgentsEarly == true ? readyID : nil, fast: isFast
         )
+        message?.live = true
+        return message
     }
 
     func prepare(speaking: Bool = false) {
@@ -259,7 +268,7 @@ final class Slingshot {
             decide(shown, choice)
             return
         }
-        send(words)
+        send(words, speech: ear.speechEnd)
     }
 
     static func spokenDecision(_ words: String, question: ComputerQuestion, language: String) -> ApprovalDecision? {
@@ -300,7 +309,7 @@ final class Slingshot {
         send(words)
     }
 
-    private func send(_ words: String) {
+    private func send(_ words: String, speech: TimeInterval? = nil) {
         guard ready else { return }
         reader.cancel()
         notice = nil
@@ -314,7 +323,8 @@ final class Slingshot {
         new.contextLength = context
         new.isFast = isFast
         new.mode = .auto
-        session.submit(new, readyID: readyID, front: session.id == nil ? pointedAt : "", working: working)
+        session.submit(new, readyID: readyID, front: session.id == nil ? pointedAt : "", working: working, speech: speech,
+                       after: messages.last(where: \.isFromPerson)?.id)
         pointedAt = ""
     }
 
@@ -372,6 +382,7 @@ final class Slingshot {
         if working { lastRun = nil }
         action = working ? socket.computer.state?.now ?? "" : ""
         messages = socket.messages
+        session.shown(messages)
         failure = socket.problem ?? (socket.lastRun?.outcome == .error ? socket.lastRun?.detail : nil)
         if failure != nil { reader.cancel() }
         let enabled = app.preferences.readsSlingshot

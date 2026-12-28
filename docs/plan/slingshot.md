@@ -44,9 +44,23 @@ Between two tasks nothing is asked of a model, so waiting costs nothing of anybo
 
 In a live session the app that is in front when a message arrives counts as pointed at, for that message, as today for the shortcut. The helper asks the hands which one it is, so the app has to send nothing again.
 
-The first message starts the session as today. Later ones are ordinary messages. While a run goes on they are sent with `mode: "interrupt"`, which exists.
+Only while live, an unfamiliar control in that app can be used without asking if nothing else is at stake. See [what the judge gets](computer.md#what-the-judge-gets). A photo preset is an edit. Sending, buying, deleting, publishing and giving access still follow the person's choice of when to ask. Passwords stay with the person.
+
+The task concerns the app in front. Leave the session files alone. Use the opening look as soon as it arrives.
+Live mode gives the hands up to 2.5 seconds, excluding time spent waiting for the program. The one-message shortcut keeps 700 ms.
+If the window cannot be read, give the model the verified app name as data when available and tell it to call `app_look` first.
+
+With `starts_live` the Mac can start a session without a project, give it live control and submit a plain first message with one `POST /api/slingshot`. It sends a UUID `ticket`, normal session options in `session`, `content` and optional `live_times`. Only Auto in the workspace sandbox is accepted. The reply is the session. Stop during startup uses `DELETE /api/slingshot/{ticket}`, even if it arrives first. Both calls are Mac only. Older helpers and a first message with attachments use separate calls. Corrections interrupt the current run.
+
+Opening Slingshot can send `live` on `POST /api/models/ready` to start a program with no prompt or tool access. A local model prepares its fixed instructions and app tools only once someone begins speaking or typing. The first look starts with a submitted message. After successful live work a fresh program can wait up to two minutes to resume the same conversation. Its bridge and widget keys belong to the next run alone. Releasing the Mac or a different preparation closes it.
 
 The hands get `live` with `watch`. Then they draw the pointer and don't use the real one.
+
+## Measuring a live message
+
+Run `python3 server/tools/live_times.py path/to/computer/SESSION/timing.jsonl` on this Mac. Each completed or interrupted message has one row of milliseconds since the last detected speech activity, or Submit for typing, or receipt for older clients. A dot means the event was not observed. Corrections in one prompt share its times.
+
+The file holds only timestamps in Unix seconds. The Mac can add `live_times` to `send_message` and `steer` with `speech`, `submitted` and the first session creation reply (`session`). The helper records `received`, `session` when available, `ready` when the driver opens or the local runner is ready, `look` when the opening observation is ready, `prompt` at dispatch, `word` for the first visible reply including a checked result, `tool` for the first tool call, `first` and `last` for successful steps other than looks, and `end`. A program can still have a thread to open after it starts. A model loaded by its engine after dispatch spends that time after `prompt`. The file stays beside the steps and goes with the session.
 
 ## Who builds what
 

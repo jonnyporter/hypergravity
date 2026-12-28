@@ -198,6 +198,8 @@ struct WhoLine: View {
             Group {
                 if row.isLooking {
                     TurningArc(size: look.ring, lineWidth: look.ringLine)
+                } else if row.isWindows {
+                    IconView(.pc, size: look.ring * 4 / 3).padding(-look.ring / 6)
                 } else if row.who == .recent {
                     // Its own circle is as large as the rings below it.
                     IconView(.clock, size: look.ring * 4 / 3).padding(-look.ring / 6)

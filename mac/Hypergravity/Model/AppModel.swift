@@ -53,6 +53,18 @@ final class AppModel {
     /// Where documents go before their message, once the helper takes them.
     var takesDocuments: APIClient? { status?.takesFiles == true ? client : nil }
     private(set) var models: [ModelInfo] = []
+    var hasPairedComputers = false
+    var borrowedModels: [ModelInfo] = []
+    var chooserModels: [ModelInfo] { (modelsWork?.rows ?? models) + borrowedModels }
+
+    func refreshBorrowedModels() async {
+        let generation = connectionGeneration
+        guard let places = try? await client?.fetchPlaces(),
+              generation == connectionGeneration, !Task.isCancelled else { return }
+        hasPairedComputers = places.contains { $0.kind == .mac }
+        let found = places.borrowedModels
+        if borrowedModels != found { borrowedModels = found }
+    }
     private var modelLoadedContexts: [String: Int] = [:]
     private var statusLoadedContext: LoadedContext?
     private var lastLoadedContext: LoadedContext?
@@ -2191,9 +2203,9 @@ final class AppModel {
         }
         guard FirstStartState.isEligibleModelID(worker.modelID) else { return false }
         guard let match = models.first(where: { $0.id == worker.modelID }) else {
-            return !modelsLoaded
+            return worker.lender == nil && !modelsLoaded
         }
-        return FirstStartState.isEligibleLocalModel(match)
+        return FirstStartState.isEligibleLocalModel(match) || (worker.lender != nil && match.state == .loading)
     }
 
     /// Folders to choose from: the last used first, then earlier sessions, then suggested folders.
@@ -2537,7 +2549,7 @@ final class AppModel {
     /// Slingshot sends its own first message once the helper has confirmed live control.
     func startSession(
         _ new: NewSession, isQuick: Bool = false, audio: AudioPayload? = nil, readyID: String? = nil,
-        sendFirst: Bool = true
+        sendFirst: Bool = true, liveStart: (UUID, LiveTimes)? = nil
     ) async -> String? {
         problem = nil
         guard let client, isConnected else {
@@ -2548,7 +2560,7 @@ final class AppModel {
         guard let worker = new.worker ?? suggestedWorker,
               Self.isWorkerStartable(
                   worker,
-                  models: models,
+                  models: chooserModels,
                   agents: agents,
                   modelsLoaded: modelsWork?.hasLoaded ?? true
               ) else {
@@ -2561,7 +2573,7 @@ final class AppModel {
         }
         let start = WithoutProject.start(folder, mode: new.mode, on: status)
         do {
-            let session = try await client.createSession(CreateSessionRequest(
+            let options = CreateSessionRequest(
                 title: nil,
                 workspacePath: start.path,
                 agentID: worker.agentID,
@@ -2576,12 +2588,18 @@ final class AppModel {
                 firstWords: new.text,
                 fast: new.isFast && worker.fastPrice(agents: agents) != nil,
                 readyID: !worker.isLocal && status?.startsAgentsEarly == true ? readyID : nil
-            ), bypassDefault: startMode == .bypass ? preferences.bypassDefault : nil)
+            )
+            let session: SessionSummary
+            if let (ticket, times) = liveStart {
+                session = try await client.startLive(LiveStart(ticket: ticket, session: options, content: new.text, liveTimes: times))
+            } else {
+                session = try await client.createSession(options, bypassDefault: startMode == .bypass ? preferences.bypassDefault : nil)
+            }
             if !isQuick, !WithoutProject.covers(folder) { preferences.used(folder: folder) }
             if !isQuick { preferences.lastMode = preferences.lastMode.remembered(after: start.mode, in: start.path) }
             savedCount += 1
             replace(session)
-            guard sendFirst else { return session.id }
+            guard sendFirst && liveStart == nil else { return session.id }
             if let conversation = conversation(session.id) {
                 hold(conversation)
                 conversation.draft = new.text

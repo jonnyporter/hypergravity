@@ -2974,9 +2974,18 @@ class Database:
     async def all_held(self) -> dict[str, list[dict[str, Any]]]:
         async with self._connect() as conn:
             await self._configure_conn(conn)
-            async with conn.execute("SELECT session_id, messages FROM held_messages") as cur:
-                rows = await cur.fetchall()
-        return {str(row[0]): json.loads(row[1]) for row in rows}
+            # The helper may have ended after committing a message but before clearing its draft.
+            async with conn.execute(
+                """
+                SELECT h.session_id, j.value FROM held_messages h, json_each(h.messages) j
+                WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id = json_extract(j.value, '$.id'))
+                ORDER BY h.session_id, j.key
+                """
+            ) as cur:
+                held: dict[str, list[dict[str, Any]]] = {}
+                async for sid, draft in cur:
+                    held.setdefault(sid, []).append(json.loads(draft))
+                return held
 
     async def list_line_comments(
         self, session_id: str, *, pending_only: bool = True

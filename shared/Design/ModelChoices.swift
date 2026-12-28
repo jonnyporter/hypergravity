@@ -288,7 +288,12 @@ struct ModelChoices: Equatable, Sendable {
         /// The models on the Mac itself.
         case thisMac
 
-        init(_ worker: Worker) { self = worker.isLocal ? .thisMac : .agent(worker.agentID) }
+        case computer(String)
+
+        init(_ worker: Worker) {
+            if let id = worker.lender { self = .computer(id) }
+            else { self = worker.isLocal ? .thisMac : .agent(worker.agentID) }
+        }
     }
 
     /// What is known right now. All of it may still be missing: the chooser opens with what there is and fills in.
@@ -348,6 +353,7 @@ struct ModelChoices: Equatable, Sendable {
         var isLooking = false
         /// What is chosen stands behind this one.
         var holdsChosen = false
+        var isWindows = false
 
         var id: Who { who }
 
@@ -504,6 +510,13 @@ struct ModelChoices: Equatable, Sendable {
             row.holdsChosen = held.contains(.thisMac)
             row.left = known.memory.map { WhatIsLeft(memory: $0) }
             able.append(row)
+            var shown = Set<String>()
+            for model in known.models {
+                guard let name = model.computer, let id = Worker(modelID: model.id).lender,
+                      shown.insert(id).inserted else { continue }
+                able.append(Row(who: .computer(id), name: name, holdsChosen: held.contains(.computer(id)),
+                                isWindows: model.computerOS == "windows"))
+            }
         }
         // Signing in is a click, so those come before what has to be installed first.
         let missing = others.filter { $0.need == .install }
@@ -567,12 +580,13 @@ struct ModelChoices: Equatable, Sendable {
     func heir(_ who: Who) -> Worker? {
         guard let current = chosen.first, Who(current) != who else { return nil }
         switch who {
-        case .recent: return nil
+        case .recent, .computer: return nil
         case let .agent(id):
             guard let agent = known.agents.first(where: { $0.id == id }), agent.state == .ready, agent.kind != .api else { return nil }
             return row(who)?.left?.share == 0 ? nil : agent.worker
         case .thisMac:
-            return (known.models.first(where: \.loaded) ?? known.models.first(where: \.isLoadedOrFits)).map { Worker(modelID: $0.id) }
+            let here = known.models.filter { $0.computer == nil }
+            return (here.first(where: \.loaded) ?? here.first(where: \.isLoadedOrFits)).map { Worker(modelID: $0.id) }
         }
     }
 
@@ -594,6 +608,15 @@ struct ModelChoices: Equatable, Sendable {
             page = agentPage(who, known.agents.first { $0.id == id })
         case .thisMac:
             page = localModels(who)
+        case let .computer(id):
+            page = Page(who: who)
+            page.choices = known.models.compactMap { model in
+                guard model.computer != nil, Worker(modelID: model.id).lender == id else { return nil }
+                var item = choice(model, who: who)
+                item.canTake = model.isLoadedOrFits && canTake(who, isChosen: item.isChosen)
+                item.note = model.loaded ? Copy.Chooser.inMemory : model.line
+                return item
+            }
         }
         if let reason = hindrance(who) { page.line = reason }
         if let hint = known.hints[who] { page.hints.insert(hint, at: 0) }
@@ -665,7 +688,7 @@ struct ModelChoices: Equatable, Sendable {
 
     private func localModels(_ who: Who) -> Page {
         var page = Page(who: who, line: row(who)?.left?.line)
-        let models = known.models
+        let models = known.models.filter { $0.computer == nil }
         let ready = models.filter(\.isLoadedOrFits)
         let first = ready.filter(\.loaded), later = ready.filter { !$0.loaded }
         let arriving = models.filter { $0.state == .downloading }

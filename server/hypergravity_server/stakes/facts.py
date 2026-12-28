@@ -28,6 +28,7 @@ class Fact:
     more: str = ""
     is_outside: bool = False
     is_kept: bool = False
+    is_watched: bool = False  # Only for an unclear control in the live app.
 
 
 # Why something is unclear, and what is true then.
@@ -73,10 +74,10 @@ class Effects:
         elif kind != "reads" and self.why[-1].kind != "unclear":
             self.why.append(Fact("unclear", more="too_long"))
 
-    def unclear(self, reason: str, name: str = "", where: str = "") -> None:
-        """Nobody knows. This always ends in a question."""
+    def unclear(self, reason: str, name: str = "", where: str = "", *, is_watched: bool = False) -> None:
+        """Nobody knows. Ask unless the person is watching the control."""
         assert reason in REASONS
-        self.add("unclear", name, where, reason)
+        self.add("unclear", name, where, reason, is_watched=is_watched)
 
     def of(self, *kinds: str) -> list[Fact]:
         return [fact for fact in self.why if fact.kind in kinds]
@@ -129,6 +130,8 @@ class Step:
     look: Any = None
     said: Any = None
     own: Own = field(default_factory=dict)
+    # Set by the desk only for the app the hands identified for this live message.
+    pointed: bool = False
 
 
 @dataclass(frozen=True)

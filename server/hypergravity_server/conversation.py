@@ -651,13 +651,14 @@ def write_out(
     is_vision: bool = True,
     agreed: Agreed | None = None,
     prompt: str = "",
+    live: bool = False,
     pictures: Pictures | None = None,
 ) -> Group:
     """`room` is the longest conversation in tokens, `stretch` how many real tokens there are for
     each one that is estimated here, and `modes` what to tell the model about each mode."""
     history = after_clean_handover(history)
     groups = groups_of(history, is_vision=is_vision, with_thoughts=True, pictures=pictures)
-    beginning = {"role": "system", "content": BEGINNING + prompt}
+    beginning = {"role": "system", "content": prompt if live else BEGINNING + prompt}
     reserve = max(512, min(_ANSWER, room // 4))
     available = max(256, int((room - reserve) / stretch) - estimate([beginning]))
     first, reminder = 0, min(_REMINDER, room // 2)
@@ -679,7 +680,7 @@ def write_out(
             if user_groups[cat_number] < first:
                 cat_free = (len(again_catalog.text) + len(CATALOG_BEGIN) + len(CATALOG_END)) // 4
                 first = first_that_fits(groups, max(256, available - base_free - cat_free))
-    kept = _with_notes(session, groups, said, modes, first, reminder, agreed_text)
+    kept = _with_notes(session, groups, said, modes, first, reminder, agreed_text, live=live)
     return [beginning, *(entry for group in kept for entry in group)]
 
 
@@ -704,7 +705,7 @@ def _forget_old_thoughts(groups: list[Group]) -> None:
 
 def _with_notes(
     session: SessionSummary, groups: list[Group], said: list[ChatMessage],
-    modes: Mapping[str, str], first: int, reminder: int, agreed_text: str = "",
+    modes: Mapping[str, str], first: int, reminder: int, agreed_text: str = "", *, live: bool = False,
 ) -> list[Group]:
     """Tells the folder, mode, instructions, and catalog where they are new or were cut off."""
     kept, told, number = [], None, -1
@@ -727,7 +728,7 @@ def _with_notes(
                 # The model works on this right now, so it must not forget it.
                 again = as_told(asks) if asks and asks.text else ""
                 again_catalog = catalog_as_told(catalog) if catalog and catalog.text else ""
-                note = _below_each_other(_note(session, mode, modes, True), agreed_text)
+                note = _below_each_other(_note(session, mode, modes, True, live), agreed_text)
                 kept.append(
                     _reminder(
                         group,
@@ -744,7 +745,7 @@ def _with_notes(
             told is None and first > 0 and own_catalog is None and bool(catalog and catalog.text)
         )
         if told is None or mode != told:
-            note = _note(session, mode, modes, first > 0 and told is None)
+            note = _note(session, mode, modes, first > 0 and told is None, live)
             # Place agreed on the first kept user message so later turns stay append-only.
             if agreed_text and told is None:
                 note = _below_each_other(note, agreed_text)
@@ -760,8 +761,10 @@ def _with_notes(
     return kept
 
 
-def _note(session: SessionSummary, mode: str, modes: Mapping[str, str], was_cut: bool) -> str:
+def _note(session: SessionSummary, mode: str, modes: Mapping[str, str], was_cut: bool, live: bool = False) -> str:
     cut = "\nEarlier parts of this conversation were left out to save room." if was_cut else ""
+    if live:
+        return ("Mode: AUTO." if mode == "auto" else modes.get(mode, modes["agent"])) + cut
     where = f"{WITHOUT_PROJECT}\n" if session.without_project else ""
     return (
         f"<session>\nActive workspace directory: {session.workspace_path}\n{where}"

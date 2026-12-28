@@ -20,7 +20,7 @@ from typing import Protocol
 import numpy as np
 
 from .speech import think_state
-from .speech.stream import schema_types
+from .speech.stream import parameters, schema_types
 from .speech.tag_calls import DEEPSEEK, GLM, MINIMAX, MUSE, QWEN, Tags
 
 
@@ -744,18 +744,6 @@ def _free() -> _State:
     return node
 
 
-def _tools(tools: list[dict]) -> dict[str, dict]:
-    result: dict[str, dict] = {}
-    for tool in tools:
-        group = tool.get("type") == "namespace"
-        prefix = tool["name"] + "." if group and tool.get("name") else ""
-        for entry in tool.get("tools", []) if group else [tool]:
-            fn = entry.get("function", entry)
-            if fn.get("name"):
-                result[prefix + fn["name"]] = fn.get("parameters") or {}
-    return result
-
-
 class Grammar:
     """A place in an answer. Answers with the same tools share what was worked out before."""
 
@@ -770,7 +758,7 @@ class Grammar:
         if key not in self._roots:
             if len(self._roots) >= 8:
                 self._roots.popitem(last=False)
-            self._roots[key] = _language(style, _tools(tools), opened)
+            self._roots[key] = _language(style, parameters(tools), opened)
         self._state: _State | None = self._roots[key]
 
     @classmethod

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -17,7 +18,7 @@ from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from .. import __version__, words
+from .. import __version__, model_wire, words
 from ..config import (
     _WORMHOLE_ROOM_ID_RE,
     ConfigError,
@@ -31,7 +32,9 @@ from ..config import (
     write_private_file,
 )
 from ..db import Database, utc_now
-from ..lmstudio import LMStudioClient
+from ..lmstudio import LMStudioClient, LMStudioError
+from ..models import ModelInfo
+from .answers import NEEDS_ALL, UNAVAILABLE
 from .bundle import (
     BundleError,
     BundleSpec,
@@ -193,21 +196,21 @@ def _validate_peer_http_url(raw: object) -> str | None:
     if raw is None:
         return None
     if not isinstance(raw, str):
-        raise ConfigError(f"Invalid peer address: {raw!r}.")
+        raise ConfigError("Invalid peer address.")
     stripped = raw.strip()
     if not stripped:
         return None
     try:
         parsed = urlsplit(stripped)
         port = parsed.port
-    except ValueError as exc:
-        raise ConfigError(f"Invalid peer address: {raw!r}.") from exc
+    except ValueError:
+        raise ConfigError("Invalid peer address.") from None
     if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
-        raise ConfigError(f"Invalid peer address: {raw!r}.")
+        raise ConfigError("Invalid peer address.")
     if parsed.username is not None or parsed.password is not None:
-        raise ConfigError(f"Peer address can’t include credentials: {raw!r}.")
+        raise ConfigError("Peer address can’t include credentials.")
     if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
-        raise ConfigError(f"Peer address can’t include a path, query, or fragment: {raw!r}.")
+        raise ConfigError("Peer address can’t include a path, query, or fragment.")
     host = parsed.hostname.lower()
     host_part = f"[{host}]" if ":" in host else host
     default_port = 443 if parsed.scheme.lower() == "https" else 80
@@ -233,9 +236,30 @@ def _local_os_arch() -> tuple[str, str]:
     return sys_name or "unknown", arch or "unknown"
 
 
+def _listed(raw: Any) -> list[dict[str, Any]]:
+    """Only model facts needed by the chooser. Never relay a second computer's offers."""
+    keys = {"id", "display_name", "loaded", "state", "size_bytes", "is_vision", "efforts",
+            "context_max", "context_auto", "context_length", "uses_tools", "thinks", "fits_in_memory", "fit"}
+    seen: set[str] = set()
+    result = []
+    for row in raw if isinstance(raw, list) else []:
+        if not isinstance(row, dict):
+            continue
+        name = row.get("id")
+        if not isinstance(name, str) or not 0 < len(name) <= 512 or name in seen:
+            continue
+        try:
+            model = ModelInfo.model_validate({k: row[k] for k in keys if k in row}, strict=True)
+        except ValueError:
+            continue
+        seen.add(name)
+        result.append(model.model_dump(include=keys))
+    return result
+
+
 @dataclass
 class PeerRecord:
-    """Outbound credentials and addresses for one paired Mac, stored in `peers.json`."""
+    """Outbound credentials and addresses for one paired computer, stored in `peers.json`."""
 
     server_id: str
     name: str
@@ -249,6 +273,14 @@ class PeerRecord:
     relay_url: str | None = None
     paired_at: str = field(default_factory=utc_now)
     last_seen: str | None = None
+    os: str | None = None
+    offers: list[dict[str, Any]] = field(default_factory=list)
+
+    def borrowed_id(self, model_id: str) -> str:
+        # Bind saved sessions to the pinned computer even if a server id is reused.
+        host = hashlib.sha256(json.dumps([self.server_id, self.mac_key]).encode()).digest()
+        model = hashlib.sha256(model_id.encode()).digest()
+        return f"far:{encode_key(host)}:{encode_key(model)}"
 
     def to_disk_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -275,7 +307,7 @@ class PeerRecord:
             raise ConfigError(f"Invalid client proof in peer entry for {server_id!r}.")
         name = raw.get("name")
         if not isinstance(name, str) or not name.strip():
-            name = "Mac"
+            name = "Computer"  # words: draft
         paired_at = raw.get("paired_at")
         if not isinstance(paired_at, str) or not paired_at:
             paired_at = utc_now()
@@ -295,6 +327,8 @@ class PeerRecord:
             relay_url=normalize_wormhole_url(raw.get("relay_url")),
             paired_at=paired_at,
             last_seen=last_seen,
+            os=raw.get("os") if isinstance(raw.get("os"), str) else None,
+            offers=_listed(raw.get("offers")),
         )
 
 
@@ -369,7 +403,7 @@ class PeersStore:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise ConfigError(
-                f"Couldn’t read paired Macs at {self.path}: {exc}. "
+                f"Couldn’t read paired computers at {self.path}. "  # words: draft
                 "Fix or delete the file to start fresh. Existing keys weren’t replaced."
             ) from exc
         if not isinstance(raw, dict):
@@ -469,6 +503,7 @@ class _PlaceCache:
     helper_version: str | None = None
     missing: list[str] = field(default_factory=list)
     models: list[dict[str, Any]] = field(default_factory=list)
+    can_borrow: bool = False
     projects: list[dict[str, Any]] = field(default_factory=list)
     preflight: dict[str, Any] | None = None
     error: str | None = None
@@ -521,7 +556,7 @@ def _normalize_remote_projects(raw: object) -> list[dict[str, Any]]:
 
 
 class PlaceRegistry:
-    """Tracks this Mac, outbound paired Macs, and SSH computers with non-blocking caching."""
+    """Tracks this Mac, outbound paired computers, and SSH computers with non-blocking caching."""
 
     def __init__(
         self,
@@ -563,7 +598,10 @@ class PlaceRegistry:
 
     async def start(self) -> None:
         self._closed = False
-        self.peers.load()
+        for peer in self.peers.load().values():
+            self._cache[peer.server_id] = _PlaceCache(
+                os=peer.os, models=tag_models(peer.offers, place_id=peer.server_id, place_name=peer.name, remote=True)
+            )
         self.ssh_places.load()
         for record in self.ssh_places.all().values():
             state = "needs_removal" if record.needs_removal else (
@@ -623,7 +661,7 @@ class PlaceRegistry:
             own_key = new_key()
         record = PeerRecord(
             server_id=str(parsed["server_id"]),
-            name=str(parsed["name"] or "Mac"),
+            name=str(parsed["name"]),
             own_key=own_key,
             mac_key=str(parsed["mac"]),
             secret=str(parsed["invite"]),
@@ -634,6 +672,23 @@ class PlaceRegistry:
             relay_url=parsed["relay_url"],
         )
         return self.add_peer(record)
+
+    def model_source(self, model_id: str) -> tuple[PeerRecord, dict[str, Any]] | None:
+        for record in self.peers.all().values():
+            for model in record.offers:
+                if record.borrowed_id(model["id"]) == model_id:
+                    return record, model
+        return None
+
+    def model_client(self, model_id: str) -> tuple[MacClient, dict[str, Any]]:
+        source = self.model_source(model_id)
+        if source is None:
+            raise LMStudioError(UNAVAILABLE)
+        record, model = source
+        cache = self._cache.get(record.server_id)
+        if cache and cache.state == "ready" and not cache.can_borrow:
+            raise LMStudioError(NEEDS_ALL)
+        return self.client_for_peer(record.server_id), model
 
     def get_peer(self, place_id: str) -> PeerRecord | None:
         return self.peers.get(place_id)
@@ -723,6 +778,8 @@ class PlaceRegistry:
         checked_host = validate_host(host)
         place_id = f"{_SSH_PLACE_PREFIX}{checked_host}"
         report = await self._preflight_runner(checked_host, runner=self._ssh_runner)
+        if report.os == "windows":
+            raise SshError(str(words.WINDOWS_SSH), kind="unsupported")
         label = (name or "").strip() or checked_host
         record = SshPlaceRecord(
             id=place_id,
@@ -760,6 +817,8 @@ class PlaceRegistry:
         place = self.ssh_places.get(place_id)
         if place is None:
             raise LookupError(words.PLACE_NOT_FOUND)
+        if place.os == "windows":
+            raise BundleError(words.WINDOWS_SSH)
         if not confirmed:
             raise BundleError(words.INSTALL_CONFIRM_REQUIRED)
         chosen = bundle
@@ -897,6 +956,17 @@ class PlaceRegistry:
 
     def _peer_dict(self, record: PeerRecord, *, include_detail: bool) -> dict[str, Any]:
         cache = self._cache.get(record.server_id) or _PlaceCache(state="checking")
+        offers = {m["id"] for m in record.offers}
+        models = []
+        for original in cache.models:
+            model = dict(original)
+            if model.get("id") in offers:
+                choice = {**model, "id": record.borrowed_id(model["id"])}
+                if cache.state != "ready" or not cache.can_borrow:
+                    problem = "Offline" if cache.state != "ready" else "Needs Everything"  # words: draft
+                    choice.update(loaded=False, state="unsupported", fits_in_memory=False, line=problem)
+                model["borrowed"] = choice
+            models.append(model)
         row: dict[str, Any] = {
             "id": record.server_id,
             "name": record.name,
@@ -907,7 +977,7 @@ class PlaceRegistry:
             "arch": cache.arch,
             "helper_version": cache.helper_version,
             "missing": list(cache.missing),
-            "models": list(cache.models),
+            "models": models,
             "last_seen": record.last_seen,
             "error": cache.error,
             "checked_at": cache.checked_at,
@@ -1037,46 +1107,55 @@ class PlaceRegistry:
         connect_budget = max(0.2, self._refresh_timeout * 0.75)
         try:
             health_reply = await client.get("/health", timeout=connect_budget)
+            if health_reply.status != 200:
+                raise ValueError
+            health = health_reply.json()
+            if not isinstance(health, dict) or health.get("server_id", place_id) != place_id:
+                raise ValueError
+            version = health.get("model_stream")
+            streams = type(version) is int and version == model_wire.VERSION and health.get("server_id") == place_id
+            allowed = False
+            if streams:
+                me = await client.get("/api/devices/me", timeout=self._refresh_timeout)
+                allowed = me.status == 200 and me.json().get("rights") == "all"
             models_reply = await client.get("/api/models", timeout=self._refresh_timeout)
-            projects_reply = await client.get(
-                f"/api/places/{THIS_MAC_ID}", timeout=self._refresh_timeout
-            )
-            if projects_reply.status == 404:
-                projects_reply = await client.get("/api/projects", timeout=self._refresh_timeout)
-        except (MacChannelError, OSError, TimeoutError) as exc:
-            if self.peers.get(place_id) is None or self._is_stale_gen(place_id, gen):
-                return
-            cache.state = "offline"
-            cache.route = None
-            cache.error = words.clean_said(str(exc)) or f"Couldn’t reach {record.name}."  # words: draft
-            cache.checked_at = utc_now()
+            body = models_reply.json() if models_reply.status == 200 else {}
+            raw_models = body.get("models") if isinstance(body, dict) else None
+            if streams and not isinstance(raw_models, list):
+                raise ValueError
+            projects = []
+            if health.get("os") != "windows" and (not streams or health.get("os") == "darwin"):
+                reply = await client.get(f"/api/places/{THIS_MAC_ID}", timeout=self._refresh_timeout)
+                if reply.status == 404:
+                    reply = await client.get("/api/projects", timeout=self._refresh_timeout)
+                if reply.status == 200:
+                    projects = _normalize_remote_projects(reply.json().get("projects"))
+        except (MacChannelError, OSError, ValueError, TypeError, AttributeError):
+            if not self._is_stale_gen(place_id, gen):
+                cache.state = "offline"
+                cache.route = None
+                cache.error = "Couldn’t reach this computer."  # words: draft
+                cache.checked_at = utc_now()
             return
         if self.peers.get(place_id) is None or self._is_stale_gen(place_id, gen):
             return
-        if health_reply.status == 200:
-            with suppress(ValueError, TypeError):
-                health = health_reply.json()
-                if isinstance(health, dict):
-                    if isinstance(health.get("version"), str):
-                        cache.helper_version = health["version"]
-                    if isinstance(health.get("hostname"), str) and health["hostname"].strip():
-                        record.name = health["hostname"].strip()
-        if models_reply.status == 200:
-            with suppress(ValueError, TypeError):
-                body = models_reply.json()
-                raw_models = body.get("models") if isinstance(body, dict) else None
-                if isinstance(raw_models, list):
-                    cache.models = tag_models(
-                        raw_models,
-                        place_id=place_id,
-                        place_name=record.name,
-                        remote=True,
-                    )
-        if projects_reply.status == 200:
-            with suppress(ValueError, TypeError):
-                body = projects_reply.json()
-                raw_projects = body.get("projects") if isinstance(body, dict) else None
-                cache.projects = _normalize_remote_projects(raw_projects)
+        if isinstance(health.get("version"), str):
+            cache.helper_version = health["version"]
+        if isinstance(health.get("hostname"), str) and health["hostname"].strip():
+            record.name = health["hostname"].strip()
+        if health.get("os") in ("darwin", "linux", "windows"):
+            record.os = cache.os = health["os"]
+        if isinstance(health.get("arch"), str):
+            cache.arch = health["arch"]
+        if streams:
+            models = _listed(raw_models)
+            record.offers = models
+        else:
+            models = raw_models if isinstance(raw_models, list) else []
+            record.offers = []
+        cache.can_borrow = allowed
+        cache.models = tag_models(models, place_id=place_id, place_name=record.name, remote=True)
+        cache.projects = projects
         cache.state = "ready"
         cache.route = client.route
         cache.error = None

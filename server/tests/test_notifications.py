@@ -1167,12 +1167,25 @@ async def test_an_agent_that_helps_another_one_only_rings_when_it_asks(
                 ended = work.work_for(session)
                 assert ended.event_id is not None and ended.state == "ready"
                 await notif.on_work(session, ended)
-                await asyncio.sleep(0.15)
+                # Include the coalesced send and its HTTP response, even on a busy helper.
+                await asyncio.gather(*notif._tasks)
                 rung.append(len(fake.requests))
             assert rung == [1, 1]
 
-            await notif.on_work(session, ended.model_copy(update={"state": "needs_you", "why": "question"}))
-            await _until(lambda: len(fake.requests) == 2)
+            # Dispatch reloads the work. Give it a real question to find.
+            question = UserQuestion(id="q1", session_id=session.id, tool_call_id="t1",
+                                    question="Which folder?", created_at=utc_now())
+            answer = await agent.wait_for_answer(question, "run")
+            try:
+                await db.create_question(question)
+                await agent.broadcaster.broadcast(
+                    session.id, {"type": "question_required", "question": question.model_dump()}
+                )
+                await _until(lambda: len(fake.requests) == 2)
+                payload = _decrypt_box(fake.requests[1]["body"]["box"], cfg, phone_priv, dev_id)
+                assert payload["event_id"] == "question:q1"
+            finally:
+                answer.cancel()
         finally:
             await notif.close()
             await work.close()

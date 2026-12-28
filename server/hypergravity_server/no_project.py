@@ -158,7 +158,11 @@ class OwnFolders:
 
     async def end(self, run_id: str) -> None:
         folder = self._runs.pop(run_id, None)
-        if folder is not None and self._tidy(folder):
+        if folder is not None:
+            await self.tidy(folder)
+
+    async def tidy(self, folder: str) -> None:
+        if self._tidy(folder):
             await self._tidy_above()
 
     async def make_project(self, folder: str) -> None:

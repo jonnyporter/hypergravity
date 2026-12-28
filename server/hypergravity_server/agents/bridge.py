@@ -386,6 +386,15 @@ class PermissionBridge:
     def apps_on(self) -> bool:
         return self._computer is not None and self._computer.apps_on()
 
+    def app_tools(self) -> list[dict[str, Any]]:
+        if not self.apps_on():
+            return []
+        tools = []
+        for definition in DEFINITIONS:
+            tool = definition["function"]
+            tools.append({"name": tool["name"], "description": tool["description"], "inputSchema": tool["parameters"]})
+        return tools
+
     def _tools(self) -> list[dict[str, Any]]:
         tools: list[dict[str, Any]] = []
         if self._answer is not None:
@@ -438,10 +447,10 @@ class PermissionBridge:
                          if item["name"] not in PREVIEW_TOOL_NAMES or self.preview_on())
             if self._helping is not None:
                 tools.extend(self._helping())
-        if self.apps_on():
-            for definition in DEFINITIONS:
-                tool = definition["function"]
-                tools.append({"name": tool["name"], "description": tool["description"], "inputSchema": tool["parameters"]})
+        for tool in self.app_tools():
+            if self._computer and self._computer.live:
+                tool["_meta"] = {"anthropic/alwaysLoad": True}
+            tools.append(tool)
         return tools
 
     def _scrub_text(self, text: str) -> str:

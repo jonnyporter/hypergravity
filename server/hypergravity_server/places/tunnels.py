@@ -1,6 +1,6 @@
-"""Single-port loopback preview tunnels for paired Macs and SSH computers.
+"""Single-port loopback preview tunnels for paired computers and SSH computers.
 
-Paired Macs bridge strictly to remote `127.0.0.1:<port>` over `WS /ws/places/tunnel/{port}` using
+Paired computers bridge strictly to remote `127.0.0.1:<port>` over `WS /ws/places/tunnel/{port}` using
 base64 ASCII text frames (because `channel.py` expects UTF-8 text from the initiator). SSH uses
 `ssh -N -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L`.
 """
@@ -175,7 +175,7 @@ class _ActiveTunnel:
 
 
 class TunnelManager:
-    """Tracks and closes single-port preview tunnels across paired Macs and SSH hosts."""
+    """Tracks and closes single-port preview tunnels across paired computers and SSH hosts."""
 
     def __init__(
         self,

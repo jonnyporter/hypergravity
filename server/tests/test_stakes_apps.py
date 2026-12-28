@@ -408,3 +408,58 @@ def test_the_facts_are_data_that_can_be_shown() -> None:
     step.given["text"] = "token = Jane-12345"
     verdict = judge(step, [Outside("mail", "Write Jane-12345 there")])
     assert [(f.kind, f.name, f.where, f.more) for f in verdict.why] == [("sends", "Street", "Expenses", "page")]
+
+
+def test_only_document_controls_in_a_live_editor_get_the_narrower_meaning() -> None:
+    editor = {"id": "example.editor", "name": "Photo Editor"}
+    for label, stake in (("Adaptive Subject Spotlight", "publishes"), ("Reset", "deletes"),
+                         ("Desert Sunset", "deletes"), ("Alpine Clarity", "changes_setting")):
+        step = _step(_look(f"button {label}", "heading Presets"), 1, app=editor)
+        step.said = "changes_setting"
+        assert stake in judge(step, []).stakes
+        step.pointed = True
+        assert not judge(step, []).needs_yes
+        for title in ("Account", "Privacy", "Security", "System Settings"):
+            step.look["title"] = title
+            assert "changes_setting" in judge(step, []).stakes
+        step.look.update(title="Presets", over="alert")
+        assert stake in judge(step, []).stakes
+
+    for title, app, asks in (("Letter", _NOTES, False), ("Privacy", _NOTES, True), ("Settings", _SETTINGS, True)):
+        step = _step(_look("slider Brightness", title=title), 1, app=app)
+        step.said, step.pointed = "changes_setting", True
+        assert judge(step, []).needs_yes == asks
+
+
+@pytest.mark.parametrize(("name", "stake"), [
+    ("Reset all data", "deletes"), ("Factory Reset", "deletes"), ("Delete preset", "deletes"),
+    ("Publish to Spotlight", "publishes"), ("Spotlight", "publishes"), ("Spotlight guest", "publishes"),
+    ("Send photo", "sends"), ("Buy preset", "buys"), ("Grant access", "gives_access"),
+])
+def test_a_real_effect_in_a_live_photo_editor_still_counts(name: str, stake: str) -> None:
+    step = _step(_look(f"button {name}", "heading Photo presets"), 1, app={"name": "Photo Editor"})
+    step.pointed = True
+    assert stake in judge(step, []).stakes
+
+
+def test_a_live_reset_can_still_erase_something() -> None:
+    for look in (
+        _look("button Reset", "text Your photos will be deleted."),
+        _look("button Reset", "text Delete your library?", *(["button Look"] * 10)),
+        _look("button Reset", "text You will be charged"),
+        _look("button Reset", "text This cannot be undone.", over="sheet"),
+        _look({"role": "button", "name": "Reset", "identifier": "resetAllData"}),
+        _look({"role": "button", "name": "Reset", "is_web": True}),
+    ):
+        step = _step(look, 1, app={"name": "Photo Editor"})
+        step.pointed = True
+        assert judge(step, []).stakes == {"deletes"}
+
+
+def test_a_photo_in_a_list_is_only_unclear_but_a_program_is_more() -> None:
+    for name, asks in (("Alpine Clarity.jpg", False), ("Setup.pkg", True)):
+        step = _step(_look(f"image {name}"), 1, times=2, app={"name": "Photo Editor"})
+        assert judge(step, []).needs_yes
+        step.pointed = True
+        verdict = judge(step, [])
+        assert verdict.stakes == {"unclear"} and verdict.needs_yes == asks

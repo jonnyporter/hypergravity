@@ -1,4 +1,4 @@
-"""Outbound client for talking to another paired Mac over the HG3 Noise channel.
+"""Outbound client for talking to a paired computer over the HG3 Noise channel.
 
 Matches `shared/Networking/MacChannel.swift` and `channel.py`, carrying multiplexed HTTP requests
 and WebSocket streams over a direct TCP socket or the Wormhole relay.
@@ -47,7 +47,7 @@ class _WithoutRedirects(websockets.asyncio.client.connect):
 
 
 class MacChannelError(ConnectionError):
-    """A failure opening, authenticating, or reading from a paired Mac channel."""
+    """A failure opening, authenticating, or reading from a paired computer channel."""
 
     def __init__(
         self,
@@ -79,10 +79,10 @@ class ClientLine(Protocol):
 
 @dataclass(frozen=True)
 class PeerKeys:
-    """Keys held by this Mac when dialing another paired Mac."""
+    """Keys held by this Mac when dialing a paired computer."""
 
-    mac: bytes
-    secret: bytes
+    mac: bytes = field(repr=False)
+    secret: bytes = field(repr=False)
     own: X25519PrivateKey = field(default_factory=X25519PrivateKey.generate)
 
     def greet(self) -> tuple[bytes, Initiator]:
@@ -107,7 +107,7 @@ def parse_pairing_uri(uri: str) -> dict[str, str | None]:
             raise ValueError(f"Pairing link is missing {required}.")
     return {
         "server_id": fields["server_id"],
-        "name": fields.get("name") or "Mac",
+        "name": fields.get("name") or "Computer",  # words: draft
         "mac": fields["mac"],
         "invite": fields["invite"],
         "lan_url": fields.get("lan") or None,
@@ -147,7 +147,7 @@ class SocketLine:
         try:
             reader, writer = await asyncio.open_connection(self._host, self._port)
         except OSError as exc:
-            raise MacChannelError("Couldn’t connect to paired Mac.", kind="ended") from exc
+            raise MacChannelError("Couldn’t connect to the paired computer.", kind="ended") from exc  # words: draft
         if self._closed:
             writer.close()
             raise MacChannelError("Connection closed.", kind="ended")
@@ -278,7 +278,7 @@ class RelayLine:
                     except ValueError:
                         continue
                     if isinstance(control, dict) and control.get("online") is False:
-                        raise MacChannelError("Paired Mac isn’t online.", kind="relay")
+                        raise MacChannelError("The paired computer isn’t online.", kind="relay")  # words: draft
                     continue
                 try:
                     return base64.b64decode(text, validate=True)
@@ -454,7 +454,7 @@ class MacClient:
         self._reader_task: asyncio.Task[None] | None = None
         self._ping_task: asyncio.Task[None] | None = None
         self._background_tasks: set[asyncio.Task[None]] = set()
-        self._heard = time.monotonic()
+        self._sent = self._heard = time.monotonic()
         self._asked: float | None = None
         self._last = 0
         self._streams: dict[int, _StreamState] = {}
@@ -514,7 +514,7 @@ class MacClient:
     async def _open_any(self, timeout: float) -> None:
         try:
             if not self._endpoints:
-                raise MacChannelError("No address configured for paired Mac.", kind="ended")
+                raise MacChannelError("No address configured for the paired computer.", kind="ended")  # words: draft
             deadline = time.monotonic() + timeout
             count = len(self._endpoints)
             last_error: MacChannelError | None = None
@@ -522,7 +522,7 @@ class MacClient:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise last_error or MacChannelError(
-                        "Timed out connecting to paired Mac.", kind="timed_out"
+                        "Timed out connecting to the paired computer.", kind="timed_out"  # words: draft
                     )
                 left = count - idx
                 # Split the budget across fallbacks so a blackholed LAN cannot block Tailscale or relay.
@@ -536,7 +536,7 @@ class MacClient:
                     if exc.kind == "not_known":
                         raise
                     last_error = exc
-            raise last_error or MacChannelError("Couldn’t connect to paired Mac.", kind="ended")
+            raise last_error or MacChannelError("Couldn’t connect to the paired computer.", kind="ended")  # words: draft
         finally:
             self._opening = None
 
@@ -550,17 +550,17 @@ class MacClient:
                 await line.room()
                 answer = await line.read()
                 if answer == b"\0":
-                    raise MacChannelError("Paired Mac didn’t recognize this device.", kind="not_known")
+                    raise MacChannelError("The paired computer didn’t recognize this device.", kind="not_known")  # words: draft
                 channel = self._keys.finish(noise_init, answer)
             succeeded = True
         except TimeoutError as exc:
-            raise MacChannelError("Timed out connecting to paired Mac.", kind="timed_out") from exc
+            raise MacChannelError("Timed out connecting to the paired computer.", kind="timed_out") from exc  # words: draft
         except NoiseError as exc:
             raise MacChannelError("Noise handshake failed.", kind="not_known") from exc
         except MacChannelError:
             raise
         except Exception as exc:
-            raise MacChannelError("Couldn’t connect to paired Mac.", kind="ended") from exc
+            raise MacChannelError("Couldn’t connect to the paired computer.", kind="ended") from exc  # words: draft
         finally:
             if not succeeded and self._line is not line:
                 # Close on cancellation (BaseException) as well as handshake failures.
@@ -569,7 +569,7 @@ class MacClient:
         self._line = line
         self._noise = channel
         self._route = route
-        self._heard = time.monotonic()
+        self._sent = self._heard = time.monotonic()
         self._asked = None
         self._last = 0
         self._put(b"N", 0, json.dumps(self._about).encode("utf-8"))
@@ -628,7 +628,8 @@ class MacClient:
     async def _ping_loop(self, line: ClientLine) -> None:
         try:
             while self._line is line:
-                quiet = time.monotonic() - self._heard
+                # A long stream of words keeps us awake, but the server also needs to hear from us.
+                quiet = time.monotonic() - min(self._sent, self._heard)
                 if quiet < self._quiet_seconds:
                     await asyncio.sleep(self._quiet_seconds - quiet)
                     continue
@@ -637,7 +638,7 @@ class MacClient:
                     if waited < self._ping_timeout:
                         await asyncio.sleep(self._ping_timeout - waited)
                         continue
-                    self._lost(line, MacChannelError("Paired Mac stopped answering.", kind="timed_out"))
+                    self._lost(line, MacChannelError("The paired computer stopped answering.", kind="timed_out"))  # words: draft
                     return
                 self._asked = time.monotonic()
                 self._put(b"P", 0)
@@ -655,6 +656,7 @@ class MacClient:
         except (ValueError, NoiseError):
             self._lost(line, MacChannelError("Packet could not be sealed.", kind="ended"))
             return
+        self._sent = time.monotonic()
         line.write(packet)
 
     def _came(self, packet: bytes, current: ClientLine) -> bool:
@@ -666,7 +668,7 @@ class MacClient:
             self._lost(current, MacChannelError("Packet could not be opened.", kind="ended"))
             return False
         if not self._take(frame, current):
-            self._lost(current, MacChannelError("Invalid frame from paired Mac.", kind="ended"))
+            self._lost(current, MacChannelError("Invalid frame from the paired computer.", kind="ended"))  # words: draft
             return False
         return self._line is current
 
@@ -683,7 +685,7 @@ class MacClient:
             if kind == b"X":
                 self._lost(
                     current,
-                    MacChannelError("Paired Mac didn’t recognize this device.", kind="not_known"),
+                    MacChannelError("The paired computer didn’t recognize this device.", kind="not_known"),  # words: draft
                 )
             return False
         stream = self._streams.get(number)
@@ -783,7 +785,7 @@ class MacClient:
                 try:
                     await asyncio.wait_for(stream.reader_event.wait(), timeout=timeout)
                 except TimeoutError as exc:
-                    err = MacChannelError("Paired Mac timed out.", kind="timed_out")
+                    err = MacChannelError("The paired computer timed out.", kind="timed_out")  # words: draft
                     await self._stop(stream, err, code=1000)
                     raise err from exc
         kind, data = stream.frames.popleft()
@@ -886,7 +888,7 @@ class MacClient:
                     await self._stop(stream, err)
                     raise err
                 if len(whole) + len(piece) > self._max_reply:
-                    err = MacChannelError("Reply from paired Mac is too large.", kind="too_large")
+                    err = MacChannelError("Reply from the paired computer is too large.", kind="too_large")  # words: draft
                     await self._stop(stream, err)
                     raise err
                 whole.extend(piece)

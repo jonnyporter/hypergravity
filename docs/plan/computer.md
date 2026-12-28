@@ -231,6 +231,12 @@ Before every step the helper calls `judge(step, outside)` of `stakes`, and does 
 
 The judge is the package `server/hypergravity_server/stakes`. A button that goes on in a window that could not be read completely can count as unclear. A write without a number uses the field the hands say would get it. The helper asks once for each new site before acting in a page, see "The web".
 
+`changes_setting` means a setting of the Mac, an account or security. Leave it out for a slider in a document or a look applied to a photo. A separate effect still counts. Deleting a preset or publishing a photo needs the same yes as before.
+
+In live mode the person watches the app the hands found in front for this message. If the only doubt is an unfamiliar word, an unnamed control, an unknown option or a drop within the app, go ahead. Keep the reason on record and leave the question out of the look. Check every step again, even in `app_do`. A previous no still holds.
+
+Keep the usual questions for other apps, pages, messages, settings and places that run commands or change a service or database. The same goes for confirmations, warnings, incomplete checks, links out of the app, running code and anything else at stake.
+
 Outside reads count for the session. App tools keep their own questions in Auto. Commands follow [Modes](modes.md), including the check for sending files, variables or keys after reading outside text. Known key values are taken out of window text before recording or showing it. A window that contains one gets no picture.
 
 A script that only reads is not brought to the judge. `computer/scripts.py` tells which ones do, and every other script needs a yes.
@@ -249,7 +255,7 @@ Most of the time in an app goes by while a model thinks about the next step. So 
 An optional `then` ends the task in the helper. For example,
 `{"steps":[{"do":"write","name":"Name","text":"Jane"}],"then":{"name":"Name","value":"Jane","say":"The name is Jane."}}`.
 Use one exact `name` or `thing` and a short `say`. Leave out `value` to check that something appeared.
-The last step must return a complete look with a single matching thing. A box can have the value `on`, `off` or `mixed`.
+The first look must establish that the result was absent. An incomplete look or an ambiguous match cannot do that. The last step must return a complete look with a single matching thing. A box can have the value `on`, `off` or `mixed`.
 When the result was already there, a step failed or the answer is uncertain, the model gets the result as usual.
 The check can prove only what the window says. Keep the sentence to that fact.
 
@@ -282,7 +288,7 @@ Skip private, incomplete or ambiguous looks, scripts, keys, web pages and coordi
 When the same task fits in the same app, attach one optional example to the first look as data. Only the current
 window supplies names. Leave other names and all new text or options blank for the model. It can decline or return
 `app_do` with `learned: true`, filled `steps` and its own optional `then`. If the example is absent or the plan has a different shape, run the ordinary plan
-and note that the example was not used. There is no command to replay a template.
+and note that the example was not used. Names in that fallback still have to match exactly. There is no command to replay a template.
 Every step has to find the exact name and role again, even after a retry. No partial matches, scrolling or guessing.
 Stop for the model on a missing or changed control, a different app, a deleted template or any ordinary plan stop.
 Keep all the usual checks, questions, record and ways of taking the Mac back.

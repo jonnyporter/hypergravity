@@ -155,6 +155,20 @@ def heard_of(server: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     return {"url": server["url"], "headers": headers}
 
 
+def live_trial(server: dict[str, Any], word: str) -> None:
+    """Replay a fixed number of model turns with the same delays on either helper."""
+    trial = json.loads(told("live-trial"))
+    for name, args, delay in trial[word]:
+        time.sleep(delay)
+        try:
+            answer = mcp_call(server, "tools/call", {"name": name, "arguments": args})
+        except (SystemExit, OSError):
+            return
+        assert not answer["result"].get("isError"), answer
+    note(closing_turn=True)
+    time.sleep(trial["close"])
+
+
 def finished_plan(server: dict[str, Any]) -> None:
     plan = {"steps": [{"do": "write", "thing": "e6", "text": "Jane"}],
             "then": {"name": "Name", "value": "Jane", "say": "The name is Jane."}}
@@ -199,6 +213,12 @@ def word_in(text: str) -> str:
     """What it is to do: the last line, or the task when another agent asks it for help."""
     if "First app_look" in text:
         note(first_look=text)
+        if "Direct form" in text:
+            return "direct-plan"
+        if "Direct Send" in text:
+            return "direct"
+        if told("live-trial"):
+            return "trial-send" if "Now send" in text else "trial-fill"
         if "Keep working until corrected" in text:
             return "long"
         if "Set the name" in text:
@@ -599,6 +619,8 @@ def claude() -> None:
             }
             assistant(f"m{count}a", {"type": "tool_use", "id": "t2", "name": "AskUserQuestion", "input": given})
             ask_permission(server, "AskUserQuestion", given, "t2")
+        if word.startswith("trial-"):
+            live_trial(server, word)
         if word == "finish-plan":
             finished_plan(server)
             continue
@@ -788,6 +810,31 @@ def codex() -> None:
             line.ask(
                 "item/tool/requestUserInput", threadId=thread, itemId="i1", questions=[question]
             )
+        if word == "direct-plan":
+            plan = {"steps": [{"do": "write", "thing": "e6", "text": "Jo"}, {"do": "write", "thing": "e9", "text": "Oslo"}],
+                    "then": {"thing": "e9", "value": "Oslo", "say": "The city is Oslo."}}
+            item("started", type="dynamicToolCall", id="plan", tool="app_do", arguments=plan)
+            out({"method": "item/tool/call", "id": "plan", "params": {
+                "threadId": thread, "turnId": "turn-1", "callId": "plan", "tool": "app_do", "arguments": plan,
+            }})
+            if line.stopped.wait(2):
+                note(interrupted_plan=True, received_result="plan" in line.replies)
+                return end("interrupted")
+            note(another_turn=True)
+        if word == "direct":
+            args = {"thing": "e19", "stakes": "sends"}
+            request = dict(threadId=thread, turnId="turn-1", callId="direct", tool="app_press", arguments=args)
+            for wrong in ({"threadId": "other"}, {"turnId": "old"}, {"namespace": "other"},
+                          {"tool": "run_command"}, {"arguments": {**args, "auto": True}}):
+                note(refused=line.ask("item/tool/call", **{**request, **wrong}))
+            call = dict(type="dynamicToolCall", id="direct", tool="app_press", arguments=args)
+            item("started", **call)
+            note(direct=line.ask("item/tool/call", **request))
+            item("completed", **call)
+        if word.startswith("trial-") and ours:
+            live_trial(ours, word)
+            if line.stopped.is_set():
+                return end("interrupted")
         if word == "finish-plan" and ours:
             finished_plan(ours)
             line.stopped.wait(3)
@@ -848,6 +895,8 @@ def codex() -> None:
 
     def handle(line: Line, method: str, params: dict[str, Any]) -> Any:
         nonlocal ours, mcp_auto
+        if method == "initialize" and "capabilities" in gone and "capabilities" in params:
+            return {"code": -32600, "message": "Invalid request: unknown field capabilities"}
         if method in gone:
             return {"code": -32600, "message": f"Invalid request: unknown variant `{method}`"}
         if method == "account/read":
@@ -910,6 +959,8 @@ def codex() -> None:
             used = int(told("codex-used", "84"))
             return {"rateLimits": {"primary": {"usedPercent": used, "windowDurationMins": 10080}}}
         if method in ("thread/start", "thread/resume"):
+            if "dynamic" in gone and "dynamicTools" in params:
+                return {"code": -32600, "message": "Invalid request: unknown field dynamicTools"}
             if "mcp" in gone and "config" in params:
                 return {"code": -32600, "message": "Invalid request: unknown field `config`"}
             servers = (params.get("config") or {}).get("mcp_servers") or {}

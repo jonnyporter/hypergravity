@@ -22,7 +22,7 @@ import httpx
 
 from .. import words as texts
 from ..plan_limits import reading
-from .. import i18n
+from .. import i18n, model_wire
 from . import words as hyg_words
 from .confirm import NotConfirmed, Review
 from .follow import DONE, FAILED, Follower, mark_of, proof_of
@@ -508,9 +508,23 @@ async def choose_worker(
     return agent, found["id"] if found else model
 
 
+async def _session_models(mac: Mac, model_id: str | None) -> list[dict[str, Any]]:
+    if model_id and model_wire.borrowed(model_id):
+        for place in (await mac.get("/api/places")).get("places", []):
+            for entry in place.get("models", []):
+                model = entry.get("borrowed")
+                if model and model.get("id") == model_id:
+                    name = one_line(f"{model['display_name']}, {place['name']}", 120)
+                    return [{**model, "display_name": name}]
+        return []
+    return (await mac.get("/api/models"))["models"]
+
+
 async def worker_name(mac: Mac, session: dict[str, Any]) -> str:
     if session["agent_id"] == "local":
-        models = (await mac.get("/api/models"))["models"]
+        models = await _session_models(mac, session["model_id"])
+        if not models and model_wire.borrowed(session["model_id"]):
+            return i18n.t("hyg.commands.otherComputer", "Other computer")  # words: draft
         return next((m["display_name"] for m in models if m["id"] == session["model_id"]), session["model_id"])
     for agent in (await mac.get("/api/agents"))["agents"]:
         if agent["id"] == session["agent_id"]:
@@ -560,7 +574,7 @@ async def check_effort(mac: Mac, agent_id: str, model_id: str | None, effort: st
     """Refuses a level that the chosen model does not have."""
     shown = plain(effort, strict=True)
     if agent_id == "local":
-        models = (await mac.get("/api/models"))["models"]
+        models = await _session_models(mac, model_id)
         if model_id:
             chosen = next((m for m in models if m["id"] == model_id), None)
         else:

@@ -92,6 +92,7 @@ struct ComputersSection: View {
         let trailing = PlacesScreenState.computerTrailing(for: place, localModelName: localModelName)
         let subtitle = PlacesScreenState.computerSubtitle(for: place)
         return HStack(alignment: .center, spacing: 12) {
+            if place.isWindows { IconView(.pc) }
             VStack(alignment: .leading, spacing: 3) {
                 if typeSize.isAccessibilitySize {
                     stackedComputerHeader(name: place.name, trailing: trailing)
@@ -391,12 +392,14 @@ struct PlaceDetailSheet: View {
                 if current.state == .checking {
                     OrbitRing(size: 13, dotSize: 4, lineWidth: 1.4)
                 }
+                if current.isWindows { IconView(.pc) }
                 Text(current.routeSummary)
                     .type(.body)
                     .foregroundStyle(HG.muted)
             }
             .padding(.top, 6)
 
+            if current.isWindows { NoteBox(text: Copy.Places.windowsLimits).padding(.top, 12) }
             if isLoading {
                 HStack(spacing: 10) {
                     OrbitRing(size: 13, dotSize: 4, lineWidth: 1.3)

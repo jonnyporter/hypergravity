@@ -14,6 +14,8 @@ from support.fake_hands import MAIL, SLEEPING, TEST_APP, Stage
 from support.scripted_model import ScriptedModel, Told
 from test_computer_session import LOOK, SEND, begin, stage  # noqa: F401
 
+from hypergravity_server.computer.tools import definitions
+
 
 async def test_the_first_look_is_a_real_one_for_this_message_only(begin: Any, stage: Stage) -> None:
     def plan(told: Told) -> tuple[str, dict[str, Any]]:
@@ -214,6 +216,53 @@ async def test_only_a_whole_final_look_can_confirm_the_plan(begin: Any, last: di
     assert await session.done() == "completed"
     assert len(model.requests) == (2 if last else 1)
     assert session.of("turn_completed")[-1]["message"]["content"] == ("Check again." if last else "The name is Jane.")
+
+
+async def test_the_example_in_the_tool_finishes_a_live_form_in_one_turn(begin: Any, stage: Stage) -> None:
+    tools = {entry["function"]["name"]: entry["function"] for entry in definitions(can_see=False)}
+    description = tools["app_do"]["description"]
+    plan = json.loads(description[description.index("{"):])
+    assert len(plan["steps"]) == 2 and "then" in plan
+    session = await begin(ScriptedModel(("app_do", plan), "Extra turn"))
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    await session.says("Set the name to Jo and the city to Oslo")
+    assert await session.done() == "completed"
+    assert stage.things()["Name"] == "Jo" and stage.things()["City"] == "Oslo"
+    assert len(session.model.requests) == 1
+    assert session.of("turn_completed")[-1]["message"]["content"] == "The city is Oslo."
+    assert [call.name for call in await session.calls()] == ["app_do"]
+
+
+@pytest.mark.parametrize("uncertain", ["incomplete", "ambiguous", "truncated"])
+async def test_uncertainty_before_the_step_cannot_prove_a_label_appeared(
+    begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch, uncertain: str,
+) -> None:
+    model = ScriptedModel(("app_do", {
+        "steps": [{"do": "write", "thing": "e6", "text": "Jane"}],
+        "then": {"name": "Name", "say": "A new Name field appeared."},
+    }), "The field was already there.")
+    session = await begin(model)
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    ask = session.computer.hands.ask
+
+    async def opening(what: str, **given: Any) -> Any:
+        look = await ask(what, **given)
+        if what == "look":
+            if uncertain == "incomplete":
+                look["states"].append("incomplete")
+            elif uncertain == "ambiguous":
+                next(t for t in look["things"] if t["name"] == "City")["name"] = "Name"
+            else:
+                next(t for t in look["things"] if t["name"] == "Name")["length"] = 80
+        return look
+
+    monkeypatch.setattr(session.computer.hands, "ask", opening)
+    await session.says("Write Jane")
+    assert await session.done() == "completed" and stage.things()["Name"] == "Jane"
+    assert len(model.requests) == 2 and model.told.last.startswith("OK All")
+    assert session.of("turn_completed")[-1]["message"]["content"] == "The field was already there."
 
 
 async def test_an_explicit_final_look_replaces_the_previous_result(begin: Any, stage: Stage) -> None:

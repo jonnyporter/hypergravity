@@ -69,13 +69,21 @@ _WITHOUT_ITS_OWN_HANDS = (
 
 
 async def start_codex(
-    program: str, env: dict[str, str], cwd: str, on_request: Any, on_notice: Any
+    program: str, env: dict[str, str], cwd: str, on_request: Any, on_notice: Any, *, live: bool = False
 ) -> RpcPeer:
     process = await AgentProcess.start([program, "app-server", *_WITHOUT_ITS_OWN_HANDS], cwd=cwd, env=env)
     peer = RpcPeer(process, name="Codex", on_request=on_request, on_notice=on_notice, stamp={})
     try:
         client = {"name": "hypergravity", "title": "Hypergravity", "version": __version__}
-        await peer.ask("initialize", {"clientInfo": client})
+        hello: dict[str, Any] = {"clientInfo": client}
+        if live:
+            hello["capabilities"] = {"experimentalApi": True}
+        try:
+            await peer.ask("initialize", hello)
+        except RpcError as exc:
+            if not live or not any(field in str(exc) for field in ("experimentalApi", "capabilities")):
+                raise
+            await peer.ask("initialize", {"clientInfo": client})
         await peer.tell("initialized")
     except BaseException:
         await peer.close()
@@ -130,20 +138,26 @@ class Codex:
         self._proxy_steps: set[str] = set()
         self._proxy_items: dict[str, tuple[str, dict[str, Any]]] = {}
 
+    @property
+    def _live(self) -> bool:
+        return isinstance(self._turn, AgentTurn) and self._turn.live
+
     async def prepare(self) -> None:
-        self._peer = await start_codex(self._program, self._env, self._turn.folder, None, None)
+        self._peer = await start_codex(self._program, self._env, self._turn.folder, None, None, live=self._live)
 
     async def open(self) -> None:
         await self._bridge.start()
         try:
             if self._peer is None:
                 self._peer = await start_codex(
-                    self._program, self._env, self._turn.folder, self._answer, self._notice
+                    self._program, self._env, self._turn.folder, self._answer, self._notice, live=self._live
                 )
             else:
                 self._peer.bind(self._answer, self._notice)
             if isinstance(self._turn, AgentTurn):
                 self._turn.process = self._peer.process
+                if self._live and not self.ref:
+                    await self._begin_thread(await self._turn.session_now())
         except BaseException:
             await self._bridge.close()
             raise
@@ -192,6 +206,21 @@ class Codex:
             return session.reasoning_effort
         return nearest(session.reasoning_effort, known)
 
+    async def _begin_thread(self, session: SessionSummary) -> None:
+        limits = self._limits(session)
+        asks, sandbox, reviewer = limits
+        kinds = {"readOnly": "read-only", "workspaceWrite": "workspace-write"}
+        await self._open_thread({
+            "cwd": self._turn.folder,
+            "model": session.model_id if session.model_id not in ("", "default") else None,
+            "approvalPolicy": asks,
+            "approvalsReviewer": reviewer,
+            "sandbox": kinds.get(sandbox, "danger-full-access"),
+            "developerInstructions": for_agent(session),
+        })
+        self._is_open = True
+        self._started_limits = limits
+
     async def prompt(self, text: str, images: list[str]) -> Ending:
         session = await self._turn.session_now()
         limits = self._limits(session)
@@ -204,19 +233,7 @@ class Codex:
         assert peer is not None
         model = session.model_id if session.model_id not in ("", "default") else None
         if not self._is_open:
-            # The same names, written another way here.
-            kinds = {"readOnly": "read-only", "workspaceWrite": "workspace-write"}
-            opening: dict[str, Any] = {
-                "cwd": self._turn.folder,
-                "model": model,
-                "approvalPolicy": asks,
-                "approvalsReviewer": reviewer,
-                "sandbox": kinds.get(sandbox, "danger-full-access"),
-                "developerInstructions": for_agent(session),
-            }
-            await self._open_thread(opening)
-            self._is_open = True
-            self._started_limits = limits
+            await self._begin_thread(session)
 
         policy: dict[str, Any] = {"type": sandbox}
         if sandbox == "workspaceWrite":
@@ -253,6 +270,8 @@ class Codex:
                 turn_params["serviceTierForTurn"] = "priority"
             if effort := self._effort(session):
                 turn_params["effort"] = effort
+            if isinstance(self._turn, AgentTurn) and self._turn.timeline:
+                self._turn.timeline.mark("prompt")
             started = await self._ask("turn/start", turn_params)
             self._turn_id = str(started["turn"]["id"])
             self._fold_pending_usage(self._turn_id)
@@ -295,9 +314,14 @@ class Codex:
         self._started_resumed = bool(self.ref)
         method = "thread/resume" if self.ref else "thread/start"
         base = {**opening, "threadId": self.ref, "excludeTurns": True} if self.ref else opening
-        for config in self._mcp_configs():
+        attempts: list[dict[str, Any]] = [{"config": config} for config in self._mcp_configs()]
+        # Codex keeps dynamic tools on the thread. Older servers still get the same tools through MCP.
+        if attempts and not self.ref and self._live and (apps := self._bridge.app_tools()):
+            dynamic = [{"type": "function", **tool, "deferLoading": False} for tool in apps]
+            attempts.insert(0, {**attempts[0], "dynamicTools": dynamic})
+        for options in attempts:
             try:
-                answer = await self._peer.ask(method, {**base, "config": config})
+                answer = await self._peer.ask(method, {**base, **options})
                 if not self.ref:
                     self.ref = str(answer["thread"]["id"])
                 return
@@ -510,6 +534,8 @@ class Codex:
             return None
         place = item.get("server") or item.get("namespace") or ""
         tool = item.get("tool")
+        if self._live and not place and item["type"] == "dynamicToolCall" and isinstance(tool, str) and tool in COMPUTER_TOOLS:
+            place = SERVER_NAME
         if place != SERVER_NAME or not isinstance(tool, str) or tool not in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME, *PREVIEW_TOOL_NAMES, *HELPING_TOOLS}:
             return None
         if tool in COMPUTER_TOOLS and any(item.get(k) not in (None, SERVER_NAME) for k in ("server", "namespace")):
@@ -724,7 +750,28 @@ class Codex:
                 return guard, self._turn.scrub_text(message)
         return None
 
+    async def _app_call(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Only the current parent turn can use the hands. Keep one validator and one permission path."""
+        refused = {"success": False, "contentItems": []}
+        name = params.get("tool")
+        if (not self._live or not self.ref or params.get("threadId") != self.ref or params.get("namespace") is not None
+                or not self._turn_id or params.get("turnId") != self._turn_id or not self._done or self._done.done()
+                or not isinstance(name, str) or name not in COMPUTER_TOOLS or not self._bridge.apps_on()):
+            return refused
+        reply = await self._bridge._call_tool({"name": name, "arguments": params.get("arguments")})
+        if not (result := reply.get("result")):
+            return refused
+        items = []
+        for part in result["content"]:
+            if part["type"] == "image":
+                items.append({"type": "inputImage", "imageUrl": "data:image/jpeg;base64," + part["data"]})
+            else:
+                items.append({"type": "inputText", "text": part["text"]})
+        return {"success": not result["isError"], "contentItems": items}
+
     async def _answer(self, method: str, params: dict[str, Any]) -> Any:
+        if method == "item/tool/call":
+            return await self._app_call(params)
         id = str(params.get("itemId") or "")
         thread_id = params.get("threadId")
         if thread_id in (None, self.ref):

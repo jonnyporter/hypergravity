@@ -20,6 +20,14 @@ struct Worker: Equatable, Hashable, Sendable {
     var isLocal: Bool { agentID == Worker.local }
     var isOnThisMac: Bool { placeID == nil || placeID == PlaceInfo.localID }
 
+    /// Choosing this model changes only inference. The session keeps its place.
+    var lender: String? {
+        guard isLocal, modelID.hasPrefix("far:") else { return nil }
+        let parts = modelID.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[1].count == 43, parts[2].count == 43 else { return nil }
+        return String(parts[1])
+    }
+
     var isPhone: Bool { agentID == Worker.phone }
 }
 
@@ -548,7 +556,13 @@ extension Worker {
     func name(models: [ModelInfo], agents: [AgentInfo]) -> String {
         if isLocal {
             guard isOnThisMac else { return PathWords.name(modelID) }
-            if let name = models.first(where: { $0.id == modelID })?.displayName { return name }
+            if let model = models.first(where: { $0.id == modelID }) {
+                if let computer = model.computer {
+                    return Copy.Places.remoteModelLabel(model: model.displayName, place: computer)
+                }
+                return model.displayName
+            }
+            if lender != nil { return Copy.Box.worker }
             // "local" and "default" stand where nobody has named one. They are no words to show.
             let isNamed = !["", Worker.local, Worker.anyModel].contains(modelID)
             return isNamed ? PathWords.name(modelID) : Copy.Screen.labelThisMac
@@ -598,6 +612,7 @@ extension Worker {
     ) -> [ReasoningEffort] {
         if isLocal {
             guard isOnThisMac else { return [] }
+            if let levels = models.first(where: { $0.id == modelID })?.borrowedEfforts { return levels }
             if let listed = localEfforts[modelID] {
                 return listed
             }

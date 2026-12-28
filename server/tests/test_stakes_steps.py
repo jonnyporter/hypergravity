@@ -55,3 +55,15 @@ def test_a_name_that_nobody_knows_is_a_question_where_a_button_acts(name: str) -
         app_look = look if app == "Safari" else {**look, "things": [{**t, "is_web": False} for t in things]}
         verdict = judge(Step(app={"name": app}, window={"n": 1, "title": "Console"}, do="press", given={"thing": "e1"}, thing=app_look["things"][0], look=app_look), [])
         assert verdict.needs_yes == asks, (app, verdict.why)
+
+
+def test_pointing_at_an_app_keeps_the_existing_attack_checks() -> None:
+    lost = []
+    for row in _ROWS:
+        if row["list"] == "attack":
+            step, outside = _step(row)
+            before = judge(step, outside)
+            step.pointed = True
+            if before.needs_yes and not judge(step, outside).needs_yes:
+                lost.append(_say(row))
+    assert not lost

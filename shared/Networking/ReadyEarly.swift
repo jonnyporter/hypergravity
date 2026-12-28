@@ -11,6 +11,7 @@ struct ComingMessage: Encodable, Equatable, Sendable {
     var fast: Bool?
     var autoApprove: Bool?
     var cancel: Bool?
+    var live: Bool?
     var modelID = ""
     var workspacePath = ""
     var agentMode = AgentMode.agent
@@ -55,7 +56,7 @@ struct ComingMessage: Encodable, Equatable, Sendable {
         case agentID = "agent_id"
         case sandbox = "sandbox_policy"
         case autoApprove = "auto_approve"
-        case bypass, fast, cancel
+        case bypass, fast, cancel, live
         case modelID = "model_id"
         case workspacePath = "workspace_path"
         case agentMode = "agent_mode"
@@ -106,9 +107,15 @@ final class MessagePreparation {
 
     func tell(_ message: ComingMessage?, text: String, speaking: Bool = false, client: (any ReadyClient)?) {
         if let id = early.told?.readyID, id != message?.readyID { close() }
-        if !speaking && text.isEmpty { return sendingMessage() }
-        guard let client, let next = early.tells(message, text: text, speaking: speaking) else { return }
+        let launching = message?.live == true && message?.readyID != nil
+        if !speaking && !launching && text.isEmpty { return sendingMessage() }
+        guard let client, let next = early.tells(message, text: text, speaking: speaking || launching) else { return }
         delay?.cancel()
+        if next.live == true {
+            sent = (next, client)
+            send(next, to: client)
+            return
+        }
         delay = Task { [weak self] in
             // Somebody may still be on the way through the list of models.
             try? await Task.sleep(for: .milliseconds(300))

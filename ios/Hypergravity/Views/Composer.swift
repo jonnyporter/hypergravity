@@ -716,8 +716,8 @@ struct ComposerBar: View {
             showsWho = true
         } label: {
             ChosenLabel(words: ChosenWords(
-                model: worker.modelName(models: appState.localModels, agents: appState.agents),
-                levels: worker.levels(models: appState.localModels, agents: appState.agents, localEfforts: appState.modelEfforts),
+                model: worker.modelName(models: appState.chooserModels, agents: appState.agents),
+                levels: worker.levels(models: appState.chooserModels, agents: appState.agents, localEfforts: appState.modelEfforts),
                 effort: chat.session.reasoningEffort,
                 isFast: chat.session.fast && worker.fastPrice(agents: appState.agents) != nil
             ))

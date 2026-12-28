@@ -937,6 +937,8 @@ class _ReviewTurn:
         self._scrub = scrub
         self._chunks: list[str] = []
         self._length = 0
+        # Nobody waits for a pointer here, so no times are kept.
+        self.timeline = None
 
     @property
     def folder(self) -> str:

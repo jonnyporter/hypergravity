@@ -428,7 +428,7 @@ async def _taint_attachments(
             await runner.keeper.taint(session_id, attachment_source(attachment))
 
 
-async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -> None:
+async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -> str | None:
     """Raises what goes wrong. The caller writes it down, as it does for a local model."""
     session_id, agent_id = session.id, session.agent_id
     endpoint = resolve_endpoint(runner, agent_id)
@@ -473,19 +473,20 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         ref, seen = None, None
         await runner.db.clear_agent_ref(session_id, agent_id)
     early = getattr(runner, "early", None)
-    turn.first_message = bool(early and early.pending(session_id) and new and not before and not has_imported
-                              and not ref and not seen and not session.worker and not session.copy_of and not session.helper_of)
+    first = not before and not ref and not seen
+    turn.use_prepared = bool(early and early.pending(session_id) and new and not has_imported
+                             and (first or (turn.live and ref)) and not session.worker and not session.copy_of and not session.helper_of)
     watch = bool(new and turn.apps_note())
-    looking = FirstLook(runner, session, new[-1:]) if watch and turn.first_message else None
+    looking = FirstLook(runner, session, new[-1:]) if watch and (turn.use_prepared or turn.live) else None
     try:
-        if turn.first_message:
+        if turn.use_prepared:
             await runner.early.wait(session_id)
         driver: Driver = await runner.agents.driver(agent_id, turn, ref)
     except BaseException:
         if looking:
             await looking.close()
         raise
-    turn.first_message = False
+    turn.use_prepared = False
     injected_imported = False
 
     async def prompt(new: list[ChatMessage], before: list[ChatMessage]) -> Ending | None:
@@ -535,7 +536,9 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         if note:
             body = f"{body}\n\n({scrub(note)})"
             if look:
-                body = f"{body}\n\n{PROMPT}\n\n{look}"
+                if not turn.live:
+                    body += f"\n\n{PROMPT}"
+                body += f"\n\n{look}"
         if looking:
             await looking.close()
             looking = None
@@ -641,6 +644,10 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
                 )
             return await driver.prompt(_full(fallback_earlier), images)
 
+    async def next_prompt() -> Ending | None:
+        # An interrupt during driver startup can close this step before it starts.
+        return await turn.until_plan(prompt(new, before))
+
     async def remember() -> None:
         nonlocal seen
         if driver.ref:
@@ -660,10 +667,13 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             if fresh is None:
                 return
             turn.begins(fresh)
+            turn.timeline = runner._rt(session_id).timeline
+            if turn.timeline:
+                turn.timeline.mark("ready")
             if not looking and new and turn.apps_note():
                 looking = FirstLook(runner, fresh, new)
             interrupted, ending = await runner._run_cancellable_step(
-                session_id, run_id, turn.until_plan(prompt(new, before))
+                session_id, run_id, next_prompt()
             )
             if not interrupted and ending is None:
                 return
@@ -686,7 +696,7 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             if not interrupted and await runner.finish_run(
                 session_id, run_id, ending.outcome, ending.detail
             ):
-                return
+                return driver.ref if ending.outcome == "completed" and turn.live else None
             if looking:
                 await looking.close()
                 looking = None

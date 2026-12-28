@@ -880,8 +880,8 @@ class AgentCatalog:
             driver.close = close_and_refresh  # type: ignore[method-assign]
             return driver
 
-        if isinstance(turn, AgentTurn) and turn.first_message and ref is None:
-            if waiting := await turn._runner.early.take(turn, env):
+        if isinstance(turn, AgentTurn) and turn.use_prepared:
+            if waiting := await turn._runner.early.take(turn, env, ref):
                 if id == "antigravity":
                     self.refresh_limits(id)
                 return then_refresh(waiting)

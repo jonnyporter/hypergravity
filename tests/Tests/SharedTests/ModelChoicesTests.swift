@@ -9,6 +9,34 @@ struct ModelChoicesTests {
         #expect(row.spoken == "Sample, " + Copy.Transcript.labelLoading)
     }
 
+    @Test func borrowedModelsStayInTheirOwnGroups() throws {
+        let host = String(repeating: "z", count: 43)
+        let id = "far:\(host):\(String(repeating: "x", count: 43))"
+        let other = "far:\(String(repeating: "y", count: 43)):\(host)"
+        let reply = """
+        [{"id":"tower","kind":"mac","name":"Tower","os":"windows","models":[
+          {"id":"m","borrowed":{"id":"\(id)","place_name":"Tower","display_name":"Coder","efforts":["low","high"]}}]},
+         {"id":"older","kind":"mac","name":"Older","models":[{"id":"m"}]},
+         {"id":"studio","kind":"mac","name":"Studio","models":[
+          {"id":"m","borrowed":{"id":"\(other)","place_name":"Studio","display_name":"Coder","state":"unsupported","line":"Offline"}}]}]
+        """
+        let places = try JSONDecoder().decode([PlaceInfo].self, from: Data(reply.utf8))
+        let models = [local("m", "Coder")] + places.borrowedModels
+        let active = Worker(modelID: id)
+        let choices = choices(.init(models: models), [active])
+        #expect(choices.rows.map(\.name).suffix(2) == ["Tower", "Studio"])
+        #expect(choices.row(.computer(host))?.isWindows == true)
+        #expect(choices.rows.last?.isWindows == false)
+        #expect(choices.page(.thisMac).choices.map(\.worker.modelID) == ["m"])
+        let selected = try #require(choices.page(.computer(host)).choices.first)
+        #expect(selected.worker == active && selected.worker.isOnThisMac)
+        #expect(selected.canTake && selected.isChosen)
+        #expect(choices.levels([:]) == [.low, .high])
+        let offline = try #require(choices.search("Studio Coder").first?.choices.first)
+        #expect(offline.note == "Offline" && !offline.canTake)
+        #expect(choices.chosenName.contains("Tower"))
+    }
+
     typealias Who = ModelChoices.Who
     typealias Spot = ModelChooserState.Spot
 

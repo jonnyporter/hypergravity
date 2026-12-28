@@ -7,10 +7,26 @@ final class SlingshotTests: XCTestCase {
     private final class Helper: SlingshotService {
         var requests: [NewSession] = []
         var operations: [String] = []
+        var timings: [LiveTimes] = []
         var pauseCreation: (() -> Void)?
         var pauseGrant: (() -> Void)?
         var beforePost: (() async -> Void)?
         var available = true
+        var startsLive = false
+        var launch: UUID?
+
+        func startLive(_ request: NewSession, readyID: String, ticket: UUID, times: LiveTimes) async throws -> String {
+            launch = ticket
+            operations.append("start " + request.text)
+            pauseCreation?()
+            if fail { throw SlingshotProblem(line: "Try again") }
+            return "room"
+        }
+
+        func cancelStart(_ ticket: UUID) async {
+            XCTAssertEqual(ticket, launch)
+            operations.append("cancel")
+        }
         var fail = false
 
         func create(_ request: NewSession, readyID: String) async throws -> String {
@@ -25,8 +41,9 @@ final class SlingshotTests: XCTestCase {
             if app != nil { pauseGrant?() }
             return app != nil && available
         }
-        func post(_ text: String, to id: String, interrupt: Bool) async throws {
+        func post(_ text: String, to id: String, interrupt: Bool, times: LiveTimes) async throws {
             XCTAssertEqual(id, "room")
+            timings.append(times)
             await beforePost?()
             try Task.checkCancellation()
             if fail { throw SlingshotProblem(line: "Try again") }
@@ -106,6 +123,11 @@ final class SlingshotTests: XCTestCase {
         XCTAssertEqual(helper.requests.count, 1)
         XCTAssertEqual(helper.requests.first?.folder, WithoutProject.folder)
         XCTAssertEqual(helper.operations, ["live", "send Open Notes", "interrupt Make it blue"])
+        let first = try XCTUnwrap(helper.timings.first)
+        XCTAssertEqual(first.submitted - (try XCTUnwrap(first.speech)), 0.8, accuracy: 0.05)
+        XCTAssertNotNil(first.session)
+        XCTAssertNil(helper.timings.last?.speech)
+        XCTAssertNil(helper.timings.last?.session)
         sling.show(nil, isStarting: true)
         mic.onSegment?("Make it green", true)
         mic.pause(0.8)
@@ -193,6 +215,12 @@ final class SlingshotTests: XCTestCase {
         socket.setConnectedForTesting()
         sling.observe(conversation)
         func event(_ json: String) { socket.handleIncomingData(Data(json.utf8)) }
+        XCTAssertEqual(sling.session.pending, "Find the report")
+        XCTAssertTrue(sling.isWorking)
+        event(#"{"type":"message_created","message":{"id":"u","session_id":"room","role":"user","content":"Find the report"}}"#)
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(sling.session.pending, "")
+        XCTAssertEqual(sling.messages.last?.content, "Find the report")
         event(#"{"type":"status","state":"streaming"}"#)
         event(#"{"type":"computer_changed","computer":{"live":true,"now":"Searching"}}"#)
         event(#"{"type":"message_created","message":{"id":"m","session_id":"room","role":"assistant","content":"Looking"}}"#)
@@ -203,6 +231,15 @@ final class SlingshotTests: XCTestCase {
         XCTAssertEqual(sling.messages.last?.content, "Looking for it. Next")
         XCTAssertTrue(sling.working && output.isSpeaking)
         XCTAssertEqual(output.spokenTexts, ["Looking for it."])
+
+        sling.text = "The newest one"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertEqual(sling.session.pending, "The newest one")
+        event(#"{"type":"steer_applied","steer_id":"s","message":{"id":"s","session_id":"room","role":"steer","content":"The newest one"}}"#)
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(sling.session.pending, "")
+        XCTAssertEqual(sling.messages.last { $0.isFromPerson }?.content, "The newest one")
 
         socket.disconnect()
         try await Task.sleep(for: .milliseconds(30))
@@ -260,6 +297,39 @@ final class SlingshotTests: XCTestCase {
         await sling.session.settled()
     }
 
+    func testOneStartWithAnImmediateCorrectionAndStopDuringCreation() async throws {
+        for stop in [false, true] {
+            let helper = Helper()
+            helper.startsLive = true
+            let sling = try make(TestMicrophone(), helper, listen: false)
+            if stop { helper.pauseCreation = { [weak sling] in sling?.stop() } }
+            sling.text = "First"
+            sling.submit()
+            sling.text = "Correction"
+            sling.submit()
+            await sling.session.settled()
+            await sling.session.settled()
+            XCTAssertEqual(helper.operations, ["start First", stop ? "cancel" : "interrupt Correction"])
+            XCTAssertEqual(sling.session.live, !stop)
+            sling.stop()
+            await sling.session.settled()
+        }
+    }
+
+    func testFailedLiveStartCancelsItsTicketAndRestoresTheWords() async throws {
+        let helper = Helper()
+        helper.startsLive = true
+        helper.fail = true
+        let sling = try make(TestMicrophone(), helper, listen: false)
+        sling.text = "Try"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations, ["start Try", "cancel"])
+        XCTAssertEqual(sling.text, "Try")
+        XCTAssertFalse(sling.isWorking)
+        sling.stop()
+    }
+
     func testNoLateMessageOnStopDuringStart() async throws {
         for atGrant in [true, false] {
             let helper = Helper()
@@ -288,12 +358,15 @@ final class SlingshotTests: XCTestCase {
         await sling.session.settled()
         XCTAssertEqual(helper.operations, ["live", "release"])
         XCTAssertEqual(sling.session.problem, Copy.Slingshot.needsUpdate)
+        XCTAssertEqual(sling.text, "Start")
         helper.available = true
         helper.fail = true
         sling.text = "Try"
         sling.submit()
         await sling.session.settled()
         XCTAssertEqual(sling.session.problem, "Try again")
+        XCTAssertEqual(sling.text, "Try")
+        XCTAssertFalse(sling.isWorking)
         helper.fail = false
         sling.text = "Again"
         sling.submit()

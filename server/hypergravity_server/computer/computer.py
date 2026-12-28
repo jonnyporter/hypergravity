@@ -44,6 +44,8 @@ class Computer:
         self.scrub: Callable[[str, Any], Any] = lambda session, value: value
         self.broadcast: Callable[[str, dict[str, Any]], Awaitable[None]] = _nobody
         self.stop_session: Callable[[str], Awaitable[None]] = _nobody
+        self.end_live: Callable[[str], Awaitable[None]] = _nobody
+        self.stops = 0
         self._desks: dict[str, Desk] = {}
         self._owners: dict[str, Desk] = {}
         # Sessions that took over the Mac, with the app that the person had in front.
@@ -89,6 +91,8 @@ class Computer:
 
     def prompt(self, session: str) -> str:
         """What a model has to know about them, for the end of its instructions."""
+        if session in self.live and self.is_on(session):
+            return LIVE
         front = f"\n\n{self.instructions(session)}" if self.is_in_front(session) else ""
         return f"\n\n{PROMPT}{front}" if self.is_used(session) or front else ""
 
@@ -110,6 +114,7 @@ class Computer:
             return
         if session in self.live:
             self.live.remove(session)
+            self._in_background(self.end_live(session))
             self.in_front.pop(session)
             self.desk(session).end_run(stop_live=True)
         elif app is None and session in self.in_front:
@@ -118,6 +123,7 @@ class Computer:
             self.in_front[session] = app
 
     async def stop_all(self) -> None:
+        self.stops += 1
         sessions = self.live | {row["session"] for row in self.active()}
         for session in list(self.live):
             self.take_over(session, None)
@@ -186,7 +192,9 @@ class Computer:
     async def forget(self, session: str) -> None:
         """The session was deleted, and everything it did in apps goes with it."""
         self.in_front.pop(session, None)
-        self.live.discard(session)
+        if session in self.live:
+            self.live.remove(session)
+            await self.end_live(session)
         if (desk := self._desks.get(session)) is not None:
             await desk.close()
             self._desks.pop(session, None)
@@ -211,6 +219,7 @@ class Computer:
         before = {session: self.allowed.is_on(session) for session in self._desks}
         self.allowed.switch_here(is_on)
         if not is_on:
+            self.stops += 1
             for session in list(self.live):
                 self.take_over(session, None)
             self.in_front.clear()

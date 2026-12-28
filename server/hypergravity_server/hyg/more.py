@@ -134,7 +134,7 @@ _ROUTES = (
     Route("POST", "/api/models/load/cancel", "models cancel"),
     Route("POST", "/api/models/places", "models add", "path"),
     Route("POST", "/api/pairing/rotate", "devices reset"),
-    Route("POST", "/api/places/mac", "places mac"),
+    Route("POST", "/api/places/mac", "places pair"),
     Route("POST", "/api/places/{place_id}/ports", "places forward", "port", "session_id"),
     Route(
         "POST", "/api/project/actions", "actions add",
@@ -173,6 +173,7 @@ _ROUTES = (
     Route("PUT", "/api/sessions/{session_id}/fine", "parts fine", "path content_hash fine"),
 )
 _BY_NAME = {r.name: r for r in _ROUTES}
+_BY_NAME["places mac"] = _BY_NAME["places pair"]
 _GROUPS = {name.split()[0] for name in _BY_NAME}
 _EXISTING = {"actions", "workers", "models", "rules", "places"}
 _BOOLEAN = {
@@ -188,7 +189,7 @@ _LIST = {
 _JSON = {"parts", "spec", "evidence", "tool_policies"}
 _PRIVATE = {
     "environment paste": "text", "secret answer": "value", "hosts token": "token",
-    "servers key": "value", "web key": "key", "places mac": "uri", "endpoints add": "api_key",
+    "servers key": "value", "web key": "key", "places pair": "uri", "endpoints add": "api_key",
 }
 _LOCAL = {
     "accounts add", "endpoints edit", "endpoints add", "acp add", "hosts token", "models set", "models add",

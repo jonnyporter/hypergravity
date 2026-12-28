@@ -375,6 +375,8 @@ def register_overview_routes(
     async def get_model_ready(body: ModelReadyRequest, request: Request) -> dict[str, str]:
         """Somebody types a message. No part of it is needed here."""
         agent: AgentRunner = request.app.state.agent
+        if body.live and caller_rights(request) != "mac_only":
+            raise HTTPException(403, words.MAC_ONLY)
         if body.cancel:
             await agent.early.cancel(body.ready_id)
             return {"state": ""}
@@ -397,7 +399,7 @@ def register_overview_routes(
             agent_mode=body.agent_mode, reasoning_effort=body.reasoning_effort, context_length=body.context_length,
             created_at=now, updated_at=now,
         )
-        return {"state": await agent.get_ready(session, is_new=True)}
+        return {"state": await agent.get_ready(session, is_new=True, live=body.live)}
 
     @app.get("/api/pending", dependencies=[Depends(require_auth), allow("look")])
     async def get_pending(request: Request) -> dict[str, Any]:

@@ -45,7 +45,7 @@ struct FirstMessage<More: View>: View {
     @FocusState private var isTyping: Bool
 
     private var isActive: Bool { isOnTop && scenePhase == .active }
-    private var models: [ModelInfo] { appState.modelsWork?.rows ?? appState.models }
+    private var models: [ModelInfo] { appState.chooserModels }
     private var folder: String { draft.folder ?? StartPage.folder(appState.sessions) }
     private var onlyAsks: Bool { WithoutProject.onlyAsks(folder, on: appState.serverStatus) }
     private var mode: AgentMode { onlyAsks ? .ask : draft.mode ?? appState.startMode }
@@ -53,6 +53,7 @@ struct FirstMessage<More: View>: View {
     /// The chosen one as long as it can work.
     private var worker: Worker? {
         if let chosen = draft.worker {
+            if chosen.lender != nil { return chosen }
             let canWork = chosen.isLocal
                 ? models.contains { $0.id == chosen.modelID && $0.fitsInMemory }
                 : appState.agents.contains { $0.id == chosen.agentID && $0.state == .ready }
@@ -99,6 +100,11 @@ struct FirstMessage<More: View>: View {
 
     private var canSend: Bool {
         if cloud.chosen { return !draft.voice.isBusy && !isAddingPictures && cloud.canSend(draft.prompt) }
+        if let worker, worker.lender != nil {
+            guard appState.isConnected, models.contains(where: {
+                $0.id == worker.modelID && ($0.state == .loading || FirstStartState.isEligibleLocalModel($0))
+            }) else { return false }
+        }
         let hasClip = draft.voice.state.attachedClip != nil
         guard !first.isStarting, !isAddingPictures, !draft.voice.isBusy, waiting == nil,
               !draft.voice.state.isAttachedClipUnsupported(acceptsAudio: acceptsAudio) else { return false }
@@ -170,6 +176,9 @@ struct FirstMessage<More: View>: View {
         }
         .task(id: isActive && waiting == nil) { if isActive, waiting == nil { await appState.watchAgents() } }
         .task(id: isActive) { if isActive { await loadFolders() } }
+        .task(id: isActive && appState.isConnected) {
+            if isActive, appState.isConnected { await appState.refreshPlaces() }
+        }
         .task(id: "\(folder)|\(isActive)") { if isActive { await loadStarters() } }
         .task(id: isActive && somebody == .nobody) { if isActive, somebody == .nobody { await loadModel() } }
         .onChange(of: isOnTop) { _, isOnTop in
@@ -358,6 +367,8 @@ struct FirstMessage<More: View>: View {
             Button { open(.who) } label: { ChosenLabel(words: words(worker, level: level)) }
                 .buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
                 .accessibilityLabel(Copy.Phrase.workerName(Copy.Box.worker, words(worker, level: true).text))
+        } else if appState.places.contains(where: { $0.kind == .mac }) {
+            Button(Copy.Box.worker) { open(.who) }.buttonStyle(.quiet(HG.muted, .small, alignment: .leading))
         }
     }
 

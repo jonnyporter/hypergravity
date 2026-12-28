@@ -192,7 +192,12 @@ class Engine:
 
     async def _watch_again(self) -> None:
         await asyncio.sleep(1)
-        await self.watch(self._watched)
+        paths = self._watched
+        await self.watch(paths)
+        # A new process has no filesystem event history from the gap.
+        if self._watched is paths and not self._is_closed:
+            for path in paths:
+                self.on_change(path)
 
     def _take(self, said: dict[str, Any]) -> None:
         waiting = self._open.get(said.get("id") or 0)

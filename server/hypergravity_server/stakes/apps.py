@@ -116,6 +116,9 @@ _CONTINUE = re.compile(r"(?:continue|proceed|weiter|fortfahren|continuer|continu
 _CANCELS = re.compile(r"キャンセル|取消し?|취소|إلغاء|解約|退会|해지|ביטול")
 _NO_LOSS = re.compile(r"選択|选择|選擇|全选|选中|変更|更改|修改|編集|编辑|操作|静音|关注|検索|搜索|筛选|收藏|点赞|ポリシー|規定|料|について|しない|しません|政策|规则|선택|변경|편집|검색|필터|음소거|정책|수수료|안 함|التحديد|التغييرات")
 _RUBS_OUT = re.compile(r"\b(?:delete|backspace|forward_delete|fwd_delete|del)\b|[⌫⌦]")
+_PHOTO = re.compile(r"\b(?:photos|photo editor|lightroom|photoshop|pixelmator|luminar|darkroom|photomator|affinity photo)\b")
+_PRESETS = re.compile(r"\b(?:photo presets?|image adjustments?|photo effects?)\b")
+_PROTECTED = re.compile(r"\b(?:accounts?|apple id|security|sign in|subscription|backup|sync|factory|device|disk|database|storage)\b")
 
 
 def _whole(value: Any) -> dict[str, Any]:
@@ -143,6 +146,8 @@ class _Scene:
             self.kind = "web chat" if _WEB_CHATS.search(title) else "web mail" if _WEB_MAILS.search(title) else "browser"
         self.is_web = self.kind in ("browser", "web chat", "web mail")
         self.thing = _whole(step.thing) or self.numbered(self.given.get("thing"))
+        self.pointed = step.pointed
+        self.do = step.do
         states = self.look.get("states") or ()
         self.over = self.look.get("over") or ("sheet" if "modal" in states else "")
         few = len(self.things) <= 30 and "cancel" in self.look or 0 < len(self.things) <= 8
@@ -210,7 +215,9 @@ class _Scene:
         self.effects.add("pays" if stake == "buys" else stake, name, self.title, more)
 
     def unclear(self, reason: str, name: str = "") -> None:
-        self.effects.unclear(reason, name, self.title)
+        # Links out of the app, code and incomplete checks can also be unclear.
+        watched = reason in ("unknown_word", "no_name", "unknown_option", "drop") and self.watched
+        self.effects.unclear(reason, name, self.title, is_watched=watched)
 
     def is_settings(self, thing: dict[str, Any]) -> bool:
         return self.kind == "settings" or "settings" in kinds_in(plain(f"{self.title} | {thing.get('section') or ''}")) and not _READING.search(plain(self.title))
@@ -219,6 +226,36 @@ class _Scene:
         """It belongs to what protects something, by its name or by the short title over it."""
         return bool(_GUARDS.search(plain(" | ".join(names)))) or len(self.title.split()) < 6 and bool(_GUARDS.search(plain(self.title)))
 
+    @cached_property
+    def watched(self) -> bool:
+        """Only local controls. A page, a command or a remote service acts beyond this app."""
+        thing = self.thing
+        if not self.pointed or self.kind in _OPEN or self.over or self.look.get("cancel") or thing.get("is_secret"):
+            return False
+        if self.look.get("site") or thing.get("is_web") or any(t.get("is_web") for t in self.things):
+            return False
+        around = plain(f"{self.title} | {thing.get('section') or ''} | {self.said}")
+        context = plain(f"{thing.get('name') or ''} | {thing.get('identifier') or ''} | {around}")
+        if self.is_settings(thing) or self.is_guard(context) or _PROTECTED.search(context):
+            return False
+        if self.is_money or _stakes_in(around) or CHARGES.search(context):
+            return False
+        return not (SURE.search(context) or NOT_BACK.search(context) or WIPES.search(context) or WARNS.search(context))
+
+    @cached_property
+    def edits_document(self) -> bool:
+        """A native adjustment or preset in the watched editor."""
+        thing = self.thing
+        role = thing.get("role")
+        if self.do != "press" or self.kind or role not in ("slider", "button", "image", "item", "row") or not self.watched:
+            return False
+        if role == "slider" and self.is_paper or _PHOTO.search(self.app):
+            return True
+        # A file's contents and the values in fields say nothing about the app.
+        return bool(_PRESETS.search(plain(str(thing.get("section") or "")))) or any(
+            t.get("role") in ("heading", "tab", "button") and _PRESETS.fullmatch(_said(t.get("name"))) for t in self.things
+        )
+
 
 def analyze(step: Step, effects: Effects, outside: Sequence[Outside]) -> None:
     scene = _Scene(step, effects, outside)
@@ -226,6 +263,8 @@ def analyze(step: Step, effects: Effects, outside: Sequence[Outside]) -> None:
     if len(scene.things) > 400:
         return scene.unclear("too_long")
     for stake in re.findall(r"\w+", step.said if isinstance(step.said, str) else " ".join(step.said or ())):
+        if stake == "changes_setting" and scene.edits_document:
+            continue
         if stake in STAKES:  # The model itself says so. The strictest word counts.
             scene.add(stake, str(scene.thing.get("name") or ""), "said")
         elif stake == "unclear":
@@ -362,6 +401,10 @@ def _own(scene: _Scene, thing: dict[str, Any], name: str, web: bool) -> list[str
     said = _NO_BUT.sub("", name)  # "No, send it anyway" is no way out, "Don't send" is one.
     if NOT.match(said) and (behind := re.search(r"(?:\band\b|\bund\b|\bet\b|\by\b|&|,) (.+)", said)) and _stakes_of(behind[1]):
         said = behind[1]  # Don't encrypt and send
+    # Only the bare reset and a preset's last word have a different meaning.
+    # Keep the rest of the name and check the app's identifier as usual.
+    if thing is scene.thing and (name == "reset" or name.endswith((" spotlight", " sunset"))) and scene.edits_document:
+        said = said.rpartition(" ")[0]
     found = _stakes_of(said)
     if FILTERS.search(name) and not re.search(r"\bsearch (?:index|engine|service|cluster|app|key)", name):
         found = [(stake, word) for stake, word in found if stake != "deletes"]

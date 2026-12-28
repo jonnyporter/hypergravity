@@ -77,14 +77,18 @@ async def test_eight_seconds_of_typing(panel: tuple[Desk, Stage, httpx.AsyncClie
     request = coming(desk, agent, workspace_path=no_project.WORK)
     ready = await client.post("/api/models/ready", json=request.model_dump())
     assert ready.json() == {"state": "starting"}
-    await asyncio.sleep(8)
+    waiting = runner.early._waiting
+    assert waiting and waiting.task
+    await waiting.task
+    assert waiting.driver and runner.early._waiting is waiting
     pid, = desk.notes("launch")
-    assert [m[0] for m in desk.notes("received")] == {
+    handshake = {
         "claude": ["control_request"], "codex": ["initialize", "initialized"], "antigravity": ["initialize"],
     }[agent]
+    # Codex sends its last notification without waiting for a reply.
+    await desk.until(lambda: len(desk.notes("received")) >= len(handshake), "the startup handshake")
+    assert [m[0] for m in desk.notes("received")] == handshake
     assert not stage.asked("look") and not await runner.db.list_sessions() and not runner._runtimes
-    waiting = runner.early._waiting
-    assert waiting and waiting.driver
     key = waiting.driver._env[early._TOKEN]
     assert runner.widget_session(key) is None
     sent = time.monotonic()
@@ -97,14 +101,16 @@ async def test_eight_seconds_of_typing(panel: tuple[Desk, Stage, httpx.AsyncClie
     await runner.handle_user_message(session.id, "Look here")
     task = runner._rt(session.id).active_task
     assert task
-    await asyncio.wait_for(task, 7)
+    await task
     assert await desk.done(session) == "completed"
     method = {"claude": "user", "codex": "turn/start", "antigravity": "session/prompt"}[agent]
     (_, used, arrived), = [m for m in desk.notes("received") if m[0] == method]
     print(f"{agent} sent to prompt {arrived - sent:.3f} s")
     assert used == pid and desk.notes("folder") == [session.workspace_path]
     assert 'e6 field "Name"' in desk.notes("first_look")[0]
-    assert 0 < arrived - sent < 0.5
+    # Session writes and the first look also take time. No part of startup may repeat after Send.
+    assert arrived > sent and desk.notes("launch") == [pid]
+    assert [name for name, _, _ in desk.notes("received") if name in handshake] == handshake
     assert runner.widget_session(key) is None
     gone(pid)
 

@@ -1494,7 +1494,7 @@ final class SessionSocket: ObservableObject {
     ) throws -> Data {
         let embeddedAudio: AudioPayload?
         switch event {
-        case let .sendMessage(_, _, _, _, audio, _), let .steer(_, _, _, _, _, audio, _):
+        case let .sendMessage(_, _, _, _, audio, _, _), let .steer(_, _, _, _, _, audio, _, _):
             embeddedAudio = audio
         default:
             embeddedAudio = nil
@@ -1528,7 +1528,8 @@ final class SessionSocket: ObservableObject {
         attachments: [MessageAttachment] = [],
         pins: [PreviewPin] = [],
         audio: AudioPayload? = nil,
-        worker: TurnWorker? = nil
+        worker: TurnWorker? = nil,
+        times: LiveTimes? = nil
     ) -> ClientEvent? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let capped = MessageAttachment.capped(attachments)
@@ -1536,7 +1537,7 @@ final class SessionSocket: ObservableObject {
               !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty || !pins.isEmpty || audio != nil else {
             return nil
         }
-        return .sendMessage(content: trimmed, images: images, attachments: capped, pins: pins, audio: audio, worker: worker)
+        return .sendMessage(content: trimmed, images: images, attachments: capped, pins: pins, audio: audio, worker: worker, times: times)
     }
 
     nonisolated static func outgoingSteerEvent(
@@ -1546,7 +1547,8 @@ final class SessionSocket: ObservableObject {
         attachments: [MessageAttachment] = [],
         pins: [PreviewPin] = [],
         audio: AudioPayload? = nil,
-        worker: TurnWorker? = nil
+        worker: TurnWorker? = nil,
+        times: LiveTimes? = nil
     ) -> ClientEvent? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let capped = MessageAttachment.capped(attachments)
@@ -1554,7 +1556,7 @@ final class SessionSocket: ObservableObject {
               !trimmed.isEmpty || !images.isEmpty || !capped.isEmpty || !pins.isEmpty || audio != nil else {
             return nil
         }
-        return .steer(content: trimmed, mode: mode, images: images, attachments: capped, pins: pins, audio: audio, worker: worker)
+        return .steer(content: trimmed, mode: mode, images: images, attachments: capped, pins: pins, audio: audio, worker: worker, times: times)
     }
 
     /// Check again before clearing any draft, including after a reconnect to an older helper.
@@ -1604,7 +1606,8 @@ final class SessionSocket: ObservableObject {
         attachments: [MessageAttachment] = [],
         pins: [PreviewPin] = [],
         audio: AudioPayload? = nil,
-        worker: TurnWorker? = nil
+        worker: TurnWorker? = nil,
+        times: LiveTimes? = nil
     ) async -> Bool {
         guard pins.count <= PreviewPin.maxPerMessage else {
             lastError = Copy.Preview.pinLimit
@@ -1618,7 +1621,8 @@ final class SessionSocket: ObservableObject {
             attachments: attachments,
             pins: pins,
             audio: audio,
-            worker: worker
+            worker: worker,
+            times: times
         ) else {
             return false
         }
@@ -1668,7 +1672,8 @@ final class SessionSocket: ObservableObject {
         attachments: [MessageAttachment] = [],
         pins: [PreviewPin] = [],
         audio: AudioPayload? = nil,
-        worker: TurnWorker? = nil
+        worker: TurnWorker? = nil,
+        times: LiveTimes? = nil
     ) async -> Bool {
         guard pins.count <= PreviewPin.maxPerMessage else {
             lastError = Copy.Preview.pinLimit
@@ -1683,7 +1688,8 @@ final class SessionSocket: ObservableObject {
             attachments: attachments,
             pins: pins,
             audio: audio,
-            worker: worker
+            worker: worker,
+            times: times
         ) else {
             return false
         }

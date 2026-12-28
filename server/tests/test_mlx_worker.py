@@ -615,3 +615,40 @@ async def test_project_files_collect_skips_secrets_and_binaries(tmp_path: Path) 
     assert "app.py" in names
     assert ".env" not in names
     assert "blob.bin" not in names
+
+
+@pytest.mark.parametrize(("name", "key", "value"), [
+    ("app_press", "stakes", "changes!CH_se!tting"),
+    ("app_press", "times", "1!2"),
+    ("app_press", "sta!kes", "sends"),
+    ("app_press", "times", "true"),
+    ("work_list", "state", "do!ne"),
+    ("app_do", "steps", '[{"do":"press","thing":"e47","stakes":"bu!ys"}]'),
+    ("app_do", "steps", '[{"do":"pre!ss","thing":"e47"}]'),
+    ("app_pre!ss", "thing", "e47"),
+])
+def test_a_call_without_a_grammar_still_has_to_fit(name: str, key: str, value: str) -> None:
+    from hypergravity_server.computer.tools import DEFINITIONS
+
+    call = f"<function={name}><parameter={key}>{value}</parameter></function>"
+    bench = Bench(lambda _: f"</think>\n<tool_call>{call}</tool_call><|im_end|>", context=10000)
+    events = bench.answer([SYSTEM, {"role": "user", "content": "Try"}], tools=DEFINITIONS)
+    assert events[-1]["why"] == "refused"
+    assert not any(event["event"] in ("call", "arguments") for event in events)
+
+
+def test_valid_calls_keep_their_order_and_free_text_without_a_grammar() -> None:
+    from hypergravity_server.computer.tools import DEFINITIONS
+
+    calls = (
+        "<function=app_write><parameter=text>a!b</parameter></function>"
+        "<function=app_press><parameter=times>2</parameter><parameter=stakes>changes_setting</parameter></function>"
+        "<function=read_file><parameter=path>x</parameter></function>"
+    )
+    bench = Bench(lambda _: f"</think>\n<tool_call>{calls}</tool_call><|im_end|>", context=10000)
+    events = bench.answer([SYSTEM, {"role": "user", "content": "Try"}], tools=[*DEFINITIONS, *TOOLS])
+    assert events[-1]["why"] == "stop"
+    functions = [call["function"] for call in message_of(events)["tool_calls"]]
+    assert [(call["name"], json.loads(call["arguments"])) for call in functions] == [
+        ("app_write", {"text": "a!b"}), ("app_press", {"times": 2, "stakes": "changes_setting"}), ("read_file", {"path": "x"}),
+    ]

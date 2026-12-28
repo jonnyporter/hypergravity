@@ -208,6 +208,7 @@ struct MenuBarPanel: View {
     /// The page of the Mac has all the rest, such as models to download.
     private var modelSource: ChooserSource {
         var source = app.chooserSource
+        source.known.models.removeAll { $0.computer != nil }
         source.desk.extras = { _ in
             [ChooserDesk.Extra(title: Copy.Screen.labelModelsAndMemory) { Desk.shared.showMac() }]
         }

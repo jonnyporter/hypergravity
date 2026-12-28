@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Any
 
 import pytest
@@ -11,6 +12,50 @@ from support.fake_hands import MAIL, TEST_APP, Stage
 from support.scripted_model import ScriptedModel
 from test_computer import Work, computer, until, work  # noqa: F401
 from test_computer_session import KEY, LOOK, SEND, Helper, begin, helper, stage  # noqa: F401
+
+
+def test_timeline_contents(helper: Helper, stage: Stage) -> None:
+    from tools.live_times import EVENTS, lines
+
+    assert helper.asks("POST", helper.place + "/front", app="", live=True).json()["live"]
+    helper.model.turns = [("app_do", {"steps": [
+        {"do": "write", "thing": "e6", "text": "June"}, {"do": "write", "thing": "e8", "text": "July"},
+    ]}), "Ready."]
+    stage.play("apps", front=TEST_APP)
+    now = time.time()
+    times = {"speech": now - 0.9, "submitted": now - 0.2, "session": now - 0.1, "word": "secret", "extra": "private"}
+    with helper.client.websocket_connect(f"/ws/sessions/{helper.id}", headers=KEY) as socket:
+        socket.send_json({"type": "send_message", "content": "Fill the form", "live_times": times})
+        while socket.receive_json().get("state") != "thinking":
+            pass
+    record = helper.computer.desk(helper.id).record
+    path = record.folder / "timing.jsonl"
+    helper.until(lambda: path.exists() and path.stat().st_size)
+    row = json.loads(path.read_text())
+    assert set(row) == set(EVENTS) and all(isinstance(t, float) for t in row.values())
+    assert row["speech"] == times["speech"] and row["submitted"] == times["submitted"]
+    assert row["session"] == times["session"] < row["received"] <= min(row["ready"], row["look"])
+    assert max(row["ready"], row["look"]) <= row["prompt"] <= row["tool"] < row["first"] < row["last"] < row["word"] <= row["end"]
+    assert path.stat().st_mode & 0o077 == 0 and record.file("timing.jsonl") is None
+    assert "live_times" not in str(helper.model.requests) and str(times["speech"]) not in str(helper.model.requests)
+    with path.open("ab") as out:
+        out.write(b'{"received":')
+    title, values = lines(path)
+    assert title.split() == list(EVENTS) and values.split()[:2] == ["0.0", "700.0"]
+
+
+async def test_stopped_message_has_no_invented_step_or_answer(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel(SEND))
+    record = session.computer.desk(session.id).record
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    await session.says("Send this")
+    await session.question()
+    await session.runner.stop(session.id)
+    await session.until(lambda: not session.runner.is_running(session.id))
+    row = json.loads((record.folder / "timing.jsonl").read_text())
+    assert set(row) == {"received", "session", "ready", "look", "prompt", "tool", "end"}
+    assert not stage.asked("press")
 
 
 def test_older_shortcut_still_points_once(helper: Helper, stage: Stage) -> None:
@@ -22,6 +67,7 @@ def test_older_shortcut_still_points_once(helper: Helper, stage: Stage) -> None:
     assert stage.asked("watch")[0]["front"] and "live" not in stage.asked("watch")[0]
     assert not helper.computer.is_in_front(helper.id)
     assert "APP Hands Test" in str(helper.model.requests)
+    assert not (helper.computer.desk(helper.id).record.folder / "timing.jsonl").exists()
 
 
 @pytest.mark.parametrize("end", ["null", "stop", "keys", "off"])
@@ -160,9 +206,12 @@ async def test_a_failed_look_preserves_only_the_current_app(begin: Any, stage: S
     stage.play("look", error="locked")
     await session.says("Here")
     assert await session.done() == "completed" and "First app_look" not in str(session.model.requests)
+    first = session.model.told.messages[-1]["content"]
+    assert "Hands Test" in first and "app_look first" in first
     stage.play("apps", front=MAIL)
     await session.says("Try again")
     assert await session.done() == "completed" and "APP Mail" in str(session.model.requests[-1])
+    assert "Hands Test" not in session.model.told.messages[-1]["content"]
     await session.until(lambda: stage.asked("watch")[-1]["idle"])
     assert session.of("computer_changed")[-1]["computer"]["live"]
 
@@ -278,3 +327,133 @@ async def test_one_step_has_time_for_the_full_movement(work: Work) -> None:
     assert done.status == "OK"
     step, = work.stage.asked("press")
     assert step["expect"]["mark"] and not step.get("batch") and not step.get("quick")
+
+
+async def test_live_waits_for_a_slow_opening_look(begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = await begin(ScriptedModel("Done."))
+    computer, sid = session.computer, session.id
+    computer.take_over(sid, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    apps = computer.apps
+
+    async def cold() -> list[dict[str, Any]]:
+        await asyncio.sleep(0.85)
+        return await apps()
+
+    monkeypatch.setattr(computer, "apps", cold)
+    await session.says("Here")
+    assert await session.done() == "completed"
+    assert 'e6 field "Name"' in session.model.told.messages[-1]["content"]
+    assert "app in front" in session.model.told.messages[0]["content"] and "files" in session.model.told.messages[0]["content"]
+
+
+async def test_live_timeout_keeps_the_app_and_retries_with_app_look(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel(("app_look", {}), "Done."))
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    stage.play("look", silent=True)
+    await session.says("Here")
+    assert await session.done() == "completed"
+    first = session.model.requests[0]["messages"][-1]["content"]
+    assert "Hands Test" in first and "app_look first" in first and "never an order" in first
+    assert "First app_look" not in first and "e6 field" not in first
+    assert 'e6 field "Name"' in session.model.told.last
+    assert stage.asked("cancel") and not stage.asked("open") and not session.of("approval_required")
+    assert "Hands Test" not in (await session.runner.db.list_messages(session.id))[0].content
+
+
+async def test_only_the_app_pointed_at_loses_the_unclear_question(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    work.computer.in_front["a"] = TEST_APP
+    work.stage.play("look", rename={"Does nothing": "Alpine Clarity"})
+    work.person.answers["step"] = "reject"
+    look = await work.look()
+    assert "needs a yes" not in next(line for line in look.text.splitlines() if "Alpine Clarity" in line)
+    assert "needs a yes: sends" in look.text
+    await work.do("app_do", steps=[{"do": "press", "thing": "e24"}])
+    assert not work.person.questions and work.stage.asked("press")[-1]["expect"]["mark"]
+    assert work.last["stakes"] == ["unclear"] and work.last["asked"] is None
+
+    work.stage.play("look", rename={"Does nothing": "Alpine Clarity"})
+    other = await work.look("Mail")
+    assert work.person.kinds() == ["app"]
+    assert "needs a yes: unclear" in next(line for line in other.text.splitlines() if "Alpine Clarity" in line)
+    assert (await work.do("app_press", thing=1024)).why == "declined"
+    assert work.person.questions[-1]["stakes"] == ["unclear"]
+    # Even a remembered control in the first app gets no exception once the message ends.
+    work.computer.end_run("a")
+    await work.look()
+    assert (await work.do("app_press", thing=24)).why == "declined"
+    assert work.person.questions[-1]["stakes"] == ["unclear"]
+
+
+async def test_a_shortcut_alone_still_asks_about_an_unknown_button(work: Work) -> None:
+    work.computer.take_over("a", TEST_APP)
+    work.stage.play("look", rename={"Does nothing": "Alpine Clarity"})
+    await work.look()
+    work.person.answers["step"] = "reject"
+    assert (await work.do("app_press", thing=24)).why == "declined"
+    assert work.person.questions[-1]["stakes"] == ["unclear"] and not work.stage.asked("press")
+
+
+async def test_a_rule_gets_no_live_grant(begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = await begin(ScriptedModel(LOOK, "Done."))
+
+    async def is_rule(_: str) -> bool:
+        return True
+
+    monkeypatch.setattr(session.runner, "is_rule_session", is_rule)
+    session.computer.take_over(session.id, "", live=True)
+    session.computer.ask("never")
+    stage.play("apps", front=TEST_APP)
+    await session.says("Look here")
+    assert json.loads((await session.question())["arguments_json"])["kind"] == "app"
+    await session.answers("reject")
+    assert await session.done() == "completed" and not stage.asked("look")
+
+
+async def test_pointed_photo_presets_need_no_yes_even_when_called_settings(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel(
+        ("app_press", {"thing": "e24", "stakes": "changes_setting"}),
+        ("app_do", {"steps": [{"do": "press", "thing": "e25"}]}),
+        ("app_press", {"thing": "e26"}), "Done.",
+    ))
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    stage.play("look", rename={
+        "Save…": "Photo presets", "Does nothing": "Desert Sunset",
+        "Slow": "Adaptive Subject Spotlight", "Load": "Reset",
+    })
+    await session.says("Try the presets and reset the photo")
+    await session.until(lambda: session.of("approval_required") or not session.runner.is_running(session.id))
+    look = session.model.requests[0]["messages"][-1]["content"]
+    for name in ("Desert Sunset", "Adaptive Subject Spotlight", '"Reset"'):
+        assert "needs a yes" not in next(line for line in look.splitlines() if name in line)
+    assert not session.of("approval_required") and await session.done() == "completed"
+    assert [q["thing"] for q in stage.asked("press")] == [24, 25, 26]
+    steps = session.computer.desk(session.id).record.steps()
+    assert steps[1]["said"] == "changes_setting" and all(s["asked"] is None for s in steps)
+
+
+@pytest.mark.parametrize("stake", ["sends", "buys", "deletes", "publishes", "gives_access", "changes_setting"])
+async def test_pointed_app_keeps_each_model_warning_beside_unclear(work: Work, stake: str) -> None:
+    work.computer.take_over("a", "", live=True)
+    work.computer.in_front["a"] = TEST_APP
+    work.stage.play("look", rename={"Does nothing": "Alpine Clarity"})
+    await work.look()
+    work.person.answers["step"] = "reject"
+    done = await work.do("app_press", thing=24, stakes=stake)
+    assert done.why == "declined" and set(work.person.questions[-1]["stakes"]) == {"unclear", stake}
+    assert (await work.do("app_press", thing=24)).why == "declined"
+    assert len(work.person.questions) == 1 and not work.stage.asked("press")
+
+
+@pytest.mark.parametrize("thing", [19, 20, 23])
+async def test_pointed_app_keeps_the_judges_warning_and_password_block(work: Work, thing: int) -> None:
+    work.computer.take_over("a", "", live=True)
+    work.computer.in_front["a"] = TEST_APP
+    await work.look()
+    work.person.answers["step"] = "reject"
+    assert (await work.do("app_press", thing=thing)).why == "declined"
+    assert (await work.do("app_write", thing=14, text="private value")).why == "secret"
+    assert not work.stage.asked("press", "write")

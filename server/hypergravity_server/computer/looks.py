@@ -59,23 +59,26 @@ def find(look: Look | None, number: int | None) -> Thing | None:
     return next((thing for thing in (look or {}).get("things", []) if thing["n"] == number), None)
 
 
-def proves(look: Look, then: dict[str, str]) -> bool:
-    """Only a whole, unambiguous observation can end a plan. No search, prefix or guess."""
+def proves(look: Look, then: dict[str, str]) -> bool | None:
+    """None means the observation cannot establish either presence or absence."""
     if look.get("more") or {"loading", "incomplete"}.intersection(look["states"]):
-        return False
+        return None
     if "thing" in then:
         matches = [t for t in look["things"] if f"e{t['n']}" == then["thing"]]
     else:
         matches = [t for t in look["things"] if t["name"] == then["name"]]
-    if len(matches) != 1:
+    if not matches:
         return False
+    if len(matches) != 1:
+        return None
     thing = matches[0]
     if thing["is_secret"] or thing["role"] == "password" or thing.get("length"):
-        return False
+        return None
     if "value" not in then:
         return True
     if thing["role"] in ("checkbox", "switch", "radio"):
-        return then["value"] in ("on", "off", "mixed") and then["value"] in thing["states"]
+        states = {"on", "off", "mixed"}.intersection(thing["states"])
+        return then["value"] in states if len(states) == 1 else None
     return thing.get("value") == then["value"]
 
 

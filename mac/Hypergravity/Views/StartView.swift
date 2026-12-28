@@ -145,7 +145,7 @@ struct StartView: View {
             text: said.inBox($window.new.text),
             pictures: said.inBox($window.new.pictures),
             folder: project,
-            seesPictures: download != nil ? true : (worker?.seesPictures(models: app.models) ?? true),
+            seesPictures: download != nil ? true : (worker?.seesPictures(models: app.chooserModels) ?? true),
             focusRequest: window.focusRequest,
             voice: voice,
             voiceSource: .project(path: folder, workspaceName: project.map(PathWords.name)),
@@ -172,7 +172,7 @@ struct StartView: View {
                 }
                 .disabled(onlyAsks)
                 // While nobody can work, the page itself asks who.
-                if let worker {
+                if worker != nil || app.hasPairedComputers {
                     WorkerChoice(
                         worker: worker, effort: $window.new.effort, context: $window.new.contextLength, isFast: $window.new.isFast,
                         takesDownloads: true
@@ -556,6 +556,7 @@ private struct StartWatch: ViewModifier {
             .onChange(of: app.startMode) { _, mode in if !hasChosenMode, isUntouched { window.new.mode = mode } }
             .onChange(of: app.connectionGeneration) { _, _ in window.startVoice.updateSystem(.live(client: app.client)) }
             .task(id: app.isConnected) { if app.isConnected { await app.loadSuggestedFolders() } }
+            .task(id: app.isConnected) { if app.isConnected { await app.refreshBorrowedModels() } }
             .task(id: "\(folder)|\(app.isConnected)") { await loadStarters() }
             .modifier(WatchAgents(enabled: isLookingForPlans, evenBehind: app.agents.contains { $0.signIn != nil }))
             .task(id: "\(app.isConnected)|\(isLookingForPlans)|\(app.modelsWork?.hasLoaded == true)") {

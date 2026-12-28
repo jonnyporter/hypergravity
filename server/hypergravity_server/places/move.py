@@ -1445,6 +1445,8 @@ class MoveManager:
         place = await self._registry.get_place(target_id, refresh=False)
         if place is None:
             raise MoveError(404, words.PLACE_NOT_FOUND)
+        if place.get("os") == "windows":
+            raise MoveError(409, words.WINDOWS_MOVE)
         if place.get("state") != "ready":
             raise MoveError(409, words.MOVE_TARGET_NOT_READY)
         preflight = place.get("preflight")

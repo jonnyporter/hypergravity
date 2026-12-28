@@ -222,7 +222,7 @@ class Devices:
             if secret != guest.secret or saved_rights is None:
                 raise NotKnown
             kind, rights = _device_kind(before), saved_rights
-        default_name = "Mac" if kind == "mac" else "iPhone"
+        default_name = "Computer" if kind == "mac" else "iPhone"  # words: draft
         record = {
             **(before or {"key": encode_key(guest.phone), "secret": encode_key(guest.secret), "paired_at": now}),
             "name": _said(about, "name", default_name),

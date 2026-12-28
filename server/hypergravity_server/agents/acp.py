@@ -319,6 +319,8 @@ class AcpAgent:
             if match := re.match(r"data:([\w/+.-]+);base64,(.*)", url, re.S):
                 content.append({"type": "image", "mimeType": match[1], "data": match[2]})
         # Only mark sent once `session/prompt` is dispatched with no `await` in between.
+        if isinstance(self._turn, AgentTurn) and self._turn.timeline:
+            self._turn.timeline.mark("prompt")
         self._needs_rules = False
         self.ref = self._session_id
         work = asyncio.create_task(

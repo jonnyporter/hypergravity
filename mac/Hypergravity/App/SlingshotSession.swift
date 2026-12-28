@@ -3,9 +3,12 @@ import Observation
 
 @MainActor
 protocol SlingshotService: AnyObject {
+    var startsLive: Bool { get }
+    func startLive(_ request: NewSession, readyID: String, ticket: UUID, times: LiveTimes) async throws -> String
+    func cancelStart(_ ticket: UUID) async
     func create(_ request: NewSession, readyID: String) async throws -> String
     func front(_ id: String, app: String?) async throws -> Bool
-    func post(_ text: String, to id: String, interrupt: Bool) async throws
+    func post(_ text: String, to id: String, interrupt: Bool, times: LiveTimes) async throws
     func stopRun(_ id: String) async
 }
 
@@ -15,6 +18,19 @@ struct SlingshotProblem: LocalizedError {
 }
 
 extension AppModel: SlingshotService {
+    var startsLive: Bool { status?.startsLive == true }
+
+    func startLive(_ request: NewSession, readyID: String, ticket: UUID, times: LiveTimes) async throws -> String {
+        guard let id = await startSession(request, isQuick: true, readyID: readyID, liveStart: (ticket, times)) else {
+            throw SlingshotProblem(line: problem ?? Copy.Slingshot.disconnected)
+        }
+        return id
+    }
+
+    func cancelStart(_ ticket: UUID) async {
+        try? await client?.cancelLiveStart(ticket)
+    }
+
     func create(_ request: NewSession, readyID: String) async throws -> String {
         guard let id = await startSession(request, isQuick: true, readyID: readyID, sendFirst: false) else {
             throw SlingshotProblem(line: problem ?? Copy.Slingshot.disconnected)
@@ -28,22 +44,32 @@ extension AppModel: SlingshotService {
     }
 
     /// A side chat has no attachments or offline outbox. Leave any main window draft alone.
-    func post(_ text: String, to id: String, interrupt: Bool) async throws {
+    func post(_ text: String, to id: String, interrupt: Bool, times: LiveTimes) async throws {
         guard let socket = conversation(id)?.socket, isConnected, !Task.isCancelled else {
             throw SlingshotProblem(line: Copy.Slingshot.disconnected)
         }
         let sent: Bool
-        if interrupt || socket.agentState.canSteer {
-            sent = await socket.sendSteer(content: text, mode: .interrupt)
+        // A correction can arrive before the first snapshot. An interrupt on an idle session starts a message.
+        if interrupt || socket.agentState.canSteer || !socket.connectionState.isConnected {
+            sent = await socket.sendSteer(content: text, mode: .interrupt, times: times)
         } else {
-            sent = await socket.sendMessage(content: text, images: [])
+            sent = await socket.sendMessage(content: text, images: [], times: times)
         }
         if !sent { throw SlingshotProblem(line: socket.problem ?? Copy.Slingshot.disconnected) }
     }
 
     func stopRun(_ id: String) async {
-        await conversation(id)?.socket.stopGeneration()
+        if let socket = conversation(id)?.socket, socket.connectionState.isConnected {
+            await socket.stopGeneration()
+        } else {
+            _ = try? await client?.carryOut(.stop, sessionID: id, shown: nil)
+        }
     }
+}
+
+extension ChatMessage {
+    /// Words said while the agent works come as a correction, not as a new message.
+    var isFromPerson: Bool { role == .user || role == .steer }
 }
 
 /// A spoken correction can arrive during creation, or Stop during the front request.
@@ -53,11 +79,15 @@ final class SlingshotSession {
     private(set) var id: String?
     private(set) var live = false
     private(set) var sending = false
+    /// What was said last, until the conversation shows it itself.
     private(set) var pending = ""
     var problem: String?
     @ObservationIgnored var attached: (String) -> Void = { _ in }
     @ObservationIgnored var willSend: () -> Void = {}
+    @ObservationIgnored var unsent: (String) -> Void = { _ in }
+    @ObservationIgnored private var before: String?
     @ObservationIgnored private var turns: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var starting: UUID?
     @ObservationIgnored private var cleanup: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var sequence = 0
@@ -66,7 +96,8 @@ final class SlingshotSession {
         self.service = service
     }
 
-    func submit(_ request: NewSession, readyID: String, front: String, working: Bool) {
+    func submit(_ request: NewSession, readyID: String, front: String, working: Bool, speech: TimeInterval? = nil, after message: String? = nil) {
+        let submitted = LiveTimes(speech: speech)
         let earlier = turns[sequence]
         let cleanup = cleanup
         let ticket = generation
@@ -75,6 +106,7 @@ final class SlingshotSession {
         let interrupt = working || sending
         sending = true
         pending = request.text
+        before = message
         problem = nil
         turns[number] = Task { [weak self] in
             await earlier?.value
@@ -84,13 +116,27 @@ final class SlingshotSession {
                 turns[number] = nil
                 if sequence == number, generation == ticket {
                     sending = false
-                    pending = ""
+                    if problem != nil { pending = "" }
                 }
             }
             do {
+                if id == nil, service.startsLive, PastedDraft(request.text).given.isEmpty {
+                    let launch = UUID()
+                    starting = launch
+                    let created = try await service.startLive(request, readyID: readyID, ticket: launch, times: submitted)
+                    guard generation == ticket else { return }
+                    starting = nil
+                    id = created
+                    live = true
+                    willSend()
+                    attached(created)
+                    return
+                }
+                var times = submitted
                 if id == nil {
                     let created = try await service.create(request, readyID: readyID)
                     guard generation == ticket else { return }
+                    times.session = Date().timeIntervalSince1970
                     id = created
                     attached(created)
                 }
@@ -100,18 +146,29 @@ final class SlingshotSession {
                     guard generation == ticket else { return }
                     guard granted else {
                         problem = Copy.Slingshot.needsUpdate
+                        unsent(request.text)
                         _ = try? await service.front(id, app: nil)
                         return
                     }
                     live = true
                 }
                 willSend()
-                try await service.post(request.text, to: id, interrupt: interrupt)
+                try await service.post(request.text, to: id, interrupt: interrupt, times: times)
             } catch {
                 guard generation == ticket else { return }
                 problem = error.localizedDescription
+                unsent(request.text)
+                if let starting {
+                    self.starting = nil
+                    await service.cancelStart(starting)
+                }
             }
         }
+    }
+
+    func shown(_ messages: [ChatMessage]) {
+        guard !pending.isEmpty, let last = messages.last(where: \.isFromPerson), last.id != before else { return }
+        if last.content == pending || !sending { pending = "" }
     }
 
     /// A spoken stop only ends the run. Sleep or loss of the helper also gives up the screen.
@@ -124,6 +181,10 @@ final class SlingshotSession {
         pending = ""
         sending = false
         if release { live = false }
+        if let starting {
+            self.starting = nil
+            cleanup = Task { [service] in await service.cancelStart(starting) }
+        }
         guard let id else { return }
         if close { self.id = nil }
         let last = cleanup

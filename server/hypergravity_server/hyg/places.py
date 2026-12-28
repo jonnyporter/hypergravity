@@ -4,7 +4,7 @@ import argparse
 import json
 from typing import Any
 
-from .. import i18n
+from .. import i18n, words
 from .commands import DONE, FAILED, Desk, reviews
 from .mac import HygProblem
 from .preview import quote_session_id, single_line
@@ -29,7 +29,9 @@ async def resolve(desk: Desk, name: str) -> dict[str, Any]:
 
 def describe(row: dict[str, Any]) -> str:
     fields = [row.get(key) for key in ("name", "id", "state", "route")]
-    fields.extend(model.get("name") or model.get("id") for model in row.get("models") or [])
+    if row.get("os") == "windows":
+        fields.insert(2, "Windows")  # words: draft
+    fields.extend(model.get("display_name") or model.get("name") or model.get("id") for model in row.get("models") or [])
     return "  ".join(single_line(str(field)) for field in fields if field)
 
 
@@ -43,6 +45,8 @@ async def places(desk: Desk) -> int:
         row = await resolve(desk, args.install or args.place)
         pid = quote_session_id(row["id"])
         if args.install:
+            if row.get("os") == "windows":
+                raise HygProblem(words.WINDOWS_SSH)
             if row.get("kind") != "ssh":
                 raise HygProblem(i18n.t("hyg.places.places.1", "Choose an SSH computer."))  # words: draft
             # words: draft

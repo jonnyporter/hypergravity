@@ -47,7 +47,27 @@ struct ComputerFront: Encodable {
     }
 }
 
+struct LiveStart: Encodable, Sendable {
+    let ticket: UUID
+    let session: CreateSessionRequest
+    let content: String
+    let liveTimes: LiveTimes
+
+    enum CodingKeys: String, CodingKey {
+        case ticket, session, content
+        case liveTimes = "live_times"
+    }
+}
+
 extension APIClient {
+    func startLive(_ start: LiveStart) async throws -> SessionSummary {
+        try await send(method: "POST", path: "/api/slingshot", body: start)
+    }
+
+    func cancelLiveStart(_ ticket: UUID) async throws {
+        let _: [String: Bool] = try await send(method: "DELETE", path: "/api/slingshot/\(ticket.uuidString)")
+    }
+
     func learnedTasks() async throws -> LearnedTasks? {
         try await unlessOlder {
             try await send(method: "GET", path: "/api/computer/learned")

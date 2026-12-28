@@ -453,7 +453,9 @@ def test_a_long_list_answers_at_once(client: TestClient, tmp_path: Path) -> None
 
 
 @needs_engine
-async def test_answers_many_side_by_side_and_comes_back_after_an_end(tmp_path: Path) -> None:
+async def test_answers_many_side_by_side_and_comes_back_after_an_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     repo = make_repo(tmp_path / "plums")
     engine = Engine()
     try:
@@ -463,24 +465,44 @@ async def test_answers_many_side_by_side_and_comes_back_after_an_end(tmp_path: P
         with pytest.raises(EngineProblem):
             await engine.ask("facts", path=str(tmp_path / "nowhere"))
 
-        heard: list[str] = []
-        engine.on_change = heard.append
+        changes: asyncio.Queue[str] = asyncio.Queue()
+        engine.on_change = changes.put_nowait
         await engine.watch([str(repo)])
-        assert engine._process is not None
-        pid = engine._process._process.pid
-        # Ends in the middle of a question. The answer comes all the same.
-        asking = asyncio.create_task(engine.ask("facts", path=str(repo)))
-        await asyncio.sleep(0)
-        os.kill(pid, 9)
-        assert (await asking)["is_repo"]
-        # The folders are watched again too.
-        await asyncio.sleep(2.5)
-        put(repo, 3, "three")
-        for _ in range(500):
-            if heard:
-                break
-            await asyncio.sleep(0.01)
-        assert heard and heard[0] == str(repo)
+        process = engine._process
+        assert process is not None
+        restarting, resume, restored = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        watch_again = engine._watch_again
+
+        async def delayed_watch() -> None:
+            restarting.set()
+            await resume.wait()
+            await watch_again()
+            restored.set()
+
+        monkeypatch.setattr(engine, "_watch_again", delayed_watch)
+        # Kill it with a question registered but still waiting to write.
+        sending = asyncio.Event()
+        send = process.send
+
+        async def blocked_send(message: dict[str, object]) -> None:
+            sending.set()
+            await restarting.wait()
+            await send(message)
+
+        monkeypatch.setattr(process, "send", blocked_send)
+        async with asyncio.timeout(30):
+            asking = asyncio.create_task(engine.ask("facts", path=str(repo)))
+            await sending.wait()
+            os.kill(process._process.pid, 9)
+            assert (await asking)["is_repo"]
+            # No watcher could see this edit. Restoring the watch must trigger a fresh look.
+            put(repo, 3, "three")
+            resume.set()
+            await restored.wait()
+            assert changes.get_nowait() == str(repo)
+            # A later edit still needs a real filesystem notification.
+            put(repo, 4, "four")
+            assert await changes.get() == str(repo)
     finally:
         await engine.close()
 

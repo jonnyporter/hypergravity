@@ -72,6 +72,8 @@ class Native:
             provider, _, name = model.partition("/")
             async with asyncio.timeout(15):
                 await inventory.pi_request(self.child, "set_model", provider=provider, modelId=name)
+        if isinstance(self.turn, AgentTurn) and self.turn.timeline:
+            self.turn.timeline.mark("prompt")
         await self.child.send(dict(type="prompt", id=str(uuid4()), message=text))
         answered = False
         while True:
@@ -124,6 +126,8 @@ class Native:
                     if reply.get("result", {}).get("session", {}).get("sessionId") != sid:
                         raise AgentProblem("Muse Code could not open this session.")  # words: draft
                     break
+        if isinstance(self.turn, AgentTurn) and self.turn.timeline:
+            self.turn.timeline.mark("prompt")
         await request("turn/start", input=[dict(type="text", text=text)], displayText=text)
         answered = False
         while True:

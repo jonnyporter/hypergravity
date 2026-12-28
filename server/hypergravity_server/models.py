@@ -214,6 +214,7 @@ class TurnWorker(WorkerChoice):
 
 
 class QueuedSteer(BaseModel):
+    _arrival: dict[str, float] | None = None
     queue_group: Literal["turn", "following", "paused"] | None = None
     worker: TurnWorker | None = None
     can_change: bool = True
@@ -980,6 +981,7 @@ class ModelReadyRequest(BaseModel):
     session_id: str | None = Field(default=None, max_length=64)
     ready_id: str | None = Field(default=None, max_length=64)
     cancel: StrictBool = False
+    live: StrictBool = False
     agent_id: AgentID = "local"
     sandbox_policy: SandboxPolicy = "workspace"
     bypass: StrictBool = False
