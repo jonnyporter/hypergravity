@@ -2150,15 +2150,26 @@ async def take_snapshot(folder: str, session_id: str, name: str) -> str | None:
         return await _take_snapshot(folder, session_id, name) if is_possible else None
 
 
+def empty_folder(folder: str) -> bool:
+    try:
+        with os.scandir(folder) as entries:
+            return next(entries, None) is None
+    except OSError:
+        return False
+
+
 async def _take_snapshot(folder: str, session_id: str, name: str) -> str:
     git_folder = await _do(folder, "rev-parse", "--path-format=absolute", "--git-dir")
     is_ours = os.path.realpath(git_folder) == os.path.realpath(_store_of(folder))
-    left_out = await _left_out(folder)
+    # A live session often has an empty folder. Keep its undo point with an empty
+    # index, without listing and staging files. A real repository may extend above it.
+    empty = is_ours and await asyncio.to_thread(empty_folder, folder)
+    left_out = [] if empty else await _left_out(folder)
     with tempfile.TemporaryDirectory(prefix="hypergravity-") as scratch:
         index = Path(scratch) / "index"
         # Starting from the real one, only what has changed is read again.
         real = Path(git_folder) / "index"
-        if real.exists():
+        if not empty and real.exists():
             await asyncio.to_thread(shutil.copy2, real, index)
         env = {
             "GIT_INDEX_FILE": str(index),
@@ -2167,10 +2178,11 @@ async def _take_snapshot(folder: str, session_id: str, name: str) -> str:
         }  # fmt: skip
         places = [".", *(f":(exclude,literal){path}" for path in left_out)]
         try:
-            await _do(
-                folder, "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul",
-                given="\0".join(places), env=env, limit=20,
-            )  # fmt: skip
+            if not empty:
+                await _do(
+                    folder, "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul",
+                    given="\0".join(places), env=env, limit=20,
+                )  # fmt: skip
         except GitProblem as exc:
             # Another session can add a file to info/exclude between `_left_out` and `git add`.
             if not left_out or "ignored by one of your .gitignore files" not in str(exc):

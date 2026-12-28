@@ -179,6 +179,19 @@ def repo(tmp_path: Path) -> Path:
     return repo
 
 
+async def test_an_empty_session_folder_stays_under_watch(tmp_path: Path) -> None:
+    folder = tmp_path / "live"
+    folder.mkdir()
+    nets = Nets()
+    await nets.begin("s", str(folder))
+    put(folder, ".env", FILE)
+    nets.look("s", now=True)
+    assert nets.out_of("s", KEY) == "(hidden: STRIPE_KEY)"
+    put(folder, "new/.env", "NEW_KEY=another-key-1234567\n")
+    await nets.begin("s", str(folder))
+    assert nets.out_of("s", "another-key-1234567") == "(hidden: NEW_KEY)"
+
+
 async def test_what_is_kept_and_sent(repo: Path) -> None:
     nets = Nets()
     await nets.begin("s", str(repo))

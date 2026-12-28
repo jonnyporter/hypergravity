@@ -485,6 +485,26 @@ async def test_puts_back_only_its_own_folder(repo: Path) -> None:
     assert (repo / "a.txt").read_text() == "someone else\n"
 
 
+async def test_undo_to_an_empty_session_folder(tmp_path: Path) -> None:
+    folder = tmp_path / "live"
+    folder.mkdir()
+    path = folder / "note.txt"
+    assert await git_work.take_snapshot(str(folder), "s", "new")
+    path.write_text("first")
+    assert await git_work.take_snapshot(str(folder), "s", "filled")
+    path.unlink()
+    # The private index still has the note, the window session has nothing.
+    assert await git_work.take_snapshot(str(folder), "s", "empty")
+    path.write_text("second")
+    for name in ("new", "empty"):
+        await git_work.go_back(str(folder), "s", name)
+        assert not list(folder.iterdir())
+        await git_work.go_back(str(folder), "s", "undo")
+        assert path.read_text() == "second"
+    await git_work.go_back(str(folder), "s", "filled")
+    assert path.read_text() == "first"
+
+
 async def test_a_folder_without_git(tmp_path: Path) -> None:
     folder = tmp_path / "letters"
     (folder / "old").mkdir(parents=True)

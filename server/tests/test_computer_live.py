@@ -329,6 +329,20 @@ async def test_one_step_has_time_for_the_full_movement(work: Work) -> None:
     assert step["expect"]["mark"] and not step.get("batch") and not step.get("quick")
 
 
+@pytest.mark.parametrize("ours, thing, width", [(True, None, 896), (False, None, 1280), (True, "e6", 1280)])
+async def test_only_local_live_windows_are_smaller(
+    begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch, ours: bool, thing: str | None, width: int,
+) -> None:
+    model = ScriptedModel(("app_picture", {"thing": thing} if thing else {}), "I see.", can_see=True)
+    monkeypatch.setattr(model, "is_ours", lambda model_id: ours)
+    session = await begin(model)
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    await session.says("What colour is this?")
+    assert await session.done() == "completed"
+    assert stage.asked("picture")[-1]["most"] == width
+
+
 async def test_live_waits_for_a_slow_opening_look(begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
     session = await begin(ScriptedModel("Done."))
     computer, sid = session.computer, session.id

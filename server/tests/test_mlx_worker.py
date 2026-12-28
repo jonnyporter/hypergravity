@@ -26,7 +26,7 @@ from hypergravity_server.localmodels.mlx_worker.drafts import (
 from hypergravity_server.localmodels.mlx_worker.kept import places
 from hypergravity_server.localmodels.mlx_worker.prompt import Piece, Refused, Template, common, fit, shared
 from hypergravity_server.localmodels.mlx_worker.wire import Wire
-from hypergravity_server.localmodels.mlx_worker.work import Known, Worker, _asked
+from hypergravity_server.localmodels.mlx_worker.work import Known, Opened, Worker, _asked
 from hypergravity_server.models import Instructions
 from support.fake_mlx import Chat, Rule, Words
 
@@ -96,6 +96,51 @@ def helpful(text: str) -> str:
 
 BEGIN = "<|im_start|>assistant\n<think>\n"
 SYSTEM = {"role": "system", "content": "You help. " * 30}
+
+
+def test_picture_progress_precedes_the_first_vision_layer() -> None:
+    bench = Bench(helpful)
+    talk = bench.worker._kept.open("one", "A window")
+    bench.worker._eyes = object()
+    tokens = [*talk.tokens, -2, -3]
+
+    def before_reading() -> None:
+        first = json.loads(bench.said.getvalue())
+        assert first["event"] == "reading" and first["picture"] and first["done"] == 0
+
+    bench.brain.each = before_reading
+    bench.worker._read({}, Opened(talk, tokens, ()), lambda: False)
+    bench.brain.each = lambda: None
+    bench.worker._read({}, Opened(talk, [*tokens, 0], ()), lambda: False)
+    assert not json.loads(bench.said.getvalue().splitlines()[-1])["picture"]
+    talk.pieces = [Piece([*tokens, 0], "A window")]
+    bench.worker._measure({"conversation": "one"})
+    assert not bench.brain.measured
+
+
+def test_prepare_for_a_picture_only_when_the_model_asks_for_one() -> None:
+    class Eyes:
+        ready = False
+
+        def prepare(self) -> None:
+            self.ready = True
+
+    bench = Bench(lambda _: "OK.</think>\n\nOK.<|im_end|>")
+    eyes = Eyes()
+    bench.worker._eyes = eyes
+    bench.worker._eyes.look = lambda messages: messages
+    bench.worker._eyes.encode = lambda text, encode: encode(text)
+    asked = [SYSTEM, {"role": "user", "content": "What colour is it?"}]
+    bench.answer(asked)
+    assert not eyes.ready
+    bench.brain.rule = lambda _: "Look.</think>\n\n<tool_call>\n<function=app_picture>\n</function>\n</tool_call><|im_end|>"
+    tool = {"type": "function", "function": {"name": "app_picture", "parameters": {"type": "object"}}}
+    order = {"do": "answer", "conversation": "one", "messages": asked, "tools": [tool]}
+    coming = [order, None]
+    bench.wire.next = lambda _: coming.pop(0)  # type: ignore[method-assign]
+    bench.worker.run()
+    assert json.loads(bench.said.getvalue().splitlines()[-1])["why"] == "stop"
+    assert eyes.ready and not bench.brain.measured
 
 
 @pytest.mark.parametrize("sums_up", [False, True])
@@ -301,6 +346,7 @@ def test_what_does_not_work() -> None:
     assert events[-1]["why"] == "too_long" and events[-1]["used"] > 800
     events = bench.answer([SYSTEM, {"role": "odd", "content": "word"}])
     assert events[-1]["why"] == "refused" and "odd messages" in events[-1]["text"]
+    assert not events[-1].get("invalid_call")
     events = bench.answer([SYSTEM, {"role": "user", "content": "word"}], longest=5)
     assert events[-1]["why"] == "length" and events[-1]["written"] == 5
 
@@ -634,6 +680,7 @@ def test_a_call_without_a_grammar_still_has_to_fit(name: str, key: str, value: s
     bench = Bench(lambda _: f"</think>\n<tool_call>{call}</tool_call><|im_end|>", context=10000)
     events = bench.answer([SYSTEM, {"role": "user", "content": "Try"}], tools=DEFINITIONS)
     assert events[-1]["why"] == "refused"
+    assert events[-1]["invalid_call"]
     assert not any(event["event"] in ("call", "arguments") for event in events)
 
 
@@ -728,6 +775,18 @@ def test_repeated_answer_ends_with_a_sentence_even_after_a_loop(first_thought: b
     assert bench.do({"do": "save", "file": ""})[-1]["why"] == "missing"
 
 
+def test_a_thought_that_names_things_goes_in_circles_too() -> None:
+    circle = 'Wait, "03_Harbor.jpg" (e3).\nThey want more light.\n"Warm / Soft" (e44).\n\nI will press "Warm / Soft" (e44).\n\n'
+    first = 'The panel has "Warm / Soft" (e44) and "Cold" (e45).\n\n'
+    bench = Bench(lambda prompt: "Blue.<|im_end|>" if prompt.endswith("</think>\n\n") else first + circle * 200)
+    reply = message_of(bench.answer(_WISH))
+    assert reply["content"] == "Blue." and reply["reasoning_content"].count("Harbor") <= 2
+    # A list of alike lines is no circle, and three times the same is not one yet.
+    rows = "".join(f'"Row {n % 7}" (e{n}).\n' for n in range(300)) + circle * 3
+    bench = Bench(lambda prompt: first + rows + "Done.\n</think>\n\nBlue.<|im_end|>")
+    assert message_of(bench.answer(_WISH))["reasoning_content"].count("Row") == 300
+
+
 def test_the_same_sentence_fifty_times_when_somebody_wants_it() -> None:
     wanted = "I will read the whole sentence again.\n" * 50
     bench = Bench(lambda prompt: "Done.\n</think>\n\n" + wanted + "<|im_end|>")
@@ -806,6 +865,26 @@ def test_a_short_thought_leaves_the_answer_unlimited() -> None:
     bench = Bench(lambda _: "Blue.\n</think>\n\n" + text + "<|im_end|>")
     reply = message_of(bench.answer(_WISH, thought_limit=6))
     assert reply == {"role": "assistant", "reasoning_content": "Blue.", "content": text}
+
+
+@pytest.mark.parametrize("sums_up", [True, False])
+def test_limited_app_thought_keeps_the_models_last_sentence(sums_up: bool) -> None:
+    from hypergravity_server.computer.tools import DEFINITIONS
+
+    thought = "I should use 2.5 for the slider."
+    prompts = []
+
+    def rule(prompt: str) -> str:
+        prompts.append(prompt)
+        if prompt.endswith("</think>\n\n"):
+            return '<tool_call><function=app_write><parameter=thing>e11</parameter><parameter=text>2.5</parameter></function></tool_call><|im_end|>'
+        return thought + " More thoughts follow.\n</think>\n\nNo.<|im_end|>"
+
+    bench = Bench(rule, sums_up=sums_up, context=20000)
+    reply = message_of(bench.answer(_WISH, tools=DEFINITIONS, thought_limit=8))
+    assert reply["reasoning_content"] == thought
+    assert prompts == [prompts[0], prompts[0] + thought + "\n</think>\n\n"]
+    assert json.loads(reply["tool_calls"][0]["function"]["arguments"]) == {"thing": "e11", "text": "2.5"}
 
 
 def test_thought_ending_uses_the_room_its_tokens_need() -> None:

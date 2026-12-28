@@ -13,6 +13,7 @@ import base64
 import logging
 import os
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -27,7 +28,10 @@ from .allowed import AFTER_OUTSIDE, CLIPBOARD, WITHOUT_PROJECT, Until, files, ki
 from .hands import HandsProblem
 from .kinds import App, kind_of
 from .learned import Template, without_entries, words as task_words
-from .looks import Look, Thing, cut, difference, find, framed, in_short, lines, named, on_screen, outside_texts, proves, shown
+from .looks import (
+    Look, Thing, cut, difference, extra_choices, find, framed, in_short, lines, named, on_screen, opened_list,
+    outside_texts, proves, shown,
+)
 from .record import Record
 from .sites import site_of
 from .tools import STEPS, number_of
@@ -53,6 +57,9 @@ _PAUSE = 1.0
 # How often it looks whether macOS allows it by now.
 _LOOK_AGAIN = 1.5
 _MOST_TRIES = 4
+_OPENED = "A list opened. No choice is confirmed. Choose from the new items below or ask which one."  # words: draft
+_CLOSED = "The list closed. Nothing was chosen. Press it again to see its choices."  # words: draft
+_UNCHECKED = "The check in then was not met. Do not claim success or repeat the same step."  # words: draft
 # After so many times no, one after the other, nothing more is asked before the person says something themselves.
 _MOST_NOES = 3
 # Files that start something, or change what this Mac may do. The hands have the same list.
@@ -130,6 +137,7 @@ class Done:
     before: Look | None = None
     after: Look | None = None
     sentence: str | None = None
+    unconfirmed: str = ""
 
 
 class Refusal(Exception):
@@ -251,6 +259,11 @@ class Desk:
         self._example: Template | None = None
         self._controls: list[tuple[str, Look, Thing]] = []
         self.verified = False
+        self.local_live = False
+        self.unconfirmed = ""
+        self.repeated = False
+        self._options: set[int] = set()
+        self._pressed: Counter[tuple[str, int]] = Counter()
         self._last_read: tuple[int, float] | None = None
         self._ask: Ask
         self._project: Project
@@ -308,7 +321,7 @@ class Desk:
 
     async def do(
         self, tool: str, given: dict[str, Any], ask: Ask, project: Project, *, call: str = "",
-        goes_on: bool | None = None, learned: int | None = None, batch: bool = False,
+        goes_on: bool | None = None, learned: int | None = None, batch: bool = False, picture_limit: int = 1_280,
     ) -> Done:
         """Does what a model asked for, and says what came of it. What goes wrong in an app is an answer too. `goes_on`: the
         next step of a plan comes at once."""
@@ -320,6 +333,7 @@ class Desk:
             self._ask, self._project = ask, project
             self._goes_on, self._in_plan = bool(goes_on), goes_on is not None
             self._batch = batch
+            self._picture_limit = picture_limit
             if not self._in_plan:
                 self._last_read = None
             if not self._computer.is_on(self.session):
@@ -380,6 +394,7 @@ class Desk:
         """Several steps from one answer, each with its own questions and in the record like any other. It ends where one did not
         do what it should, because the model has planned the rest on it. The model reads what is different since the beginning."""
         before, said, done = dict(self._told), [], Done("OK")
+        checking = then is not None
         self._controls, self.verified = [], False
         fallback = learned and (not self._example or not self._example.accepts(steps))
         if fallback:
@@ -422,22 +437,46 @@ class Desk:
                 break
         reached = len(said)
         is_whole = reached == len(steps) and done.status in ("OK", "NO_CHANGE") and not done.why
+        if self.local_live and done.status == "NO_CHANGE":
+            is_whole = False
         if not (rest and rest[0] in _WHOLE):
             rest = self._told_since(before)
         if fallback:
             rest.insert(0, "The example was not used.")
         if is_whole:
             sentence = None
-            if (then and start and done.after and not has_secret(then["say"])
+            opened = self.local_live and bool(self._options)
+            if (then and not opened and start and done.after and not has_secret(then["say"])
                     and self._clean(then) == then and not self._private(done.after)
                     and proves(start, then) is False and proves(done.after, then) is True):
                 sentence = then["say"]
+                if self.local_live:
+                    item = find(done.after, number_of(then.get("thing")))
+                    label = item["name"] if item else then.get("name", "")
+                    sentence = words.observed(label, then.get("value"), sentence)
                 if len(controls) == len(steps) and self._clean(steps) == steps:
                     self._controls = controls
                     self._terms = without_entries(self._terms, steps)
-            return Done("\n".join([f"OK All {reached} steps are done.", *_worth_saying(said), *rest]), sentence=sentence)
+            if opened or self.local_live and checking and not sentence:
+                report = [f"OK All {reached} steps ran."]
+                if checking:
+                    report.append(_UNCHECKED)
+                if opened:
+                    report.append(self._opened())
+                return Done("\n".join([*report, *_worth_saying(said), *rest]),
+                            unconfirmed=words.LIST_OPEN if opened else words.UNCONFIRMED)
+            return Done("\n".join([f"OK All {reached} steps are done.", *_worth_saying(said), *rest]),
+                        sentence=sentence, unconfirmed=done.unconfirmed)
+        if self.local_live and checking:
+            rest.insert(0, _UNCHECKED)
         return Done("\n".join([done.status if done.status != "OK" else "OK Only a part was done.", *_counted(said, reached, len(steps)), *rest]),
-                    done.status, done.why)
+                    done.status, done.why, unconfirmed=words.UNCONFIRMED)
+
+    def _opened(self) -> str:
+        look = self._told.get(self._window or 0)
+        if not look or not shown(look)[1]:
+            return _OPENED
+        return "\n".join([_OPENED, *extra_choices(look, self._options, self._warnings(look))])
 
     def _current_example(self) -> Template | None:
         if (example := self._example) and example in self._computer.learned.items:
@@ -508,7 +547,7 @@ class Desk:
     async def first_look(
         self, front: str, project: Project, call: str, task: str = "",
         wait: Callable[[float], Awaitable[bool]] | None = None,
-        running: list[dict[str, Any]] | None = None,
+        running: list[dict[str, Any]] | None = None, *, local_live: bool = False,
     ) -> str:
         """Only the running app the person pointed at. Never open it or ask for anything here."""
         async with self._turn:
@@ -548,7 +587,7 @@ class Desk:
                     return ""
                 look = now
             look = self._clean_answer(look)
-            text = "\n".join(self._tell_whole(look))
+            text = "\n".join(self._tell_whole(look, local_live=local_live))
             self._write_down(Done(text))
             if not self._private(look) and task == self._clean(task):
                 self._terms = task_words(task)
@@ -656,7 +695,7 @@ class Desk:
         look = await self._use("look", window=self._window)
         if self._private(look):
             raise Refusal("secret", "This window contains private values.")
-        taken = await self._use("picture", window=self._window, thing=number, most=1_280)
+        taken = await self._use("picture", window=self._window, thing=number, most=self._picture_limit)
         if taken["mark"] != look["mark"]:
             raise _Again
         # Only the model can tell what is written in a picture.
@@ -718,6 +757,12 @@ class Desk:
         entry.window = {"n": look["window"], "title": look["title"]}
         entry.thing, entry.means = thing, means
         entry.files["before"] = self.record.keep_look(look)
+        if self.local_live and do == "press" and number:
+            # Flipping back and forth can change the window every time and still get nowhere.
+            visits = self._pressed[look["mark"], number]
+            if visits >= (1 if self.unconfirmed else 2):
+                self.repeated = True
+                raise Refusal("unclear", "This was already pressed in this view. Stop and ask the person.")  # words: draft
 
         if do not in ("scroll", "wait_for") and (
             thing and thing["is_secret"]
@@ -789,7 +834,24 @@ class Desk:
         if (choices := answer.get("choices")) is not None:
             return self._choices(choices, given)
         done = await self._after(do, answer)
-        if self._in_plan and not done.why and not set(entry.notes).intersection(("changed_by_app", "time_over", "disabled", "maybe_done")):
+        sure = not done.why and not set(entry.notes).intersection(("changed_by_app", "time_over", "disabled", "maybe_done"))
+        if self.local_live and not sure:
+            done.unconfirmed = words.UNCONFIRMED
+        if do == "press" and number and self.local_live:
+            self._pressed[look["mark"], number] += 1
+            if sure and done.status == "OK" and (after := answer.get("state")) and (items := opened_list(look, after, number)):
+                self._options = {t["n"] for t in items}
+                done.unconfirmed = words.LIST_OPEN
+                if not self._in_plan:
+                    done.text = f"OK {self._opened()}\n{done.text}"
+            elif sure and done.status == "OK" and (after := answer.get("state")) and opened_list(after, look, number):
+                # It was open already. A model that takes the group for a look closes it and calls that done.
+                self._options.clear()
+                done.unconfirmed, done.text = words.LIST_CLOSED, f"OK {_CLOSED}\n{done.text}"
+            elif number in self._options and done.status == "OK" and sure:
+                self._options.clear()
+                self.unconfirmed = ""
+        if self._in_plan and sure:
             done.before, done.after = look, answer.get("state")
         return done
 
@@ -834,7 +896,7 @@ class Desk:
         listed = "\n".join(shown)
         if "menu" in given or "option" in given:
             return Done(f"ERROR There is no such entry. There are:\n{listed}", "ERROR", "unclear")
-        return Done(f"OK There are:\n{listed}")
+        return Done(f"OK There are:\n{listed}", unconfirmed=words.UNCONFIRMED)
 
     async def _after(self, do: str, answer: dict[str, Any]) -> Done:
         """Writes down what came of a step, and says it."""
@@ -1383,11 +1445,11 @@ class Desk:
         if (name := look.get("file")) and not Path(name).resolve().is_relative_to(self._project.folder.resolve()):
             self._note_outside(app, {f"{app.name}, file": [name, look["title"]]})
 
-    def _tell_whole(self, look: Look) -> list[str]:
+    def _tell_whole(self, look: Look, *, local_live: bool = False) -> list[str]:
         self._keep(look)
         self._entry.window = self._entry.window or {"n": look["window"], "title": look["title"]}
         self._entry.files["after"] = self.record.keep_look(look)
-        return lines(look, self._warnings(look))
+        return lines(look, self._warnings(look), local_live=local_live)
 
     def _tell(self, look: Look) -> list[str]:
         """What is different from what the model knows of this window, or all of it."""
@@ -1520,6 +1582,11 @@ class Desk:
             except OSError:
                 logger.warning("Could not save a learned task.")
         self._terms, self._controls, self._example, self.verified = set(), [], None, False
+        self.local_live = False
+        self.unconfirmed = ""
+        self.repeated = False
+        self._options.clear()
+        self._pressed.clear()
         self._computer.allowed.end_run(self.session)
         self._refused.clear()
         self._noes = 0

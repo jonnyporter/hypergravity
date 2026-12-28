@@ -82,6 +82,27 @@ def proves(look: Look, then: dict[str, str]) -> bool | None:
     return thing.get("value") == then["value"]
 
 
+def opened_list(before: Look, after: Look, number: int | None) -> list[Thing]:
+    """Opening a group can make the requested label appear without selecting it."""
+    if before["window"] != after["window"] or before.get("over") != after.get("over"):
+        return []
+    group = find(before, number)
+    now = find(after, number)
+    if not group or not now or group["name"] != now["name"]:
+        return []
+    old = {t["n"] for t in before["things"]}
+    choices = ("button", "item", "row", "radio", "menu", "checkbox", "switch")
+    added = [t for t in after["things"] if t["n"] not in old and t["role"] in choices]
+    if not added:
+        return []
+    # Some apps only give the count at the end of the button's name.
+    if ("open" in now["states"] and "open" not in group["states"]
+            or "closed" in group["states"] or group["role"] == "heading"
+            or group["name"].endswith(f", {len(added)}")):
+        return added
+    return []
+
+
 _WRITTEN_INTO = ("field", "password", "textarea", "combobox", "search", "date", "slider", "stepper")
 _ONLY_READ = ("text", "heading", "image")
 
@@ -115,7 +136,7 @@ def in_short(thing: Thing) -> str:
     return f'e{thing["n"]} {thing["role"]} "{cut(thing["name"], longest)}"'
 
 
-def _line(thing: Thing, look: Look, stakes: str | None) -> str:
+def _line(thing: Thing, look: Look, stakes: str | None, *, local_live: bool = False) -> str:
     line, marks = in_short(thing), list(thing["states"])
     value = thing.get("value")
     if thing["is_secret"]:
@@ -131,7 +152,8 @@ def _line(thing: Thing, look: Look, stakes: str | None) -> str:
     if not thing["name"].strip() and thing["role"] in ("button", "link", "menu", "image"):
         marks.append("no name")
     if stakes:
-        marks.append(f"needs a yes: {stakes}")
+        # A warning about a possible effect is not an instruction to declare it.
+        marks.append("helper asks for approval" if local_live else f"needs a yes: {stakes}")
     if marks:
         line += f" ({', '.join(marks)})"
     return line + (f" in e{thing['row']}" if thing.get("row") else "")
@@ -173,7 +195,18 @@ def _more(count: int) -> str:
     return f"… and {count} more things. Look with search to find one."
 
 
-def lines(look: Look, stakes: Mapping[int, str] | None = None) -> list[str]:
+def _added(thing: Thing, look: Look, stakes: Mapping[int, str] | None) -> str:
+    outside = "(outside) " if is_from_outside(look, thing) else ""
+    return f"+ {outside}{_line(thing, look, (stakes or {}).get(thing['n']))}"
+
+
+def extra_choices(look: Look, numbers: set[int], stakes: Mapping[int, str]) -> list[str]:
+    """A group near the end of the hundred things can put its children beyond them."""
+    return [_added(t, look, stakes) for t in look["things"][_MOST_THINGS:]
+            if t["n"] in numbers and not t["is_secret"]][:20]
+
+
+def lines(look: Look, stakes: Mapping[int, str] | None = None, *, local_live: bool = False) -> list[str]:
     """The first 100 things in the window, one line for each."""
     result = [head(look)]
     for other in look["others"]:
@@ -182,8 +215,11 @@ def lines(look: Look, stakes: Mapping[int, str] | None = None) -> list[str]:
     section: tuple[Any, bool] = (None, False)
     row: int | None = None
     things, more = shown(look)
+    disabled = {t["name"] for t in things if "disabled" in t["states"]} if local_live else set()
     for thing in things:
-        line = _line(thing, look, (stakes or {}).get(thing["n"]))
+        line = _line(thing, look, (stakes or {}).get(thing["n"]), local_live=local_live)
+        if thing["name"] and thing["name"] in disabled and "disabled" not in thing["states"]:
+            line += " (enabled)"
         # What is in a row stands beside it: `e36 row "R-1000 | Fenwick" with e37 checkbox "Done" (off)`
         if row is not None and thing.get("row") == row:
             result[-1] += f"{' with' if result[-1].endswith(row_end) else ','} {line.removesuffix(f' in e{row}')}"
@@ -244,8 +280,7 @@ def difference(before: Look | None, after: Look, stakes: Mapping[int, str] | Non
     old, new = {thing["n"]: thing for thing in before_things}, {thing["n"] for thing in after_things}
     for thing in after_things:
         if (was := old.get(thing["n"])) is None:
-            outside = "(outside) " if is_from_outside(after, thing) else ""
-            result.append(f"+ {outside}{_line(thing, after, (stakes or {}).get(thing['n']))}")
+            result.append(_added(thing, after, stakes))
         elif change := _change(was, thing):
             result.append(change)
     result += [f"- {in_short(thing)}" for thing in before_things if thing["n"] not in new]

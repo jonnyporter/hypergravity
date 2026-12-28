@@ -13,8 +13,9 @@ from typing import Any
 import pytest
 
 from hypergravity_server.agent import REASONING_STRENGTH_MAP, build_system_prompt
-from hypergravity_server.computer.tools import LIVE
+from hypergravity_server.computer.tools import LIVE, LOCAL_LIVE
 from hypergravity_server.config import GIB
+from hypergravity_server.conversation import groups_of
 from hypergravity_server.efforts import ORDER
 from hypergravity_server.lmstudio import AnswerReader, LMStudioClient, StreamEvent
 from hypergravity_server.localmodels import fit, llama, listing, mlx, sandbox, service, thinking
@@ -24,7 +25,7 @@ from hypergravity_server.localmodels.mlx import MlxEngine
 from hypergravity_server.localmodels.mlx_worker.prompt import Template, common
 from hypergravity_server.localmodels.mlx_worker.speech import Speech
 from hypergravity_server.localmodels.service import Installed, LocalModels
-from hypergravity_server.models import SessionSummary
+from hypergravity_server.models import ChatMessage, SessionSummary, ToolCallItem
 from test_local_models import lm, make_gguf, make_mlx
 
 # Five made-up templates matching the five kinds of models on this Mac.
@@ -342,11 +343,29 @@ def test_render_and_parse_empty_think_with_jinja() -> None:
         assert sp.feed("42.") + sp.end() == [("text", "42.")], style
 
 
-def test_no_thought_is_cut_short_yet(tmp_path: Path) -> None:
+def test_a_window_picture_continues_the_turn_but_an_upload_starts_another(tmp_path: Path) -> None:
+    engine = MlxEngine(tmp_path, Found(str(tmp_path), "mlx", family="qwen3_5_moe"), 4096, base=tmp_path)
+    call = ToolCallItem(id="c", name="app_picture", arguments_json="{}", status="completed")
+    history = [ChatMessage(id="a", session_id="s", role="assistant", created_at="", tool_calls=[call])]
+    upload = {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:"}}]}
+    group, = groups_of(history, pictures=lambda _: [upload])
+    messages = [{"role": "system", "content": LIVE}, *group, upload]
+    for template, expected in (("preserve_thinking", "tool"), (SWITCH_ONLY, "user")):
+        engine._template = template
+        order = engine._to_read(messages, None, "low")
+        assert [m["role"] for m in order["messages"][-2:]] == [expected, "user"]
+        assert order["messages"][-2]["content"] == upload["content"]
+    assert messages[-2] == upload
+
+
+def test_only_endless_thoughts_end_early_and_only_in_live_work(tmp_path: Path) -> None:
     engine = MlxEngine(tmp_path, Found(str(tmp_path), "mlx"), 4096, base=tmp_path)
     engine._template = SWITCH_ONLY
-    live = engine._to_read([{"role": "system", "content": LIVE}, {"role": "user", "content": "Go."}], None, "low")
-    assert "thought_limit" not in live and live["settings"] == {"enable_thinking": True}
+    user = {"role": "user", "content": LOCAL_LIVE}
+    live = engine._to_read([{"role": "system", "content": LOCAL_LIVE}, user], None, "low")
+    assert live["thought_limit"] == 1500 and live["settings"] == {"enable_thinking": True}
+    for ordinary in ([user], [{"role": "system", "content": "Notes\n" + LOCAL_LIVE}, user]):
+        assert "thought_limit" not in engine._to_read(ordinary, None, "low")
 
 
 # --- Discovery, ModelInfo, and cache migration --------------------------------------------------

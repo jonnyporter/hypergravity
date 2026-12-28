@@ -25,6 +25,9 @@ class Prose:
         self._sent = 0
         self._fence = ""
         self._skip = False
+        self._long = False
+        # How many plain sentences came since the last line that looks like data.
+        self._plain_run = 0
         self.cut = 0
 
     def feed(self, text: str) -> str:
@@ -41,7 +44,7 @@ class Prose:
             out += self.flush()
             # Keep a bounded tail even for a whole file without line breaks.
             if len(self._part) > 1024:
-                self._skip = True
+                self._skip = self._long = True
                 self._part, self._sent = self._part[-1:], 1
         return out
 
@@ -74,7 +77,12 @@ class Prose:
     def _finish(self, part: str) -> str:
         self._part = part
         sentence = part.strip()
-        if not sentence or not self._plain(part, sentence):
+        plain = bool(sentence) and self._plain(part, sentence)
+        self._plain_run = self._plain_run + 1 if plain else 0
+        long, self._long = self._long, False
+        # Nobody asked for a thought word by word. Names in quotes and lists go in circles there too,
+        # only more copies have to show it.
+        if not sentence or long or not plain and self.kind != "thought":
             self._recent.clear()
             self._runs = [0] * _PERIOD
             out = self.flush()
@@ -84,7 +92,8 @@ class Prose:
                 self._held.append(part)
             for i, old in enumerate(reversed(self._recent)):
                 count = self._runs[i] = self._runs[i] + 1 if old == sentence else 0
-                if count >= 2 * (i + 1) and sum(map(len, self._held[-count:])) >= 120:
+                copies, letters = (2, 120) if self._plain_run > i else (4, 400)
+                if count >= copies * (i + 1) and sum(map(len, self._held[-count:])) >= letters:
                     self.cut = sum(map(len, self._held))
                     return ""
             self._recent = [*self._recent[-(_PERIOD - 1):], sentence]

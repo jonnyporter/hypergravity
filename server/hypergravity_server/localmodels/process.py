@@ -48,6 +48,10 @@ class LoadCancelled(EngineError):
     """A person stopped the loading."""
 
 
+class InvalidCall(EngineError):
+    """The model failed to write a complete call. No tool has run."""
+
+
 class ConversationTooLong(EngineError):
     """It has more tokens than the model has room for."""
 

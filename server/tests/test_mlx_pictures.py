@@ -86,6 +86,13 @@ def off(one: Any, other: Any) -> float:
     return float(mx.abs(one - other).max().item() / mx.abs(other).max().item())
 
 
+def test_weights_can_load_while_the_window_is_being_captured(tiny: Any) -> None:
+    tokens = tokens_of(tiny, says("See ", picture(128, 96)))
+    tiny.eyes.prepare()
+    tiny.eyes.prepare()
+    assert read(tiny, tiny.fresh(), tokens) is not None
+
+
 def test_pieces_steps_and_files(tiny: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     def talk(seed: int) -> list[int]:
         return tokens_of(

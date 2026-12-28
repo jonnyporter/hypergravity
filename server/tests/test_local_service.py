@@ -21,7 +21,7 @@ from hypergravity_server.conversation import BEGINNING, as_told
 from hypergravity_server.db import Database
 from hypergravity_server.drafts import DraftFollower
 from hypergravity_server.lmstudio import LMStudioClient, StreamEvent, invoke_progress
-from hypergravity_server.localmodels import fit, getting, keep, llama, sandbox, service, words
+from hypergravity_server.localmodels import fit, getting, keep, llama, mlx, sandbox, service, words
 from hypergravity_server.localmodels.downloads import NoRoom
 from hypergravity_server.localmodels.hub import HubError
 from hypergravity_server.localmodels.library import Library
@@ -348,6 +348,23 @@ async def test_a_conversation_is_there_after_a_pause(
     await talk(models, "long", "x" * 12_000)
     await models.unload_all()
     assert models.kept.size() == 0
+
+
+async def test_picture_status_while_the_first_picture_loads(make: Make, tmp_path: Path) -> None:
+    desk = Desk(tmp_path, make())
+    await desk.open()
+    try:
+        session = await desk.db.get_session(desk.session)
+        assert session
+        read = service.ReadFirst()
+        event = dict(kept=3000, done=3000, total=3300, seconds=0.0)
+        for seconds in (0.0, 2.1):
+            picture = mlx._reading(dict(event, picture=True, seconds=seconds))
+            await desk.runner._tell_before_words(session, read.add(picture))
+        await desk.runner._tell_before_words(session, read.add(mlx._reading(dict(event, done=3300))))
+        assert [e["detail"] for e in desk.heard.of("status")] == [words.READING_PICTURE, "Thinking"]
+    finally:
+        await desk.runner.shutdown()
 
 
 async def test_the_status_says_what_happens_before_the_first_word(

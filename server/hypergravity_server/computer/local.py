@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..db import utc_now
 from ..models import ApprovalRequest, ChatMessage, SessionSummary, ToolCallItem, UserQuestion
+from . import words
 from .asking import Question, is_free, only_now
 from .desk import Project, Refusal, Said
 from .looks import cut, framed, on_screen
@@ -103,8 +104,10 @@ class FirstLook:
                 if not front:
                     return ""
                 desk = computer.desk(sid)
-                text = await desk.first_look(front, Project.of(session), message.id,
-                                             message.content if message.role in ("user", "steer") else "", wait, running)
+                text = await desk.first_look(
+                    front, Project.of(session), message.id, message.content if message.role in ("user", "steer") else "",
+                    wait, running, local_live=live and runner.lmstudio.is_ours(session.model_id),
+                )
                 if text and runner.keeper and desk.outside:
                     await runner.keeper.taint(sid, desk.outside[-1].source)
                 if text and computer.is_in_front(sid) and computer.in_front.get(sid) == front:
@@ -233,8 +236,18 @@ async def do_in_apps(
         desk = computer.desk(session.id)
         if runner.keeper:
             desk.include_sources(runner.keeper.tainted_by(session.id))
-        done = await desk.do(call.name, given, ask, Project.of(session), call=call.id)
+        # Let the hands scale the window so that clicks use the same coordinates.
+        desk.local_live = session.id in computer.live and runner.lmstudio.is_ours(session.model_id)
+        small = call.name == "app_picture" and "thing" not in given and desk.local_live
+        done = await desk.do(call.name, given, ask, Project.of(session), call=call.id, picture_limit=896 if small else 1_280)
         sentence = done.sentence
+        if desk.local_live:
+            if done.status != "OK" or done.why:
+                desk.unconfirmed = words.UNCONFIRMED
+            elif done.unconfirmed:
+                desk.unconfirmed = done.unconfirmed
+            elif desk.unconfirmed:
+                sentence = None
         if runner.keeper and desk.outside:
             await runner.keeper.taint(session.id, desk.outside[-1].source)
         call.status, call.output = _STATUS[done.status], done.text  # type: ignore[assignment]
