@@ -444,7 +444,11 @@ def claude() -> None:
         page = told("page", "https://claude.ai/oauth/authorize?code=true&state=" + "s" * 300)
         note(login_in_a_terminal=all(os.isatty(number) for number in range(3)), columns=os.get_terminal_size(0).columns)
         print("\x1b[2mOpening browser to sign in…\x1b[22m", flush=True)
-        subprocess.run(["open", page], check=False)
+        # Only ever the stand-in beside this one. The name alone found the real program in one test,
+        # and this address that leads nowhere came up in the browser of whoever ran it.
+        opener = Path(sys.argv[0]).with_name("open")
+        if opener.exists():
+            subprocess.run([str(opener), page], check=False)
         print(f"If the browser didn't open, visit: \x1b[4m{page}\x1b[24m", flush=True)
         if not signs_in():
             sys.exit("Login failed: access_denied")

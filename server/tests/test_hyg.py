@@ -887,6 +887,7 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
     (programs / "person").write_text("signs in")
     terminal.sees("Claude Code  ready")
     assert terminal.ends() == 0
+    assert (programs / "notes.jsonl").read_text().count('"page"') == 3, "its page opens in the stand-in, never in a real browser"
     assert "Unknown agent “somebody”. Choose" in home.hyg(here, "agents", "sign-in", "somebody").stderr
     assert "To sign in, run: hyg agents sign-in codex" in home.hyg(here, "agents", "codex").stderr
 
