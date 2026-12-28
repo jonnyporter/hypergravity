@@ -116,7 +116,8 @@ struct WorkRowView: View {
     /// With nothing to press in it, the row is only as high as its words on a phone.
     private var least: CGFloat {
         #if os(iOS)
-        stopsBelow && hasOnlyStop && shownQuickAnswers.isEmpty ? 30 : 44
+        let noButtons = row.next == nil && row.also.isEmpty && onOpen == nil
+        return (stopsBelow && hasOnlyStop || noButtons) && shownQuickAnswers.isEmpty ? 30 : 44
         #else
         44
         #endif
@@ -146,7 +147,16 @@ struct WorkRowView: View {
             }
         }
         #else
-        if row.isWorking, !typeSize.isAccessibilitySize || hasOnlyStop {
+        if row.mark == .done, row.next == nil, row.also.isEmpty, row.note == nil, let when = row.when {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    sentence(mostLines: 1, showsNote: false)
+                    Text(when).type(Sized.note).foregroundStyle(HG.muted)
+                }
+                sentence(mostLines: 4)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if row.isWorking, !typeSize.isAccessibilitySize || hasOnlyStop {
             HStack(spacing: 12) {
                 // What waits for somebody else keeps its words, so it may take a second line.
                 sentence(row.short, mostLines: row.next?.action == .stop ? 1 : 2).frame(maxWidth: .infinity, alignment: .leading)
@@ -186,7 +196,7 @@ struct WorkRowView: View {
 
     // MARK: The sentence
 
-    private func sentence(_ short: String? = nil, mostLines: Int) -> some View {
+    private func sentence(_ short: String? = nil, mostLines: Int, showsNote: Bool = true) -> some View {
         let words = HStack(alignment: .firstTextBaseline, spacing: 10) {
             StatusMark(kind: row.mark, size: 14)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
@@ -201,7 +211,7 @@ struct WorkRowView: View {
                         .fixedSize(horizontal: false, vertical: mostLines > 1 || typeSize.isAccessibilitySize)
                     if let since = row.since { RunningClock(since: since, color: HG.muted) }
                 }
-                if let note {
+                if showsNote, let note {
                     Text.marked(note, code: Sized.mono)
                         .type(Sized.note)
                         .foregroundStyle(HG.muted)

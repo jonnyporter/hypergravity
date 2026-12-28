@@ -50,6 +50,17 @@ struct PlanProgress: Equatable, Sendable {
 }
 
 extension PlanProgress {
+    /// The answer row already says the question in full.
+    func repeats(_ question: String?) -> Bool {
+        guard let question else { return false }
+        let words = question.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return false }
+        if steps.isEmpty { return title.split(whereSeparator: \.isWhitespace) == words }
+        let step = steps[position - 1]
+        guard step.status == .inProgress || step.status == .pending else { return false }
+        return step.title.split(whereSeparator: \.isWhitespace) == words
+    }
+
     /// Nothing is open and nothing failed, so there is nothing left to follow.
     var isDone: Bool { !steps.isEmpty && steps.allSatisfy { $0.status == .done || $0.status == .skipped } }
     /// How many steps somebody could still start.
@@ -63,6 +74,7 @@ struct PlanStrip: View {
     var isSlim = false
     /// Set where the open steps can go to several agents. Stands below the list.
     var onSplit: (() -> Void)?
+    var repeatsQuestion = false
     @State var isOpen = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -120,7 +132,7 @@ struct PlanStrip: View {
                     : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
                 layout {
                     // Open, the list below names the step itself.
-                    Text(isOpen ? Copy.Screen.labelPlan : progress.title)
+                    Text(isOpen || repeatsQuestion ? Copy.Screen.labelPlan : progress.title)
                         .foregroundStyle(isOpen ? HG.muted : HG.ink)
                         .lineLimit(isLarge ? nil : 1)
                         .multilineTextAlignment(.leading)

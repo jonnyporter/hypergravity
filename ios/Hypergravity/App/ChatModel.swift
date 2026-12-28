@@ -346,6 +346,7 @@ final class ChatModel: ObservableObject, Hashable {
             state: socket.agentState,
             startedAt: socket.activityStartedAt,
             thinkingStartedAt: socket.reasoningStartedAtByMessageID,
+            questionAboveBox: need?.question,
             isPending: { [socket] tool, messageID in
                 tool.status == .pendingApproval || tool.status == .waitingAnswer
                     || socket.pendingApproval(for: tool, inMessageID: messageID) != nil

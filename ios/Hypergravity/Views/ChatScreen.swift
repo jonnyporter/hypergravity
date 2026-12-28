@@ -601,7 +601,8 @@ struct ChatScreen: View {
                 .padding(.horizontal, Space.side)
             }
             if let plan = shownPlan {
-                PlanStrip(progress: plan, isSlim: true, onSplit: canSplitPlan ? splitPlan : nil, isOpen: showsPlan)
+                PlanStrip(progress: plan, isSlim: true, onSplit: canSplitPlan ? splitPlan : nil,
+                          repeatsQuestion: plan.repeats(chat.need?.question?.question), isOpen: showsPlan)
                     .id(showsPlan)
                     .padding(.horizontal, Space.side)
             }
@@ -615,6 +616,7 @@ struct ChatScreen: View {
     /// The plan while there is something to follow in it, or when somebody asked for it.
     private var shownPlan: PlanProgress? {
         guard !isTight, let plan = chat.plan, showsPlan || !plan.isDone else { return nil }
+        if plan.steps.isEmpty, plan.repeats(chat.need?.question?.question) { return nil }
         return plan
     }
 
