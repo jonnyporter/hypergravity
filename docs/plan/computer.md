@@ -52,6 +52,7 @@ Decided on December 27, 2026, after the owner had asked twice whether it was the
 - **A model on this Mac only sees `list_apps` and `app_look` at first.** All tools and their instructions are about 2,000 tokens. They come once the session has used an app, or when a person has switched it on there.
 - **The first time, macOS has to allow it.** The helper brings up the question of macOS by itself, and the task goes on by itself as soon as it is allowed there. "Go on" is only for the case that this isn't noticed.
 - **Bypass asks for two things:** which app it may use, once for each, and every step that sends, buys, deletes, publishes or gives access. It asks for nothing else: no site, no folder, no clipboard, no button without a name.
+- **How much agents ask is a choice for the whole Mac** (`asks` in `GET` and `PATCH /api/computer`; the owner on December 27, 2026: "I would like a bypass option for computer use"). `each` is today's way and holds when nothing was chosen. `serious` asks for no app, site, folder or clipboard, only before a step that sends, buys, deletes, publishes or gives access. `never` asks for nothing. It holds in every mode of a session. Choosing one that asks less is a serious step with its own screen (kind `apps_free`), going back is not. Rules go on asking. What no app may do here (password managers, banking, the Terminal, reading or typing passwords) is refused before there is a question, so none of the three opens it. A yes that nobody gave holds for the run only and stands in no list.
 - **"Always here" in work without a project** holds for all work without a project, because each of these has a new folder.
 
 ## How the hands work
@@ -78,6 +79,7 @@ hyg -----+      questions, record, stakes         +-- the mark on the window, th
 - `server/hypergravity_server/computer/` decides: which app is allowed, what is written down, and what the models read. What the hands say comes as data, and the helper makes the short lines out of it.
 - `server/hypergravity_server/stakes` is the judge for everything an agent wants to do, also for commands in the terminal.
 - Tools for the workers, the same for all: `list_apps`, `app_look`, `app_press`, `app_write`, `app_choose` (a menu by its path), `app_scroll`, `app_drag`, `app_keys`, `app_wait`, `app_script`, `app_picture` for models that see, `hand_over` for what only the person can do, and `work_list`. Our own models get them directly, the others over MCP on this Mac, with a key for each session. A session that may not use apps doesn't have them at all.
+- `app_script` never makes macOS ask. The permission to steer an app by scripts is one of its own for each app, and its question shows only on the Mac. Where it is missing, the agent hears that it should use the other tools, which need no more than Accessibility.
 - The app needs a signature that stays the same between versions. Otherwise macOS forgets the permission with every update. See "The click in macOS".
 
 ### Routines
@@ -292,7 +294,7 @@ When the person switches it off, an open question goes away with `approval_cance
 `GET /api/computer`. When `is_there` is false, `text` says why and `permissions` is empty.
 
 ```json
-{"is_there": true, "is_on": true, "text": "", "permissions": [
+{"is_there": true, "is_on": true, "asks": "each", "text": "", "permissions": [
   {"name": "accessibility", "is_given": true, "is_needed": true, "title": "Use your apps", "text": "macOS calls this Accessibility. Without it no agent can use another app."},
   {"name": "screen", "is_given": false, "is_needed": false, "title": "See their windows", "text": "macOS calls this Screen Recording. Without it there are no pictures, only words."}]}
 ```

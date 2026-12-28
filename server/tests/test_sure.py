@@ -183,6 +183,28 @@ def test_apps_for_the_whole_mac_ask_once(client: TestClient, tmp_path: Path) -> 
     assert client.get(here).json()["is_on"] is True
 
 
+def test_asking_less_in_apps_is_confirmed_once(client: TestClient) -> None:
+    here = "/api/computer"
+    for asks in ("serious", "never"):
+        want = {"asks": asks}
+        assert client.patch(here, json=want, headers=CURRENT).status_code == 409
+        assert client.get(here).json()["asks"] != asks
+        shown = see(client, "PATCH", here, want)
+        assert shown["reversible"] and shown["warning"] and shown["undo"]
+        # A yes to one of them is none to the other.
+        other = {"asks": "never" if asks == "serious" else "serious"}
+        assert client.patch(here, json=other, headers=yes(shown)).status_code == 409
+        assert client.patch(here, json=want, headers=yes(see(client, "PATCH", here, want))).json()["asks"] == asks
+        assert see(client, "PATCH", here, want) == {"required": False}
+    # Asking more often gives nobody anything.
+    for asks in ("serious", "each"):
+        assert client.patch(here, json={"asks": asks}, headers=CURRENT).json()["asks"] == asks
+    assert client.patch(here, json={"asks": "sometimes"}, headers=CURRENT).status_code == 422
+    assert client.patch(here, json={"is_on": False}, headers=CURRENT).is_success
+    # The switch beside it is not turned on along the way.
+    assert client.patch(here, json={"asks": "each", "is_on": True}, headers=CURRENT).status_code == 409
+
+
 def test_switch_target_and_body_are_bound(client: TestClient, tmp_path: Path) -> None:
     here, there = (session(client, tmp_path) + "/computer" for _ in range(2))
     assert client.patch("/api/computer", json={"is_on": False}, headers=CURRENT).is_success

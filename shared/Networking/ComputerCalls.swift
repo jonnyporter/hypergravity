@@ -60,6 +60,11 @@ extension APIClient {
         try await send(method: "PATCH", path: "/api/computer", body: ["is_on": isOn])
     }
 
+    /// How much agents ask, for the whole Mac. Asking less is confirmed on a screen of its own.
+    func setComputer(asks: ComputerAsks) async throws -> ComputerAbout {
+        try await send(method: "PATCH", path: "/api/computer", body: ["asks": asks.rawValue])
+    }
+
     /// Brings up the question of macOS. Only from the Mac itself.
     func askForComputerPermission(_ name: String) async throws -> ComputerAbout {
         try await send(method: "POST", path: "/api/computer/permissions", body: ["ask": name], timeout: 40)

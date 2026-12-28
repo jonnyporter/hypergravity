@@ -60,20 +60,56 @@ struct ComputerPermission: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// How much agents ask before they do something in an app, on the whole Mac.
+enum ComputerAsks: String, CaseIterable, Identifiable, Sendable {
+    case each, serious, never
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .each: Copy.Computer.asksEach
+        case .serious: Copy.Computer.asksSerious
+        case .never: Copy.Computer.asksNever
+        }
+    }
+
+    var note: String {
+        switch self {
+        case .each: Copy.Computer.asksEachNote
+        case .serious: Copy.Computer.asksSeriousNote
+        case .never: Copy.Computer.asksNeverNote
+        }
+    }
+
+    /// The choice in a few words, on the row that leads to it.
+    var now: String {
+        switch self {
+        case .each: Copy.Computer.nowEach
+        case .serious: Copy.Computer.nowSerious
+        case .never: Copy.Computer.nowNever
+        }
+    }
+}
+
 /// `GET /api/computer`.
 struct ComputerAbout: Decodable, Equatable, Sendable {
     let isThere: Bool
     /// The switch for the whole Mac. Nothing from a helper that only knows the one of each session.
     let isOn: Bool?
+    /// Nothing from a helper that can't be told to ask less.
+    let asks: ComputerAsks?
     let text: String
     let permissions: [ComputerPermission]
 
-    enum CodingKeys: String, CodingKey { case isThere = "is_there", isOn = "is_on", text, permissions }
+    enum CodingKeys: String, CodingKey { case isThere = "is_there", isOn = "is_on", asks, text, permissions }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         isThere = c.kindly(.isThere) ?? false
         isOn = c.kindly(.isOn)
+        let word: String? = c.kindly(.asks)
+        asks = word.flatMap(ComputerAsks.init)
         text = c.kindly(.text) ?? ""
         permissions = c.kindly(all: .permissions)
     }

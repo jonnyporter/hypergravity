@@ -90,6 +90,16 @@ struct RunStateTests {
         #expect(PlanProgress(steps: makeSteps(.inProgress, .pending), isWorking: true)?.title == "Step 1")
     }
 
+    @Test func aPlanLeavesTheHeadOnlyWhenEverythingWentWell() {
+        #expect(PlanProgress(steps: makeSteps(.done, .done), isWorking: false)?.isDone == true)
+        #expect(PlanProgress(steps: makeSteps(.done, .skipped), isWorking: false)?.isDone == true)
+        #expect(PlanProgress(steps: makeSteps(.done, .failed), isWorking: false)?.isDone == false)
+        #expect(PlanProgress(steps: makeSteps(.done, .pending), isWorking: false)?.isDone == false)
+        // Only what is still open can go to several agents.
+        #expect(PlanProgress.open(makeSteps(.done, .done)) == 0)
+        #expect(PlanProgress.open(makeSteps(.done, .failed, .inProgress, .pending)) == 2)
+    }
+
     @Test func anEndingNobodyKnowsDoesNotBreakTheSession() throws {
         let json = #"{"outcome":"something new"}"#
         #expect(throws: (any Error).self) { try JSONDecoder().decode(LastRun.self, from: Data(json.utf8)) }

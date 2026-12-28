@@ -251,7 +251,7 @@ struct Sure: Decodable, Equatable, Sendable {
         "POST /api/sessions/{}/git/commit": { body, _ in
             Choice(action: body["push"] as? Bool == true ? Copy.Sure.commitPush : Copy.Sure.commit)
         },
-        "PATCH /api/computer": apps,
+        "PATCH /api/computer": appsHere,
         "PATCH /api/sessions/{}/computer": apps,
         "POST /api/pairing": { body, _ in
             (body["rights"] as? String ?? "all") == "all" ? Choice(action: Copy.Sure.pair) : nil
@@ -286,6 +286,10 @@ struct Sure: Decodable, Equatable, Sendable {
 
     private static let apps: Pick = { body, _ in
         body["is_on"] as? Bool == true ? Choice(action: Copy.Sure.apps) : nil
+    }
+
+    private static let appsHere: Pick = { body, path in
+        ["serious", "never"].contains(body["asks"] as? String ?? "") ? Choice(action: Copy.Sure.appsFree) : apps(body, path)
     }
 
     private static let enabled: Pick = { body, _ in

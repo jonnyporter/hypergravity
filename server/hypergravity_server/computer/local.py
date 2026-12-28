@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..db import utc_now
 from ..models import ApprovalRequest, ChatMessage, SessionSummary, ToolCallItem, UserQuestion
-from .asking import Question, needs_person, only_now
+from .asking import Question, is_free, only_now
 from .desk import Project, Refusal, Said
 from .tools import checked
 
@@ -24,8 +24,10 @@ _STATUS = {"OK": "completed", "NO_CHANGE": "completed", "BLOCKED": "rejected", "
 class _AskInConversation:
     """Questions stand beside the tool call that needs them, on the Mac and on the iPhone."""
 
-    def __init__(self, runner: AgentRunner, session: str, run_id: str, message: ChatMessage, call: ToolCallItem) -> None:
-        self._runner, self._session, self._run_id = runner, session, run_id
+    def __init__(
+        self, runner: AgentRunner, computer: Computer, session: str, run_id: str, message: ChatMessage, call: ToolCallItem,
+    ) -> None:
+        self._runner, self._computer, self._session, self._run_id = runner, computer, session, run_id
         self._message, self._call = message, call
 
     async def is_reading(self) -> bool:
@@ -42,9 +44,10 @@ class _AskInConversation:
     async def decide(self, question: Question) -> Said:
         runner, call = self._runner, self._call
         session = await runner.db.get_session(self._session)
-        if session and session.bypass and not await runner.is_rule_session(self._session) and not needs_person(question):
-            return Said("", "approve")
         is_rule = await runner.is_rule_session(self._session)
+        # A rule works while nobody looks, so it goes on asking whatever was chosen for the rest.
+        if session and not is_rule and is_free(question, self._computer.allowed.asks, is_bypass=session.bypass):
+            return Said("", "approve")
         if is_rule or runner.tainted_by(self._session):
             question = only_now(question, keeps_session=not is_rule)
         approval = ApprovalRequest(
@@ -118,7 +121,7 @@ async def do_in_apps(
     *, started: bool = False,
 ) -> None:
     """One tool call, from the check of its arguments to the lines the agent reads."""
-    ask = _AskInConversation(runner, session.id, run_id, message, call)
+    ask = _AskInConversation(runner, computer, session.id, run_id, message, call)
     computer.scrub = runner.nets.out_of
     await runner._wait_pending_taint(session.id)
     call.status = "running"

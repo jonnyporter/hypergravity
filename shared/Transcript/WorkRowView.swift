@@ -79,7 +79,7 @@ struct WorkRowView: View {
                 content
             }
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: least)
         .task(id: key) {
             armed = nil
             try? await Task.sleep(for: ApprovalGuard.delay)
@@ -111,6 +111,15 @@ struct WorkRowView: View {
         }
         .mainButton(isFilled: false, size: .small)
         .disabled(!isInReach || running != nil)
+    }
+
+    /// With nothing to press in it, the row is only as high as its words on a phone.
+    private var least: CGFloat {
+        #if os(iOS)
+        stopsBelow && hasOnlyStop && shownQuickAnswers.isEmpty ? 30 : 44
+        #else
+        44
+        #endif
     }
 
     /// Stop is an icon, so there is room for it beside the words in every size of type.

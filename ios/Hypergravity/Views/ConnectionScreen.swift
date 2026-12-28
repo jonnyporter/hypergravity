@@ -8,28 +8,9 @@ struct ConnectionScreen: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var milliseconds: Int?
-    @AppStorage(NextPrompt.key) private var suggests = true
-    @State private var showsWidgets = false
-    @State private var showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
 
     private var config: ConnectionConfig? { appState.connectionConfig }
     private var route: ActiveRoute { config?.activeRoute ?? .lan }
-    private var isOffline: Bool {
-        MovingInPhoneEntry.isOfflineReadOnly(
-            isConnected: appState.isConnected,
-            hasConnectionIssue: appState.connectionIssue != nil
-        )
-    }
-
-    @ViewBuilder
-    private func license(_ name: String, _ title: String) -> some View {
-        if let file = Bundle.main.url(forResource: name, withExtension: "txt"), let notice = try? String(contentsOf: file, encoding: .utf8) {
-            DisclosureGroup(title) {
-                Text(verbatim: notice).font(.footnote).textSelection(.enabled)
-            }
-        }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             ScreenHead(title: Copy.Screen.labelConnection)
@@ -56,47 +37,6 @@ struct ConnectionScreen: View {
                         .accessibilityElement(children: .combine)
                     }
                     link(Copy.Screen.labelAddressAndKeys, address, to: .byHand)
-                    link(NotificationCopy.title, notificationsNote, to: .notifications)
-                    link(Copy.PhoneLocal.screenTitle, phoneLocalNote, to: .phoneEndpoints)
-                    Button { showsWidgets = true } label: {
-                        LinkRowLabel(title: GlanceCopy.privacyHeading, note: widgetsNote)
-                    }
-                    .buttonStyle(.row)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isButton)
-                    SectionLabel(Copy.Screen.labelGeneral).padding(.top, 20).padding(.bottom, 8)
-                    Text(Copy.Freely.startsIn).type(.row).foregroundStyle(HG.ink)
-                    ReachPicker(mode: appState.startMode, bypassModes: appState.offersBypass, label: Copy.Freely.startsIn) { mode in
-                        Task { await appState.setStartMode(mode) }
-                    }
-                    .padding(.bottom, 14)
-                    if let problem = appState.startModeProblem { ProblemText(problem) }
-                    Toggle(Copy.Screen.nextPrompt, isOn: $suggests).toggleStyle(.switch)
-                    SectionLabel(Copy.MovingIn.preferencesHeading).padding(.top, 20).padding(.bottom, 8)
-                    if let voices = MacVoices.shared.now {
-                        link(Copy.Voices.title, voices.chosen?.name ?? Copy.Voices.system, to: .voice)
-                    }
-                    link(Copy.Screen.labelColors, Copy.Screen.labelAccentBlackHoleChangedLines, to: .colors)
-                    if AppLanguage.shared.available.count > 1 {
-                        link(Copy.Language.title, AppLanguage.shared.selectionName, to: .language)
-                    }
-                    if MovingInPhoneEntry.showsTrackersEntry(support: appState.trackersSupport, isOffline: isOffline) {
-                        link(
-                            Copy.MovingIn.trackersTitle,
-                            MovingInPhoneEntry.trackersRowNote(snapshot: appState.trackersSnapshot) ?? "",
-                            to: .trackers
-                        )
-                    }
-                    if MovingInPhoneEntry.showsImportsEntry(support: appState.importsSupport, isOffline: isOffline) {
-                        link(
-                            Copy.MovingIn.importPhoneRowTitle,
-                            MovingInPhoneEntry.importsRowNote(snapshot: appState.importsSnapshot) ?? "",
-                            to: .imports
-                        )
-                    }
-                    link(Copy.Screen.labelSupportHypergravity, Copy.Screen.labelOneTimeTip, to: .tip)
-                    license("ghostty", Copy.Screen.labelGhosttyLicense) // words: draft
-                    license("swiftmath", Copy.Screen.labelSwiftmathLicense) // words: draft
                 }
                 .padding(.horizontal, Space.side)
             } bottom: {
@@ -110,35 +50,7 @@ struct ConnectionScreen: View {
         .task(id: "\(route.rawValue) \(appState.isConnected) \(appState.networkGeneration) \(scenePhase == .active)") {
             if scenePhase == .active { await measure() }
         }
-        .task { await appState.loadPhoneLocalIfNeeded() }
-        .task {
-            showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
-            await appState.refreshNotificationPermission()
-            if appState.isPaired {
-                await appState.refreshAgentWidgets()
-            }
-            await appState.refreshDeviceIdentity()
-            if appState.isConnected {
-                async let importsTask: Void = appState.refreshImports()
-                async let trackersTask: Void = appState.refreshTrackers()
-                _ = await (importsTask, trackersTask)
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
-                Task { await appState.refreshNotificationPermission() }
-            }
-        }
-        .onChange(of: showsWidgets) { _, isShowing in
-            if !isShowing {
-                showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
-            }
-        }
-        .fullScreenCover(isPresented: $showsWidgets) {
-            GlanceWidgetsScreen(showsPrivacyToggle: true)
-                .environmentObject(appState)
-        }
+        .task { await appState.refreshDeviceIdentity() }
     }
 
     // MARK: Routes
@@ -221,29 +133,6 @@ struct ConnectionScreen: View {
         let url = [config?.normalizedLANURL, config?.normalizedTailscaleURL].compactMap { $0 }.first { !$0.isEmpty }
         guard let url else { return Copy.Screen.labelRelayOnly }
         return url.hasPrefix("http://") ? String(url.dropFirst(7)) : url
-    }
-
-    private var notificationsNote: String {
-        if appState.notificationChoice != .off && appState.notificationPermission == .denied {
-            return NotificationCopy.osOff
-        }
-        return NotificationPolicy.title(for: appState.notificationChoice)
-    }
-
-    private var widgetsNote: String {
-        if !appState.widgetsUnsupported, !appState.agentWidgets.isEmpty {
-            return GlanceCopy.customCount(appState.agentWidgets.count)
-        }
-        return showTitlesLocked
-            ? Copy.Screen.labelTitlesShownOnLockScreen // words: draft
-            : Copy.Screen.labelTitlesHiddenOnLockScreen // words: draft
-    }
-
-    private var phoneLocalNote: String {
-        PhoneLocalExtraCopy.addressesSummary(
-            count: appState.phoneLocalEndpoints.count,
-            usage: appState.phoneLocalDailyUsage
-        )
     }
 
     private func link(_ title: String, _ note: String, to route: Route) -> some View {

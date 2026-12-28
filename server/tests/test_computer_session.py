@@ -201,6 +201,54 @@ async def test_bypass_asks_for_the_app_and_before_it_sends(
         assert await other.done() == "completed" and not other.of("approval_required")
 
 
+@pytest.mark.parametrize("bypass", [False, True])
+@pytest.mark.parametrize(("asks", "asked"), [("serious", ["step"]), ("never", [])])
+async def test_somebody_chose_to_be_asked_less(
+    begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch, asks: str, asked: list[str], bypass: bool,
+) -> None:
+    write = lambda told: ("app_write", {"thing": told.number('field "Email"'), "text": "jane@example.com"})  # noqa: E731
+    session = await begin(ScriptedModel(LOOK, write, SEND, "Done."), agent_mode="auto")
+    session.computer.ask(asks)
+    original = session.runner.db.get_session
+
+    async def current(sid: str, **kwargs: Any) -> Any:
+        row = await original(sid, **kwargs)
+        return row.model_copy(update={"bypass": bypass}) if row else None
+
+    monkeypatch.setattr(session.runner.db, "get_session", current)
+    await session.says("Send it")
+    if asked:
+        await session.question()
+        assert not stage.did("sent")
+        await session.answers("approve")
+    assert await session.done() == "completed" and stage.did("sent")
+    assert [json.loads(one["approval"]["arguments_json"])["kind"] for one in session.of("approval_required")] == asked
+    # Nothing was allowed for longer than this work, so asking again later asks about everything.
+    assert not session.computer.allowed.grants()
+
+
+async def test_a_rule_asks_whatever_was_chosen(begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = await begin(ScriptedModel(LOOK, "Done."), agent_mode="auto")
+    session.computer.ask("never")
+
+    async def is_rule(_: str) -> bool:
+        return True
+
+    monkeypatch.setattr(session.runner, "is_rule_session", is_rule)
+    await session.says("Look")
+    assert json.loads((await session.question())["arguments_json"])["kind"] == "app" and not stage.asked("look")
+    await session.answers("reject")
+    assert await session.done() == "completed"
+
+
+async def test_never_asking_opens_no_closed_app(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel(("app_look", {"app": "Terminal"}), "I can't."), agent_mode="auto")
+    session.computer.ask("never")
+    await session.says("Open it")
+    assert await session.done() == "completed" and not stage.asked("look")
+    assert (await session.calls())[0].status == "error" and not session.computer.allowed.grants()
+
+
 async def test_without_the_switch_there_are_no_tools(begin: Any, stage: Stage) -> None:
     model = ScriptedModel(LOOK, "I can't.")
     session = await begin(model, is_on=False)
@@ -798,7 +846,7 @@ def test_whether_it_is_possible_here(helper: Helper, stage: Stage) -> None:
 def test_without_hands(helper: Helper) -> None:
     helper.computer.hands._program = None
     assert helper.asks("GET", "/api/computer").json() == {
-        "is_there": False, "is_on": False, "text": words.NO_HANDS, "permissions": [],
+        "is_there": False, "is_on": False, "asks": "each", "text": words.NO_HANDS, "permissions": [],
     }  # fmt: skip
     said = helper.asks("GET", "/api/computer/apps")
     assert (said.status_code, said.json()["detail"]) == (503, words.NO_HANDS)

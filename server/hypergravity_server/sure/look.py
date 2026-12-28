@@ -318,7 +318,7 @@ async def look(
     if kind == "bypass":
         return await _bypass(request, path.get("session_id"), body)
     view = View(kind, undo=words.SURE_UNDO.get(kind, words.SURE_NO_UNDO),
-                reversible=kind in {"file", "model", "apps", "allow_app", "rights"})
+                reversible=kind in {"file", "model", "apps", "apps_free", "allow_app", "rights"})
     if kind == "stop_left":
         view.leftovers = await asyncio.to_thread(CommandRegistry.shared().leftovers)
         view.seen.append(view.leftovers)
@@ -326,6 +326,11 @@ async def look(
     if kind == "apps" and "session_id" not in path:
         view.subject = _short(get_hostname())
         view.undo = words.SURE_APPS_HERE
+    if kind == "apps_free":
+        view.subject = _short(get_hostname())
+        view.warning = words.SURE_APPS_NEVER if body.get("asks") == "never" else words.SURE_APPS_SERIOUS
+        view.undo = words.SURE_APPS_AGAIN
+        view.seen.append(state.computer.allowed.asks)
     if kind == "states":
         view.facts.append(words.READ_AGAIN)
     if kind == "pack_git":

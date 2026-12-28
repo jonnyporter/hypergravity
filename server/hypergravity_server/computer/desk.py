@@ -1003,6 +1003,16 @@ class Desk:
             await self._enter(app, is_fresh=True)
         self.active_name = ", ".join(app.name for app in apps)
         entry.app = apps[0] if apps else None
+        for app in apps:
+            match await asyncio.to_thread(scripts.may_steer, app.id):
+                case "not_running":
+                    raise Refusal("not_possible", f"{app.name} isn't running. Open it with app_look, then run the script again.")
+                case "no":
+                    raise Refusal(
+                        "not_possible",
+                        f"macOS doesn't let scripts work in {app.name}. Do it with app_look, app_press, app_write and app_choose. "
+                        "They are allowed.",
+                    )
         # Without an app it asks macOS itself, and nobody was asked about that.
         is_quiet = bool(apps) and scripts.is_reading(script)
         if not is_quiet and self._judge(Step(app=apps[0].as_data() if apps else {}, do="script", given=entry.given)):

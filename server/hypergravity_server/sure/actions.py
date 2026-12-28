@@ -145,6 +145,8 @@ def action(route: str, path: dict[str, str], body: dict[str, Any]) -> str | None
         return REQUESTS.get(path["action"])
     if route.endswith("/git/commit"):
         return "commit_push" if enabled(body.get("push")) else None
+    if route == "PATCH /api/computer" and body.get("asks") in ("serious", "never"):
+        return "apps_free"
     if route.endswith("/computer"):
         return "apps" if enabled(body.get("is_on")) else None
     if route == "POST /api/pairing":

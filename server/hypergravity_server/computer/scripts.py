@@ -1,21 +1,25 @@
 """Runs AppleScript in apps that a session may use.
 
 It runs outside of the hands and has none of their permissions. It can't write files, reach the net or start programs, and
-it talks only to apps that it names. macOS itself asks the person once whether Hypergravity may control an app this way.
+it talks only to apps that it names. macOS has a permission of its own for this, one for each app, and shows its question
+only on the Mac. Somebody on the phone never sees it, so a script never brings it up: the other tools do the same work.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import os
 import re
 import signal
 from collections.abc import Iterator
+from typing import Literal
 
 from ..git_run import talk
 from ..tools import _key_rules
 
 _LIMIT = 60.0
+_NOT_RUNNING = -600  # procNotFound
 _LONGEST_ANSWER = 8_000
 # Ways out of the apps that were allowed, or around the questions.
 _NEVER = {
@@ -124,6 +128,30 @@ def is_reading(script: str) -> bool:
 def may_lose(script: str) -> bool:
     """Whether it may send, delete or publish something. The texts in it count too, because an app may run them."""
     return any(_LOSES.search(text) for _, text in pieces(script))
+
+
+class _Target(ctypes.Structure):
+    _pack_ = 2
+    _fields_ = [("type", ctypes.c_uint32), ("data", ctypes.c_void_p)]  # noqa: RUF012
+
+
+def may_steer(app: str) -> Literal["yes", "no", "not_running"]:
+    """Whether macOS lets a script talk to the app with this id. Looks only, and never makes macOS ask."""
+    services = ctypes.CDLL("/System/Library/Frameworks/CoreServices.framework/CoreServices")
+    services.AECreateDesc.argtypes = [ctypes.c_uint32, ctypes.c_char_p, ctypes.c_long, ctypes.POINTER(_Target)]
+    services.AECreateDesc.restype = ctypes.c_int16
+    services.AEDisposeDesc.argtypes = [ctypes.POINTER(_Target)]
+    look = services.AEDeterminePermissionToAutomateTarget
+    look.argtypes = [ctypes.POINTER(_Target), ctypes.c_uint32, ctypes.c_uint32, ctypes.c_ubyte]
+    look.restype = ctypes.c_int32
+    target, name, all_events = _Target(), app.encode(), int.from_bytes(b"****", "big")
+    if services.AECreateDesc(int.from_bytes(b"bund", "big"), name, len(name), ctypes.byref(target)) != 0:
+        return "no"
+    try:
+        answer = look(ctypes.byref(target), all_events, all_events, 0)
+    finally:
+        services.AEDisposeDesc(ctypes.byref(target))
+    return "yes" if answer == 0 else "not_running" if answer == _NOT_RUNNING else "no"
 
 
 async def run(script: str, *, limit: float = _LIMIT) -> tuple[bool, str]:

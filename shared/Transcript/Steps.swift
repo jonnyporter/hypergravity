@@ -109,7 +109,7 @@ struct StepText: Equatable, Sendable {
 enum ThoughtWords {
     /// Its first sentence, without marks for headings and the like.
     static func gist(_ text: String) -> String? {
-        for line in text.split(whereSeparator: \.isNewline) {
+        for line in text.split(whereSeparator: \.isNewline) where !isMarkup(line) {
             let plain = line
                 .replacingOccurrences(of: "**", with: "")
                 .replacingOccurrences(of: "`", with: "")
@@ -124,6 +124,13 @@ enum ThoughtWords {
             return sentence.count < 12 ? plain : sentence
         }
         return nil
+    }
+
+    /// Models repeat the tags around what they were given ("<project_instructions"). Nobody else has to read them.
+    private static func isMarkup(_ line: Substring) -> Bool {
+        let line = line.trimmingCharacters(in: .whitespaces)
+        guard line.hasPrefix("<"), let first = line.dropFirst().first, first == "/" || first.isLetter else { return false }
+        return line.hasSuffix(">") || !line.contains(" ")
     }
 
     /// The last words of a thought under way. Laying out all of it with every new word would
@@ -776,7 +783,12 @@ struct StepRow: View {
                 }
                 .buttonStyle(.row)
                 .padding(.leading, markWidth + 12)
+                #if os(iOS)
+                // It belongs to the line above it. Both open the same, so they may share the room for a finger.
+                .padding(.top, -14)
+                #else
                 .padding(.bottom, 8)
+                #endif
                 .accessibilityHint(Copy.Screen.labelShowsFullThought)
             }
 

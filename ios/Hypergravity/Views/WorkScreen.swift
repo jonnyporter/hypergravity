@@ -35,7 +35,7 @@ struct WorkScreen: View {
         GroupViewState.canSplitPlan(
             isWorkersSupported: workersSupported,
             hasGroup: activeGroup != nil,
-            planStepCount: planSteps.count,
+            planStepCount: PlanProgress.open(planSteps),
             isGitRepo: chat.changesResponse?.isGitRepo
         )
     }

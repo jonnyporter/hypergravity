@@ -106,6 +106,10 @@ final class ComputerWorkTests: XCTestCase {
         """)
         // A helper from before the switch for the whole Mac says nothing about it.
         XCTAssertNil(about.isOn)
+        XCTAssertNil(about.asks)
+        for one in ComputerAsks.allCases {
+            XCTAssertEqual(try decode(ComputerAbout.self, #"{"is_there":true,"asks":"\#(one.rawValue)","permissions":[]}"#).asks, one)
+        }
         XCTAssertEqual(try decode(ComputerAbout.self, #"{"is_there":true,"is_on":false,"permissions":[]}"#).isOn, false)
         let on = try decode(ComputerState.self, #"{"is_there":true,"is_on":true}"#)
         let off = try decode(ComputerState.self, #"{"is_there":true,"is_on":false}"#)

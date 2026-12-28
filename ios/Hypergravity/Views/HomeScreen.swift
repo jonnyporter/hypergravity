@@ -90,9 +90,11 @@ struct HomeScreen: View {
                             .buttonStyle(.quiet())
                     } else {
                         IconButton(.search, Copy.Screen.labelSearchSessions) { showsSearch = true } // words: draft
-                            .atEdge(.trailing)
                     }
                 }
+                // Always there, also while the Mac doesn't answer.
+                IconButton(.settings, Copy.Screen.labelSettings) { navigator.open(.settings) }
+                    .atEdge(.trailing)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             if appState.isConnected {

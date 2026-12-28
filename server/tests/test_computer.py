@@ -110,6 +110,7 @@ def stage(tmp_path: Path) -> Stage:
 @pytest.fixture
 async def computer(tmp_path: Path, stage: Stage, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Computer]:
     monkeypatch.setattr(desk_module, "_PAUSE", 0.01)
+    monkeypatch.setattr(scripts, "may_steer", lambda app: "yes")
     made = Computer(tmp_path / "computer", Hands(stage.program))
     made.events = []  # type: ignore[attr-defined]
 
@@ -1458,6 +1459,16 @@ async def test_a_script_that_reads_runs_at_once(work: Work, ran: list[str]) -> N
     assert work.computer.active()[0]["name"] == "Hands Test"
     assert done.text == "OK It gave back: A row" and ran == [script] and work.person.kinds() == ["app"]
     assert (work.last["do"], work.last["given"], work.last["app"]["name"]) == ("script", {"text": script}, "Hands Test")
+
+
+async def test_a_script_never_makes_macos_ask(work: Work, ran: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    script = 'tell application "Hands Test" to delete every row'
+    for state, says in (("no", "app_press"), ("not_running", "Open it with app_look")):
+        monkeypatch.setattr(scripts, "may_steer", lambda app, state=state: state)
+        done = await work.do("app_script", text=script)
+        assert (done.status, done.why) == ("ERROR", "not_possible") and says in done.text
+    # Nobody is asked about a script that can't run.
+    assert not ran and work.person.kinds() == ["app"]
 
 
 async def test_a_script_that_was_refused_is_not_asked_about_again(work: Work, ran: list[str]) -> None:

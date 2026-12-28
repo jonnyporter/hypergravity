@@ -267,6 +267,10 @@ struct TranscriptTests {
         #expect(ThoughtWords.gist("The row has no date. So it fails.") == "The row has no date")
         #expect(ThoughtWords.gist("1. Look at `main.py` first") == "1. Look at main.py first")
         #expect(ThoughtWords.gist("\n ---\n") == nil)
+        // Tags that a model repeats are no words of its own.
+        #expect(ThoughtWords.gist("<project_instructions\nThe folder has two plans.") == "The folder has two plans.")
+        #expect(ThoughtWords.gist("<project_instructions path=\"a b\">\n</project_instructions>") == nil)
+        #expect(ThoughtWords.gist("<T> is generic here, so it fits") == "<T> is generic here, so it fits")
     }
 
     @Test func ofALongThoughtTheLastWordsAreShown() {

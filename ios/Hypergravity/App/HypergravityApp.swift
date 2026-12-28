@@ -393,6 +393,8 @@ struct RouteScreen: View {
     private var screen: some View {
         switch route {
         case .mac: MacScreen()
+        case .settings: SettingsScreen()
+        case .appsHere: AppsHereScreen()
         case let .model(id): ModelPageScreen(modelID: id)
         case .getModel: GetModelScreen()
         case .loading: LoadingScreen()

@@ -124,6 +124,21 @@ def test_the_switch_of_the_whole_mac(tmp_path: Path) -> None:
     assert [Allowed(file).is_on(one) for one in ("old", "new", "night", "quiet")] == [True, True, False, False]
 
 
+def test_how_much_is_asked_is_kept(tmp_path: Path) -> None:
+    file = tmp_path / "allowed.json"
+    allowed = Allowed(file)
+    assert allowed.asks == "each"
+    for asks in ("never", "serious", "each"):
+        allowed.ask(asks)
+        assert Allowed(file).asks == asks and Allowed(file).is_on_here
+    with pytest.raises(ValueError):
+        allowed.ask("sometimes")
+    # Only one of the known words asks less.
+    for strange in ('"NEVER"', "true", "1", "null", '["never"]', '{"never": 1}'):
+        file.write_text('{"is_on": true, "asks": ' + strange + "}")
+        assert Allowed(file).asks == "each" and Allowed(file).is_on_here
+
+
 @pytest.mark.parametrize("broken", ["", "no json", "[]", "null", '{"is_on": 1}', '{"is_on": null, "sessions": null}'])
 def test_a_broken_file_allows_nothing(tmp_path: Path, broken: str) -> None:
     (tmp_path / "allowed.json").write_text(broken)
@@ -410,6 +425,11 @@ def test_private_windows_cannot_be_a_workspace(tmp_path: Path, monkeypatch: pyte
     for folder, part in ((root, "."), (tmp_path, "alias"), (tmp_path, "computer/steps.jsonl")):
         with pytest.raises(tools.WorkspaceSecurityError):
             tools.resolve_workspace_path(folder, part)
+
+
+@needs_mac
+def test_macos_says_whether_scripts_may_work_in_an_app() -> None:
+    assert scripts.may_steer("net.oovra.no-such-app") == "not_running"
 
 
 def test_scripts_cannot_give_a_command_by_its_number() -> None:

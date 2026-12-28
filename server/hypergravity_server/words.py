@@ -4582,6 +4582,7 @@ SURE_ACTIONS = {
     "hook": _i.Word("sure.actions.hook", "Trust hook"),  # words: draft
     "access": _i.Word("sure.actions.access", "Change access"),  # words: draft
     "apps": _i.Word("sure.actions.apps", "Allow app use"),  # words: draft
+    "apps_free": _i.Word("sure.actions.apps_free", "Allow without asking"),  # words: draft
     "allow_app": _i.Word("sure.actions.allow_app", "Allow app"),  # words: draft
     "revoke_app": _i.Word("sure.actions.revoke_app", "Remove permission"),  # words: draft
     "server": _i.Word("sure.actions.server", "Remove MCP server"),  # words: draft
@@ -4625,6 +4626,9 @@ SURE_UNDO = {
 
 # The same switch for the whole Mac, on the settings page.
 SURE_APPS_HERE = _i.Word("SURE_APPS_HERE", "You can turn this off in Settings.")  # words: draft
+SURE_APPS_NEVER = _i.Word("SURE_APPS_NEVER", "Agents can use any app except password, banking and terminal apps. They won’t ask before they send, buy, publish or delete.")  # words: draft
+SURE_APPS_SERIOUS = _i.Word("SURE_APPS_SERIOUS", "Agents can use any app except password, banking and terminal apps. They still ask before they send, buy, publish or delete.")  # words: draft
+SURE_APPS_AGAIN = _i.Word("SURE_APPS_AGAIN", "You can change this in Settings.")  # words: draft
 SURE_NO_UNDO = _i.Word("SURE_NO_UNDO", "This can’t be undone.")  # words: draft
 SURE_UNDO_SESSION = _i.Word("SURE_UNDO_SESSION", "Use “Undo” before the session is deleted.")  # words: draft
 SURE_CHANGED = _i.Word("SURE_CHANGED", "The action or its target changed. Review the new details.")  # words: draft

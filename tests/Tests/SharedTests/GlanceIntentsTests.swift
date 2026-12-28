@@ -336,8 +336,8 @@ struct GlanceIntentsTests {
         #expect(notifications.contains("if !appState.widgetsUnsupported"))
         #expect(notifications.contains("GlanceWidgetsScreen(showsPrivacyToggle: false)"))
 
-        let connection = try readRepoFile("ios/Hypergravity/Views/ConnectionScreen.swift")
-        #expect(connection.contains("GlanceCopy.privacyHeading"))
-        #expect(connection.contains("GlanceWidgetsScreen(showsPrivacyToggle: true)"))
+        let settings = try readRepoFile("ios/Hypergravity/Views/SettingsScreen.swift")
+        #expect(settings.contains("GlanceCopy.privacyHeading"))
+        #expect(settings.contains("GlanceWidgetsScreen(showsPrivacyToggle: true)"))
     }
 }

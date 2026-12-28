@@ -21,12 +21,18 @@ if TYPE_CHECKING:
 HELP = """  hyg computer           check Mac permissions, --ask accessibility or screen
                          --apps [NAME] lists apps and their IDs
                          --all --on or --all --off for this whole Mac
+                         --asks each, serious or never sets when agents ask
   hyg computer SESSION   show steps, work list and questions, --last N
                          --on or --off for this session
                          --allow APP_ID [--project] or --revoke WHAT
                          --answer ID DECISION or --go-on ID"""
 
 _KEYS = {"approve": "y", "approve_session": "s", "approve_always": "p", "reject": "n"}
+_ASKS = {
+    "each": "Asks for each app and before serious steps",  # words: draft
+    "serious": "Asks only before serious steps",  # words: draft
+    "never": "Never asks",  # words: draft
+}
 _KINDS = {"app", "site", "typing", "files", "clipboard", "script", "step"}
 _BAD_ANSWER = "This session has no such question or choice. Check hyg computer SESSION."  # words: draft
 
@@ -37,6 +43,7 @@ def add_parser(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--off", action="store_true")
     group.add_argument("--apps", nargs="?", const="")
     group.add_argument("--ask", choices=("accessibility", "screen"))
+    group.add_argument("--asks", choices=("each", "serious", "never"))
     group.add_argument("--allow")
     group.add_argument("--revoke")
     group.add_argument("--answer", nargs=2)
@@ -145,8 +152,8 @@ async def computer(desk: Desk) -> int:
         raise HygProblem(i18n.t("hyg.computer.project", "Use --project with --allow APP_ID."))  # words: draft
     if args.last is not None and not 0 <= args.last <= 2000:
         raise HygProblem(i18n.t("hyg.computer.last", "Use --last with a number from 0 to 2000."))  # words: draft
-    if args.session and (args.apps is not None or args.ask):
-        raise HygProblem(i18n.t("hyg.computer.session", "Use --apps or --ask without a session."))  # words: draft
+    if args.session and (args.apps is not None or args.ask or args.asks):
+        raise HygProblem(i18n.t("hyg.computer.session", "Use --apps, --ask or --asks without a session."))  # words: draft
     if args.all and (args.session or not (args.on or args.off)):
         raise HygProblem(i18n.t("hyg.computer.all", "Use --all with --on or --off, without a session."))  # words: draft
     if args.apps is not None:
@@ -163,11 +170,15 @@ async def computer(desk: Desk) -> int:
     if not specific:
         if args.all:
             data = await mac.patch("/api/computer", {"is_on": args.on})
+        elif args.asks:
+            data = await mac.patch("/api/computer", {"asks": args.asks})
         elif args.ask:
             data = await mac.post("/api/computer/permissions", {"ask": args.ask})
         else:
             data = await mac.get("/api/computer")
         tell(_line(data.get("text")) or (_state(data.get("is_on", True)) if data.get("is_there") else i18n.t("hyg.computer.unavailable", "Unavailable")))  # words: draft
+        if data.get("is_on") and data.get("asks") in _ASKS:
+            tell(_ASKS[data["asks"]])
         for entry in data.get("permissions") or []:
             state = i18n.t("hyg.computer.allowed", "allowed") if entry.get("is_given") else i18n.t("hyg.computer.needed", "needed") if entry.get("is_needed") else i18n.t("hyg.computer.optional", "optional")  # words: draft
             tell(f"{_line(entry.get('title') or entry['name'])}  {state}")
