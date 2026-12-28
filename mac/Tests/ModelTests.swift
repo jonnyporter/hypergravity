@@ -4597,6 +4597,7 @@ final class ModelTests: XCTestCase {
     func testHiddenMacWaitsForSessionChangesOnlyAfterSubscription() {
         for working in [true, false] {
             XCTAssertNil(AppModel.nextRead(visible: false, working: working, watching: true, oldPhones: false))
+            XCTAssertNotNil(AppModel.nextRead(visible: false, working: working, watching: true, oldPhones: false, checking: true))
             XCTAssertNotNil(AppModel.nextRead(visible: true, working: working, watching: true, oldPhones: false))
             XCTAssertNotNil(AppModel.nextRead(visible: false, working: working, watching: false, oldPhones: false))
             XCTAssertNotNil(AppModel.nextRead(visible: false, working: working, watching: true, oldPhones: true))

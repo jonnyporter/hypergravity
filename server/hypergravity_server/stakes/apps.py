@@ -117,7 +117,7 @@ _CANCELS = re.compile(r"キャンセル|取消し?|취소|إلغاء|解約|退�
 _NO_LOSS = re.compile(r"選択|选择|選擇|全选|选中|変更|更改|修改|編集|编辑|操作|静音|关注|検索|搜索|筛选|收藏|点赞|ポリシー|規定|料|について|しない|しません|政策|规则|선택|변경|편집|검색|필터|음소거|정책|수수료|안 함|التحديد|التغييرات")
 _RUBS_OUT = re.compile(r"\b(?:delete|backspace|forward_delete|fwd_delete|del)\b|[⌫⌦]")
 _PHOTO = re.compile(r"\b(?:photos|photo editor|lightroom|photoshop|pixelmator|luminar|darkroom|photomator|affinity photo)\b")
-_PRESETS = re.compile(r"\b(?:photo presets?|image adjustments?|photo effects?)\b")
+_PRESETS = re.compile(r"\b(?:(?:photo )?presets|photo preset|image adjustments?|photo effects?)\b")
 _PROTECTED = re.compile(r"\b(?:accounts?|apple id|security|sign in|subscription|backup|sync|factory|device|disk|database|storage)\b")
 
 
