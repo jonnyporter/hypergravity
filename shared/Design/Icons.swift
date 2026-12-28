@@ -9,7 +9,7 @@ enum Icon: String, CaseIterable, Sendable {
     case search, new, close, check, more, back, forward, up, down, toEnd
     case copy, share, undo, redo, refresh, outside, download
     case settings, tune, filter, edit, trash, pin, archive, moon, bell, info
-    case speak, play, pause, zoomIn, zoomOut, expand, shrink, point, quote
+    case speak, play, pause, zoomIn, zoomOut, expand, shrink, point, sling, quote
     case sidebar, panel, drawer, phone, mac, cloud, eye, eyeOff, key, lock, link, clock, talk, ask, bookmark
     // Pages beside a conversation
     case changes, checks, folder, file, preview, terminal, plan, browser, branch, home
@@ -413,6 +413,16 @@ extension Icon {
             }
         case .point:
             pen.stroke([(-8.25, -8.25), (8.75, -2), (1.4, 1.4), (-2, 8.75)], corner: 1.3, closed: true, pane: true)
+        case .sling:
+            // A slingshot as in space: round a world and off, faster than before.
+            let out = on(8.75), top = on(-8.75), low = on(8.5), head = on(3)
+            pen.path { p in
+                p.move(-8, top)
+                p.curve(-10, 0, -8, low, -1.5, low)
+                p.curve(4, low, 3.5, -3.5, out, top)
+            }
+            pen.stroke([(head, top), (out, top), (out, -head)])
+            pen.dot(-2.5, 0.75, width: 5.25)
         case .quote:
             // Two marks above, as in print.
             for x in [on(-8.5), on(1.25)] {
