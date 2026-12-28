@@ -504,7 +504,9 @@ extension Driver {
                     CloudRows(client: nil) { _ in }
                 }.environment(history)
             default:
-                CloudPage(client: nil, folder: folder, item: item) { _ in }
+                let sample = APIClient(config: ConnectionConfig(macName: "Example", lanURL: "http://127.0.0.1:1", token: "fixture"))
+                CloudPage(client: scene == "offline" ? nil : sample, folder: folder, item: item) { _ in }
+                    .environment(\.scenePhase, .inactive)
             }
         }
         .environment(app).environment(window).environment(keymap)

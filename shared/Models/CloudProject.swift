@@ -20,6 +20,13 @@ struct CloudReceipt: Decodable, Identifiable, Equatable, Sendable {
     let local: String?
     var candidates: [CloudBranch]? = nil
 
+    /// Never silently replace a chosen branch or commit after a refresh.
+    func choice(_ selected: CloudBranch?) -> CloudBranch? {
+        guard let candidates else { return nil }
+        guard let selected else { return candidates.count == 1 ? candidates.first : nil }
+        return candidates.first { $0.name == selected.name && $0.commit == selected.commit }
+    }
+
     var status: String {
         if local != nil { return Copy.Cloud.home }
         guard let candidates else { return remote == nil ? Copy.Cloud.uncertain : Copy.Cloud.unknown }

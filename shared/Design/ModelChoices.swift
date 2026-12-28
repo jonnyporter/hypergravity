@@ -610,6 +610,7 @@ struct ModelChoices: Equatable, Sendable {
             page = localModels(who)
         case let .computer(id):
             page = Page(who: who)
+            if let row = row(who) { page.hints = [Copy.Chooser.borrowFrom(row.name)] }
             page.choices = known.models.compactMap { model in
                 guard model.computer != nil, Worker(modelID: model.id).lender == id else { return nil }
                 var item = choice(model, who: who)

@@ -26,6 +26,7 @@ struct ModelChoicesTests {
         let choices = choices(.init(models: models), [active])
         #expect(choices.rows.map(\.name).suffix(2) == ["Tower", "Studio"])
         #expect(choices.row(.computer(host))?.isWindows == true)
+        #expect(choices.page(.computer(host)).hints.contains(Copy.Chooser.borrowFrom("Tower")))
         #expect(choices.rows.last?.isWindows == false)
         #expect(choices.page(.thisMac).choices.map(\.worker.modelID) == ["m"])
         let selected = try #require(choices.page(.computer(host)).choices.first)
@@ -35,6 +36,20 @@ struct ModelChoicesTests {
         let offline = try #require(choices.search("Studio Coder").first?.choices.first)
         #expect(offline.note == "Offline" && !offline.canTake)
         #expect(choices.chosenName.contains("Tower"))
+    }
+
+    @Test func staleLoadedModelOnOfflineComputerCannotBeChosen() throws {
+        let host = String(repeating: "a", count: 43)
+        let id = "far:\(host):\(String(repeating: "b", count: 43))"
+        var model = ModelInfo(id: id, displayName: "Writer", loaded: true)
+        model.computer = "Studio"
+        let place = PlaceInfo(id: "studio", name: "Studio", state: .offline, route: "lan",
+                              models: [PlaceModel(id: "m", name: "Writer", loaded: true, borrowed: model)])
+        let page = choices(.init(models: [place].borrowedModels), []).page(.computer(host))
+        let item = try #require(page.choices.first)
+        #expect(!item.canTake)
+        #expect(item.note == Copy.Places.offline)
+        #expect(PlacesScreenState.computerSubtitle(for: place) == Copy.Places.offline)
     }
 
     typealias Who = ModelChoices.Who

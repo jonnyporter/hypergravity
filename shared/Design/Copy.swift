@@ -982,6 +982,7 @@ enum Copy {
         /// Where: above the models of an agent. How much of its plan is left. Longest: 14.
         static func left(_ percent: Int) -> String { tr("Chooser.left", "{1}% left", "\(CountWords.number(percent))") }  // words: draft
         /// When: the agent has not said how much of its plan is used. Longest: 34.
+        static func borrowFrom(_ name: String) -> String { tr("Chooser.borrowFrom", "The model runs on {1}. Your session stays on this Mac.", name) } // words: draft
         static var limitUnknown: String { tr("Chooser.limitUnknown", "Plan usage not reported") }  // words: draft
         /// Where: above the models on this Mac. `memory` is "26 GB". Longest without it: 24.
         static func roomForModels(_ memory: String) -> String { tr("Chooser.roomForModels", "{1} of memory for models", "\(memory)") }  // words: draft
@@ -7825,22 +7826,18 @@ enum PlacesScreenState {
 
     static func computerSubtitle(for place: PlaceInfo) -> String? {
         guard !place.isLocal else { return nil }
-        if place.state == .checking {
-            return Copy.Places.checkingComputer
+        if !place.isReady, place.state != .helperMissing, let label = place.state.label {
+            return label == place.routeSummary ? nil : label
         }
         var parts: [String] = []
         if place.kind == .ssh, let version = place.helperVersion, !version.isEmpty {
             parts.append("\(Copy.Places.helperPrefix) \(version)")
         } else if place.state == .helperMissing {
             parts.append(Copy.Places.helperMissing)
-        } else if place.state == .offline {
-            parts.append(Copy.Places.offline)
-        } else if place.state == .needsRemoval {
-            parts.append(Copy.Places.needsRemoval)
         }
 
-        let loadedModels = place.models.filter(\.isLoaded).map { "\($0.name) \(Copy.Places.modelLoaded)" }
-        let readyAgents = place.agents.filter { $0.state == .ready }.map { "\($0.displayName) ready" } // words: draft
+        let loadedModels = place.models.filter { place.isReady && $0.isLoaded }.map { "\($0.name) \(Copy.Places.modelLoaded)" }
+        let readyAgents = place.agents.filter { place.isReady && $0.state == .ready }.map { "\($0.displayName) ready" } // words: draft
         let missingItems = place.missing.filter { !$0.isEmpty }
 
         if place.kind == .ssh {

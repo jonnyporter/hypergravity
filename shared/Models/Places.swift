@@ -587,6 +587,12 @@ extension Array where Element == PlaceInfo {
             place.models.compactMap { model -> ModelInfo? in
                 guard var choice = model.borrowed, choice.computer != nil else { return nil }
                 choice.computerOS = place.os
+                // Older helpers can omit the state of the computer.
+                if !place.isReady && place.state != .unknown {
+                    choice.loaded = false
+                    choice.state = .unsupported
+                    choice.line = place.state.label
+                }
                 return choice
             }
         }
@@ -1535,7 +1541,7 @@ struct PlacePickerModel: Equatable, Sendable {
     var totalCount: Int { places.count }
 
     /// Based on unfiltered totalCount so narrowing results never hides the search field.
-    var showsSearch: Bool { totalCount > Self.searchThreshold }
+    var showsSearch: Bool { totalCount > Self.searchThreshold || !query.isEmpty }
 
     var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 

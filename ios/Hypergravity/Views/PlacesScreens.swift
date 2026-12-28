@@ -92,7 +92,7 @@ struct ComputersSection: View {
 
     private func computerRow(_ place: PlaceInfo, localModelName: String?, hasRule: Bool) -> some View {
         let trailing = PlacesScreenState.computerTrailing(for: place, localModelName: localModelName)
-        let subtitle = PlacesScreenState.computerSubtitle(for: place)
+        let subtitle = isOfflineReadOnly ? nil : PlacesScreenState.computerSubtitle(for: place)
         return HStack(alignment: .center, spacing: 12) {
             if place.isWindows { IconView(.pc) }
             VStack(alignment: .leading, spacing: 3) {
@@ -401,6 +401,11 @@ struct PlaceDetailSheet: View {
             }
             .padding(.top, 6)
 
+            if isOfflineReadOnly {
+                NoteBox(text: Copy.Places.cachedPlacesNote).padding(.top, 12)
+            } else if let reason = current.disabledReason, reason != current.routeSummary {
+                NoteBox(text: reason).padding(.top, 12)
+            }
             if current.isWindows { NoteBox(text: Copy.Places.windowsLimits).padding(.top, 12) }
             if isLoading {
                 HStack(spacing: 10) {
@@ -446,10 +451,12 @@ struct PlaceDetailSheet: View {
                                 .lineLimit(2)
                                 .truncationMode(.tail)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(model.isLoaded ? Copy.Places.modelLoaded : Copy.Places.modelNotLoaded)
-                                .type(.label)
-                                .foregroundStyle(model.isLoaded ? HG.accentText : HG.dim)
-                                .fixedSize()
+                            if current.isReady && !isOfflineReadOnly {
+                                Text(model.isLoaded ? Copy.Places.modelLoaded : Copy.Places.modelNotLoaded)
+                                    .type(.label)
+                                    .foregroundStyle(model.isLoaded ? HG.accentText : HG.dim)
+                                    .fixedSize()
+                            }
                         }
                         .padding(.vertical, 8)
                         .overlay(alignment: .top) { if index > 0 { Rule() } }
@@ -472,7 +479,7 @@ struct PlaceDetailSheet: View {
                                     .type(.label)
                                     .foregroundStyle(HG.muted)
                                     .fixedSize(horizontal: false, vertical: true)
-                            } else if let standing = agent.standing {
+                            } else if current.isReady, !isOfflineReadOnly, let standing = agent.standing {
                                 Text(standing)
                                     .type(.label)
                                     .foregroundStyle(HG.muted)

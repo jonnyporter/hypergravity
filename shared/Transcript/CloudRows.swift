@@ -78,7 +78,13 @@ struct CloudRows: View {
     var excluding: [String] = []
     let open: (SessionSummary) -> Void
     @Environment(CloudHistory.self) private var history
-    @State private var selected: CloudReceipt?
+    private struct Selection: Identifiable {
+        let folder: String
+        let item: CloudReceipt
+        var id: String { item.id }
+    }
+
+    @State private var selected: Selection?
     @State private var forgetting: CloudReceipt?
 
     var body: some View {
@@ -88,18 +94,20 @@ struct CloudRows: View {
                     .padding(.top, 12)
             }
             ForEach(history.items(path)) { item in
-                Button { selected = item } label: { CloudRow(item: item) }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button(Copy.Cloud.forget, sign: .trash) { forgetting = item }
-                    }
-                    .accessibilityAction(named: Text(Copy.Cloud.forget)) { forgetting = item }
+                HStack(spacing: 8) {
+                    Button { selected = Selection(folder: path, item: item) } label: { CloudRow(item: item) }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button(Copy.Cloud.forget, sign: .trash) { forgetting = item }
+                        }
+                        .accessibilityAction(named: Text(Copy.Cloud.forget)) { forgetting = item }
+                    IconButton(.trash, Copy.Cloud.forget, color: HG.muted) { forgetting = item }
+                        .accessibilityHint(Text(verbatim: item.messages.first ?? Copy.Cloud.cloud))
+                }
             }
         }
-        .sheet(item: $selected) { item in
-            if let path = folder ?? history.folders.first(where: { history.items($0).contains { $0.id == item.id } }) {
-                CloudPage(client: client, folder: path, item: item, open: open)
-            }
+        .sheet(item: $selected) { selection in
+            CloudPage(client: client, folder: selection.folder, item: selection.item, open: open)
         }
         .sheet(item: $forgetting) { item in
             SureLocal(Sure(title: Copy.Cloud.forgetTitle, action: Copy.Cloud.forget,

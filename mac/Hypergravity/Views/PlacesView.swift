@@ -14,44 +14,67 @@ struct PlacesView: View {
     @State private var invitation = ""
     @State private var busy = false
     @State private var problem: String?
-    @State private var supported = false
+    @State private var supported: Bool?
+    @State private var loadProblem: String?
+    @State private var revision = 0
+
+    init() {}
+
+    #if HG_TESTING
+    init(sample: [PlaceInfo], adding: Bool = false, query: String = "") {
+        _places = State(initialValue: sample)
+        _supported = State(initialValue: true)
+        _adding = State(initialValue: adding)
+        _query = State(initialValue: query)
+    }
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if supported {
-                HStack {
-                    if places.allSatisfy(\.isLocal) {
-                        Text(Copy.Places.emptyComputers).type(.macNote).foregroundStyle(HG.muted)
-                    } else {
-                        MacLabel(Copy.Places.computersHeading)
-                    }
+            if !app.isConnected {
+                Text(places.isEmpty ? Copy.Screen.labelNotConnected : Copy.Places.cachedPlacesNote)
+            } else if let loadProblem {
+                Text(verbatim: loadProblem).foregroundStyle(HG.bad)
+                Button(Copy.Places.tryAgain) { Task { await reload() } }.plainButton(HG.accentText)
+            } else if supported == nil || busy {
+                ProgressView().controlSize(.small)
+            }
+            if let problem { ProblemLine(text: problem) { self.problem = nil } }
+            if supported == false { Text(Copy.Places.olderHelper).foregroundStyle(HG.muted) }
+            if supported == true {
+                HStack(spacing: 16) {
+                    MacLabel(Copy.Places.computersHeading)
                     Spacer()
-                    Button(Copy.Places.addPlace) { adding.toggle() }.plainButton(HG.accentText)
-                    if devices.isEmpty { pairButton }
+                    Button(adding ? Copy.Sure.cancel : Copy.Places.addPlace) {
+                        if adding { closeForm() } else { adding = true }
+                    }.plainButton(HG.accentText)
+                    if devices.isEmpty && !adding { pairButton }
+                }
+                if !adding && places.allSatisfy(\.isLocal) {
+                    Text(Copy.Places.emptyComputers).type(.macNote).foregroundStyle(HG.muted)
                 }
                 if adding {
                     Text(Copy.Places.pairComputer).type(.macNote)
                     HStack {
                         SecureField(Copy.Screen.labelPairingLinkFromAnotherMac, text: $invitation) // words: draft
+                        let uri = invitation.trimmingCharacters(in: .whitespacesAndNewlines)
                         Button(Copy.Places.pairDevice) {
-                            let uri = invitation
-                            invitation = ""
                             change { api in
                                 let _: PlaceInfo = try await api.send(
                                     method: "POST", path: "/api/places/mac", queryItems: [],
                                     body: ["uri": uri], timeout: 20
                                 )
-                                adding = false
+                                closeForm()
                             }
-                        }.disabled(invitation.isEmpty)
+                        }.disabled(uri.isEmpty)
                     }
                     Text(Copy.Places.sshTrustNote).type(.macNote)
                     HStack {
                         TextField(Copy.Screen.labelSshAlias, text: $host) // words: draft
-                        Button(Copy.Screen.labelCheck) { // words: draft
+                        Button(Copy.Places.addPlace) {
                             change { api in
                                 _ = try await api.addSSHPlace(.init(host: host))
-                                host = ""
-                                adding = false
+                                closeForm()
                             }
                         }.disabled(host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
@@ -59,6 +82,9 @@ struct PlacesView: View {
                 // This Mac is what the page is about, so only the others are listed.
                 let picker = PlacePickerModel(places: places.filter { !$0.isLocal }, device: .mac, query: query, isExpanded: expanded)
                 if picker.showsSearch { TextField(Copy.Places.placeSearch, text: $query) }
+                if picker.isEmpty && !picker.trimmedQuery.isEmpty {
+                    Text(Copy.Places.placeNoMatch).type(.macNote).foregroundStyle(HG.muted)
+                }
                 let fold = picker.fold
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(fold.visible) { place in
@@ -68,7 +94,7 @@ struct PlacesView: View {
                 }
                 if let title = fold.toggleTitle { Button(title) { expanded.toggle() } }
             }
-            if !devices.isEmpty || !supported {
+            if !devices.isEmpty || supported == false {
                 HStack {
                     if !devices.isEmpty { MacLabel(Copy.Places.pairedDevicesHeading) }
                     Spacer()
@@ -105,18 +131,24 @@ struct PlacesView: View {
                     Button(Copy.Places.revoke) { change { try await $0.revokeGuestLink(id: link.id) } }
                 }
             }
-            if let problem { ProblemLine(text: problem) { self.problem = nil } }
         }
         .type(.macRow)
         .buttonStyle(.macQuiet(HG.muted, .macNote, height: 22))
         .disabled(busy || !app.isConnected)
-        .task(id: app.isConnected && scenePhase == .active) {
-            guard scenePhase == .active else { return }
+        .task(id: app.isConnected && scenePhase == .active ? app.connectionGeneration : nil) {
+            guard scenePhase == .active, app.client != nil else { return }
             while !Task.isCancelled, app.isConnected {
-                if !busy && problem == nil { await reload() }
+                if !busy { await reload() }
                 try? await Task.sleep(for: .seconds(8))
             }
         }
+    }
+
+    private func closeForm() {
+        host = ""
+        invitation = ""
+        adding = false
+        problem = nil
     }
 
     private var pairButton: some View {
@@ -125,15 +157,25 @@ struct PlacesView: View {
 
     private func computer(_ place: PlaceInfo) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                if place.isWindows { IconView(.pc) }
-                Text(place.name).lineLimit(1).help(place.name)
-                Spacer()
-                Text(place.routeSummary).foregroundStyle(HG.muted)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    if place.isWindows { IconView(.pc) }
+                    Text(verbatim: place.name).fixedSize()
+                    Spacer()
+                    Text(place.routeSummary).foregroundStyle(HG.muted).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: place.name)
+                    Text(place.routeSummary).type(.macNote).foregroundStyle(HG.muted)
+                }
             }
             if place.isWindows { Text(Copy.Places.windowsLimits).type(.macNote).foregroundStyle(HG.muted) }
-            if let reason = place.disabledReason { Text(reason).type(.macNote) }
-            ForEach(place.models.filter(\.isLoaded)) { Text($0.displayLabel).type(.macNote) }
+            if let reason = place.disabledReason, reason != place.routeSummary {
+                Text(verbatim: reason).type(.macNote)
+            }
+            if app.isConnected && place.isReady {
+                ForEach(place.models.filter(\.isLoaded)) { Text(verbatim: $0.name).type(.macNote) }
+            }
             if detail?.id == place.id, let detail {
                 ForEach(PlaceDetailFacts.rows(for: detail)) { row in
                     Text(row.title + "  " + row.value).type(.macNote)
@@ -143,7 +185,7 @@ struct PlacesView: View {
                 }
             }
             if !place.isLocal {
-                HStack {
+                HStack(spacing: 16) {
                     Button(Copy.Places.checkAgain) { change { detail = try await $0.fetchPlace(id: place.id) } }
                     if place.kind == .ssh && !place.isWindows {
                         if place.helperVersion == nil {
@@ -159,31 +201,47 @@ struct PlacesView: View {
     }
 
     private func change(_ action: @escaping @MainActor (APIClient) async throws -> Void) {
-        guard let api = app.client, !busy else { return }
+        guard let api = app.client, !busy, app.isConnected else { return }
+        revision += 1
         busy = true
         problem = nil
         Task {
             defer { busy = false }
             do {
                 try await action(api)
+                guard app.client === api else { return }
                 await reload()
-            } catch { problem = error.localizedDescription }
+            } catch {
+                guard !error.isCancellation, app.client === api else { return }
+                problem = error.localizedDescription
+            }
         }
     }
 
     private func reload() async {
-        guard let api = app.client else { return }
+        guard let api = app.client, app.isConnected else { return }
+        revision += 1
+        let before = revision
+        func current() -> Bool {
+            before == revision && !Task.isCancelled && app.client === api && app.isConnected
+        }
         do {
             let result = try await api.fetchPlacesStatus()
-            guard !Task.isCancelled else { return }
+            guard current() else { return }
             supported = result.isSupported
             places = result.places
             app.hasPairedComputers = places.contains { $0.kind == .mac }
             app.borrowedModels = places.borrowedModels
-            devices = try await api.fetchPairedDevices().devices
-            links = try await api.fetchGuestLinksStatus().links.filter { !$0.isRevoked && !$0.isExpired() }
+            let paired = try await api.fetchPairedDevices()
+            guard current() else { return }
+            devices = paired.devices
+            let guests = try await api.fetchGuestLinksStatus()
+            guard current() else { return }
+            links = guests.links.filter { !$0.isRevoked && !$0.isExpired() }
+            loadProblem = nil
         } catch {
-            if !Task.isCancelled { problem = error.localizedDescription }
+            guard current(), !error.isCancellation else { return }
+            loadProblem = error.localizedDescription
         }
     }
 }

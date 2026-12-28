@@ -55361,6 +55361,17 @@
         }
       }
     },
+    "Chooser.borrowFrom": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The model runs on {1}. Your session stays on this Mac."
+          }
+        }
+      }
+    },
     "Chooser.limitUnknown": {
       "extractionState": "manual",
       "localizations": {
