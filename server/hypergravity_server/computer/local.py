@@ -151,7 +151,11 @@ class _AskInConversation:
         session = await runner.db.get_session(self._session)
         is_rule = await runner.is_rule_session(self._session)
         # A rule works while nobody looks, so it goes on asking whatever was chosen for the rest.
-        if session and not is_rule and is_free(question, self._computer.allowed.asks, is_bypass=session.bypass):
+        asks = self._computer.allowed.asks
+        if asks == "each" and self._session in self._computer.live:
+            # Somebody handed over the Mac by opening Slingshot and watches it. Only what can't be taken back is a question.
+            asks = "serious"
+        if session and not is_rule and is_free(question, asks, is_bypass=session.bypass):
             return Said("", "approve")
         if is_rule or runner.tainted_by(self._session):
             question = only_now(question, keeps_session=not is_rule)
