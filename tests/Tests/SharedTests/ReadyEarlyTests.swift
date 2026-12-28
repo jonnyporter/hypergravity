@@ -85,5 +85,17 @@ struct ReadyEarlyTests {
         cancel.cancel = true
         for _ in 0..<100 where await helper.received.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(await helper.received == [first, cancel])
+
+        var live = first
+        live.live = true
+        preparation.tell(first, text: "", client: helper)
+        preparation.tell(local, text: "", client: helper)
+        preparation.tell(live, text: "", client: helper)
+        preparation.tell(live, text: "Hi", client: helper)
+        preparation.close()
+        var stop = live
+        stop.cancel = true
+        for _ in 0..<100 where await helper.received.count < 4 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await helper.received == [first, cancel, live, stop])
     }
 }

@@ -46,7 +46,7 @@ from .agents.turn import (
 )
 from .computer.local import FirstLook, do_in_apps, pictures_for
 from .computer.record import Timeline, arrival
-from .computer.tools import COMPUTER_TOOLS
+from .computer.tools import COMPUTER_TOOLS, LIVE, definitions as app_definitions
 from .db import Database, utc_now
 from .delivery import Delivery
 from .drafts import DraftFollower
@@ -4711,11 +4711,14 @@ class AgentRunner:
         is_vision: bool = True,
         agreed: Agreed | None = None,
     ) -> list[dict[str, Any]]:
-        system_content = build_system_prompt(session)
-        if session.without_project:
-            system_content += f"\n\n{WITHOUT_PROJECT}"
-        if self.computer:
-            system_content += self.computer.prompt(session.id)
+        if self.computer and session.id in self.computer.live:
+            system_content = LIVE if session.agent_mode == "auto" else LIVE + "\n" + MODE_INSTRUCTIONS[session.agent_mode]
+        else:
+            system_content = build_system_prompt(session)
+            if session.without_project:
+                system_content += f"\n\n{WITHOUT_PROJECT}"
+            if self.computer:
+                system_content += self.computer.prompt(session.id)
         ctx_limit = max(1024, int(session.context_length or DEFAULT_CONTEXT))
         reserve = max(512, min(4096, ctx_limit // 4))
         base_tokens = self._estimate_group_tokens([{"role": "system", "content": system_content}])
@@ -4760,6 +4763,7 @@ class AgentRunner:
             messages = conversation.write_out(
                 session, history, modes=MODE_INSTRUCTIONS, room=room,
                 stretch=self._rt(session.id).stretch, is_vision=is_vision, agreed=agreed,
+                live=bool(self.computer and session.id in self.computer.live),
                 prompt=self.computer.prompt(session.id) if self.computer else "",
                 pictures=partial(pictures_for, self.computer, session.id),
             )
@@ -4929,7 +4933,7 @@ class AgentRunner:
             ),
         )
 
-    async def get_ready(self, session: SessionSummary, *, is_new: bool = False) -> str:
+    async def get_ready(self, session: SessionSummary, *, is_new: bool = False, live: bool = False) -> str:
         """Somebody types a message in this session, or in one that `is_new` and only made up so far. A model on this
         Mac gets ready for it. See `LocalModels.get_ready` for the answer."""
         if session.agent_id != LOCAL_AGENT or (not is_new and self._rt(session.id).active_run_id):
@@ -4945,16 +4949,19 @@ class AgentRunner:
                 id="", session_id=session.id, role="user", content=".", agent_mode=session.agent_mode,
                 created_at=utc_now(), instructions=None if is_new and session.without_project else await self._new_instructions(session),
             )
-            tools = await self._tools_for(session)
+            can_see = await self._is_model_vision_capable(session.model_id)
+            preparing_live = bool(live and is_new and self.computer and self.computer.is_on(session.id))
+            tools = app_definitions(can_see=can_see) if preparing_live else self._definitions(session, can_see)
             messages = conversation.write_out(
                 session, [*history, message], modes=MODE_INSTRUCTIONS, room=self.lmstudio.context_in_use(session.context_length),
                 stretch=1.0 if is_new else self._rt(session.id).stretch,
-                is_vision=await self._is_model_vision_capable(session.model_id),
+                is_vision=can_see,
                 agreed=None if is_new else await self._prepare_agreed(session),
-                prompt=self.computer.prompt(session.id) if self.computer else "",
+                live=preparing_live or bool(self.computer and session.id in self.computer.live),
+                prompt=LIVE if preparing_live else self.computer.prompt(session.id) if self.computer else "",
                 pictures=partial(pictures_for, self.computer, session.id),
             )
-            if is_new and self.computer:
+            if is_new and self.computer and not preparing_live:
                 await self.computer.forget(session.id)
             return "" if is_new else session.id, messages, tools, session.reasoning_effort
 
@@ -5028,6 +5035,8 @@ class AgentRunner:
             definitions = [item for item in definitions if item["function"]["name"] not in PREVIEW_TOOLS]
         if self.computer is None or not self.computer.is_on(session.id):
             return definitions
+        if session.id in self.computer.live:
+            return app_definitions(can_see=can_see)
         return definitions + self.computer.definitions(session.id, can_see=can_see)
 
     def preview_ready(self, sid: str) -> bool:
@@ -5211,7 +5220,7 @@ class AgentRunner:
         detail = f"Reading {tokens // 1000}K tokens" if tokens >= LONG_PROMPT_TOKENS else "Thinking"
         on_completed = (
             (lambda msg: self._read_ahead(session, [*history, msg], is_vision, agreed=agreed))
-            if is_ours
+            if is_ours and not (self.computer and session.id in self.computer.live)
             else None
         )
         rt = self._rt(session.id)
@@ -5713,6 +5722,7 @@ class AgentRunner:
     async def _run_in_english(self, session_id: str, run_id: str) -> None:
         rt = self._rt(session_id)
         session: SessionSummary | None = None
+        resume = None
         try:
             session = await self.db.get_session(session_id)
             if session is None:
@@ -5723,7 +5733,7 @@ class AgentRunner:
                 await self._finalize_guard_stop(session_id, run_id, session)
                 return
             if session.agent_id != LOCAL_AGENT:
-                await run_agent(_AudioRunnerProxy(self, session_id, run_id), session, run_id)
+                resume = await run_agent(_AudioRunnerProxy(self, session_id, run_id), session, run_id)
                 return
             await self.run_tool_loop(
                 session_id,
@@ -5774,6 +5784,8 @@ class AgentRunner:
             if self.early.pending(session_id):
                 await self.early.discard(session_id)
             await self._stop_guard(session_id, run_id)
+            if resume and session:
+                await self.early.again(session, resume)
 
     async def _execute_coordination_tool(
         self,

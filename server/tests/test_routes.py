@@ -59,6 +59,8 @@ _ROUTES = {
     "GET /api/computer/learned": _HERE,
     "DELETE /api/computer/learned/{id}": _HERE,
     "POST /api/computer/revoke": _HERE,
+    "POST /api/slingshot": _HERE,
+    "DELETE /api/slingshot/{ticket}": _HERE,
     "GET /api/computer": 200,
     "PATCH /api/computer": 422,
     "POST /api/computer/permissions": _HERE,

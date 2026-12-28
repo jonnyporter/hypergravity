@@ -44,7 +44,9 @@ Between two tasks nothing is asked of a model, so waiting costs nothing of anybo
 
 In a live session the app that is in front when a message arrives counts as pointed at, for that message, as today for the shortcut. The helper asks the hands which one it is, so the app has to send nothing again.
 
-The first message starts the session as today. Later ones are ordinary messages. While a run goes on they are sent with `mode: "interrupt"`, which exists.
+With `starts_live` the Mac can start a session without a project, give it live control and submit a plain first message with one `POST /api/slingshot`. It sends a UUID `ticket`, normal session options in `session`, `content` and optional `live_times`. Only Auto in the workspace sandbox is accepted. The reply is the session. Stop during startup uses `DELETE /api/slingshot/{ticket}`, even if it arrives first. Both calls are Mac only. Older helpers and a first message with attachments use separate calls. Corrections interrupt the current run.
+
+Opening Slingshot can send `live` on `POST /api/models/ready` to start a program with no prompt or tool access. A local model prepares its fixed instructions and app tools only once someone begins speaking or typing. The first look starts with a submitted message. After successful live work a fresh program can wait up to two minutes to resume the same conversation. Its bridge and widget keys belong to the next run alone. Releasing the Mac or a different preparation closes it.
 
 The hands get `live` with `watch`. Then they draw the pointer and don't use the real one.
 

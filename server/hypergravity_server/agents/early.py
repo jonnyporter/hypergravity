@@ -1,4 +1,4 @@
-"""One program may wait for the first message. No session, active run or access to tools yet."""
+"""One program may wait for a message. No active run or access to tools yet."""
 
 from __future__ import annotations
 
@@ -50,6 +50,12 @@ def _tools(turn: AgentTurn) -> tuple[bool, bool, list[dict[str, Any]]]:
 class _Coming(AgentTurn):
     """For the command line and tool descriptions only. The key has no entry in the runner."""
 
+    prepares_live = False
+
+    @property
+    def live(self) -> bool:
+        return self.prepares_live
+
     def apps_on(self) -> bool:
         return bool(self._runner.computer and self._runner.computer.is_on(self.session.id))
 
@@ -65,6 +71,7 @@ class _Waiting:
     session: SessionSummary
     place: tuple[int, int] | None
     claimed: bool = False
+    ref: str | None = None
     driver: Program | None = None
     tools: tuple[bool, bool, list[dict[str, Any]]] | None = None
     task: asyncio.Task[None] | None = None
@@ -109,11 +116,36 @@ class EarlyStart:
             self._expire_after_idle(slot)
             return "starting"
 
+    async def again(self, session: SessionSummary, ref: str) -> None:
+        """A live follow-up gets a fresh program. Never reactivate a previous run's widget or bridge key."""
+        if (session.agent_id not in ("codex", "claude", "antigravity") or not session.without_project
+                or session.worker or session.copy_of or session.helper_of):
+            return
+        async with self._lock:
+            computer = self._runner.computer
+            if (self._closed or self._waiting or not computer or session.id not in computer.live
+                    or self._runner._rt(session.id).active_run_id):
+                return
+            request = ModelReadyRequest(live=True, session_id=session.id, **_options(session))
+            self._waiting = slot = _Waiting(request, session, _place(session.workspace_path), claimed=True, ref=ref)
+            slot.task = asyncio.create_task(self._prepare(slot))
+            self._expire_after_idle(slot)
+
     async def _prepare(self, slot: _Waiting) -> None:
         turn = _Coming(self._runner, slot.session, "")
+        turn.prepares_live = slot.request.live
         turn.close_prompt()
         try:
-            driver = await self._runner.agents.driver(slot.session.agent_id, turn, None, preparing=True)
+            if slot.ref:
+                # An empty folder is normally put away at the end of each run.
+                folder = slot.session.workspace_path
+                if folder not in await self._runner.db.own_folders() or os.path.realpath(folder) != folder:
+                    return
+                await self._runner.own_folders.ready(folder)
+                slot.place = _place(folder)
+                if not slot.place or no_project.has_files(folder):
+                    return
+            driver = await self._runner.agents.driver(slot.session.agent_id, turn, slot.ref, preparing=True)
             if not isinstance(driver, (ClaudeCode, Codex, AcpAgent)):
                 return
             slot.driver = driver
@@ -170,6 +202,10 @@ class EarlyStart:
             await asyncio.gather(slot.task, return_exceptions=True)
         if slot.driver:
             await slot.driver.close()
+        if slot.ref and slot.place:
+            folder = slot.session.workspace_path
+            if folder in await self._runner.db.own_folders() and _place(folder) == slot.place:
+                await self._runner.own_folders.tidy(folder)
         if slot.session.without_project and not slot.claimed:
             folder = slot.session.workspace_path
             if slot.place and _place(folder) == slot.place:
@@ -208,14 +244,15 @@ class EarlyStart:
         if slot and slot.task and self.pending(sid):
             await asyncio.wait([slot.task])
 
-    async def take(self, turn: AgentTurn, env: dict[str, str]) -> Program | None:
+    async def take(self, turn: AgentTurn, env: dict[str, str], ref: str | None) -> Program | None:
         live = await self._runner.db.get_session(turn.session.id)
         async with self._lock:
             slot = self._waiting
             if not slot or not self.pending(turn.session.id):
                 return None
             driver = slot.driver
-            if not live or not driver or not self._matches(slot, driver, turn, live, env):
+            if (not live or not driver or slot.ref != ref or slot.request.live != turn.live
+                    or not self._matches(slot, driver, turn, live, env)):
                 await self._end()
                 return None
             if slot.timer:
@@ -238,6 +275,8 @@ class EarlyStart:
             process = driver._process
         else:
             process = driver._peer.process if driver._peer else None
+        if slot.ref and no_project.has_files(turn.folder):
+            return False
         if not process or not process.is_running or _tools(turn) != slot.tools:
             return False
         if _TOKEN in env and _TOKEN in driver._env:

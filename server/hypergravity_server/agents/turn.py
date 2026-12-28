@@ -783,7 +783,7 @@ class AgentTurn:
         self._quiet_since = time.monotonic()
         self._steps: dict[str, tuple[ChatMessage, ToolCallItem]] = {}
         self.process: AgentProcess | None = None
-        self.first_message = False
+        self.use_prepared = False
         self.timeline: Timeline | None = None
         self.program_version: tuple[Any, ...] = ()
         self._created: dict[str, set[str]] = {}
@@ -1839,6 +1839,11 @@ class AgentTurn:
             and runner._rt(self.session.id).active_run_id == self._run_id and not self._is_ending()
         )
 
+    @property
+    def live(self) -> bool:
+        computer = getattr(self._runner, "computer", None)
+        return bool(computer and self.session.id in computer.live)
+
     def apps_note(self) -> str:
         """What an agent has to know when the person gave it the whole Mac. It goes with the message: what a server of
         tools says about itself is read once, or not at all."""
@@ -1929,7 +1934,7 @@ class AgentTurn:
         if name == "app_picture" and call.status == "completed" and (file := computer.picture_of(sid, step_id)):
             picture = base64.b64encode(file.read_bytes()).decode("ascii")
         text = call.output or ""
-        if desk.is_working and not was_working:
+        if desk.is_working and not was_working and not self.live:
             # With the first look of every run and not before every message, because most of them need no app.
             text = f"{PROMPT}\n\nWhat this step gave:\n{text}"
         return text, call.status != "completed", picture

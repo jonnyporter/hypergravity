@@ -3,6 +3,9 @@ import Observation
 
 @MainActor
 protocol SlingshotService: AnyObject {
+    var startsLive: Bool { get }
+    func startLive(_ request: NewSession, readyID: String, ticket: UUID, times: LiveTimes) async throws -> String
+    func cancelStart(_ ticket: UUID) async
     func create(_ request: NewSession, readyID: String) async throws -> String
     func front(_ id: String, app: String?) async throws -> Bool
     func post(_ text: String, to id: String, interrupt: Bool, times: LiveTimes) async throws
@@ -15,6 +18,19 @@ struct SlingshotProblem: LocalizedError {
 }
 
 extension AppModel: SlingshotService {
+    var startsLive: Bool { status?.startsLive == true }
+
+    func startLive(_ request: NewSession, readyID: String, ticket: UUID, times: LiveTimes) async throws -> String {
+        guard let id = await startSession(request, isQuick: true, readyID: readyID, liveStart: (ticket, times)) else {
+            throw SlingshotProblem(line: problem ?? Copy.Slingshot.disconnected)
+        }
+        return id
+    }
+
+    func cancelStart(_ ticket: UUID) async {
+        try? await client?.cancelLiveStart(ticket)
+    }
+
     func create(_ request: NewSession, readyID: String) async throws -> String {
         guard let id = await startSession(request, isQuick: true, readyID: readyID, sendFirst: false) else {
             throw SlingshotProblem(line: problem ?? Copy.Slingshot.disconnected)
@@ -33,7 +49,8 @@ extension AppModel: SlingshotService {
             throw SlingshotProblem(line: Copy.Slingshot.disconnected)
         }
         let sent: Bool
-        if interrupt || socket.agentState.canSteer {
+        // A correction can arrive before the first snapshot. An interrupt on an idle session starts a message.
+        if interrupt || socket.agentState.canSteer || !socket.connectionState.isConnected {
             sent = await socket.sendSteer(content: text, mode: .interrupt, times: times)
         } else {
             sent = await socket.sendMessage(content: text, images: [], times: times)
@@ -42,7 +59,11 @@ extension AppModel: SlingshotService {
     }
 
     func stopRun(_ id: String) async {
-        await conversation(id)?.socket.stopGeneration()
+        if let socket = conversation(id)?.socket, socket.connectionState.isConnected {
+            await socket.stopGeneration()
+        } else {
+            _ = try? await client?.carryOut(.stop, sessionID: id, shown: nil)
+        }
     }
 }
 
@@ -66,6 +87,7 @@ final class SlingshotSession {
     @ObservationIgnored var unsent: (String) -> Void = { _ in }
     @ObservationIgnored private var before: String?
     @ObservationIgnored private var turns: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var starting: UUID?
     @ObservationIgnored private var cleanup: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var sequence = 0
@@ -98,6 +120,18 @@ final class SlingshotSession {
                 }
             }
             do {
+                if id == nil, service.startsLive, PastedDraft(request.text).given.isEmpty {
+                    let launch = UUID()
+                    starting = launch
+                    let created = try await service.startLive(request, readyID: readyID, ticket: launch, times: submitted)
+                    guard generation == ticket else { return }
+                    starting = nil
+                    id = created
+                    live = true
+                    willSend()
+                    attached(created)
+                    return
+                }
                 var times = submitted
                 if id == nil {
                     let created = try await service.create(request, readyID: readyID)
@@ -124,6 +158,10 @@ final class SlingshotSession {
                 guard generation == ticket else { return }
                 problem = error.localizedDescription
                 unsent(request.text)
+                if let starting {
+                    self.starting = nil
+                    await service.cancelStart(starting)
+                }
             }
         }
     }
@@ -143,6 +181,10 @@ final class SlingshotSession {
         pending = ""
         sending = false
         if release { live = false }
+        if let starting {
+            self.starting = nil
+            cleanup = Task { [service] in await service.cancelStart(starting) }
+        }
         guard let id else { return }
         if close { self.id = nil }
         let last = cleanup

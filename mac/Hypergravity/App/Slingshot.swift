@@ -189,6 +189,7 @@ final class Slingshot {
     private func prepareInput() {
         guard active, !paused else { return }
         if wantsMic && ready { ear.start() }
+        prepare()
         guard app.client != nil else { return }
         looking?.cancel()
         looking = Task { [weak self] in await self?.lookUntilReady() }
@@ -202,8 +203,10 @@ final class Slingshot {
                 about = found
                 if ready {
                     if wantsMic && !ear.isOn && ear.error == nil { ear.start() }
+                    prepare()
                     return
                 }
+                preparation.close()
                 ear.stop()
             } catch {
                 if !Task.isCancelled { session.problem = error.localizedDescription }
@@ -241,10 +244,12 @@ final class Slingshot {
     }
 
     var coming: ComingMessage? {
-        ComingMessage(
+        var message = ComingMessage(
             worker: worker ?? app.suggestedWorker, folder: WithoutProject.folder, mode: .auto, effort: effort,
             contextLength: context, readyID: app.status?.startsAgentsEarly == true ? readyID : nil, fast: isFast
         )
+        message?.live = true
+        return message
     }
 
     func prepare(speaking: Bool = false) {

@@ -54,6 +54,7 @@ from .before import Before, RoomBefore
 from .callers import Callers
 from .clients import is_this_mac
 from .computer.computer import Computer
+from .computer.record import arrival
 from .config import (
     DEFAULT_WORKSPACE,
     GIB,
@@ -356,6 +357,13 @@ async def _purge_session(
         await app.state.events.broadcast(event)
         await agent.broadcaster.broadcast_all(event)
     return kept, note
+
+
+class LiveStart(BaseModel):
+    ticket: uuid.UUID
+    session: CreateSessionRequest
+    content: str
+    live_times: dict[str, Any] | None = None
 
 
 class MoveSteerRequest(BaseModel, extra="forbid"):
@@ -1236,6 +1244,7 @@ def create_app(
         app.state.model_memory = ModelMemory()
         computer = app.state.computer = agent.computer = Computer(database.db_path.parent / "computer")
         computer.broadcast, computer.stop_session = broadcaster.broadcast, agent.stop
+        computer.end_live = agent.early.discard
         computer.scrub = agent.nets.out_of
         # Also those from before work in apps was on for everybody.
         computer.keep_out(*await database.unattended())
@@ -1803,6 +1812,7 @@ def create_app(
             "bypass_modes": True,
             "work_without_project": True,
             "starts_agents_early": True,
+            "starts_live": True,
             "takes_files": True,
             "server_id": cfg.server_id,
             "lan_url": lan_url,
@@ -2043,6 +2053,61 @@ def create_app(
         if issue_source:
             await request.app.state.work.taint(session.id, issue_source)
         return _as_it_is_now(session, request)
+
+    # The Mac can stop a start before it knows the helper's session ID.
+    launches: dict[uuid.UUID, str | None] = {}
+
+    @app.delete("/api/slingshot/{ticket}", dependencies=mac_guards)
+    async def cancel_start(ticket: uuid.UUID, request: Request) -> dict[str, bool]:
+        if ticket not in launches:
+            asyncio.get_running_loop().call_later(120, launches.pop, ticket, None)
+        sid = launches.get(ticket)
+        launches[ticket] = None
+        computer: Computer = request.app.state.computer
+        if sid and sid in computer.live:
+            computer.take_over(sid, None)
+            await computer.stop_session(sid)
+        return {"stopped": True}
+
+    @app.post("/api/slingshot", dependencies=mac_guards)
+    async def start_live(body: LiveStart, request: Request) -> SessionSummary:
+        arrived = arrival(body.live_times)
+        options, ticket = body.session, body.ticket
+        computer: Computer = request.app.state.computer
+        agent: AgentRunner = request.app.state.agent
+        if (ticket in launches or not body.content.strip() or options.workspace_path != no_project.WORK
+                or options.bypass or options.auto_approve or options.agent_mode != "auto"
+                or options.sandbox_policy != "workspace" or not computer.is_on("")):
+            raise HTTPException(409, words.NOT_OFFERED)
+        try:
+            check_frame_size(body.model_dump(mode="json", exclude_none=True))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        stops = computer.stops
+        launches[ticket] = ""
+        try:
+            session = await create_session(options, request)
+            sid = session.id
+            arrived["session"] = time.time()
+            if (await request.is_disconnected() or launches.get(ticket) is None
+                    or stops != computer.stops or not computer.is_on(sid)):
+                await agent.early.discard(sid)
+                raise HTTPException(409, words.NOT_OFFERED)
+            launches[ticket] = sid
+            computer.take_over(sid, "", live=True)
+            try:
+                await agent._handle_user_message_validated(sid, body.content, arrived=arrived)
+                if await request.is_disconnected() or sid not in computer.live:
+                    raise HTTPException(409, words.NOT_OFFERED)
+                current = await agent.db.get_session(sid)
+                if not current or not await agent.db.list_messages(sid):
+                    raise HTTPException(409, words.NOT_OFFERED)
+                return _as_it_is_now(current, request)
+            except BaseException:
+                await cancel_start(ticket, request)
+                raise
+        finally:
+            asyncio.get_running_loop().call_later(120, launches.pop, ticket, None)
 
     @app.get("/api/sessions/{session_id}", dependencies=look_guards)
     async def get_session(session_id: str, request: Request) -> dict[str, Any]:

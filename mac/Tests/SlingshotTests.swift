@@ -12,6 +12,21 @@ final class SlingshotTests: XCTestCase {
         var pauseGrant: (() -> Void)?
         var beforePost: (() async -> Void)?
         var available = true
+        var startsLive = false
+        var launch: UUID?
+
+        func startLive(_ request: NewSession, readyID: String, ticket: UUID, times: LiveTimes) async throws -> String {
+            launch = ticket
+            operations.append("start " + request.text)
+            pauseCreation?()
+            if fail { throw SlingshotProblem(line: "Try again") }
+            return "room"
+        }
+
+        func cancelStart(_ ticket: UUID) async {
+            XCTAssertEqual(ticket, launch)
+            operations.append("cancel")
+        }
         var fail = false
 
         func create(_ request: NewSession, readyID: String) async throws -> String {
@@ -280,6 +295,39 @@ final class SlingshotTests: XCTestCase {
         XCTAssertFalse(sling.session.sending)
         sling.stop()
         await sling.session.settled()
+    }
+
+    func testOneStartWithAnImmediateCorrectionAndStopDuringCreation() async throws {
+        for stop in [false, true] {
+            let helper = Helper()
+            helper.startsLive = true
+            let sling = try make(TestMicrophone(), helper, listen: false)
+            if stop { helper.pauseCreation = { [weak sling] in sling?.stop() } }
+            sling.text = "First"
+            sling.submit()
+            sling.text = "Correction"
+            sling.submit()
+            await sling.session.settled()
+            await sling.session.settled()
+            XCTAssertEqual(helper.operations, ["start First", stop ? "cancel" : "interrupt Correction"])
+            XCTAssertEqual(sling.session.live, !stop)
+            sling.stop()
+            await sling.session.settled()
+        }
+    }
+
+    func testFailedLiveStartCancelsItsTicketAndRestoresTheWords() async throws {
+        let helper = Helper()
+        helper.startsLive = true
+        helper.fail = true
+        let sling = try make(TestMicrophone(), helper, listen: false)
+        sling.text = "Try"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations, ["start Try", "cancel"])
+        XCTAssertEqual(sling.text, "Try")
+        XCTAssertFalse(sling.isWorking)
+        sling.stop()
     }
 
     func testNoLateMessageOnStopDuringStart() async throws {

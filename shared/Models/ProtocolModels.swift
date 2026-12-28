@@ -1088,6 +1088,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
     /// Work without a project gets a folder of its own there. An older helper only answers questions.
     let workWithoutProject: Bool
     let startsAgentsEarly: Bool
+    let startsLive: Bool
     /// Documents can go along with a message. An older helper takes only pictures.
     let takesFiles: Bool
     let serverID: String?
@@ -1137,6 +1138,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         case bypassModes = "bypass_modes"
         case workWithoutProject = "work_without_project"
         case startsAgentsEarly = "starts_agents_early"
+        case startsLive = "starts_live"
         case takesFiles = "takes_files"
         case pushReady = "push_ready"
         case pushDevices = "push_devices"
@@ -1166,6 +1168,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         bypassModes = c.kindly(.bypassModes) ?? false
         workWithoutProject = c.kindly(.workWithoutProject) ?? false
         startsAgentsEarly = c.kindly(.startsAgentsEarly) ?? false
+        startsLive = c.kindly(.startsLive) ?? false
         takesFiles = c.kindly(.takesFiles) ?? false
         pushReady = c.kindly(.pushReady) ?? false
         pushDevices = max(0, c.kindly(.pushDevices) ?? 0)

@@ -66,6 +66,10 @@ def _sent() -> dict[str, set[str]]:
                 result["tool_draft"].update(entries)
             kind = entries.pop("type", None)
             if isinstance(kind, ast.Constant) and isinstance(kind.value, str):
+                if kind.value in ("inputText", "inputImage") and path == SERVER / "agents/codex.py":
+                    # The reply to a dynamic tool call goes only to the app server.
+                    assert set(entries) == ({"text"} if kind.value == "inputText" else {"imageUrl"})
+                    continue
                 if kind.value == "control_response" and path == SERVER / "agents/claude_code.py":
                     # The PreToolUse answer goes only to the agent's stdin.
                     assert set(entries) == {"response"}
