@@ -459,8 +459,6 @@ final class Slingshot {
     }
 
     #if HG_TESTING
-    func fitExample() { maxHeight = 380; width = 300 }
-
     func show(_ about: ComputerAbout?, isStarting: Bool = false, action: String = "", messages: [ChatMessage] = [],
               question: ApprovalRequest? = nil, in conversation: Conversation? = nil, error: String? = nil) {
         self.active = true

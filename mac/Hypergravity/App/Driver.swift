@@ -651,7 +651,7 @@ extension Driver {
         case listening, speaking, thinking, working, question, answer, muted, error, long, large, send, smallSend
     }
 
-    static func slingshot(_ scene: SideChat) -> some View {
+    static func slingshot(_ scene: SideChat, still: Bool = true, narrow: Bool = false) -> some View {
         let app = AppModel()
         let sling = Slingshot(app: app)
         let conversation = Conversation(id: "receipts", client: APIClient(config: ConnectionConfig(
@@ -701,9 +701,9 @@ extension Driver {
                    action: scene == .working ? "Adding the second receipt in Numbers" : "",
                    messages: messages, question: approval, in: messages.isEmpty ? nil : conversation,
                    error: scene == .error ? "I couldn’t open the spreadsheet. Is it still in Downloads?" : nil)
-        if scene == .smallSend { sling.fitExample() }
+        if scene == .smallSend { sling.size(in: NSRect(x: 0, y: 0, width: narrow ? 316 : 360, height: 404)) }
         sling.ear.show(listening: scene != .muted, words: scene == .speaking ? "Add these receipts to my" : "")
-        return SlingshotView(sling: sling, still: true).environment(app).environment(sling.window)
+        return SlingshotView(sling: sling, still: still).environment(app).environment(sling.window)
             .environment(\.colorScheme, .dark)
             .environment(\.dynamicTypeSize, scene == .large || scene == .smallSend ? .accessibility4 : .large)
     }
@@ -711,7 +711,7 @@ extension Driver {
     static func slingshotSheet() throws -> Data {
         let sheet = HStack(alignment: .top, spacing: 24) {
             VStack(spacing: 24) { slingshot(.listening); slingshot(.speaking); slingshot(.thinking) }
-            VStack(spacing: 24) { slingshot(.send); slingshot(.smallSend) }
+            VStack(spacing: 24) { slingshot(.send); slingshot(.smallSend, narrow: true) }
             VStack(spacing: 24) { slingshot(.working); slingshot(.question); slingshot(.answer) }
         }
         .padding(30)
