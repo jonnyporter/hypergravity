@@ -129,6 +129,10 @@ async def test_they_come_once_and_take_half_the_room(make: Make, tmp_path: Path,
     assert voices.about()["state"] == "coming"
     await until(voices, "ready")
     folder = tmp_path / "voices"
+    # They can speak a moment before what was fetched is cleared away.
+    async with asyncio.timeout(PATIENCE):
+        while (folder / "coming").exists() or voices._child is not None:
+            await asyncio.sleep(0.01)
     assert {p.name for p in folder.iterdir()} - {"downloads.json", "run"} == {Path(path).stem for path in FILES}
     assert (folder / "model").stat().st_size == 150_000 and voices._child is None
     asked = len(site.asked)
