@@ -85,6 +85,21 @@ final class Slingshot {
     var ready: Bool { active && !paused && !isOff && missing == nil }
     var isWorking: Bool { working || session.sending || !session.pending.isEmpty }
 
+    enum Setup: Equatable {
+        case choose, checking, loading(ModelInfo)
+    }
+
+    var setup: Setup? {
+        guard ready, session.id == nil, conversation == nil, !isWorking, app.hasOverview else { return nil }
+        let choice = worker ?? app.suggestedWorker
+        let models = app.chooserModels
+        if let choice, AppModel.isWorkerStartable(choice, models: models, agents: app.agents) { return nil }
+        if let model = models.first(where: { $0.state == .loading && (choice == nil || $0.id == choice?.modelID) }) {
+            return .loading(model)
+        }
+        return app.agents.contains(where: { $0.state == .checking }) ? .checking : .choose
+    }
+
     func follow() {
         let choice = withObservationTracking {
             app.preferences.hasSlingshot ? app.preferences.slingshotKey : nil
@@ -293,10 +308,14 @@ final class Slingshot {
         }
     }
 
+    var canSend: Bool {
+        ready && approval == nil && !hasQuestion && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     func submit() {
         guard ready else { return }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let approval, words.isEmpty, let choice = ComputerQuestion(approval)?.choices.first(where: \.isFilled) {
+        if let approval, text.isEmpty, let choice = ComputerQuestion(approval)?.choices.first(where: \.isFilled) {
             decide(approval, choice.decision)
             return
         }

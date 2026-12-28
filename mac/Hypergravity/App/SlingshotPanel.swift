@@ -55,7 +55,7 @@ struct SlingshotView: View {
     private var status: String {
         if sling.paused { return Copy.Slingshot.paused }
         if speaking { return Copy.Slingshot.hearing }
-        if waiting || sling.missing != nil || sling.isOff { return Copy.Slingshot.waiting }
+        if waiting || sling.missing != nil || sling.isOff || sling.setup == .choose { return Copy.Slingshot.waiting }
         if sling.isWorking { return sling.action.isEmpty ? Copy.Slingshot.thinking : Copy.Slingshot.working }
         if sling.ear.isListening { return Copy.Slingshot.listening }
         return sling.ear.isOn ? Copy.Speaking.preparingSpeech : Copy.Slingshot.micOff
@@ -79,6 +79,9 @@ struct SlingshotView: View {
         .macLook()
         .clipShape(RoundedRectangle(cornerRadius: SlingshotPanel.radius, style: .continuous))
         .onChange(of: sling.text) { sling.prepare() }
+        .onChange(of: sling.setup) { _, setup in
+            if setup == nil && sling.session.problem == Copy.FirstStart.noWorkerToStart { sling.session.problem = nil }
+        }
         .onChange(of: sling.coming) { sling.prepare() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Copy.Slingshot.name)
@@ -88,12 +91,16 @@ struct SlingshotView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if let approval = sling.approval, let question = ComputerQuestion(approval), let socket = sling.conversation?.socket {
+                let height = max(0, sling.maxHeight - 58 - max(44, fieldHeight) - 12)
                 ComputerCard(approval: approval, question: question, socket: socket,
-                             onDecide: { sling.decide(approval, $0) }, compact: true, still: still, issue: issue, isReady: still)
+                             onDecide: { sling.decide(approval, $0) }, compact: true, still: still,
+                             issue: issue ?? sling.ear.error?.message, isReady: still)
                     .id(approval.id + approval.argumentsJSON)
                     .disabled(!sling.ready)
                     .padding(.horizontal, Space.card).padding(.bottom, Space.card)
-                    .frame(height: question.kind == .app && issue == nil ? nil : max(0, sling.maxHeight - 58 - max(44, fieldHeight) - 12))
+                    .frame(height: question.kind == .app && issue == nil ? nil : height)
+                    .frame(maxHeight: height)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 history
             }
@@ -121,10 +128,13 @@ struct SlingshotView: View {
             Spacer(minLength: 0)
             if sling.session.id != nil || sling.conversation != nil {
                 IconButton(.outside, Copy.Screen.labelOpenInWindow, size: 16, color: HG.muted, action: sling.openInWindow)
-            } else if sling.ready && (sling.worker ?? app.suggestedWorker) != nil && !large {
-                WorkerChoice(worker: sling.worker ?? app.suggestedWorker, effort: $sling.effort, context: $sling.context, isFast: $sling.isFast) {
+            } else if sling.ready && !sling.session.sending, let worker = sling.worker ?? app.suggestedWorker {
+                WorkerChoice(worker: worker, effort: $sling.effort, context: $sling.context, isFast: $sling.isFast,
+                             openModels: { Desk.shared.showMac() }) {
                     sling.worker = $0
                 }
+                .frame(minWidth: 86, alignment: .trailing)
+                .help(worker.modelName(models: app.chooserModels, agents: app.agents))
             }
         }
         .padding(.leading, 10).padding(.trailing, 14).padding(.top, 8).padding(.bottom, 6)
@@ -180,15 +190,31 @@ struct SlingshotView: View {
             }
             if speaking {
                 line(sling.ear.partial, user: true)
-            } else if rows.isEmpty && sling.ready && !waiting && !sling.isWorking && issue == nil {
+            } else if let setup = sling.setup {
+                switch setup {
+                case .choose:
+                    Text(Copy.FirstStart.noWorkerToStart).type(bodyStyle).foregroundStyle(HG.muted)
+                    HStack(spacing: 18) {
+                        Button(Copy.Agents.name) { Desk.shared.openSettings(.agents) }
+                        Button(Copy.Models.getAModel) { Desk.shared.openMain().showMac(.getModel) }
+                    }
+                    .buttonStyle(.macQuiet(HG.accentText, .macRowStrong))
+                case .loading(let model):
+                    MacRowText(title: model.displayName, note: ModelRowWords.stateLine(for: model))
+                case .checking:
+                    Text(Copy.FirstStart.loadingWork).type(bodyStyle).foregroundStyle(HG.muted)
+                }
+            } else if rows.isEmpty && sling.ready && !waiting && !sling.isWorking && issue == nil && sling.ear.error == nil {
                 Text(Copy.Slingshot.example).type(bodyStyle).foregroundStyle(HG.muted)
             }
             if sling.isOff || sling.missing != nil { setup }
             if waiting {
                 Button(Copy.Screen.labelOpenInWindow, .outside, action: sling.openInWindow).buttonStyle(.macPill())
             }
-            if let issue { problem(issue) }
-            else if let notice = sling.notice {
+            if let error = sling.ear.error { microphoneProblem(error) }
+            if let issue {
+                Text(verbatim: issue).type(large ? .bar : .macRow).foregroundStyle(HG.bad)
+            } else if let notice = sling.notice {
                 Text(verbatim: notice).type(bodyStyle).foregroundStyle(HG.muted)
             }
         }
@@ -212,20 +238,20 @@ struct SlingshotView: View {
 
     private var issue: String? {
         if sling.offline { return Copy.Slingshot.disconnected }
-        return sling.ear.error?.message ?? sling.session.problem ?? sling.failure
+        let problem = sling.session.problem ?? sling.failure
+        if problem == Copy.FirstStart.noWorkerToStart, sling.setup != nil { return nil }
+        return problem
     }
 
-    private func problem(_ words: String) -> some View {
+    private func microphoneProblem(_ error: VoiceControlError) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: words).type(large ? .bar : .macRow).foregroundStyle(HG.bad)
-            if let error = sling.ear.error {
-                switch error.recoveryAction {
-                case .openSettings:
-                    Button(Copy.Speaking.openSettings, action: sling.recoverMic).buttonStyle(.macQuiet(HG.accentText))
-                case .downloadLanguage:
-                    Button(Copy.Speaking.downloadLanguage, action: sling.recoverMic).buttonStyle(.macQuiet(HG.accentText))
-                default: EmptyView()
-                }
+            Text(verbatim: error.message).type(large ? .bar : .macRow).foregroundStyle(HG.bad)
+            switch error.recoveryAction {
+            case .openSettings:
+                Button(Copy.Speaking.openSettings, action: sling.recoverMic).buttonStyle(.macQuiet(HG.accentText))
+            case .downloadLanguage:
+                Button(Copy.Speaking.downloadLanguage, action: sling.recoverMic).buttonStyle(.macQuiet(HG.accentText))
+            default: EmptyView()
             }
         }
     }
@@ -247,7 +273,7 @@ struct SlingshotView: View {
             } else {
                 HStack(spacing: 4) {
                     field
-                    if !sling.text.isEmpty {
+                    if sling.canSend {
                         IconButton(.send, Copy.Slingshot.start, size: 17, color: HG.accentText, action: sling.submit)
                     }
                 }
@@ -278,7 +304,8 @@ struct SlingshotView: View {
                 Color.clear
             } else {
                 MessageField(
-                    text: $sling.text, height: $fieldHeight, maxHeight: 68, style: bodyStyle, label: Copy.Slingshot.type,
+                    text: $sling.text, height: $fieldHeight, maxHeight: 68, style: bodyStyle,
+                    label: waiting ? Copy.Slingshot.draft : Copy.Slingshot.type,
                     focusRequest: -1, onSend: sling.submit, onPictures: { _ in },
                     onFiles: { sling.text += $0.map(\.path).joined(separator: " ") }
                 )
@@ -287,7 +314,7 @@ struct SlingshotView: View {
         .frame(height: fieldHeight)
         .overlay(alignment: .leading) {
             if sling.text.isEmpty {
-                Text(Copy.Slingshot.type).type(large ? .bar : .macRow)
+                Text(waiting ? Copy.Slingshot.draft : Copy.Slingshot.type).type(large ? .bar : .macRow)
                     .lineLimit(1).foregroundStyle(HG.dim).allowsHitTesting(false).accessibilityHidden(true)
             }
         }

@@ -5453,6 +5453,7 @@ enum Copy {
         static var needsUpdate: String { tr("Slingshot.needsUpdate", "Update the helper to use live Slingshot.") } // words: draft
         static var choose: String { tr("Slingshot.choose", "Choose on the card to continue.") } // words: draft
         static var type: String { tr("Slingshot.type", "Type a message") } // words: draft
+        static var draft: String { tr("Slingshot.draft", "Draft only") } // words: draft
         static var you: String { tr("Slingshot.you", "You") } // words: draft
         static var working: String { tr("Slingshot.working", "Working") } // words: draft
         static var readAloud: String { tr("Slingshot.readAloud", "Read Slingshot answers aloud") } // words: draft

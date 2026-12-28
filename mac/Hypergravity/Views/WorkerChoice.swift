@@ -16,6 +16,7 @@ struct WorkerChoice: View {
     var isGitRepo = false
     var onCleanHandOver: ((Worker) -> Void)? = nil
     var onStartRace: (() -> Void)? = nil
+    var openModels: (() -> Void)? = nil
     let onChoose: (Worker) -> Void
 
     var body: some View {
@@ -68,7 +69,7 @@ struct WorkerChoice: View {
             if who == .thisMac, !window.isSingle {
                 extras.append(ChooserDesk.Extra(title: Copy.Screen.labelModelsAndMemory) {
                     close()
-                    window.showMac()
+                    if let openModels { openModels() } else { window.showMac() }
                 })
             }
             return extras

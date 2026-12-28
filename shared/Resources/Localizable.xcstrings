@@ -57572,6 +57572,17 @@
         }
       }
     },
+    "Slingshot.draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft only"
+          }
+        }
+      }
+    },
     "Slingshot.you": {
       "extractionState": "manual",
       "localizations": {

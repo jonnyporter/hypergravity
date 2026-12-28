@@ -127,6 +127,31 @@ private struct VoiceSettingsPage: View {
 
 // MARK: - General
 
+struct SlingshotSettings: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var preferences = app.preferences
+        VStack(alignment: .leading, spacing: 0) {
+            MacLabel(Copy.Slingshot.name).padding(.top, 24).padding(.bottom, 6)
+            SwitchRow(title: Copy.Slingshot.title, note: Copy.Slingshot.note, isOn: $preferences.hasSlingshot)
+            if preferences.hasSlingshot {
+                SwitchRow(title: Copy.Slingshot.listen, note: Copy.Slingshot.listenNote, isOn: $preferences.listensSlingshot)
+                SwitchRow(title: Copy.Slingshot.readAloud, note: Copy.Slingshot.readAloudNote, isOn: $preferences.readsSlingshot)
+                HStack {
+                    Text(Copy.Screen.labelShortcut).type(.macRow).foregroundStyle(HG.ink)
+                    Spacer()
+                    Button(app.slingshotIsOn ? Copy.Slingshot.stop : Copy.Slingshot.open) { Desk.shared.onSlingshot() }
+                        .buttonStyle(.macPill(isFilled: false))
+                    KeyRecorder(choice: $preferences.slingshotKey, original: .slingshot, label: Copy.Slingshot.name)
+                }
+                .frame(minHeight: 46)
+                .overlay(alignment: .top) { Rule() }
+            }
+        }
+    }
+}
+
 private struct GeneralPage: View {
     @AppStorage(NextPrompt.key) private var suggests = true
     @Environment(AppModel.self) private var app
@@ -169,20 +194,7 @@ private struct GeneralPage: View {
             GlanceSettings()
             UpdateSettings(updates: MacUpdates.shared)
 
-            MacLabel(Copy.Slingshot.name).padding(.top, 24).padding(.bottom, 6)
-            SwitchRow(title: Copy.Slingshot.title, note: Copy.Slingshot.note, isOn: $preferences.hasSlingshot)
-            if preferences.hasSlingshot {
-                SwitchRow(title: Copy.Slingshot.listen, note: Copy.Slingshot.listenNote, isOn: $preferences.listensSlingshot)
-                SwitchRow(title: Copy.Slingshot.readAloud, note: Copy.Slingshot.readAloudNote, isOn: $preferences.readsSlingshot)
-                HStack {
-                    Text(Copy.Screen.labelShortcut).type(.macRow).foregroundStyle(HG.ink)
-                    Spacer()
-                    Button(Copy.Slingshot.open) { Desk.shared.onSlingshot() }.buttonStyle(.macPill(isFilled: false))
-                    KeyRecorder(choice: $preferences.slingshotKey)
-                }
-                .frame(minHeight: 46)
-                .overlay(alignment: .top) { Rule() }
-            }
+            SlingshotSettings()
 
             MacLabel(Copy.Screen.labelQuickQuestion).padding(.top, 24).padding(.bottom, 6)
             SwitchRow(
@@ -194,7 +206,7 @@ private struct GeneralPage: View {
                 HStack {
                     Text(Copy.Screen.labelShortcut).type(.macRow).foregroundStyle(HG.ink)
                     Spacer()
-                    KeyRecorder(choice: $preferences.quickQuestionKey)
+                    KeyRecorder(choice: $preferences.quickQuestionKey, original: .original, label: Copy.Screen.labelQuickQuestionShortcut)
                 }
                 .frame(minHeight: 46)
                 .overlay(alignment: .top) { Rule() }
@@ -349,16 +361,18 @@ private struct RelayLine: View {
 /// Shows the keys and takes new ones after a click.
 private struct KeyRecorder: View {
     @Binding var choice: KeyChoice
+    let original: KeyChoice
+    let label: String
     @State private var monitor: Any?
 
     var body: some View {
         HStack(spacing: 12) {
-            if monitor == nil, choice != .original {
-                Button(Copy.Screen.labelResetTo("\(KeyChoice.original.text)")) { choice = .original }.buttonStyle(.macQuiet())
+            if monitor == nil, choice != original {
+                Button(Copy.Screen.labelResetTo(original.text)) { choice = original }.buttonStyle(.macQuiet())
             }
             Button(monitor == nil ? choice.text : Copy.Screen.labelPressNewShortcut) { monitor == nil ? start() : stop() }
                 .buttonStyle(.macPill(isFilled: false, height: 28))
-                .accessibilityLabel(Copy.Screen.labelQuickQuestionShortcut)
+                .accessibilityLabel(label)
                 .accessibilityValue(monitor == nil ? choice.text : Copy.Screen.labelPressNewShortcut)
         }
         .onDisappear(perform: stop)
