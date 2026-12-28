@@ -660,6 +660,10 @@ private struct BusyHome: View {
             .accessibilityLabel(group.title)
             .accessibilityValue([Copy.Rules.sessionsCount(group.count), isCollapsed ? Copy.Files.isClosed : Copy.Files.isOpen].joined(separator: ", "))
             .accessibilityHint(isCollapsed ? Copy.Screen.labelShowsSessions : Copy.Screen.labelHidesSessions) // words: draft
+            if case let .project(path) = group.kind,
+               let project = appState.projects.first(where: { $0.path == path && $0.missing }) {
+                MissingPhoneProject(project: project)
+            }
         } else {
             SectionLabel(group.title)
         }

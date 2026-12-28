@@ -558,6 +558,9 @@ struct Sidebar: View {
                     }
                 }
             }
+            if let path = projectPath(of: group), let project = app.projects.first(where: { $0.path == path && $0.missing }) {
+                MissingMacProject(project: project)
+            }
         } else {
             MacLabel(group.title)
         }
@@ -1957,6 +1960,20 @@ struct SessionTime: View {
 }
 
 /// A quiet project entry reused by the sidebar and search panel.
+private struct MissingMacProject: View {
+    @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
+    let project: ProjectRow
+
+    var body: some View {
+        MissingProjectMenu(project: project, find: {
+            FolderPanel.choose(from: project.path) { window.showProject($0) }
+        }, check: { await app.loadProjects() }, move: { await app.organize(project, $0) })
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+}
+
 struct SidebarProjectRow: View {
     @Environment(AppModel.self) private var app
     let project: ProjectRow
@@ -1967,6 +1984,19 @@ struct SidebarProjectRow: View {
     @State private var isOver = false
 
     var body: some View {
+        if project.missing {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: project.name).type(.macRow).lineLimit(1).truncationMode(.middle)
+                MissingMacProject(project: project)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+        } else {
+            available
+        }
+    }
+
+    private var available: some View {
         Button(action: onOpen) {
             HStack(alignment: .center, spacing: 8) {
                 if isOpen && !showsPath {

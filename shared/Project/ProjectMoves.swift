@@ -6,13 +6,36 @@ struct ProjectMoveMenu: View {
 
     var body: some View {
         if project.canOrganize {
-            Button(project.pinned ? Copy.List.unpin : Copy.List.pin, sign: .pin) {
-                Task { await move(.pin(!project.pinned)) }
+            if !project.missing {
+                Button(project.pinned ? Copy.List.unpin : Copy.List.pin, sign: .pin) {
+                    Task { await move(.pin(!project.pinned)) }
+                }
             }
-            Button(project.archived ? Copy.List.unarchive : Copy.List.archive, sign: .archive) {
+            let archive = project.missing ? Copy.Project.archiveMissing : Copy.List.archive
+            Button(project.archived ? Copy.List.unarchive : archive, sign: .archive) {
                 Task { await move(.archive(!project.archived)) }
             }
         }
+    }
+}
+
+/// Opening a folder does not transfer the old folder's permissions to it.
+struct MissingProjectMenu: View {
+    let project: ProjectRow
+    let find: () -> Void
+    let check: () async -> Void
+    let move: (ProjectMove) async -> Void
+
+    var body: some View {
+        Menu {
+            Text(verbatim: PathWords.short(project.path))
+            Button(Copy.Project.findFolder, action: find)
+            Button(Copy.Screen.labelCheckAgain) { Task { await check() } }
+            ProjectMoveMenu(project: project, move: move)
+        } label: {
+            Text(Copy.Project.missingFolder).type(Sized.note).foregroundStyle(HG.bad)
+        }
+        .accessibilityLabel([project.name, Copy.Project.missingFolder].joined(separator: ", "))
     }
 }
 

@@ -45,6 +45,39 @@
         }
       }
     },
+    "Project.missingFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder not found"
+          }
+        }
+      }
+    },
+    "Project.findFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find folder"
+          }
+        }
+      }
+    },
+    "Project.archiveMissing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from list and keep sessions"
+          }
+        }
+      }
+    },
     "Project.chooseIcon": {
       "extractionState": "manual",
       "localizations": {

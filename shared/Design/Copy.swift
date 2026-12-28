@@ -2587,6 +2587,9 @@ enum Copy {
     // MARK: - The project page
 
     enum Project {
+        static var missingFolder: String { tr("Project.missingFolder", "Folder not found") } // words: draft
+        static var findFolder: String { tr("Project.findFolder", "Find folder") } // words: draft
+        static var archiveMissing: String { tr("Project.archiveMissing", "Remove from list and keep sessions") } // words: draft
         static var chooseIcon: String { tr("Project.chooseIcon", "Choose project image") } // words: draft
         static var removeIcon: String { tr("Project.removeIcon", "Remove project image") } // words: draft
         static var badIcon: String { tr("Project.badIcon", "Choose a PNG or JPEG up to 256 KB and 2,048 pixels per side.") } // words: draft

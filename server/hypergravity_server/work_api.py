@@ -616,7 +616,18 @@ def register_work_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
         return await tried(request.app.state.work.projects.picture(path))
 
     @app.patch("/api/project", dependencies=all_guards)
-    async def change_project(path: ProjectFolder, body: ProjectChange, request: Request) -> ProjectPicture:
+    async def change_project(
+        path: Annotated[str, Query(min_length=1, max_length=4096)], body: ProjectChange, request: Request,
+    ) -> ProjectPicture:
+        try:
+            path = await _checked_project(path, request)
+        except HTTPException as exc:
+            if exc.status_code != 404 or body.model_fields_set != {"archived"} or body.archived is None:
+                raise
+            picture = await request.app.state.work.projects.archive_missing(path, body.archived)
+            if picture is None:
+                raise
+            return picture
         mac_fields = {"repos", "auto_trash_hours", "strip_agent_names", "revoke_hooks"}
         mac_fields.update({"tracker_url", "host_url", "tracker_account", "host_account", "host_kind", "tracker_kind"})
         if body.model_fields_set & mac_fields:

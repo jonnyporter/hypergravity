@@ -269,6 +269,13 @@ struct ProjectModelTests {
         }
     }
 
+    @Test func onlyAnExplicitMissingFolderIsMarked() throws {
+        let json = #"[{"path":"/old"},{"path":"/moved","missing":true}]"#
+        let rows = try JSONDecoder().decode([ProjectRow].self, from: Data(json.utf8))
+        #expect(!rows[0].missing)
+        #expect(rows[1].missing)
+    }
+
     @Test func projectEntryRouteOpensSingleProjectDirectlyAndListOtherwise() {
         let one = [ProjectRow(path: "/Users/sam/harbor-api")]
         let two = [ProjectRow(path: "/Users/sam/harbor-api"), ProjectRow(path: "/Users/sam/fieldnotes")]
