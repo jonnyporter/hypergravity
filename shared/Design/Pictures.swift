@@ -76,35 +76,47 @@ enum Clipboard {
 /// Decodes away from the main thread: a full-size photo as base64 is slow enough to drop
 /// frames when it scrolls into view.
 struct AttachedPicture: View {
+    enum Style { case attachment, square, whole }
     let dataURL: String
     var width: CGFloat = 72
     var height: CGFloat = 56
+    var style: Style = .attachment
 
     @Environment(\.displayScale) private var displayScale
     @State private var image: PlatformImage?
+    @State private var failed = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10)
-        ZStack {
-            HG.code
+        let shape = RoundedRectangle(cornerRadius: style == .whole ? 14 : 10)
+        Group {
+            if style == .square { HG.code.aspectRatio(1, contentMode: .fit).frame(maxWidth: width) }
+            else { HG.code.frame(width: width, height: height) }
+        }
+        .overlay {
             if let image {
-                Image(platformImage: image)
-                    .resizable()
-                    .scaledToFill()
+                Image(platformImage: image).resizable().aspectRatio(contentMode: style == .whole ? .fit : .fill)
+            } else if failed {
+                ViewThatFits(in: .vertical) {
+                    Text(Copy.Screen.labelCouldnTReadThisImage).type(.label).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true).padding(6)
+                    IconView(.picture, size: 20, color: HG.muted)
+                }
+            } else {
+                ProgressView().controlSize(.small)
             }
         }
-        .frame(width: width, height: height)
         .clipShape(shape)
         .overlay { shape.strokeBorder(HG.rule, lineWidth: 1) }
         .task(id: dataURL) {
-            let decoded = await ImageEncodingHelper.decodeThumbnailOffMain(
-                from: dataURL,
-                maxPixelSize: Int(max(width, height) * displayScale * 1.4)
-            )
+            image = nil
+            failed = false
+            let edge = max(width, height) * displayScale * (style == .whole ? 1 : 1.4)
+            let decoded = await ImageEncodingHelper.decodeThumbnailOffMain(from: dataURL, maxPixelSize: Int(edge))
             guard !Task.isCancelled else { return }
             image = decoded
+            failed = decoded == nil
         }
-        .accessibilityLabel(Copy.Screen.labelAttachedImage)
+        .accessibilityLabel(failed ? Copy.Screen.labelCouldnTReadThisImage : Copy.Screen.labelAttachedImage)
     }
 }
 

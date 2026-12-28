@@ -230,7 +230,7 @@ struct ChooserSample {
     }
 }
 
-private extension ChooserSample {
+extension ChooserSample {
     var choices: ModelChoices { ModelChoices(known, chosen: chosen, rules: rules) }
 
     var dials: ModelDials {

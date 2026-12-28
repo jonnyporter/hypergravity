@@ -3,6 +3,18 @@ import Testing
 @testable import Shared
 
 struct CloudTests {
+    @Test func refreshDoesNotSwitchAnExplicitChoice() {
+        let first = CloudBranch(name: "first", commit: "abc", timestamp: nil)
+        let second = CloudBranch(name: "second", commit: "abc", timestamp: nil)
+        var receipt = CloudReceipt(id: "one", remote: nil, messages: [], local: nil, candidates: [first, second])
+        #expect(receipt.choice(nil) == nil)
+        #expect(receipt.choice(second) == second)
+        receipt.candidates = [first]
+        #expect(receipt.choice(second) == nil)
+        #expect(receipt.choice(nil) == first)
+        #expect(receipt.choice(CloudBranch(name: "first", commit: "new", timestamp: nil)) == nil)
+    }
+
     @Test func olderAndOffline() throws {
         let decoder = JSONDecoder()
         let old = try decoder.decode(CloudProject.self, from: Data("{}".utf8))

@@ -475,9 +475,12 @@ final class AppState: ObservableObject {
         return eligible.first?.id
     }
 
+    /// On the Mac, together with those that are still downloading.
+    var localModels: [ModelInfo] { modelsWork?.rows ?? models }
+    var chooserModels: [ModelInfo] { localModels + places.borrowedModels }
+
     var loadedModelDisplayName: String? {
-        let currentModels = modelsWork?.rows ?? models
-        if let loaded = currentModels.first(where: { $0.state == .loaded || $0.loaded }) {
+        if let loaded = localModels.first(where: { $0.state == .loaded || $0.loaded }) {
             return loaded.displayName
         }
         if let loadedID = serverStatus?.loadedModels.first {

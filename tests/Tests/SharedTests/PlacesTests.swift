@@ -617,6 +617,18 @@ struct PlacesDecodingTests {
 // MARK: - PlacePickerModel and 200-item folding
 
 struct PlacePickerModelTests {
+    @Test func searchCanBeClearedAfterAComputerDisappears() {
+        let picker = PlacePickerModel(places: [], query: "studio")
+        #expect(picker.isEmpty && picker.showsSearch)
+        #expect(!PlacePickerModel(places: []).showsSearch)
+    }
+
+    @Test func offlineSSHDoesNotClaimThatAgentsAreReady() {
+        let machine = PlaceInfo(id: "box", name: "Build", kind: .ssh, state: .offline, helperVersion: "2",
+                                models: [PlaceModel(id: "m", name: "Writer", loaded: true)])
+        #expect(PlacesScreenState.computerSubtitle(for: machine) == Copy.Places.offline)
+    }
+
     private func makePlaces(count: Int) -> [PlaceInfo] {
         (0..<count).map { index in
             let isLocal = index == 0

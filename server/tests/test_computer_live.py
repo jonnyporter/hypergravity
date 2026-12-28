@@ -124,24 +124,35 @@ async def test_fresh_app_each_time_even_if_the_last_one_is_now_closed(begin: Any
 
 
 async def test_interrupt_has_its_own_look_and_grant(begin: Any, stage: Stage) -> None:
-    session = await begin(ScriptedModel(SEND, LOOK, "Done."))
+    pointed: list[Any] = []
+
+    def look(told: Any) -> Any:
+        pointed.extend(session.computer.allowed.until(session.id, "", app) for app in (MAIL, TEST_APP))
+        pointed.append("APP Mail" in told.messages[-1]["content"] and "APP Hands Test" not in str(session.model.requests[-1]))
+        return LOOK
+
+    session = await begin(ScriptedModel(SEND, look, "Done."))
     session.computer.take_over(session.id, "", live=True)
     stage.play("apps", front=TEST_APP)
     await session.says("Send this")
     assert json.loads((await session.question())["arguments_json"])["stakes"] == ["sends"]
     stage.play("apps", front=MAIL)
     await session.runner.handle_steer(session.id, "Read here instead", mode="interrupt")
-    request = json.loads((await session.question(2))["arguments_json"])
-    assert request["kind"] == "app" and request["app"]["id"] == TEST_APP
-    assert "APP Mail" in session.model.told.messages[-1]["content"]
-    assert "APP Hands Test" not in str(session.model.requests[-1])
-    assert session.computer.allowed.until(session.id, "", MAIL) == "run"
-    await session.answers("reject", 2)
     assert await session.done() == "completed" and not stage.asked("press")
+    # Only the app in front counts as pointed at. Another one is used without a question all the same.
+    assert pointed == ["run", None, True]
+    assert len(session.of("approval_required")) == 1 and "APP Hands Test" in (await session.calls())[-1].output
 
 
 async def test_each_correction_in_one_turn_has_its_own_look(begin: Any, stage: Stage) -> None:
-    session = await begin(ScriptedModel(SEND, LOOK, "Done."))
+    told: list[Any] = []
+
+    def look(now: Any) -> Any:
+        told.extend(message["content"] for message in now.messages[-2:])
+        told.extend(computer.allowed.until(sid, "", app) for app in (MAIL, TEST_APP))
+        return LOOK
+
+    session = await begin(ScriptedModel(SEND, look, "Done."))
     computer, sid = session.computer, session.id
     computer.take_over(sid, "", live=True)
     stage.play("apps", front=TEST_APP)
@@ -151,14 +162,11 @@ async def test_each_correction_in_one_turn_has_its_own_look(begin: Any, stage: S
     stage.play("apps", front=MAIL)
     await session.runner.handle_steer(sid, "Check the amount here")
     await session.runner.handle_steer(sid, "Read this instead", mode="interrupt")
-    request = json.loads((await session.question(2))["arguments_json"])
-    assert request["kind"] == "app" and request["app"]["id"] == TEST_APP
-    first, second = session.model.told.messages[-2:]
-    assert "Check the amount here" in first["content"] and "APP Hands Test" in first["content"]
-    assert "Read this instead" in second["content"] and "APP Mail" in second["content"]
-    assert computer.allowed.until(sid, "", MAIL) == "run" and not computer.allowed.until(sid, "", TEST_APP)
-    await session.answers("reject", 2)
-    assert await session.done() == "completed"
+    assert await session.done() == "completed" and len(session.of("approval_required")) == 1
+    first, second, *pointed = told
+    assert "Check the amount here" in first and "APP Hands Test" in first
+    assert "Read this instead" in second and "APP Mail" in second
+    assert pointed == ["run", None]
     assert not stage.asked("press") and "First app_look" not in str(await session.runner.db.list_messages(sid))
 
 

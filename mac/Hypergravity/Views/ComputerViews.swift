@@ -459,7 +459,9 @@ struct ComputerSettingsPage: View {
 
     var body: some View {
         PageScroll {
-            if isOlder {
+            if !app.isConnected || app.client == nil {
+                Text(Copy.Screen.labelNotConnected).type(.macRow).foregroundStyle(HG.muted)
+            } else if isOlder {
                 Text(Copy.Computer.olderHelper).type(.macRow).foregroundStyle(HG.muted)
             } else if about == nil, problem == nil {
                 Text(Copy.Computer.loading).type(.macRow).foregroundStyle(HG.muted)
@@ -503,7 +505,13 @@ struct ComputerSettingsPage: View {
             }
             if let problem { Text(verbatim: problem).type(.macNote).foregroundStyle(HG.bad) }
         }
-        .task {
+        .task(id: app.isConnected ? app.connectionGeneration : nil) {
+            about = nil
+            grants = nil
+            learned = nil
+            problem = nil
+            isOlder = false
+            guard app.isConnected, app.client != nil else { return }
             await load()
             await app.permissions.refresh()
             while !Task.isCancelled && !legacy && !isOlder {
@@ -521,10 +529,13 @@ struct ComputerSettingsPage: View {
     }
 
     private func load() async {
-        guard let client = app.client else { return }
+        guard app.isConnected, let client = app.client else { return }
         do {
-            guard let found = try await client.fetchComputerAbout() else { isOlder = true; return }
+            let found = try await client.fetchComputerAbout()
+            guard !Task.isCancelled, app.client === client else { return }
+            isOlder = found == nil
             about = found
+            guard found != nil else { return }
             if let result = try await client.computerGrants() {
                 grants = result.grants
                 legacy = false
@@ -547,6 +558,7 @@ struct ComputerSettingsPage: View {
             }
             problem = nil
         } catch {
+            guard !Task.isCancelled, app.client === client else { return }
             problem = error.localizedDescription
         }
     }

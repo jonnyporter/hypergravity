@@ -6,6 +6,19 @@ import XCTest
     private let width: CGFloat = 340
     private let height: CGFloat = 580
 
+    func testIncompleteChecksNeverSayEverythingLooksGood() {
+        XCTAssertTrue(facts("control").allClear)
+        XCTAssertFalse(facts("control", waiting: true).allClear)
+        XCTAssertFalse(facts("control", warning: true).allClear)
+        XCTAssertFalse(facts("control", locked: true).allClear)
+        XCTAssertFalse(facts("control", accessibility: false).allClear)
+        let unknown = facts("control", locked: nil)
+        XCTAssertFalse(unknown.canSee || unknown.canControl || unknown.canPrepare || unknown.allClear)
+        XCTAssertTrue(unknown.offersRetry)
+        XCTAssertTrue(facts("see", recording: false).offersRetry)
+        XCTAssertFalse(facts("off", prepared: false).offersRetry)
+    }
+
     func testPhoneAndMac() throws {
         guard let path = ProcessInfo.processInfo.environment["HG_SCREEN_PICTURES"] else { return }
         let folder = URL(fileURLWithPath: path)

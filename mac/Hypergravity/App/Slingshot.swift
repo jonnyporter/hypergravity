@@ -11,6 +11,7 @@ final class Slingshot {
     let ear: SlingshotEar
     let session: SlingshotSession
     var text = ""
+    private(set) var drafts: [String] = []
     var worker: Worker?
     var effort = ReasoningEffort.low
     var context = 0
@@ -68,9 +69,10 @@ final class Slingshot {
         ear.sent = { [weak self] in self?.heard($0) }
         ear.stopped = { [weak self] in self?.stopTask() }
         session.attached = { [weak self] id in self?.attach(id) }
-        session.unsent = { [weak self] words in
-            guard let self, active, text.isEmpty else { return }
-            text = words
+        session.unsent = { [weak self] words, typed in
+            guard let self, active else { return }
+            if text.isEmpty { text = words }
+            else if typed && text != words && !drafts.contains(words) { drafts.append(words) }
         }
         session.willSend = { [weak self] in
             guard let self else { return }
@@ -84,6 +86,21 @@ final class Slingshot {
     var isOff: Bool { about.map { !$0.isThere || $0.isOn == false } ?? false }
     var ready: Bool { active && !paused && !isOff && missing == nil }
     var isWorking: Bool { working || session.sending || !session.pending.isEmpty }
+
+    enum Setup: Equatable {
+        case choose, checking, loading(ModelInfo)
+    }
+
+    var setup: Setup? {
+        guard ready, session.id == nil, conversation == nil, !isWorking, app.hasOverview else { return nil }
+        let choice = worker ?? app.suggestedWorker
+        let models = app.chooserModels
+        if let choice, AppModel.isWorkerStartable(choice, models: models, agents: app.agents) { return nil }
+        if let model = models.first(where: { $0.state == .loading && (choice == nil || $0.id == choice?.modelID) }) {
+            return .loading(model)
+        }
+        return app.agents.contains(where: { $0.state == .checking }) ? .checking : .choose
+    }
 
     func follow() {
         let choice = withObservationTracking {
@@ -293,10 +310,24 @@ final class Slingshot {
         }
     }
 
+    /// Keep a correction separate from a request that failed while it was being typed.
+    func openDraft(_ words: String) {
+        guard let index = drafts.firstIndex(of: words) else { return }
+        drafts.remove(at: index)
+        if !text.isEmpty && text != words && !drafts.contains(text) { drafts.insert(text, at: index) }
+        text = words
+    }
+
+    func dismissDraft(_ words: String) { drafts.removeAll { $0 == words } }
+
+    var canSend: Bool {
+        ready && approval == nil && !hasQuestion && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     func submit() {
         guard ready else { return }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let approval, words.isEmpty, let choice = ComputerQuestion(approval)?.choices.first(where: \.isFilled) {
+        if let approval, text.isEmpty, let choice = ComputerQuestion(approval)?.choices.first(where: \.isFilled) {
             decide(approval, choice.decision)
             return
         }
@@ -427,6 +458,7 @@ final class Slingshot {
         keyMonitors.removeAll()
         stopKey.set(nil)
         text = ""
+        drafts.removeAll()
         wantsMic = false
         asked.removeAll()
         pointedAt = ""

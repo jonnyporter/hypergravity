@@ -47,6 +47,7 @@ struct OutputBox: View {
     var isBad = false
     /// Lines shown before the button that opens the rest.
     var limit = 12
+    var wraps = false
 
     @State private var showsAll = false
 
@@ -62,17 +63,19 @@ struct OutputBox: View {
                     .padding(.horizontal, 14)
                 Rule()
             }
-            Sideways {
-                Text(FileSpot.linked(shown))
-                    .type(.monoSmall)
-                    .foregroundStyle(isBad ? HG.bad : HG.ink)
-                    .tint(isBad ? HG.bad : HG.ink)
-                    .textSelection(.enabled)
-                    .fixedSize()
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
+            let output = Text(FileSpot.linked(shown))
+                .type(wraps ? .small : .monoSmall)
+                .foregroundStyle(isBad ? HG.bad : HG.ink)
+                .tint(isBad ? HG.bad : HG.ink)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: !wraps, vertical: true)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            if wraps {
+                output
+            } else {
+                Sideways { output }.defaultScrollAnchor(.leading)
             }
-            .defaultScrollAnchor(.leading)
         }
         .codeSurface()
         .accessibilityElement(children: .contain)

@@ -110,10 +110,6 @@ private struct TooLargeSheet: View {
 }
 
 extension AppState {
-    /// On the Mac, together with those that are still downloading.
-    var localModels: [ModelInfo] { modelsWork?.rows ?? models }
-    var chooserModels: [ModelInfo] { localModels + places.borrowedModels }
-
     /// Everything that is known about who could do the work.
     var chooserKnown: ModelChoices.Known {
         ModelChoices.Known(

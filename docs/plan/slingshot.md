@@ -42,6 +42,8 @@ Between two tasks nothing is asked of a model, so waiting costs nothing of anybo
 
 `POST /api/sessions/{id}/computer/front` with `{"app": "<id or empty>", "live": true}` turns the mode on for a session. It stays on over any number of messages until the same call with `{"app": null}`, until somebody stops everything, or until the session ends. Without `live` everything is as before: for one message. `GET /api/sessions/{id}/computer` says `"live": true|false`, and so does the state that goes to the apps.
 
+Slingshot never asks which app, site, folder or clipboard it may use, nor before it types. The person said so by opening it, and macOS asked for its own permissions once at the first start. It only asks before it sends, buys, deletes, publishes or gives access, as if "serious" was chosen for this Mac (`_AskInConversation.decide`). "Never" stays the person's own choice in Settings. Apps that are always closed stay closed. The owner on 2026-12-28: "Slingshot can't be constantly asking for permissions to use things. It should be one time when I start the app".
+
 In a live session the app that is in front when a message arrives counts as pointed at, for that message, as today for the shortcut. The helper asks the hands which one it is, so the app has to send nothing again.
 
 Only while live, an unfamiliar control in that app can be used without asking if nothing else is at stake. See [what the judge gets](computer.md#what-the-judge-gets). A photo preset is an edit. Sending, buying, deleting, publishing and giving access still follow the person's choice of when to ask. Passwords stay with the person.

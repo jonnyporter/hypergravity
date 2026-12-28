@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import SwiftUI
 import Testing
 import UniformTypeIdentifiers
 @testable import Shared
@@ -43,6 +44,35 @@ import UniformTypeIdentifiers
         #expect(files == [nil, nil])
         let folders = try FileManager.default.contentsOfDirectory(at: place, includingPropertiesForKeys: nil)
         for folder in folders { #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty) }
+        #expect(folders.isEmpty)
+    }
+
+    @Test func theTappedPictureOpensOrNoneOfThemDoes() throws {
+        let place = room(), one = picture(40, 30), two = picture(30, 40)
+        defer { try? FileManager.default.removeItem(at: place) }
+        let sources: [PictureSource] = [.data(one), .dataURL("broken"), .data(two)]
+        #expect(PicturePreview(sources, index: 1, in: place) == nil)
+        #expect(PicturePreview(sources, index: 3, in: place) == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: place.path).isEmpty)
+        do {
+            let preview = try #require(PicturePreview(sources, index: 2, in: place))
+            #expect(preview.files.count == 2)
+            #expect(preview.selected == preview.files.last)
+            #expect(try Data(contentsOf: preview.selected) == two)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: place.path).isEmpty)
+    }
+
+    @Test @MainActor func removingOneCopyKeepsTheOthersInOrder() {
+        var pictures = ["same", "different", "same"]
+        let row = DraftPictures(pictures: Binding { pictures } set: { pictures = $0 })
+        row.remove("same", at: 2)
+        #expect(pictures == ["same", "different"])
+        row.remove("same", at: 2)
+        row.remove("same", at: 1)
+        #expect(pictures == ["same", "different"])
+        row.remove("same", at: 0)
+        #expect(pictures == ["different"])
     }
 
     @Test func keepsItsShape() {

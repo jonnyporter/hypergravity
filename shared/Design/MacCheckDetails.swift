@@ -39,7 +39,7 @@ struct MacCheckDetails: View {
                         }
                     }
                 }
-                if facts.locked != nil {
+                if facts.allClear && notice == nil {
                     Text(ScreenWords.good).type(.small).foregroundStyle(HG.muted)
                 }
             } else {
@@ -75,6 +75,8 @@ struct MacCheckActions: View {
                 } else if facts.canPrepare {
                     Button(preparing ? ScreenWords.preparing : ScreenWords.prepare, action: prepare)
                         .buttonStyle(.pill(first == nil ? .filled : .outlined)).disabled(preparing)
+                } else if facts.offersRetry {
+                    Button(ScreenWords.retry, action: refresh).buttonStyle(.pill(first == nil ? .filled : .outlined))
                 }
             } else if retry {
                 Button(ScreenWords.retry, action: refresh).buttonStyle(.pill())

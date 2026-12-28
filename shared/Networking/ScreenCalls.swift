@@ -21,6 +21,13 @@ struct MacFacts: Decodable, Sendable {
         locked == false && recording == true && (mode == "see" || mode == "control")
     }
 
+    var offersRetry: Bool { !canSee && !canPrepare && locked != true }
+
+    var allClear: Bool {
+        canSee && hint == nil && waiting?.isEmpty == true && question == false &&
+            battery == false && lidClosed == false && lowDisk == false
+    }
+
     var canControl: Bool { canSee && accessibility == true && mode == "control" }
 
     var canPrepare: Bool { locked == false && prepared != true }

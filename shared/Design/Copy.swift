@@ -981,6 +981,7 @@ enum Copy {
         static var recent: String { tr("Chooser.recent", "Recent") }  // words: draft
         /// Where: above the models of an agent. How much of its plan is left. Longest: 14.
         static func left(_ percent: Int) -> String { tr("Chooser.left", "{1}% left", "\(CountWords.number(percent))") }  // words: draft
+        static func borrowFrom(_ name: String) -> String { tr("Chooser.borrowFrom", "Models from {1}. Your session stays on your Mac.", name) } // words: draft
         /// When: the agent has not said how much of its plan is used. Longest: 34.
         static var limitUnknown: String { tr("Chooser.limitUnknown", "Plan usage not reported") }  // words: draft
         /// Where: above the models on this Mac. `memory` is "26 GB". Longest without it: 24.
@@ -4225,6 +4226,9 @@ enum Copy {
     // MARK: - The voice that reads aloud
 
     enum Voices {
+        static var untilReady: String { tr("Voices.untilReady", "You can try voices now. The system voice reads until the download finishes.") } // words: draft
+        static var update: String { tr("Voices.update", "Update Hypergravity on your Mac to choose a voice.") } // words: draft
+        static var sampleFailed: String { tr("Voices.sampleFailed", "Couldn’t play the sample. Tap the voice to try again.") } // words: draft
         // words: draft
         /// Where: name of the settings page and of the row that leads there. Longest: 16.
         static var title: String { tr("Voices.title", "Voice") }
@@ -4572,6 +4576,7 @@ enum Copy {
         // words: draft
         static var title: String { tr("Places.title", "Places") }
         // words: draft
+        static var addOnMac: String { tr("Places.addOnMac", "On your Mac, open Settings, then Other computers to add one.") } // words: draft
         static var addPlace: String { tr("Places.addPlace", "Add place") }
         // words: draft
         static var computersHeading: String { tr("Places.computersHeading", "Computers") }
@@ -5453,6 +5458,7 @@ enum Copy {
         static var needsUpdate: String { tr("Slingshot.needsUpdate", "Update the helper to use live Slingshot.") } // words: draft
         static var choose: String { tr("Slingshot.choose", "Choose on the card to continue.") } // words: draft
         static var type: String { tr("Slingshot.type", "Type a message") } // words: draft
+        static var draft: String { tr("Slingshot.draft", "Draft only") } // words: draft
         static var you: String { tr("Slingshot.you", "You") } // words: draft
         static var working: String { tr("Slingshot.working", "Working") } // words: draft
         static var readAloud: String { tr("Slingshot.readAloud", "Read Slingshot answers aloud") } // words: draft
@@ -7823,22 +7829,18 @@ enum PlacesScreenState {
 
     static func computerSubtitle(for place: PlaceInfo) -> String? {
         guard !place.isLocal else { return nil }
-        if place.state == .checking {
-            return Copy.Places.checkingComputer
+        if !place.isReady, place.state != .helperMissing, let label = place.state.label {
+            return label == place.routeSummary ? nil : label
         }
         var parts: [String] = []
         if place.kind == .ssh, let version = place.helperVersion, !version.isEmpty {
             parts.append("\(Copy.Places.helperPrefix) \(version)")
         } else if place.state == .helperMissing {
             parts.append(Copy.Places.helperMissing)
-        } else if place.state == .offline {
-            parts.append(Copy.Places.offline)
-        } else if place.state == .needsRemoval {
-            parts.append(Copy.Places.needsRemoval)
         }
 
-        let loadedModels = place.models.filter(\.isLoaded).map { "\($0.name) \(Copy.Places.modelLoaded)" }
-        let readyAgents = place.agents.filter { $0.state == .ready }.map { "\($0.displayName) ready" } // words: draft
+        let loadedModels = place.models.filter { place.isReady && $0.isLoaded }.map { "\($0.name) \(Copy.Places.modelLoaded)" }
+        let readyAgents = place.agents.filter { place.isReady && $0.state == .ready }.map { "\($0.displayName) ready" } // words: draft
         let missingItems = place.missing.filter { !$0.isEmpty }
 
         if place.kind == .ssh {

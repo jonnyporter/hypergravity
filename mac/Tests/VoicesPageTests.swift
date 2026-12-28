@@ -43,6 +43,18 @@ final class VoicesPageTests: XCTestCase {
             voices.connect(MadeUp(state))
             await voices.look()
             XCTAssertEqual(voices.now, state)
+            for phone in [true, false] {
+                try drawPage("voices-" + name, phone: phone) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            VoicesPage(voices: voices)
+                            VoicesFoot(voices: voices).padding(.top, 26)
+                        }.padding(20)
+                    }
+                    .frame(width: phone ? nil : 563, height: phone ? nil : 560)
+                    .background(HG.background)
+                }
+            }
             for (width, height) in [(560, 560), (393, 760)] {
                 let page = VStack(alignment: .leading, spacing: 0) {
                     VoicesPage(voices: voices)

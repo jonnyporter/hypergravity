@@ -8,6 +8,9 @@ enum AccessItem: String, CaseIterable, Sendable {
 
 struct AccessReport: Codable, Equatable, Sendable {
     var states: [String: Bool] = [:]
+    /// A refusal can change where the button leads on this device. It stays here.
+    var settings: Set<AccessItem> = []
+    enum CodingKeys: CodingKey { case states }
 
     subscript(_ item: AccessItem) -> Bool {
         get { states[item.rawValue] == true }
@@ -82,6 +85,8 @@ final class SamplePermissions: PermissionSource {
     func ask(_ item: AccessItem) async {
         asked.append(item)
         report[item] = !denied.contains(item)
+        if denied.contains(item) { report.settings.insert(item) }
+        else { report.settings.remove(item) }
     }
 }
 
@@ -122,8 +127,9 @@ final class PermissionGuide {
 
     func reopen() { if let waiting { source.reopen(waiting) } }
 
-    func skip() {
-        if let step = remaining.first { passed.formUnion(step) }
+    func skip(_ shown: [AccessItem]? = nil) {
+        guard let step = remaining.first, shown == nil || shown == step else { return }
+        passed.formUnion(step)
         cancel()
     }
 
@@ -140,8 +146,14 @@ final class PermissionGuide {
         busy = true
         revision += 1
         job = Task {
+            var openedSettings = false
             for item in items where report.listed.contains(item) && !report[item] {
                 guard !Task.isCancelled else { return }
+                // Reopening Settings twice would cover the first pane.
+                if report.settings.contains(item) {
+                    if openedSettings { continue }
+                    openedSettings = true
+                }
                 await source.ask(item)
             }
             guard !Task.isCancelled else { return }

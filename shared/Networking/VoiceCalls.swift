@@ -28,6 +28,7 @@ struct VoicesNow: Decodable, Equatable, Sendable {
 
     /// Whether the Mac reads aloud, and not each device with its own voice.
     var readsAloud: Bool { state == .ready && !voice.isEmpty }
+    var readingVoice: String { readsAloud ? chosen?.name ?? Copy.Voices.system : Copy.Voices.system }
     var chosen: Voice? { voices.first { $0.id == voice } }
 
     enum CodingKeys: String, CodingKey {

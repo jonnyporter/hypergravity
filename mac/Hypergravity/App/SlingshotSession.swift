@@ -84,7 +84,7 @@ final class SlingshotSession {
     var problem: String?
     @ObservationIgnored var attached: (String) -> Void = { _ in }
     @ObservationIgnored var willSend: () -> Void = {}
-    @ObservationIgnored var unsent: (String) -> Void = { _ in }
+    @ObservationIgnored var unsent: (_ words: String, _ typed: Bool) -> Void = { _, _ in }
     @ObservationIgnored private var before: String?
     @ObservationIgnored private var turns: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var starting: UUID?
@@ -146,7 +146,7 @@ final class SlingshotSession {
                     guard generation == ticket else { return }
                     guard granted else {
                         problem = Copy.Slingshot.needsUpdate
-                        unsent(request.text)
+                        unsent(request.text, speech == nil)
                         _ = try? await service.front(id, app: nil)
                         return
                     }
@@ -157,7 +157,7 @@ final class SlingshotSession {
             } catch {
                 guard generation == ticket else { return }
                 problem = error.localizedDescription
-                unsent(request.text)
+                unsent(request.text, speech == nil)
                 if let starting {
                     self.starting = nil
                     await service.cancelStart(starting)

@@ -227,6 +227,23 @@ async def test_somebody_chose_to_be_asked_less(
     assert not session.computer.allowed.grants()
 
 
+async def test_slingshot_only_asks_before_what_cannot_be_taken_back(begin: Any, stage: Stage) -> None:
+    write = lambda told: ("app_write", {"thing": told.number('field "Email"'), "text": "jane@example.com"})  # noqa: E731
+    session = await begin(ScriptedModel(LOOK, write, SEND, "Done.", LOOK, "Done."), agent_mode="auto")
+    session.computer.take_over(session.id, "", live=True)
+    await session.says("Send it")
+    assert json.loads((await session.question())["arguments_json"])["stakes"] == ["sends"] and not stage.did("sent")
+    await session.answers("approve")
+    assert await session.done() == "completed" and stage.did("sent")
+    assert len(session.of("approval_required")) == 1 and not session.computer.allowed.grants()
+    # The mode is over, and with it what it was allowed to do.
+    session.computer.take_over(session.id, None)
+    await session.says("Look again")
+    assert json.loads((await session.question())["arguments_json"])["kind"] == "app"
+    await session.answers("reject")
+    assert await session.done() == "completed"
+
+
 async def test_a_rule_asks_whatever_was_chosen(begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
     session = await begin(ScriptedModel(LOOK, "Done."), agent_mode="auto")
     session.computer.ask("never")

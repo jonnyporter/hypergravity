@@ -330,6 +330,37 @@ final class SlingshotTests: XCTestCase {
         sling.stop()
     }
 
+    func testFailureWhileTypingKeepsBothDraftsUntilStop() async throws {
+        for live in [false, true] {
+            let helper = Helper()
+            helper.startsLive = live
+            helper.fail = true
+            let sling = try make(TestMicrophone(), helper, listen: false)
+            helper.pauseCreation = { [weak sling] in sling?.text = "Correction" }
+            sling.text = "First"
+            sling.submit()
+            await sling.session.settled()
+            XCTAssertEqual(sling.text, "Correction")
+            XCTAssertEqual(sling.drafts, ["First"])
+            let operations = helper.operations
+            sling.openDraft("First")
+            XCTAssertEqual(sling.text, "First")
+            XCTAssertEqual(sling.drafts, ["Correction"])
+            sling.openDraft("Correction")
+            XCTAssertEqual(sling.text, "Correction")
+            XCTAssertEqual(sling.drafts, ["First"])
+            XCTAssertEqual(helper.operations, operations)
+            if !live {
+                sling.dismissDraft("First")
+                XCTAssertTrue(sling.drafts.isEmpty)
+                XCTAssertEqual(sling.text, "Correction")
+            }
+            sling.stop()
+            await sling.session.settled()
+            XCTAssertTrue(sling.drafts.isEmpty && sling.text.isEmpty)
+        }
+    }
+
     func testNoLateMessageOnStopDuringStart() async throws {
         for atGrant in [true, false] {
             let helper = Helper()
@@ -414,6 +445,29 @@ final class SlingshotTests: XCTestCase {
                 XCTAssertNil(Slingshot.spokenDecision(text, question: question, language: "en"))
             }
         }
+    }
+
+    func testAgentSetupAndAnUnsentDraft() throws {
+        let sling = try make(TestMicrophone(), Helper(), listen: false)
+        defer { sling.stop() }
+        let loading = ModelInfo(id: "local", displayName: "Harbor", state: .loading)
+        XCTAssertNil(sling.setup)
+        sling.app.setOverviewForTesting(models: [], agents: [])
+        XCTAssertEqual(sling.setup, .choose)
+        sling.app.setOverviewForTesting(models: [loading], agents: [])
+        XCTAssertEqual(sling.setup, .loading(loading))
+        sling.app.setOverviewForTesting(models: [ModelInfo(id: "local", displayName: "Harbor", loaded: true)], agents: [])
+        XCTAssertNil(sling.setup)
+        sling.text = "  "
+        XCTAssertFalse(sling.canSend)
+        sling.text = "Check the amount"
+        XCTAssertTrue(sling.canSend)
+        sling.show(nil, question: ApprovalRequest(id: "1", sessionID: "room", toolCallID: "2",
+                   toolName: "app_press", summary: "Send?", argumentsJSON: "{}"))
+        XCTAssertFalse(sling.canSend)
+        sling.submit()
+        XCTAssertEqual(sling.text, "Check the amount")
+        XCTAssertFalse(sling.session.sending)
     }
 
     func testPreferencesAndStopKeys() throws {
@@ -509,6 +563,7 @@ extension SlingshotTests {
         _ = NSApplication.shared
         let sling = try make(TestMicrophone(), Helper(), listen: false)
         let screen = NSRect(x: 0, y: 0, width: 360, height: 380)
+        sling.app.setOverviewForTesting(models: [], agents: [AgentInfo(id: "codex", name: "Codex", state: .ready)])
         sling.size(in: screen)
         sling.show(nil, messages: (0..<80).map { index in
             ChatMessage(id: String(index), sessionID: "panel", role: .assistant, content: "Line \(index)")
@@ -540,7 +595,7 @@ extension SlingshotTests {
             for child in item.accessibilityChildren?() ?? [] { visit(child as AnyObject) }
         }
         for item in host.view.accessibilityChildrenInNavigationOrder() ?? [] { visit(item) }
-        for name in [Copy.Slingshot.stop, Copy.Slingshot.micOn] {
+        for name in [Copy.Slingshot.stop, Copy.Slingshot.micOn, Copy.Box.worker] {
             let frame = try XCTUnwrap(buttons[name], name)
             XCTAssertGreaterThanOrEqual(frame.height, 44)
             XCTAssertGreaterThanOrEqual(frame.width, 44)
@@ -590,6 +645,71 @@ extension SlingshotTests {
         for point in [NSPoint.zero, NSPoint(x: 600, y: 600), NSPoint(x: -800, y: -400)] {
             let origin = Slingshot.fit(point, size: size, in: screen)
             XCTAssertTrue(screen.contains(NSRect(origin: origin, size: size)))
+        }
+    }
+
+    func testPanelWhenStarting() async throws {
+        guard let path = ProcessInfo.processInfo.environment["X_SLINGSHOT_PANELS"] else { return }
+        try PictureBookTests.registerFonts()
+        let disk = try OpeningDisk()
+        BlackHoleView.bookPicture = { _, size in
+            do { return try disk.picture(Int(size * 2)).resizable() }
+            catch { XCTFail(String(describing: error)); return Image(systemName: "xmark") }
+        }
+        defer { BlackHoleView.bookPicture = nil }
+        let model = ModelInfo(id: "local", displayName: "Harbor 14B", state: .loading, progress: 0.42)
+        let agent = AgentInfo(id: "codex", name: "Codex", state: .ready)
+        for large in [false, true] {
+            for state in ["empty", "loading", "denied", "ready", "reply", "settings", "drafts"] {
+                let mic = TestMicrophone()
+                if state == "denied" { mic.error = .microphoneDenied }
+                let helper = Helper()
+                let sling = try make(mic, helper, listen: state == "denied")
+                defer { sling.stop() }
+                sling.app.setOverviewForTesting(models: state == "loading" ? [model] : [],
+                    agents: ["empty", "loading"].contains(state) ? [] : [agent])
+                if state == "denied" {
+                    for _ in 0..<100 where sling.ear.error == nil { try await Task.sleep(for: .milliseconds(5)) }
+                    sling.session.problem = "Couldn’t start the session. Try again."
+                }
+                if state == "reply" {
+                    let reply = String(repeating: "TrackingNumber", count: 90) + "\nThe last receipt arrived."
+                    sling.show(nil, messages: [ChatMessage(id: "1", sessionID: "room", role: .assistant, content: reply)])
+                }
+                if state == "drafts" {
+                    helper.fail = true
+                    helper.startsLive = true
+                    helper.pauseCreation = { [weak sling] in sling?.text = "Use the later date" }
+                    sling.text = "Look up the calendar invite."
+                    sling.submit()
+                    await sling.session.settled()
+                    XCTAssertEqual(sling.text, "Use the later date")
+                }
+                sling.app.preferences.hasSlingshot = true
+                let page = Group {
+                    if state == "settings" {
+                        SlingshotSettings().padding(28).frame(width: 609).background(HG.background)
+                    } else {
+                        SlingshotView(sling: sling)
+                    }
+                }.environment(sling.app).environment(sling.window).environment(\.colorScheme, .dark).environment(\.displayScale, 2)
+                    .dynamicTypeSize(large ? .accessibility5 : .large)
+                let view = NSHostingView(rootView: page)
+                view.appearance = NSAppearance(named: .darkAqua)
+                view.frame.size = view.fittingSize
+                view.layoutSubtreeIfNeeded()
+                if state == "drafts" {
+                    // The text field reports its wrapped height after layout.
+                    try await Task.sleep(for: .milliseconds(40))
+                    view.frame.size = view.fittingSize
+                    view.layoutSubtreeIfNeeded()
+                }
+                let image = try draw(view)
+                XCTAssertLessThanOrEqual(image.pixelsHigh, 1120)
+                let name = state + (large ? "-large" : "") + ".png"
+                let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                try data.write(to: URL(fileURLWithPath: path).appending(path: name))
+            }
         }
     }
 

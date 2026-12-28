@@ -21954,6 +21954,17 @@
         }
       }
     },
+    "Places.addOnMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On your Mac, open Settings, then Other computers to add one."
+          }
+        }
+      }
+    },
     "Places.addPlace": {
       "extractionState": "manual",
       "localizations": {
@@ -55350,6 +55361,17 @@
         }
       }
     },
+    "Chooser.borrowFrom": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Models from {1}. Your session stays on your Mac."
+          }
+        }
+      }
+    },
     "Chooser.limitUnknown": {
       "extractionState": "manual",
       "localizations": {
@@ -56835,6 +56857,39 @@
         }
       }
     },
+    "Voices.untilReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can try voices now. The system voice reads until the download finishes."
+          }
+        }
+      }
+    },
+    "Voices.update": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Hypergravity on your Mac to choose a voice."
+          }
+        }
+      }
+    },
+    "Voices.sampleFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t play the sample. Tap the voice to try again."
+          }
+        }
+      }
+    },
     "Voices.title": {
       "extractionState": "manual",
       "localizations": {
@@ -57568,6 +57623,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Type a message"
+          }
+        }
+      }
+    },
+    "Slingshot.draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft only"
           }
         }
       }
