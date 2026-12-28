@@ -8,6 +8,7 @@ struct SettingsScreen: View {
 
     @AppStorage(NextPrompt.key) private var suggests = true
     @State private var showsWidgets = false
+    @State private var showsPermissions = false
     @State private var showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
     @State private var apps: ComputerAbout?
 
@@ -24,6 +25,10 @@ struct SettingsScreen: View {
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
                     link(appState.connectionConfig?.macName ?? Copy.Screen.labelYourMac, connectionNote, to: .connection)
+                    Button { showsPermissions = true } label: {
+                        LinkRowLabel(title: Copy.Permissions.title)
+                    }
+                    .buttonStyle(.row)
                     if let apps, apps.isThere, let isOn = apps.isOn {
                         link(Copy.Computer.pageName, isOn ? (apps.asks?.now ?? Copy.Computer.nowOn) : Copy.Computer.nowOff, to: .appsHere)
                     }
@@ -104,6 +109,9 @@ struct SettingsScreen: View {
             if !isShowing {
                 showTitlesLocked = GlanceSnapshotStore().showTitlesLocked
             }
+        }
+        .sheet(isPresented: $showsPermissions) {
+            PhonePermissionSheet(app: appState, review: true)
         }
         .fullScreenCover(isPresented: $showsWidgets) {
             GlanceWidgetsScreen(showsPrivacyToggle: true)

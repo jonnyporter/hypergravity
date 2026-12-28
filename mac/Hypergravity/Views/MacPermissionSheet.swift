@@ -23,6 +23,9 @@ struct PermissionSettings: View {
 
     var body: some View {
         PageScroll {
+            if !app.permissions.ready {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+            }
             PermissionRows(guide: app.permissions, stopKeepingAwake: {
                 app.preferences.awakeForPhone = false
                 app.updateKeepAwake()

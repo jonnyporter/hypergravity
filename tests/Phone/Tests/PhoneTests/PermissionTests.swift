@@ -3,6 +3,42 @@ import XCTest
 
 @MainActor
 final class PermissionTests: XCTestCase {
+    func testRefusalAndReturningFromSettings() async throws {
+        let system = SamplePermissions(phone: true)
+        system.denied = [.notifications]
+        let guide = PermissionGuide(system)
+        await guide.refresh()
+        let notifications = try XCTUnwrap(guide.remaining.first)
+        guide.allow(notifications, advance: true)
+        await guide.finishRequest()
+        guide.skip(notifications)
+        XCTAssertEqual(guide.remaining.first, [.microphone, .speech])
+        XCTAssertEqual(AccessItem.notifications.action(in: guide.report), Copy.Permissions.settings)
+        XCTAssertEqual(AccessItem.disk.action(in: guide.report), Copy.Permissions.settings)
+        let wire = try JSONDecoder().decode(AccessReport.self, from: JSONEncoder().encode(guide.report))
+        XCTAssertTrue(wire.settings.isEmpty)
+        XCTAssertEqual(wire.states, guide.report.states)
+        system.denied.removeAll()
+        guide.allow([.notifications], advance: false)
+        await guide.finishRequest()
+        XCTAssertTrue(guide.report[.notifications])
+        XCTAssertEqual(guide.remaining.first, [.microphone, .speech])
+    }
+
+    func testTwoRefusedVoicePermissionsOpenSettingsOnlyOnce() async {
+        let system = SamplePermissions(phone: true)
+        system.report[.notifications] = true
+        system.report.settings = [.microphone, .speech]
+        system.denied = [.microphone, .speech]
+        let guide = PermissionGuide(system)
+        await guide.refresh()
+        guide.allow([.microphone, .speech], advance: true)
+        await guide.finishRequest()
+        XCTAssertEqual(system.asked, [.microphone])
+        XCTAssertEqual(guide.report.missing, [.microphone, .speech])
+        XCTAssertTrue(guide.remaining.isEmpty)
+    }
+
     func testOrderAndSingleRequests() async {
         let system = SamplePermissions()
         system.report[.documents] = true

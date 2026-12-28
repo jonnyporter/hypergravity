@@ -38,8 +38,12 @@ extension AccessItem {
         case .microphone, .speech:
             (.dictate, Copy.Permissions.talk, Copy.Permissions.voiceNote, Copy.Permissions.allow)
         case .disk:
-            (.lock, title, Copy.Permissions.diskNote, Copy.Permissions.allow)
+            (.lock, title, Copy.Permissions.diskNote, Copy.Permissions.settings)
         }
+    }
+
+    func action(in report: AccessReport) -> String {
+        report.settings.contains(self) ? Copy.Permissions.settings : page.3
     }
 }
 
@@ -100,8 +104,8 @@ struct PermissionRows: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(guide.report.listed.filter { only?.contains($0) ?? true }, id: \.self) { item in
                 HStack {
-                    Text(item.title).type(.small)
-                    Spacer()
+                    Text(item.title).type(.small).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
                     if item == .awake, guide.report[item], let stopKeepingAwake {
                         Button(Copy.Permissions.turnOff, action: stopKeepingAwake)
                             .buttonStyle(.plain).foregroundStyle(HG.muted)
@@ -110,14 +114,18 @@ struct PermissionRows: View {
                         IconView(.check, size: 18, color: HG.accent)
                             .accessibilityLabel(Copy.Permissions.allowed)
                     } else {
-                        Button(Copy.Permissions.allow) {
+                        let action = item.action(in: guide.report)
+                        Button {
                             interacted()
                             guide.allow([item], advance: false)
+                        } label: {
+                            Text(action).type(.label).multilineTextAlignment(.trailing)
+                                .frame(minWidth: 44, minHeight: rowHeight, alignment: .trailing)
+                                .contentShape(Rectangle())
                         }
-                            .buttonStyle(.plain).foregroundStyle(HG.accent)
-                            .frame(minHeight: rowHeight).contentShape(Rectangle())
-                            .accessibilityLabel(Copy.Permissions.allowItem(String(item.title)))
-                            .disabled(guide.busy)
+                        .buttonStyle(.plain).foregroundStyle(HG.accent)
+                        .accessibilityLabel(action == Copy.Permissions.allow ? Copy.Permissions.allowItem(item.title) : action)
+                        .disabled(guide.busy)
                     }
                 }
                 .frame(minHeight: rowHeight)
@@ -136,6 +144,7 @@ struct PermissionSheet: View {
     let guide: PermissionGuide
     var mac: AccessReport = AccessReport()
     var interacted: () -> Void = {}
+    var review = false
     let close: () -> Void
     private var appName: String { guide.waiting == .login ? Copy.Permissions.app : Copy.Permissions.hands }
     @AccessibilityFocusState private var focused: Bool
@@ -154,8 +163,10 @@ struct PermissionSheet: View {
                     VStack(spacing: 18) {
                         if !guide.ready {
                             ProgressView()
-                        } else if let step = guide.remaining.first, let first = step.first {
-                            let (icon, title, note, action) = first.page
+                        } else if !review, let step = guide.remaining.first, let first = step.first {
+                            let (icon, title, note, _) = first.page
+                            let action = step.contains(where: guide.report.settings.contains)
+                                ? Copy.Permissions.settings : first.page.3
                             IconView(icon, size: 48, color: HG.accent).accessibilityHidden(true)
                             heading(title)
                             if guide.waiting != nil {
@@ -182,7 +193,7 @@ struct PermissionSheet: View {
                             heading(Copy.Permissions.title)
                             PermissionRows(guide: guide, interacted: interacted)
                             MacPermissionNote(report: mac, interacted: interacted)
-                            Button(Copy.Permissions.begin, action: finish)
+                            Button(review ? Copy.Screen.labelDone : Copy.Permissions.begin, action: finish)
                                 .buttonStyle(.pill(height: 44, fillsWidth: false))
                                 .keyboardShortcut(.defaultAction)
                         }
@@ -190,7 +201,7 @@ struct PermissionSheet: View {
                     .padding(.horizontal, 30).padding(.bottom, 30)
                     .frame(maxWidth: .infinity, minHeight: space.size.height)
                 }
-                .id(guide.remaining.first)
+                .id(review ? nil : guide.remaining.first)
             }
         }
         .background(HG.background).foregroundStyle(HG.ink)
@@ -216,9 +227,11 @@ struct PermissionSheet: View {
         }
             .buttonStyle(.pill(height: 44, fillsWidth: false))
             .keyboardShortcut(.defaultAction).disabled(guide.busy && guide.waiting == nil)
-        Button(Copy.Permissions.skip) {
+        Button {
             interacted()
-            guide.skip()
+            guide.skip(step)
+        } label: {
+            Text(Copy.Permissions.skip).type(.small).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
             .buttonStyle(.plain).foregroundStyle(HG.muted).keyboardShortcut(.cancelAction)
     }

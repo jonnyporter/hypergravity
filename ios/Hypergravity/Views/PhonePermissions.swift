@@ -22,29 +22,52 @@ private struct PhonePermissions: PermissionSource {
 struct PhonePermissionOffer: ViewModifier {
     @EnvironmentObject private var app: AppState
     @AppStorage("OfferedPermissions") private var offered = false
-    @State private var guide: PermissionGuide?
-    @State private var report = AccessReport()
+    @State private var showing = false
 
     func body(content: Content) -> some View {
         content
             .onChange(of: app.isPaired, initial: true) { _, paired in
-                guard paired else { guide = nil; return }
+                guard paired else { showing = false; return }
                 #if !HG_TESTING
                 guard !offered else { return }
-                guide = PermissionGuide(PhonePermissions(app: app))
+                showing = true
                 #endif
             }
-            .sheet(isPresented: Binding(get: { guide != nil }, set: { if !$0 { offered = true; guide = nil } })) {
-                if let guide {
-                    PermissionSheet(guide: guide, mac: report, interacted: { offered = true }) { self.guide = nil }
-                        .task { await guide.refresh() }
-                        .task(id: "\(app.networkGeneration)-\(guide.ready && guide.remaining.isEmpty)") {
-                            report = (try? await app.apiClient?.macPermissions()) ?? AccessReport()
-                        }
-                        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-                            Task { await guide.refresh() }
-                        }
-                }
+            .sheet(isPresented: $showing, onDismiss: { offered = true }) {
+                PhonePermissionSheet(app: app, review: false, interacted: { offered = true })
+            }
+    }
+}
+
+struct PhonePermissionSheet: View {
+    @ObservedObject var app: AppState
+    let review: Bool
+    let interacted: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var guide: PermissionGuide
+    @State private var report = AccessReport()
+
+    init(app: AppState, review: Bool, interacted: @escaping () -> Void = {}) {
+        self.app = app
+        self.review = review
+        self.interacted = interacted
+        #if HG_TESTING
+        _guide = State(initialValue: PermissionGuide(SamplePermissions(phone: true)))
+        #else
+        _guide = State(initialValue: PermissionGuide(PhonePermissions(app: app)))
+        #endif
+    }
+
+    var body: some View {
+        PermissionSheet(guide: guide, mac: report, interacted: interacted, review: review) { dismiss() }
+            .task { await guide.refresh() }
+            .task(id: "\(app.networkGeneration)-\(review || guide.remaining.isEmpty)") {
+                guard review || guide.remaining.isEmpty else { return }
+                let next = try? await app.apiClient?.macPermissions()
+                if !Task.isCancelled { report = next ?? AccessReport() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                Task { await guide.refresh() }
             }
     }
 }

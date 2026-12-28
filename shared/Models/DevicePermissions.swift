@@ -11,11 +11,16 @@ struct DevicePermissions {
         var report = AccessReport()
         let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         report[.notifications] = status == .authorized || status == .provisional
+        if status == .denied { report.settings.insert(.notifications) }
         #if os(macOS)
         guard AVCaptureDevice.default(for: .audio) != nil else { return report }
         #endif
-        report[.microphone] = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        report[.speech] = SFSpeechRecognizer.authorizationStatus() == .authorized
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        let speech = SFSpeechRecognizer.authorizationStatus()
+        report[.microphone] = mic == .authorized
+        report[.speech] = speech == .authorized
+        if mic == .denied || mic == .restricted { report.settings.insert(.microphone) }
+        if speech == .denied || speech == .restricted { report.settings.insert(.speech) }
         return report
     }
 

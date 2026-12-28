@@ -38,6 +38,7 @@ private final class MacPermissions: PermissionSource {
         guard let app else { return report }
         app.login.look()
         report[.login] = app.login.isOn
+        if app.login.state == .needsApproval { report.settings.insert(.login) }
         report[.awake] = app.preferences.awakeForPhone
         report[.network] = network
         report[.disk] = false
@@ -96,7 +97,7 @@ private final class MacPermissions: PermissionSource {
             network = await browse()
         case .login:
             if app.login.state == .off { app.login.set(true) }
-            if app.login.state == .needsApproval {
+            if !app.login.isOn {
                 app.login.openSettings()
             }
         case .awake:
