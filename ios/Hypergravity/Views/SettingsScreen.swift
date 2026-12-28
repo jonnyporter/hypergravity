@@ -131,7 +131,7 @@ struct SettingsScreen: View {
 
     private var voiceNote: String? {
         guard appState.isConnected, let voices = MacVoices.shared.now else { return nil }
-        return voices.chosen?.name ?? Copy.Voices.system
+        return voices.readingVoice
     }
 
     private var connectionNote: String {

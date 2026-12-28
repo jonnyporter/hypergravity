@@ -2,32 +2,33 @@ import SwiftUI
 import XCTest
 
 /// The real sheets, kept at their own size inside the window. No window is shown.
-extension PictureBookTests {
-    func drawPage<V: View>(_ name: String, phone: Bool, @ViewBuilder page: () -> V) throws {
-        guard let path = ProcessInfo.processInfo.environment["HG_NEW_PICTURES"] else { return }
-        let large = ProcessInfo.processInfo.environment["HG_BOOK_VARIANT"] == "large"
-        let sizes = phone ? [(320, 568), (390, 844)] : [(820, 640), (1440, 900)]
-        for (width, height) in sizes {
-            try autoreleasepool {
-                let content = page()
-                    .environment(\.colorScheme, .dark).environment(\.displayScale, 1)
-                    .dynamicTypeSize(large ? .accessibility5 : .large)
-                    .frame(width: CGFloat(width), height: CGFloat(height))
-                    .background(HG.raised)
-                let host = NSHostingView(rootView: content)
-                host.appearance = NSAppearance(named: .darkAqua)
-                host.frame = NSRect(x: 0, y: 0, width: width, height: height)
-                host.layoutSubtreeIfNeeded()
-                let image = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
-                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                    bytesPerRow: 0, bitsPerPixel: 0))
-                host.cacheDisplay(in: host.bounds, to: image)
-                let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
-                try data.write(to: URL(fileURLWithPath: path).appending(path: "\(name)-\(width).png"))
-            }
+@MainActor
+func drawPage<V: View>(_ name: String, phone: Bool, @ViewBuilder page: () -> V) throws {
+    guard let path = ProcessInfo.processInfo.environment["HG_NEW_PICTURES"] else { return }
+    let large = ProcessInfo.processInfo.environment["HG_BOOK_VARIANT"] == "large"
+    let sizes = phone ? [(320, 568), (390, 844)] : [(820, 640), (1440, 900)]
+    for (width, height) in sizes {
+        try autoreleasepool {
+            let content = page()
+                .environment(\.colorScheme, .dark).environment(\.displayScale, 1)
+                .dynamicTypeSize(large ? .accessibility5 : .large)
+                .frame(width: CGFloat(width), height: CGFloat(height))
+                .background(HG.raised)
+            let host = NSHostingView(rootView: content)
+            host.appearance = NSAppearance(named: .darkAqua)
+            host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+            host.layoutSubtreeIfNeeded()
+            let image = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0))
+            host.cacheDisplay(in: host.bounds, to: image)
+            let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            try data.write(to: URL(fileURLWithPath: path).appending(path: "\(name)-\(width).png"))
         }
     }
+}
 
+extension PictureBookTests {
     func testPermissionChoices() async throws {
         guard ProcessInfo.processInfo.environment["HG_NEW_PICTURES"] != nil else { return }
         try Self.registerFonts()

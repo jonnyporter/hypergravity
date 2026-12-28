@@ -138,6 +138,32 @@ struct MacVoicesTests {
         try await until { mac.now.voice == "" }
     }
 
+    @Test func twoTapsSettleInOrderDespiteASlowFirstSave() async throws {
+        let (voices, mac, _, _, _) = try await ready()
+        mac.delayFirstChoice = true
+        voices.choose("bf_emma")
+        try await until { mac.choosing }
+        voices.choose("am_puck")
+        await voices.look()
+        #expect(voices.now?.voice == "am_puck")
+        try await until { !voices.isSaving }
+        #expect(voices.now?.voice == "am_puck" && mac.now.voice == "am_puck")
+        #expect(mac.now.readingVoice == "Puck")
+        mac.now.state = .coming
+        #expect(mac.now.readingVoice == Copy.Voices.system)
+    }
+
+    @Test func aFailedSampleCanBeTriedAgain() async throws {
+        let (voices, mac, _, _, _) = try await ready()
+        mac.refusesSample = true
+        voices.choose("bf_emma")
+        try await until { voices.sampleFailed }
+        mac.refusesSample = false
+        voices.choose("bf_emma")
+        try await until { voices.sampling == nil }
+        #expect(!voices.sampleFailed)
+    }
+
     @Test func aRefusalSaysWhyAndShowsWhatIsTrue() async throws {
         let (voices, mac, _, _, _) = try await ready()
         mac.now.state = .missing
@@ -159,6 +185,10 @@ struct MacVoicesTests {
         voices.connect(mac)
         #expect(await voices.readsAloud() == false)
         #expect(voices.now == nil && !voices.isOffering)
+        #expect(voices.problem == Copy.Voices.update)
+        voices.connect(nil)
+        await voices.look()
+        #expect(voices.problem == Copy.Screen.labelNotConnected)
     }
 
     // MARK: - Stand-ins
@@ -222,6 +252,9 @@ private final class MadeUpMac: VoicesHelper, @unchecked Sendable {
     var asked = 0
     var failsAfter = Int.max
     var refuses: APIError?
+    var delayFirstChoice = false
+    var choosing = false
+    var refusesSample = false
 
     init() {
         let voice = { (id: String, name: String, english: String, person: String) in
@@ -248,6 +281,11 @@ private final class MadeUpMac: VoicesHelper, @unchecked Sendable {
     }
 
     @MainActor func chooseVoice(_ id: String, speed: Double) async throws -> VoicesNow {
+        if delayFirstChoice {
+            delayFirstChoice = false
+            choosing = true
+            try await Task.sleep(for: .milliseconds(60))
+        }
         now.voice = id
         now.speed = speed
         return try answer()
@@ -260,7 +298,10 @@ private final class MadeUpMac: VoicesHelper, @unchecked Sendable {
 
     @MainActor func stopVoiceDownload() async throws -> VoicesNow { try answer() }
     @MainActor func removeVoices() async throws -> VoicesNow { try answer() }
-    @MainActor func fetchVoiceSample(_ id: String) async throws -> Data { Data(id.utf8) }
+    @MainActor func fetchVoiceSample(_ id: String) async throws -> Data {
+        if refusesSample { throw APIError.notConfigured }
+        return Data(id.utf8)
+    }
 
     @MainActor func speak(_ text: String, small: Bool, patience: TimeInterval) async throws -> Data {
         asked += 1

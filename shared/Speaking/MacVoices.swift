@@ -11,6 +11,9 @@ final class MacVoices {
     private(set) var problem: String?
     /// The voice that somebody tapped and hears right now.
     private(set) var sampling: String?
+    private(set) var sampleFailed = false
+    private var saving: Task<Void, Never>?
+    var isSaving: Bool { saving != nil }
 
     @ObservationIgnored private var helper: (any VoicesHelper)?
     /// Whether the Mac answers at the moment. Without it each device reads with its own voice.
@@ -35,6 +38,8 @@ final class MacVoices {
             Task { await look() }
             return
         }
+        saving?.cancel()
+        saving = nil
         self.helper = helper
         changes += 1
         now = nil
@@ -71,7 +76,8 @@ final class MacVoices {
     // MARK: - The page
 
     func look(patience: TimeInterval = 10) async {
-        guard let helper else { return }
+        guard let helper else { problem = Copy.Screen.labelNotConnected; return }
+        guard !isSaving else { return }
         let before = changes
         do {
             let answer = try await helper.fetchVoices(patience: patience)
@@ -80,7 +86,7 @@ final class MacVoices {
             problem = nil
         } catch {
             guard before == changes, now == nil, !Task.isCancelled else { return }
-            problem = error.localizedDescription
+            problem = (error as? APIError)?.isMissingRoute == true ? Copy.Voices.update : error.localizedDescription
         }
     }
 
@@ -111,14 +117,21 @@ final class MacVoices {
         changes += 1
         let mine = changes
         problem = nil
-        Task {
+        // The last tap should win on the Mac as well as on this screen.
+        let earlier = saving
+        saving = Task {
+            await earlier?.value
+            guard !Task.isCancelled, helper === self.helper else { return }
             do {
                 let answer = try await call(helper)
-                if mine == changes { now = answer }
+                guard mine == changes else { return }
+                saving = nil
+                now = answer
             } catch {
                 guard mine == changes else { return }
+                saving = nil
                 await look()
-                problem = error.localizedDescription
+                if mine == changes && !error.isCancellation { problem = error.localizedDescription }
             }
         }
     }
@@ -132,16 +145,22 @@ final class MacVoices {
         sampling = id
         sample = Task {
             defer { if !Task.isCancelled { sampling = nil } }
-            guard let sound = try? await helper.fetchVoiceSample(id), !Task.isCancelled else { return }
-            #if os(iOS)
-            guard SharedAudioSession.activateForPlayback() else { return }
-            defer { if !Task.isCancelled { SharedAudioSession.deactivate(owner: .speechOutput) } }
-            #endif
-            try? await player.play(sound, speed: speed)
+            do {
+                let sound = try await helper.fetchVoiceSample(id)
+                guard !Task.isCancelled else { return }
+                #if os(iOS)
+                guard SharedAudioSession.activateForPlayback() else { sampleFailed = true; return }
+                defer { if !Task.isCancelled { SharedAudioSession.deactivate(owner: .speechOutput) } }
+                #endif
+                try await player.play(sound, speed: speed)
+            } catch {
+                if !Task.isCancelled && !error.isCancellation { sampleFailed = true }
+            }
         }
     }
 
     func stopSample() {
+        sampleFailed = false
         sample?.cancel()
         sample = nil
         guard sampling != nil else { return }

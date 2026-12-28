@@ -981,8 +981,8 @@ enum Copy {
         static var recent: String { tr("Chooser.recent", "Recent") }  // words: draft
         /// Where: above the models of an agent. How much of its plan is left. Longest: 14.
         static func left(_ percent: Int) -> String { tr("Chooser.left", "{1}% left", "\(CountWords.number(percent))") }  // words: draft
+        static func borrowFrom(_ name: String) -> String { tr("Chooser.borrowFrom", "Models from {1}. Your session stays on your Mac.", name) } // words: draft
         /// When: the agent has not said how much of its plan is used. Longest: 34.
-        static func borrowFrom(_ name: String) -> String { tr("Chooser.borrowFrom", "The model runs on {1}. Your session stays on this Mac.", name) } // words: draft
         static var limitUnknown: String { tr("Chooser.limitUnknown", "Plan usage not reported") }  // words: draft
         /// Where: above the models on this Mac. `memory` is "26 GB". Longest without it: 24.
         static func roomForModels(_ memory: String) -> String { tr("Chooser.roomForModels", "{1} of memory for models", "\(memory)") }  // words: draft
@@ -4226,6 +4226,9 @@ enum Copy {
     // MARK: - The voice that reads aloud
 
     enum Voices {
+        static var untilReady: String { tr("Voices.untilReady", "You can try voices now. The system voice reads until the download finishes.") } // words: draft
+        static var update: String { tr("Voices.update", "Update Hypergravity on your Mac to choose a voice.") } // words: draft
+        static var sampleFailed: String { tr("Voices.sampleFailed", "Couldn’t play the sample. Tap the voice to try again.") } // words: draft
         // words: draft
         /// Where: name of the settings page and of the row that leads there. Longest: 16.
         static var title: String { tr("Voices.title", "Voice") }

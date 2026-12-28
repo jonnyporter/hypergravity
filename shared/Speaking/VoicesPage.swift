@@ -10,7 +10,8 @@ struct VoicesPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(Copy.Voices.note).type(Sized.note).foregroundStyle(HG.muted)
+            let downloading = voices.now?.state == .missing || voices.now?.state == .coming
+            Text(downloading ? Copy.Voices.untilReady : Copy.Voices.note).type(Sized.note).foregroundStyle(HG.muted)
                 .fixedSize(horizontal: false, vertical: true).padding(.bottom, 18)
             if let now = voices.now {
                 let columns = typeSize.isAccessibilitySize
@@ -88,6 +89,11 @@ struct VoicesFoot: View {
         VStack(alignment: .leading, spacing: 8) {
             if let problem = voices.problem {
                 WorkProblem(text: problem)
+                if voices.now == nil && problem != Copy.Voices.update {
+                    Button(Copy.Agents.tryAgain) { Task { await voices.look() } }.plainButton(HG.accentText)
+                }
+            } else if voices.sampleFailed {
+                WorkProblem(text: Copy.Voices.sampleFailed)
             } else if let why = voices.now?.why {
                 // That this Mac can't have them is a fact, and nothing went wrong.
                 if voices.now?.state == .unavailable {
@@ -96,12 +102,15 @@ struct VoicesFoot: View {
                     WorkProblem(text: why)
                 }
             }
-            switch voices.now?.state {
-            case .missing: get
-            case .coming: coming
-            case .ready: remove
-            case .unavailable, nil: EmptyView()
+            Group {
+                switch voices.now?.state {
+                case .missing: get
+                case .coming: coming
+                case .ready: remove
+                case .unavailable, nil: EmptyView()
+                }
             }
+            .disabled(voices.isSaving)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
