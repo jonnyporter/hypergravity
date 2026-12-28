@@ -12,7 +12,7 @@ from ..db import utc_now
 from ..models import ApprovalRequest, ChatMessage, SessionSummary, ToolCallItem, UserQuestion
 from .asking import Question, is_free, only_now
 from .desk import Project, Refusal, Said
-from .looks import framed
+from .looks import framed, on_screen
 from .tools import checked
 
 if TYPE_CHECKING:
@@ -81,7 +81,12 @@ class FirstLook:
                     computer.in_front[sid] = ""
                     running = await computer.apps()
                     active = [a["id"] for a in running if a.get("is_front") and a["is_running"]]
-                    if sid not in computer.live or len(active) != 1:
+                    if sid not in computer.live:
+                        return ""
+                    if not active and (near := on_screen(running)):
+                        # They look at Hypergravity itself, or at an app that is never used.
+                        return computer.scrub(sid, f"The app in front is not one that you can use. {near} Begin with app_look and the name of the app you need.")
+                    if len(active) != 1:
                         return ""
                     front = active[0]
                     if sum(a["id"].casefold() == front.casefold() for a in running) != 1:

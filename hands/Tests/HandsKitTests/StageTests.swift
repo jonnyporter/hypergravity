@@ -16,6 +16,14 @@ import Testing
         #expect(!Stage.isLifted(2, [theirs, ours], [theirs, ours, window(40, of: 4)]))
     }
 
+    @Test func theAppsWithTheNearestWindowComeFirst() {
+        func app(_ name: String, _ pid: Int32?) -> AppInfo { AppInfo(id: name, name: name, pid: pid, isRunning: pid != nil, isFront: false) }
+        let far = window(10, of: 1), near = window(20, of: 2), sign = window(5, of: 3, level: 25)
+        let sorted = Apps.nearest([app("far", 1), app("hidden", 4), app("sign", 3), app("near", 2)], windows: [sign, near, far, window(21, of: 2)])
+        #expect(sorted.map(\.name) == ["near", "far", "hidden", "sign"])
+        #expect(sorted.map(\.isOnScreen) == [true, true, false, false])
+    }
+
     @Test func aFirstWindowOverOthersCameUpToo() {
         #expect(Stage.isLifted(2, [window(10, of: 1)], [window(20, of: 2), window(10, of: 1)]))
         #expect(!Stage.isLifted(2, [window(10, of: 1)], [window(10, of: 1), window(20, of: 2)]))
