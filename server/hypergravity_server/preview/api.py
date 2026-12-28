@@ -17,6 +17,8 @@ from urllib.parse import urlparse
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnected
 from pydantic import BaseModel, Field, StrictBool, ValidationError
 
@@ -160,6 +162,24 @@ def _parse_port(raw: str) -> int | None:
         return None
     port = int(raw)
     return port if 1 <= port <= 65535 else None
+
+
+class _PreviewHeaders:
+    """Leave other streams intact. Rebuilding a response can mark a short read complete."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not _NO_STORE_PATH_RE.fullmatch(scope["path"]):
+            return await self.app(scope, receive, send)
+
+        async def secured(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message).update(_NO_STORE_HEADERS)
+            await send(message)
+
+        await self.app(scope, receive, secured)
 
 
 def _apply_no_store(response: Response) -> None:
@@ -639,12 +659,7 @@ def register_preview_routes(
         allow("mac_only"),
     ]
 
-    @app.middleware("http")
-    async def _preview_no_store_headers(request: Request, call_next: Any) -> Response:
-        res: Response = await call_next(request)
-        if _NO_STORE_PATH_RE.fullmatch(request.url.path):
-            _apply_no_store(res)
-        return res
+    app.add_middleware(_PreviewHeaders)
 
     @app.get("/api/sessions/{session_id}/preview", dependencies=look_guards)
     async def get_preview(session: Session, request: Request) -> dict[str, Any]:

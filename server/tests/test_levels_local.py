@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from hypergravity_server.agent import REASONING_STRENGTH_MAP, build_system_prompt
+from hypergravity_server.computer.tools import LIVE
 from hypergravity_server.config import GIB
 from hypergravity_server.efforts import ORDER
 from hypergravity_server.lmstudio import AnswerReader, LMStudioClient, StreamEvent
@@ -339,6 +340,13 @@ def test_render_and_parse_empty_think_with_jinja() -> None:
         opened = with_prompt[common(with_prompt, without_prompt) :]
         sp = Speech(style, None, opened)
         assert sp.feed("42.") + sp.end() == [("text", "42.")], style
+
+
+def test_no_thought_is_cut_short_yet(tmp_path: Path) -> None:
+    engine = MlxEngine(tmp_path, Found(str(tmp_path), "mlx"), 4096, base=tmp_path)
+    engine._template = SWITCH_ONLY
+    live = engine._to_read([{"role": "system", "content": LIVE}, {"role": "user", "content": "Go."}], None, "low")
+    assert "thought_limit" not in live and live["settings"] == {"enable_thinking": True}
 
 
 # --- Discovery, ModelInfo, and cache migration --------------------------------------------------

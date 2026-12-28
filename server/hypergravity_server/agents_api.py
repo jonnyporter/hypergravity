@@ -862,6 +862,8 @@ def register_agent_routes(
         catalog: AgentCatalog = request.app.state.agent.agents
         try:
             return await catalog.sign_in(await _checked_agent_id(id, catalog), body.on)
+        except FileNotFoundError as exc:
+            raise HTTPException(503, words.AGENT_NOT_AVAILABLE) from exc
         except AgentProblem as exc:
             return JSONResponse(status_code=409, content={"detail": str(exc)})
 

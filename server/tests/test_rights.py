@@ -369,6 +369,11 @@ async def _pair_with(
     assert answer.status_code == 200, answer.text
     keys = Keys.from_code(answer.json()["pairing_uri"])
     phone = await DoorPhone.connect(keys, port, **about)
+    # The helper knows it once its first words are there. Its own requests always come after them,
+    # those that a test hands to the app directly would not.
+    async with asyncio.timeout(10):
+        while keys.id not in {row["id"] for row in (await mac.get("/api/devices")).json()["devices"]}:
+            await asyncio.sleep(0.01)
     return keys, phone
 
 

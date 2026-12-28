@@ -87,8 +87,17 @@ struct SlingshotView: View {
     private var surface: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            history
-            if !sling.action.isEmpty {
+            if let approval = sling.approval, let question = ComputerQuestion(approval), let socket = sling.conversation?.socket {
+                ComputerCard(approval: approval, question: question, socket: socket,
+                             onDecide: { sling.decide(approval, $0) }, compact: true, still: still, issue: issue, isReady: still)
+                    .id(approval.id + approval.argumentsJSON)
+                    .disabled(!sling.ready)
+                    .padding(.horizontal, Space.card).padding(.bottom, Space.card)
+                    .frame(height: question.kind == .app && issue == nil ? nil : max(0, sling.maxHeight - 58 - max(44, fieldHeight) - 12))
+            } else {
+                history
+            }
+            if sling.approval == nil && !sling.action.isEmpty {
                 Text(verbatim: sling.action)
                     .type(large ? .macBar : .macNote).foregroundStyle(HG.muted)
                     .lineLimit(1).truncationMode(.middle)
@@ -175,7 +184,9 @@ struct SlingshotView: View {
                 Text(Copy.Slingshot.example).type(bodyStyle).foregroundStyle(HG.muted)
             }
             if sling.isOff || sling.missing != nil { setup }
-            if waiting { question }
+            if waiting {
+                Button(Copy.Screen.labelOpenInWindow, .outside, action: sling.openInWindow).buttonStyle(.macPill())
+            }
             if let issue { problem(issue) }
             else if let notice = sling.notice {
                 Text(verbatim: notice).type(bodyStyle).foregroundStyle(HG.muted)
@@ -197,19 +208,6 @@ struct SlingshotView: View {
             .frame(maxWidth: .infinity, alignment: user ? .trailing : .leading)
             .accessibilityLabel(user ? Copy.Slingshot.you : Copy.Slingshot.name)
             .accessibilityValue(words)
-    }
-
-    @ViewBuilder private var question: some View {
-        if let approval = sling.approval, let question = ComputerQuestion(approval), let socket = sling.conversation?.socket {
-            ComputerCard(approval: approval, question: question, socket: socket,
-                         onDecide: { sling.decide(approval, $0) }, compact: true, isReady: still)
-                .id(approval.id + approval.argumentsJSON)
-                .padding(14)
-                .background(HG.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .disabled(!sling.ready)
-        } else {
-            Button(Copy.Screen.labelOpenInWindow, .outside, action: sling.openInWindow).buttonStyle(.macPill())
-        }
     }
 
     private var issue: String? {

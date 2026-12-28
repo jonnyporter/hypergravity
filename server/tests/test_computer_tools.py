@@ -142,3 +142,11 @@ def test_a_warning_in_a_plan_applies_to_writing_and_dragging_too() -> None:
         {"do": "drag", "thing": "e2", "to": "e3", "stakes": "deletes"},
     ]})
     assert [step["given"]["stakes"] for step in plan["steps"]] == ["sends", "deletes"]
+
+
+def test_a_space_in_a_key_cannot_turn_a_targeted_write_into_typing_at_the_cursor() -> None:
+    step = {"do": "write", " thing": "e20", "text": "210"}
+    with pytest.raises(ValueError, match="thing"):
+        checked("app_do", {"steps": [step]})
+    with pytest.raises(ValueError, match="stakes"):
+        checked("app_press", {"thing": "e20", "stakes ": "publishes"})

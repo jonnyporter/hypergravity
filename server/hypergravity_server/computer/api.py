@@ -7,7 +7,6 @@ from collections.abc import Callable, Coroutine
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 
 from ..git_api import Session
@@ -202,11 +201,11 @@ def register_computer_routes(app: FastAPI, require_auth: Callable[..., Any]) -> 
         return _shown(computer, session)
 
     @app.get("/api/sessions/{session_id}/computer/pictures/{name}", dependencies=guards)
-    async def get_picture(session: Session, name: str, computer: Its) -> FileResponse:
+    async def get_picture(session: Session, name: str, computer: Its) -> Response:
         path = computer.desk(session.id).record.file(f"pictures/{name}")
         if path is None:
             raise HTTPException(status_code=404, detail="This picture is not there any more.")
-        return FileResponse(path, media_type="image/jpeg", headers=_UNKEPT)
+        return Response(await asyncio.to_thread(path.read_bytes), media_type="image/jpeg", headers=_UNKEPT)
 
     @app.get("/api/sessions/{session_id}/computer/picture", dependencies=guards)
     async def get_picture_now(session: Session, computer: Its) -> Response:

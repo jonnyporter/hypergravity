@@ -93,7 +93,8 @@ extension APIError {
         switch error as? MacChannelError {
         case .notKnown, .closed(4401, _): return APIError.unauthorized
         case let .closed(4403, reason): return APIError.forbidden(reason)
-        case let .closed(4404, reason): return APIError.serverError(statusCode: 404, message: reason)
+        case let .closed(code, reason) where [4404, 4503, 4507].contains(code):
+            return APIError.serverError(statusCode: code - 4000, message: reason)
         case let .relay(problem): return APIError.relay(problem)
         case .tooLarge: return APIError.serverError(statusCode: 413, message: "")
         case let problem?: return APIError.networkError("\(problem)")

@@ -780,6 +780,21 @@ extension ListModelTests {
         }
     }
 
+    func testInterruptedFileRead() throws {
+        let error = try XCTUnwrap(APIError.from(MacChannelError.closed(code: 4503, reason: "Drive missing.")) as? APIError)
+        XCTAssertEqual(error.statusCode, 503)
+        XCTAssertEqual(error.errorDescription, "Drive missing.")
+    }
+
+    func testSlingshotReview() throws {
+        let question = try XCTUnwrap(ComputerQuestion(json: #"""
+        {"kind":"step","title":"Send?","choices":[{"decision":"reject","words":"No"},{"decision":"approve","words":"Yes"}],
+         "fields":[{"name":"Other","value":"1"},{"name":"Subject","value":"2"},{"name":"To:","value":"3"},
+                   {"name":"Total","value":"4"},{"name":"To:","value":"5"},{"name":"Other","value":"6","length":3000}]}
+        """#))
+        XCTAssertEqual(question.reviewLines.map(\.value), ["3", "5", "4", "2", "1", "6\n" + Copy.Computer.goesOn(3000)])
+    }
+
     func testSlingshotSheet() throws {
         let data = try Driver.slingshotSheet()
         XCTAssertGreaterThan(try XCTUnwrap(NSBitmapImageRep(data: data)).pixelsWide, 1000)

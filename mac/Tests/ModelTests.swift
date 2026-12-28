@@ -4594,6 +4594,55 @@ final class ModelTests: XCTestCase {
         XCTAssertNil(work.arrived)
     }
 
+    func testHiddenOverview() async throws {
+        let app = try makeApp()
+        let port = 19509
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubWorkersURLProtocol.self]
+        let reads = WorkerTestCounter()
+        let models = WorkerTestCounter()
+        StubWorkersURLProtocol.register(port: port) { request in
+            switch request.url?.path {
+            case "/health": return (200, Data(#"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#.utf8))
+            case "/api/models":
+                models.increment()
+                return (200, Data(#"{"models":[]}"#.utf8))
+            case "/api/agents":
+                reads.increment()
+                let state = reads.value == 1 ? "checking" : "ready"
+                return (200, Data(#"{"agents":[{"id":"codex","name":"Example","state":"\#(state)"}]}"#.utf8))
+            case "/api/projects":
+                return (200, Data(#"{"projects":[{"path":"/made/Book","name":"Book"},{"path":"/made/Lost","missing":true}]}"#.utf8))
+            default: return (404, Data())
+            }
+        }
+        defer { StubWorkersURLProtocol.unregister(port: port) }
+        let client = APIClient(config: ConnectionConfig(macName: "Test", lanURL: "http://127.0.0.1:\(port)", token: "t"), urlSessionConfiguration: config)
+        app.setClientForTesting(client)
+        app.setConnectedForTesting(true)
+        await app.readOverview(client)
+        XCTAssertEqual(app.agents.first?.state, .checking)
+        await app.readOverview(client)
+        XCTAssertEqual(app.suggestedWorker?.agentID, "codex")
+        await app.readOverview(client)
+        XCTAssertEqual(reads.value, 2)
+        XCTAssertEqual(models.value, 1)
+        var permissions = 0
+        app.onRefreshNotificationPermission = { permissions += 1 }
+        Presence(desk: Desk(app: app)).changed(NSWorkspace.didWakeNotification)
+        XCTAssertEqual(permissions, 1)
+        await app.readOverview(client)
+        XCTAssertEqual(models.value, 2)
+        app.setOverviewForTesting(models: [], agents: [])
+        app.refresh(all: true)
+        await app.prepareStart(client)
+        XCTAssertEqual(app.suggestedWorker?.agentID, "codex")
+        let folder = try await app.shortcutFolder("Book", client: client)
+        XCTAssertEqual(folder, "/made/Book")
+        let missing = try await app.shortcutFolder("Lost", client: client)
+        XCTAssertNil(missing)
+    }
+
     func testHiddenMacWaitsForSessionChangesOnlyAfterSubscription() {
         for working in [true, false] {
             XCTAssertNil(AppModel.nextRead(visible: false, working: working, watching: true, oldPhones: false))

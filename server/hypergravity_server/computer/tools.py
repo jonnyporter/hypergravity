@@ -334,6 +334,10 @@ def checked(name: str, given: Any) -> dict[str, Any]:
     """What is asked, with everything in its form and nothing that is not known. Raises `ValueError` with a hint."""
     if not isinstance(given, dict):
         raise ValueError("Tool arguments must be a JSON object")
+    # A misspelled target must never turn a write into typing at the cursor.
+    for key in given:
+        if isinstance(key, str) and key != key.strip():
+            raise ValueError(f"Remove the space around the argument name {key.strip()!r}.")  # words: draft
     given = {key: value for key, value in given.items() if value is not None and value != ""}
     result: dict[str, Any] = {}
 

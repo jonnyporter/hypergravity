@@ -304,6 +304,8 @@ class MlxEngine(Engine):
 
     def _to_read(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, effort: str) -> Event:
         question = {"role": "user", "content": "."}
+        # The worker also takes a `thought_limit`. In a real window with a hundred things 600 tokens cut
+        # nearly every thought in the middle, and one call came out as text. So nobody sets it yet.
         return {
             "messages": messages, "tools": tools, "settings": thinking.settings_for(self._template, effort),
             # What other conversations begin with too. It marks the ends of that.

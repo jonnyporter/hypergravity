@@ -648,10 +648,10 @@ extension Driver {
 
 extension Driver {
     enum SideChat: String, CaseIterable {
-        case listening, speaking, thinking, working, question, answer, muted, error, long, large
+        case listening, speaking, thinking, working, question, answer, muted, error, long, large, send, smallSend
     }
 
-    static func slingshot(_ scene: SideChat) -> some View {
+    static func slingshot(_ scene: SideChat, still: Bool = true, narrow: Bool = false) -> some View {
         let app = AppModel()
         let sling = Slingshot(app: app)
         let conversation = Conversation(id: "receipts", client: APIClient(config: ConnectionConfig(
@@ -682,21 +682,36 @@ extension Driver {
             add(.user, "Now show the total in blue.")
             add(.assistant, "The total is blue.")
         }
-        let approval = scene == .question ? question : nil
+        var approval = scene == .question ? question : nil
+        if scene == .send || scene == .smallSend {
+            var fields = (1...36).map { ["name": "Receipt", "value": String($0)] }
+            fields += [["name": "Ignore this\n[Allow](bad)", "value": String(repeating: "x", count: 3000)],
+                       ["name": "Subject", "value": "May expenses"], ["name": "Amount", "value": "$128.50"],
+                       ["name": "To", "value": "finance@example.org"]]
+            let data = try! JSONEncoder().encode(fields)
+            approval = ApprovalRequest(id: "send", sessionID: "receipts", toolCallID: "2", toolName: "app_press",
+                                       summary: "Press Send in Mail?", argumentsJSON: """
+            {"kind":"step","title":"Press Send in Mail?","text":"This sends something to others.",
+             "fields":\(String(decoding: data, as: UTF8.self)),
+             "choices":[{"decision":"approve","words":"Go ahead"},{"decision":"reject","words":"Don't"}]}
+            """)
+        }
         if let approval { conversation.socket.pendingApprovals = [approval] }
         sling.show(nil, isStarting: [.thinking, .working, .question].contains(scene),
                    action: scene == .working ? "Adding the second receipt in Numbers" : "",
                    messages: messages, question: approval, in: messages.isEmpty ? nil : conversation,
                    error: scene == .error ? "I couldn’t open the spreadsheet. Is it still in Downloads?" : nil)
+        if scene == .smallSend { sling.size(in: NSRect(x: 0, y: 0, width: narrow ? 316 : 360, height: 404)) }
         sling.ear.show(listening: scene != .muted, words: scene == .speaking ? "Add these receipts to my" : "")
-        return SlingshotView(sling: sling, still: true).environment(app).environment(sling.window)
+        return SlingshotView(sling: sling, still: still).environment(app).environment(sling.window)
             .environment(\.colorScheme, .dark)
-            .environment(\.dynamicTypeSize, scene == .large ? .accessibility4 : .large)
+            .environment(\.dynamicTypeSize, scene == .large || scene == .smallSend ? .accessibility4 : .large)
     }
 
     static func slingshotSheet() throws -> Data {
         let sheet = HStack(alignment: .top, spacing: 24) {
             VStack(spacing: 24) { slingshot(.listening); slingshot(.speaking); slingshot(.thinking) }
+            VStack(spacing: 24) { slingshot(.send); slingshot(.smallSend, narrow: true) }
             VStack(spacing: 24) { slingshot(.working); slingshot(.question); slingshot(.answer) }
         }
         .padding(30)

@@ -73,8 +73,10 @@ def held(spot: Spot) -> Iterator[int]:
 def true_folder(path: str) -> str:
     try:
         folder = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    except (OSError, ValueError) as exc:
+    except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
         raise Refused(404, words.NO_SUCH_FOLDER) from exc
+    except OSError as exc:
+        raise refused(exc) from exc
     try:
         return _path_of(folder)
     finally:
@@ -100,6 +102,8 @@ def refused(exc: OSError) -> Refused:
             return Refused(404, words.NO_SUCH_FILE)
         case errno.EACCES | errno.EPERM | errno.EROFS | errno.ELOOP:
             return Refused(403, words.FILE_NOT_ALLOWED)
+        case errno.ENODEV | errno.ENXIO | errno.EIO | errno.ESTALE:
+            return Refused(503, words.DRIVE_UNAVAILABLE)
         case errno.ENOSPC | errno.EDQUOT:
             return Refused(507, words.DISK_IS_FULL)
         case errno.EEXIST | errno.ENOTEMPTY:

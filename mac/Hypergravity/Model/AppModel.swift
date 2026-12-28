@@ -232,6 +232,7 @@ final class AppModel {
     @ObservationIgnored var visibleWindows = 0 {
         didSet {
             if visibleWindows > oldValue {
+                if oldValue == 0 { overviewAt = nil }
                 if projectsFailureCount == 0 { projectsNextAt = nil }
                 refresh()
             }
@@ -260,6 +261,7 @@ final class AppModel {
     @ObservationIgnored private var kept: [String: Work] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var wake: AsyncStream<Void>.Continuation?
+    @ObservationIgnored private var overviewTask: Task<Void, Never>?
     @ObservationIgnored private var overviewAt: ContinuousClock.Instant?
     @ObservationIgnored private var rawApprovals: [ApprovalRequest] = []
     @ObservationIgnored private var deciding: Set<String> = []
@@ -566,7 +568,7 @@ final class AppModel {
         let savedCount = savedCount
         let visible = visibleWindows > 0
         if visible { scheduleProjectsRefresh(client, running: running) }
-        async let overview: Void = visible ? lookAtModels(client) : ()
+        async let overview: Void = readOverview(client)
         do {
             async let sessionsReply = client.fetchSessionsList()
             async let pending = pending(client)
@@ -722,6 +724,7 @@ final class AppModel {
     private func lost(_ error: Error) {
         guard !error.isCancellation, (error as? APIError)?.statusCode != 507 else { return }
         isConnected = false
+        overviewAt = nil
         if case APIError.unauthorized? = error as? APIError {
             // New secrets were made, perhaps in Terminal. They are in the settings file.
             connected = nil
@@ -951,6 +954,39 @@ final class AppModel {
         onNotificationsChanged()
     }
 
+    /// A hidden Mac needs one snapshot per connection or explicit refresh.
+    /// A pending agent check alone does not need another model scan.
+    func readOverview(_ client: APIClient) async {
+        if let overviewTask { return await overviewTask.value }
+        if visibleWindows == 0, overviewAt != nil {
+            if agents.contains(where: { $0.state == .checking }),
+               let reply = try? await client.fetchAgentsResponse() { take(reply) }
+            return
+        }
+        let task = Task { await lookAtModels(client) }
+        overviewTask = task
+        await task.value
+        overviewTask = nil
+    }
+
+    func shortcutFolder(_ named: String, client: APIClient) async throws -> String? {
+        if named.isEmpty { return status?.workWithoutProject == true ? WithoutProject.folder : nil }
+        let rows = try await client.fetchProjects()
+        return PreparedPrompt(project: named, prompt: "", from: nil, paths: rows.filter { !$0.missing }.map(\.path)).folder
+    }
+
+    func prepareStart(_ client: APIClient, worker: Worker? = nil) async {
+        if !hasOverview || overviewAt == nil || overviewTask != nil { await readOverview(client) }
+        for _ in 0..<20 {
+            let choice = worker ?? suggestedWorker
+            guard !Task.isCancelled, agents.contains(where: {
+                $0.state == .checking && (choice == nil || $0.id == choice?.agentID)
+            }) else { break }
+            if let reply = try? await client.fetchAgentsResponse() { take(reply) }
+            if agents.contains(where: { $0.state == .checking }) { try? await Task.sleep(for: .milliseconds(400)) }
+        }
+    }
+
     /// Models, memory and phones change slowly and cost LM Studio a question each time.
     private func lookAtModels(_ client: APIClient) async {
         if loading != nil, !isOldHelper {
@@ -1069,7 +1105,7 @@ final class AppModel {
     private func take(_ new: [AgentInfo]) {
         if new != agents { agents = new }
         // The helper is still asking them, which takes a few seconds.
-        if new.contains(where: { $0.state == .checking }) { overviewAt = nil }
+        if visibleWindows > 0, new.contains(where: { $0.state == .checking }) { overviewAt = nil }
     }
 
     /// For as long as a list of them can be seen, so that it shows at once when someone has signed in
@@ -2560,11 +2596,11 @@ final class AppModel {
             return nil
         }
         let folder = new.folder ?? startFolder
-        // Right after the start the helper is still asking the agents. That is no reason to say no.
-        for _ in 0..<20 where agents.contains(where: { $0.id == (new.worker ?? suggestedWorker)?.agentID && $0.state == .checking }) {
-            if let new = try? await client.fetchAgentsResponse() { take(new) }
-            if agents.contains(where: { $0.state == .checking }) { try? await Task.sleep(for: .milliseconds(400)) }
+        let generation = connectionGeneration
+        if isQuick || (new.worker ?? suggestedWorker) == nil || agents.contains(where: { $0.state == .checking }) {
+            await prepareStart(client, worker: new.worker)
         }
+        guard !Task.isCancelled, isConnected, generation == connectionGeneration else { return nil }
         guard let worker = new.worker ?? suggestedWorker,
               Self.isWorkerStartable(
                   worker,

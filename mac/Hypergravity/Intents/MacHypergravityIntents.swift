@@ -82,12 +82,15 @@ struct StartSessionIntent: AppIntent {
         let client = try await helper()
         let app = Desk.shared.app
         let generation = app.connectionGeneration
+        app.refresh(all: true)
+        await app.prepareStart(client)
+        try Task.checkCancellation()
         let named = project?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let resolved = PreparedPrompt(project: named, prompt: prompt, from: nil, paths: app.projects.map(\.path))
-        guard let path = named.isEmpty && app.status?.workWithoutProject == true ? WithoutProject.folder : resolved.folder,
+        guard let path = try await app.shortcutFolder(named, client: client),
               case let .success(request) = IntentPolicy.validateStart(project: path, prompt: prompt, mode: mode.rawValue),
               let selected = AgentMode(rawValue: request.mode.rawValue), selected.wire != .auto,
               KeyFinder.keys(in: request.prompt).isEmpty, KeyFinder.keys(in: path).isEmpty else { throw ShortcutProblem(GlanceCopy.intentNeedsScreen) }
+        guard generation == app.connectionGeneration, app.isConnected else { throw ShortcutProblem(GlanceCopy.intentRequestFailed) }
         guard let worker = app.suggestedWorker, AppModel.isWorkerStartable(worker, models: app.models, agents: app.agents)
         else { throw ShortcutProblem(GlanceCopy.intentNoAgent) }
         let isAlone = WithoutProject.covers(path)

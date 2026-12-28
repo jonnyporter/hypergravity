@@ -548,6 +548,42 @@ extension SlingshotTests {
         }
     }
 
+    func testReviewKeepsTheQuestionAndChoicesOnScreen() async throws {
+        _ = NSApplication.shared
+        let host = NSHostingController(rootView: Driver.slingshot(.smallSend, still: false, narrow: true)
+            .environment(\.accessibilityEnabled, true))
+        let panel = SlingshotPanel(contentViewController: host)
+        defer { panel.contentViewController = nil }
+        panel.setContentSize(host.view.fittingSize)
+        host.view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertLessThanOrEqual(panel.frame.height, 380)
+        XCTAssertEqual(panel.frame.width, 300)
+        var frames: [String: CGRect] = [:]
+        var seen = Set<ObjectIdentifier>()
+        func visit(_ item: AnyObject) {
+            guard seen.insert(ObjectIdentifier(item)).inserted else { return }
+            if let node = item as? NSAccessibilityElementProtocol, let object = item as? NSObject {
+                for key in ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"]
+                    where object.responds(to: NSSelectorFromString(key)) {
+                    let value = object.value(forKey: key)
+                    if let label = (value as? NSAttributedString)?.string ?? value as? String {
+                        frames[label] = node.accessibilityFrame()
+                    }
+                }
+            }
+            for child in item.accessibilityChildren?() ?? [] { visit(child as AnyObject) }
+        }
+        for item in host.view.accessibilityChildrenInNavigationOrder() ?? [] { visit(item) }
+        for label in ["Press Send in Mail?", "Go ahead", "Don't", Copy.Slingshot.stop] {
+            let frame = try XCTUnwrap(frames[label], label)
+            XCTAssertFalse(frame.isEmpty)
+            XCTAssertTrue(panel.frame.insetBy(dx: -1, dy: -1).contains(frame), label)
+        }
+        XCTAssertEqual(ImageRenderer(content: Driver.slingshot(.smallSend)).cgImage?.width, 340)
+    }
+
     func testPanelStaysInTheVisibleFrame() {
         let screen = NSRect(x: -640, y: 25, width: 640, height: 380)
         let size = NSSize(width: 340, height: 340)
