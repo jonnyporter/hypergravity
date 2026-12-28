@@ -395,6 +395,7 @@ struct ComputerSettingsPage: View {
     @Environment(AppModel.self) private var app
     @State private var about: ComputerAbout?
     @State private var grants: [ComputerGrant]?
+    @State private var learned: [LearnedTask]?
     @State private var legacy = false
     @State private var problem: String?
     @State private var isOlder = false
@@ -427,6 +428,22 @@ struct ComputerSettingsPage: View {
             if let grants {
                 ComputerGrantRows(grants: grants) { one in Task { await takeBack(one) } }
             }
+            if let learned, !learned.isEmpty {
+                MacLabel(Copy.Slingshot.learned).padding(.top, 24).padding(.bottom, 6)
+                Text(Copy.Slingshot.learnedNote)
+                    .type(.macNote).foregroundStyle(HG.muted)
+                ForEach(learned) { task in
+                    HStack(spacing: 12) {
+                        let appName = NSWorkspace.shared.urlForApplication(withBundleIdentifier: task.app)?.deletingPathExtension().lastPathComponent
+                        let when = task.saved.map { Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .shortened) }
+                        MacRowText(title: [appName ?? task.app, when].compactMap { $0 }.joined(separator: " · "),
+                                   note: task.steps.joined(separator: " · "), noteLines: nil)
+                        Spacer()
+                        Button(Copy.Agents.remove) { Task { await forget(task) } }.buttonStyle(.macQuiet())
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
             if let problem { Text(verbatim: problem).type(.macNote).foregroundStyle(HG.bad) }
         }
         .task {
@@ -436,6 +453,7 @@ struct ComputerSettingsPage: View {
                 do {
                     try await Task.sleep(for: .seconds(2))
                     if let result = try await app.client?.computerGrants() { grants = result.grants }
+                    if learned != nil { learned = try await app.client?.learnedTasks()?.learned }
                 } catch { return }
             }
         }
@@ -453,6 +471,7 @@ struct ComputerSettingsPage: View {
             if let result = try await client.computerGrants() {
                 grants = result.grants
                 legacy = false
+                learned = try await client.learnedTasks()?.learned
             } else {
                 legacy = true
                 var rows: [ComputerGrant] = []
@@ -494,6 +513,16 @@ struct ComputerSettingsPage: View {
             problem = nil
         } catch is CancellationError {
             return
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    private func forget(_ task: LearnedTask) async {
+        guard let client = app.client else { return }
+        do {
+            learned = try await client.forgetTask(task.id).learned
+            problem = nil
         } catch {
             problem = error.localizedDescription
         }

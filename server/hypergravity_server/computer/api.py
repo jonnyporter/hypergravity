@@ -96,6 +96,15 @@ def register_computer_routes(app: FastAPI, require_auth: Callable[..., Any]) -> 
 
     local = [Depends(require_auth), scope("mac_only")]
 
+    @app.get("/api/computer/learned", dependencies=local)
+    async def learned(computer: Its) -> dict[str, Any]:
+        return {"learned": computer.learned.rows()}
+
+    @app.delete("/api/computer/learned/{id}", dependencies=local)
+    async def forget(id: str, computer: Its) -> dict[str, Any]:
+        computer.learned.forget(id)
+        return await learned(computer)
+
     @app.get("/api/computer/active", dependencies=local)
     async def active(computer: Its, wait: bool = False) -> dict[str, Any]:
         # An idle Mac can wait for the first step without asking several times a second.

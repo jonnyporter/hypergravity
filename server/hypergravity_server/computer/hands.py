@@ -114,7 +114,12 @@ class Hands:
         """Puts a mark on the window that this session works in, and looks after the person there. No step without it.
         `in_front`: it took over the Mac, until the person moves the mouse or presses a key."""
         if self._watched.get(session) != (words, in_front):
-            await self.ask("watch", session=session, on=True, words=words, front=in_front or None)
+            try:
+                await self.ask("watch", session=session, on=True, words=words, front=in_front or None)
+            except asyncio.CancelledError:
+                # The watch may have started just as the first look timed out.
+                self._handed_over.add(session)
+                raise
             self._watched[session] = (words, in_front)
             self._handed_over.discard(session)
 

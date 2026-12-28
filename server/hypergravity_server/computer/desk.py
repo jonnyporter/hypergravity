@@ -20,13 +20,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from ..config import get_config_path, get_db_path
-from ..files.hiding import looks_secret
+from ..files.hiding import has_secret, looks_secret
 from ..stakes import Outside, Step, judge
 from . import asking, scripts, words
 from .allowed import AFTER_OUTSIDE, CLIPBOARD, WITHOUT_PROJECT, Until, files, kind, site, typing
 from .hands import HandsProblem
 from .kinds import App, kind_of
-from .looks import Look, Thing, cut, difference, find, framed, in_short, lines, named, outside_texts
+from .learned import Template, without_entries, words as task_words
+from .looks import Look, Thing, cut, difference, find, framed, in_short, lines, named, outside_texts, proves, shown
 from .record import Record
 from .sites import site_of
 from .tools import STEPS, number_of
@@ -126,6 +127,9 @@ class Done:
     text: str
     status: str = "OK"
     why: str | None = None
+    before: Look | None = None
+    after: Look | None = None
+    sentence: str | None = None
 
 
 class Refusal(Exception):
@@ -152,6 +156,7 @@ class _Entry:
     do: str
     given: dict[str, Any]
     call: str
+    learned: int | None = None
     at: str = field(default_factory=lambda: datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
     began: float = field(default_factory=time.monotonic)
     app: App | None = None
@@ -212,11 +217,13 @@ def _web_under(look: Look, place: Any) -> Thing | None:
     return min(hit, key=lambda thing: thing["frame"][2] * thing["frame"][3], default=None)
 
 
-def _marks(look: Look) -> dict[int, str]:
+def _marks(look: Look, before: Look | None = None) -> dict[int, str]:
     """What is at stake behind the buttons of a window, so that a model knows it before."""
     found: dict[int, str] = {}
+    # A difference prints stakes only on new lines. The step itself always goes to the judge.
+    known = {thing["n"] for thing in shown(before)[0]} if before else set()
     for thing in look["things"]:
-        if thing["role"] in ("button", "menu", "link"):
+        if thing["n"] not in known and thing["role"] in ("button", "menu", "link"):
             verdict = judge(Step(app=look["app"], do="press", given={"thing": f"e{thing['n']}"}, thing=thing, look=look), ())
             if verdict.needs_yes:
                 found[thing["n"]] = ", ".join(sorted(verdict.stakes)).replace("_", " ")
@@ -237,7 +244,12 @@ class Desk:
         self._turn = asyncio.Lock()
         # In the middle of a plan, and when the window was last read there.
         self._goes_on = False
-        self._read_at = 0.0
+        self._in_plan = False
+        self._terms: set[str] = set()
+        self._example: Template | None = None
+        self._controls: list[tuple[str, Look, Thing]] = []
+        self.verified = False
+        self._last_read: tuple[int, float] | None = None
         self._ask: Ask
         self._project: Project
         self._entry: _Entry
@@ -292,20 +304,26 @@ class Desk:
 
     # ------------------------------------------------------------ the tools
 
-    async def do(self, tool: str, given: dict[str, Any], ask: Ask, project: Project, *, call: str = "", goes_on: bool = False) -> Done:
+    async def do(
+        self, tool: str, given: dict[str, Any], ask: Ask, project: Project, *, call: str = "",
+        goes_on: bool | None = None, learned: int | None = None,
+    ) -> Done:
         """Does what a model asked for, and says what came of it. What goes wrong in an app is an answer too. `goes_on`: the
         next step of a plan comes at once."""
         if tool == "app_do":
-            return await self._do_plan(given["steps"], ask, project, call)
+            return await self._do_plan(given["steps"], ask, project, call, given.get("then"), given.get("learned", False))
         async with self._turn:
             if self._leaving is not None:
                 await asyncio.gather(self._leaving, return_exceptions=True)
-            self._ask, self._project, self._goes_on = ask, project, goes_on
+            self._ask, self._project = ask, project
+            self._goes_on, self._in_plan = bool(goes_on), goes_on is not None
+            if not self._in_plan:
+                self._last_read = None
             if not self._computer.is_on(self.session):
                 return Done(f"BLOCKED {_SWITCHED_OFF}", "BLOCKED", "not_allowed")
             if tool == "work_list":
                 return self._do_work_list(self._clean(given))
-            entry = self._entry = _Entry(STEPS.get(tool, "look"), dict(given), call)
+            entry = self._entry = _Entry(STEPS.get(tool, "look"), dict(given), call, learned=learned)
             entry.said = entry.given.pop("stakes", None)
             try:
                 try:
@@ -353,11 +371,20 @@ class Desk:
                 return await self._script(given["text"])
         return await self._step(STEPS[tool], given)
 
-    async def _do_plan(self, steps: list[dict[str, Any]], ask: Ask, project: Project, call: str) -> Done:
+    async def _do_plan(
+        self, steps: list[dict[str, Any]], ask: Ask, project: Project, call: str, then: dict[str, str] | None, learned: bool,
+    ) -> Done:
         """Several steps from one answer, each with its own questions and in the record like any other. It ends where one did not
         do what it should, because the model has planned the rest on it. The model reads what is different since the beginning."""
         before, said, done = dict(self._told), [], Done("OK")
+        self._controls, self.verified = [], False
+        fallback = learned and (not self._example or not self._example.accepts(steps))
+        if fallback:
+            learned = False
+        controls: list[tuple[str, Look, Thing]] = []
+        self._last_read = None
         rest: list[str] = []
+        start: Look | None = None
         for number, step in enumerate(steps, 1):
             tool, given = step["tool"], dict(step["given"])
             what = tool.removeprefix("app_")
@@ -368,9 +395,19 @@ class Desk:
                 said.append(f'{number} {what}: not done, a {over} came up that has to be answered first')
                 break
             try:
-                if name := given.pop("name", None):
+                if learned:
+                    given["thing"] = self._exact_name(given.pop("name"), number - 1, shown)
+                elif name := given.pop("name", None):
                     given["thing"] = f"e{await self._number_of(name, tool, ask, project, call)}"
-                done = await self.do(tool, given, ask, project, call=call, goes_on=number < len(steps))
+                done = await self.do(tool, given, ask, project, call=call, goes_on=number < len(steps),
+                                     learned=number - 1 if learned else None)
+                if then and self._terms and done.before and not self._private(done.before):
+                    if thing := find(done.before, number_of(given.get("thing"))):
+                        controls.append((what, done.before, thing))
+                if start is None:
+                    start = done.before
+                if done.status != "OK" or done.after is None and tool != "app_look":
+                    then = None
             except (Refusal, HandsProblem) as problem:
                 done = Done(f"ERROR {problem}", "ERROR", problem.why)
             except asyncio.CancelledError as exc:
@@ -383,13 +420,43 @@ class Desk:
         is_whole = reached == len(steps) and done.status in ("OK", "NO_CHANGE") and not done.why
         if not (rest and rest[0] in _WHOLE):
             rest = self._told_since(before)
+        if fallback:
+            rest.insert(0, "The example was not used.")
         if is_whole:
-            return Done("\n".join([f"OK All {reached} steps are done.", *_worth_saying(said), *rest]), "OK")
+            sentence = None
+            if (then and start and done.after and not has_secret(then["say"])
+                    and self._clean(then) == then and not self._private(done.after)
+                    and not proves(start, then) and proves(done.after, then)):
+                sentence = then["say"]
+                if len(controls) == len(steps) and self._clean(steps) == steps:
+                    self._controls = controls
+                    self._terms = without_entries(self._terms, steps)
+            return Done("\n".join([f"OK All {reached} steps are done.", *_worth_saying(said), *rest]), sentence=sentence)
         return Done("\n".join([done.status if done.status != "OK" else "OK Only a part was done.", *_counted(said, reached, len(steps)), *rest]),
                     done.status, done.why)
 
+    def _current_example(self) -> Template | None:
+        if (example := self._example) and example in self._computer.learned.items:
+            if self._computer.in_front.get(self.session, "").casefold() == example.app.casefold():
+                return example
+        return None
+
+    def _exact_name(self, name: str, index: int, look: Look | None) -> str:
+        if look and (example := self._current_example()) and not self._private(look):
+            for thing in shown(look)[0]:
+                if thing["name"] == name and example.matches(index, look, thing):
+                    return f"e{thing['n']}"
+        raise Refusal("changed", "The learned step has no exact match here. Look again.")
+
     async def _number_of(self, name: str, tool: str, ask: Ask, project: Project, call: str) -> int:
         """The thing with this name. It may still be on its way, or out of sight."""
+        # A cold start can outlast the first prompt. A named plan still needs a real window
+        # before a search can give it a number. Only look at the exact running app.
+        if self.app is None and (front := self._computer.in_front.get(self.session)):
+            if not await self.first_look(front, project, call):
+                raise Refusal("gone", "Look at the app before using names.")
+            if self._window is not None:
+                self._last_read = self._window, time.monotonic()
         for more in (None, ("app_wait", {"text": name, "seconds": 3}), ("app_look", {"search": name})):
             if more is not None:
                 done = await self.do(more[0], more[1], ask, project, call=call)
@@ -409,7 +476,8 @@ class Desk:
         """What is different in this window since then, or all of it."""
         if (look := self._told.get(self._window or 0)) is None:
             return ["There is no window now."]
-        found = difference(before.get(look["window"]), look, _marks(look))
+        previous = before.get(look["window"])
+        found = difference(previous, look, _marks(look, previous))
         return found.lines if not found.is_new else [_WHOLE[0], *lines(look, _marks(look))]
 
     def _do_work_list(self, given: dict[str, Any]) -> Done:
@@ -429,6 +497,42 @@ class Desk:
         return Done(text)
 
     # ------------------------------------------------------------ looking
+
+    async def first_look(self, front: str, project: Project, call: str, task: str = "") -> str:
+        """Only the running app the person pointed at. Never open it or ask for anything here."""
+        async with self._turn:
+            if self._leaving is not None:
+                await asyncio.shield(self._leaving)
+            self.app, self._window, self._last_read = None, None, None
+            matches = [a for a in await self._computer.apps() if a["id"].casefold() == front.casefold() and a["is_running"]]
+            if len(matches) != 1 or self._computer.in_front.get(self.session) != front or front.casefold() in self._refused:
+                return ""
+            self._still_may()
+            self._project = project
+            app = App(matches[0]["id"], self._clean(matches[0]["name"]))
+            self._computer.allowed.allow(self.session, project.home, app.id, app.name, "run")
+            if not self._computer.take(app.id, self):
+                return ""
+            self.app, self.active_name = app, app.name
+            self._entry = _Entry("look", {}, call, app=app)
+            await self._begin(is_fresh=True)
+            self._still_may(app)
+            await self._hands.allow(self.session, app.id)
+            self._still_may(app)
+            self._show(words.looks_at(app.name))
+            look = await self._hands.ask("look", of=self._generation, session=self.session, app=app.id)
+            self._still_may(app)
+            if self._computer.in_front.get(self.session) != front or look["app"]["id"].casefold() != front.casefold():
+                return ""
+            look = self._clean_answer(look)
+            text = "\n".join(self._tell_whole(look))
+            self._write_down(Done(text))
+            if not self._private(look) and task == self._clean(task):
+                self._terms = task_words(task)
+                self._example = self._computer.learned.offer(app.id, self._terms)
+                if self._example:
+                    text += "\n\n" + self._example.example(look)
+            return text
 
     async def _list_apps(self, search: str | None) -> Done:
         found = await self._computer.apps(search)
@@ -479,8 +583,11 @@ class Desk:
             found = lines(place, _marks(place))[1:]
             return Done("\n".join([*found, *([] if answer["is_complete"] else ["The list is longer than what was searched."])]))
 
+        window = self._window
         look = await self._look_at(app)
-        return Done("\n".join(self._tell_whole(look)))
+        # A plan can finish with an explicit check of the same window. A search or a new target cannot confirm it.
+        checked = self._in_plan and not given and entry.do == "look" and look["window"] == window
+        return Done("\n".join(self._tell_whole(look)), after=look if checked else None)
 
     async def _look_at(self, app: App, *, may_open: bool = True) -> Look:
         """The window as it is, or the main one if it is gone. An app without a window is started, or asked for one."""
@@ -568,6 +675,9 @@ class Desk:
         else:
             look = await self._read(question["window"])
         thing = find(look, number)
+        if entry.learned is not None:
+            if not thing or self._exact_name(thing["name"], entry.learned, look) != given["thing"]:
+                raise Refusal("changed", "The learned control is gone. Look again.")
         if number is not None and thing is None and do not in ("scroll", "wait_for"):
             # It was found with search and is out of sight. The person has to see in the picture what they say yes to.
             look = (await self._use("scroll", window=look["window"], to=number))["state"]
@@ -620,7 +730,7 @@ class Desk:
         expect = {"role": thing["role"], "name": thing["name"]} if thing else {}
         if thing and thing.get("site"):
             expect["site"] = thing["site"]
-        if needs_yes or entry.yes_to is not None or means is not None or step_sites:
+        if self._in_plan or needs_yes or entry.yes_to is not None or means is not None or step_sites:
             expect["mark"] = look["mark"]
 
         entry.is_begun = do != "wait_for"
@@ -644,13 +754,18 @@ class Desk:
         entry.is_begun = False
         if (choices := answer.get("choices")) is not None:
             return self._choices(choices, given)
-        return await self._after(do, answer)
+        done = await self._after(do, answer)
+        if self._in_plan and not done.why and not set(entry.notes).intersection(("changed_by_app", "time_over", "disabled", "maybe_done")):
+            done.before, done.after = look, answer.get("state")
+        return done
 
     async def _read(self, window: int | None) -> Look:
         """The window right before a step. In a plan the end of the step before is as good. Whatever is serious still has to
         find the window as it was read, or it is read again."""
-        known, self._read_at = time.monotonic() - self._read_at < _STILL_TRUE and self._told.get(window or 0), 0.0
-        return known or await self._use("look", window=window)
+        previous, self._last_read = self._last_read, None
+        if previous and window == previous[0] and time.monotonic() - previous[1] < _STILL_TRUE:
+            return self._told[window]
+        return await self._use("look", window=window)
 
     def _question(self, do: str, given: dict[str, Any]) -> dict[str, Any]:
         """A step in the language of the hands."""
@@ -706,8 +821,7 @@ class Desk:
             self._window = None
         if not is_done and not said:
             said = [_HINTS[do]]
-        if self._goes_on:
-            self._read_at = time.monotonic() if look is not None and is_done else 0.0
+        self._last_read = (look["window"], time.monotonic()) if self._goes_on and look is not None and is_done else None
         if not self._goes_on or entry.asked:
             self._photograph_later(look)
         status = "OK" if is_done else "NO_CHANGE"
@@ -1038,6 +1152,10 @@ class Desk:
         while True:
             if is_step:
                 self._still_may(app)
+                # They can remove an example during approval or while secure input blocks a retry.
+                if entry.learned is not None and not self._current_example():
+                    entry.is_begun = False
+                    raise Refusal("changed", "This example is no longer available. Look again.")
             try:
                 answer = await self._hands.ask(what, limit=limit, of=self._generation, session=self.session, app=app.id, **given)
             except HandsProblem as problem:
@@ -1070,10 +1188,13 @@ class Desk:
                     await self._say(line)
                 if what == "picture":
                     return answer
-                clean = self._clean(answer)
-                if clean != answer and (mark := (answer.get("state") or answer).get("mark")):
-                    self._private_marks.add(mark)
-                return clean
+                return self._clean_answer(answer)
+
+    def _clean_answer(self, answer: dict[str, Any]) -> dict[str, Any]:
+        clean = self._clean(answer)
+        if clean != answer and (mark := (answer.get("state") or answer).get("mark")):
+            self._private_marks.add(mark)
+        return clean
 
     async def _let_person_finish(self) -> None:
         """They work in this window themselves. It goes on when they say so."""
@@ -1173,13 +1294,20 @@ class Desk:
         wanted = name.strip().casefold().removesuffix(".app")
         if self.app is not None and wanted in (self.app.id.casefold(), self.app.name.casefold()):
             return self.app
-        found = [App(app["id"], self._clean(app["name"])) for app in await self._computer.apps(wanted)]
+        apps = await self._computer.apps(wanted)
+        found = [App(app["id"], self._clean(app["name"])) for app in apps]
         exact = [app for app in found if wanted in (app.id.casefold(), app.name.casefold())] or found
         if not exact:
             raise Refusal("no_app", f"There is no app {name} here that can be used. Apps for passwords, money and commands never can.")
         if len(exact) > 1:
             raise Refusal("unclear", f"Which one: {', '.join(app.name for app in exact[:8])}?")
-        return exact[0]
+        # Even listing apps can take the whole 700 ms on a cold start. The shortcut still counts.
+        app = exact[0]
+        if (self._computer.in_front.get(self.session, "").casefold() == app.id.casefold()
+                and app.id.casefold() not in self._refused and self._computer.is_on(self.session)
+                and any(a["is_running"] and a["id"] == app.id for a in apps)):
+            self._computer.allowed.allow(self.session, self._project.home, app.id, app.name, "run")
+        return app
 
     def _go_to_thing(self, number: int) -> None:
         if number not in self._known:
@@ -1207,7 +1335,8 @@ class Desk:
 
     def _tell(self, look: Look) -> list[str]:
         """What is different from what the model knows of this window, or all of it."""
-        found = difference(self._told.get(look["window"]), look, _marks(look))
+        previous = self._told.get(look["window"])
+        found = difference(previous, look, _marks(look, previous))
         self._keep(look)
         if not found.is_new:
             self._entry.changes = found.lines
@@ -1321,8 +1450,15 @@ class Desk:
             self._is_off.set()
             self.end_run()
 
-    def end_run(self) -> None:
+    def end_run(self, completed_in: str | None = None) -> None:
         """The work on a message is over. What was allowed only for it is over too, and the mark on the window goes."""
+        if (completed_in and self.verified and self._clean(completed_in) == completed_in
+                and (self._example is None or self._example in self._computer.learned.items)):
+            try:
+                self._computer.learned.remember(completed_in, self._terms, self._controls)
+            except OSError:
+                logger.warning("Could not save a learned task.")
+        self._terms, self._controls, self._example, self.verified = set(), [], None, False
         self._computer.allowed.end_run(self.session)
         self._refused.clear()
         self._noes = 0

@@ -27,7 +27,12 @@ final class Slingshot {
     @ObservationIgnored private var hasAsked = false
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var panel: NSPanel?
-    @ObservationIgnored private lazy var key = HotKey { [weak self] in self?.toggle() }
+    @ObservationIgnored private var pointedAt: String?
+    @ObservationIgnored private lazy var hold = SlingshotHold(voice)
+    @ObservationIgnored fileprivate var reader = SlingshotReader()
+    @ObservationIgnored private lazy var key = HotKey(onRelease: { [weak self] in self?.hold.release() }) { [weak self] in
+        self?.pressed()
+    }
 
     init(app: AppModel) {
         self.app = app
@@ -57,17 +62,34 @@ final class Slingshot {
         #if HG_TESTING
         _ = choice
         #else
+        hold.cancel()
         if !key.set(choice) { app.problem = Copy.Screen.labelAnotherAppUsesChooseAnotherShortcutFor("\(choice?.text ?? "this shortcut")") }
         #endif
     }
 
     /// The same keys bring it, and stop it while it works.
+    private func pressed() {
+        guard panel?.isVisible != true else { return toggle() }
+        open()
+        guard canDictate else { return }
+        hold.press(ready: { [weak self] in self?.canDictate == true }) { [weak self] words in
+            guard let self, canDictate else { return }
+            text = words
+            send()
+        }
+    }
+
+    private var canDictate: Bool { panel?.isVisible == true && isReady && !isWorking && text.isEmpty }
+
     func toggle() {
         guard panel?.isVisible == true else { return open() }
         if isWorking { stop() } else { close() }
     }
 
     func open() {
+        pointedAt = front
+        voice.updateSystem(.live(client: app.client))
+        voice.attachPlaybackListener()
         if !isWorking { sessionID = nil }
         let panel = panel ?? makePanel()
         self.panel = panel
@@ -106,12 +128,16 @@ final class Slingshot {
     }
 
     func close() {
-        voice.stopDictation()
+        hold.cancel()
+        voice.detach()
+        reader.cancel()
+        if let sessionID, SpeechPlayback.shared.isReading(.answer(sessionID: sessionID)) { SpeechPlayback.shared.stop() }
         looking?.cancel()
         panel?.orderOut(nil)
     }
 
     func stop() {
+        reader.cancel()
         guard let sessionID, let conversation = app.conversation(sessionID) else { return }
         Task { await conversation.socket.stopGeneration() }
     }
@@ -129,8 +155,11 @@ final class Slingshot {
     func send() {
         let task = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !task.isEmpty, !isStarting, isReady else { return }
-        voice.stopDictation()
-        let front = front
+        hold.cancel()
+        reader.begin(after: sessionID.flatMap(app.conversation)?.socket.messages.last?.id)
+        // A follow-up typed in the panel has no new shortcut press.
+        let front = pointedAt ?? ""
+        pointedAt = nil
         isStarting = true
         Task {
             defer { isStarting = false }
@@ -157,7 +186,7 @@ final class Slingshot {
 
     func openInWindow() {
         guard let sessionID else { return }
-        panel?.orderOut(nil)
+        close()
         Desk.shared.show(sessionID)
     }
 }
@@ -328,6 +357,15 @@ private struct SlingshotWork: View {
         .padding(.horizontal, 20)
         .padding(.top, 16)
         .onAppear { app.hold(conversation) }
+        .onChange(of: socket.lastRun, initial: true) { _, run in
+            guard let run, let id = sling.sessionID, let last = socket.messages.last, !socket.agentState.isActive else { return }
+            sling.reader.ended(run.outcome, answer: last, in: id, enabled: app.preferences.readsSlingshot, playback: .shared)
+        }
+        .onChange(of: app.preferences.readsSlingshot) { _, enabled in
+            if !enabled, let id = sling.sessionID, SpeechPlayback.shared.isReading(.answer(sessionID: id)) {
+                SpeechPlayback.shared.stop()
+            }
+        }
         .onDisappear { app.letGo(conversation) }
     }
 

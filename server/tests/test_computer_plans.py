@@ -145,3 +145,14 @@ async def test_it_takes_over_the_mac(work: Work) -> None:
     await until(lambda: not work.computer.desk("a").is_working)
     await work.do("app_look", app="Hands Test")
     assert work.stage.asked("watch")[-1].get("front") is None and "gave you this Mac" not in work.computer.prompt("a")
+
+
+async def test_even_a_quick_named_step_is_bound_to_the_window(work: Work) -> None:
+    await work.look()
+    work.stage.play("press", change={"Email": "new@example.com"})
+    done = await work.do("app_do", steps=[FORM[0], FORM[3]])
+    assert done.status == "OK"
+    presses = work.stage.asked("press")
+    assert len(presses) == 2 and presses[0]["expect"]["mark"] != presses[1]["expect"]["mark"]
+    assert work.stage.things()["Paid"] == ["on"]
+    assert len(work.stage.asked("look")) == 3

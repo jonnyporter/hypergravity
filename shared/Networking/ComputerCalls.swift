@@ -24,7 +24,28 @@ struct ComputerGrants: Decodable, Sendable {
     let grants: [ComputerGrant]
 }
 
+struct LearnedTask: Decodable, Identifiable, Sendable {
+    let id: String
+    let app: String
+    let saved: TimeInterval?
+    let steps: [String]
+}
+
+struct LearnedTasks: Decodable, Sendable {
+    let learned: [LearnedTask]
+}
+
 extension APIClient {
+    func learnedTasks() async throws -> LearnedTasks? {
+        try await unlessOlder {
+            try await send(method: "GET", path: "/api/computer/learned")
+        }
+    }
+
+    func forgetTask(_ id: String) async throws -> LearnedTasks {
+        try await send(method: "DELETE", path: "/api/computer/learned/\(id)")
+    }
+
     func activeComputer(wait: Bool) async throws -> ComputerActive? {
         try await unlessOlder {
             try await send(method: "GET", path: "/api/computer/active",

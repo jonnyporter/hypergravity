@@ -6,6 +6,9 @@ POST screen/key screen/restore
 # Emergency stop for agents working in apps. Leaves the work on disk.
 POST computer/stop
 
+# Forget an optional suggestion on this Mac. No work or permissions change.
+DELETE computer/learned/{}
+
 # Somebody at this Mac asks for a task in front of them, or ends that. Each app and each serious step still asks as chosen.
 POST sessions/{}/computer/front
 

@@ -157,6 +157,23 @@ final class Watch: Sendable {
         } while left > 0
     }
 
+    /// A native control often answers immediately. Wait only while the old state is still there.
+    @discardableResult
+    func wait(upTo milliseconds: Int, for session: String, until ready: () -> Bool) throws -> Bool {
+        let end = ContinuousClock.now + .milliseconds(milliseconds)
+        var interval = 4
+        while true {
+            try check(session)
+            let changed = ready()
+            try check(session)
+            if changed { return true }
+            let left = Int(((end - .now) / .milliseconds(1)).rounded(.up))
+            guard left > 0 else { return false }
+            try pause(min(interval, left), for: session)
+            interval = min(20, interval * 2)
+        }
+    }
+
     /// Notes where a session works, and looks after the person there from now on.
     func work(at place: Place, isTimed: Bool = true) {
         let keys = senses.keys, clicks = senses.clicks, front = senses.front

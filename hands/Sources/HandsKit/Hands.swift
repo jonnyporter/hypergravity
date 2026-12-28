@@ -276,7 +276,7 @@ public final class Hands: Sendable {
 extension Desk {
     func look(_ question: Question, session: String) throws -> any Encodable {
         try room.watch.check(session)
-        let view = try view(question.window, isPatient: true)
+        let view = try view(question.window, waitingFor: session)
         if let number = question.thing { return try text(of: number, in: view) }
         if let words = question.search { return try search(words, in: view, session: session) }
         noteWhatChangedMeanwhile(view.state)

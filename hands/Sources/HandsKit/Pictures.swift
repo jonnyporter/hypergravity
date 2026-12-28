@@ -51,7 +51,7 @@ struct RealPictures: Pictures {
 extension Desk {
     /// A picture of a window or of one thing in it. Passwords are black, and so are pages that don't say what is in them.
     func picture(_ question: Question) throws -> PictureAnswer {
-        var view = try view(question.window, isPatient: true), tries = 0
+        var view = try view(question.window, waitingFor: question.session), tries = 0
         guard let id = view.window.id else { throw Trouble(.noWindow, "macOS does not know this window.") }
         let most = min(max(question.most ?? 1_280, 64), 2_560)
         while true {

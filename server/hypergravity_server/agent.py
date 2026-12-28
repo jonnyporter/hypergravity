@@ -43,7 +43,7 @@ from .agents.turn import (
     Ending, is_taint_gated,
     scan_file_baseline,
 )
-from .computer.local import do_in_apps, pictures_for
+from .computer.local import do_in_apps, first_look, pictures_for
 from .computer.tools import COMPUTER_TOOLS
 from .db import Database, utc_now
 from .delivery import Delivery
@@ -2065,7 +2065,7 @@ class AgentRunner:
         active_run_id = run_id or self._rt(session_id).active_run_id
         run = await self.db.end_run(session_id, outcome, detail)
         if run is not None and self.computer is not None:
-            self.computer.end_run(session_id)
+            self.computer.end_run(session_id, completed=outcome == "completed")
         usage = self._take_run_usage(session_id) if run is not None else _RunUsage()
         return run, active_run_id, usage
 
@@ -3827,6 +3827,9 @@ class AgentRunner:
                 ):
                     rt.active_turn_audio = drained_audio
         if applied and (session := await self.db.get_session(session_id)):
+            # A message sent while it worked can come from a phone. Only the shortcut gave away this Mac.
+            if self.computer and self.computer.is_in_front(session_id):
+                self.computer.end_run(session_id)
             await self._note_files(session, applied[-1].id, begins_run=False)
         return applied
 
@@ -5185,6 +5188,8 @@ class AgentRunner:
         rt = self._rt(session_id)
         session: SessionSummary | None = None
         current_assistant: ChatMessage | None = None
+        first_message: str | None = None
+        observation = ""
         empty_replies = 0
         owns_guard = rt.guard is None or rt.guard_run_id != run_id
         try:
@@ -5216,6 +5221,14 @@ class AgentRunner:
 
                 session = session.for_turn(rt.worker)
                 history = await self._model_history(session_id, scrub_text)
+                if first_message is None and history and session.agent_id == LOCAL_AGENT:
+                    first_message = history[-1].id
+                    observation = await first_look(self, session, history[-1])
+                if observation and self.computer and self.computer.is_in_front(session_id):
+                    for i, message in enumerate(history):
+                        if message.id == first_message and message.role == "user":
+                            history[i] = message.model_copy(update={"content": message.content + "\n\n" + observation})
+                            break
                 prepared = await prepare_step(session, history, bool(empty_replies))
 
                 await self._set_status_and_broadcast(
@@ -5368,7 +5381,7 @@ class AgentRunner:
                 any_tool_interrupted = False
                 for idx, tc in enumerate(assistant_msg.tool_calls):
                     began = time.monotonic()
-                    tool_interrupted, _ = await self._run_cancellable_step(
+                    tool_interrupted, sentence = await self._run_cancellable_step(
                         session_id,
                         run_id,
                         self._execute_single_tool_call(
@@ -5451,6 +5464,20 @@ class AgentRunner:
                     await self.trip_guard(session_id, run_id, guard_hit, cancel_run=False)
                     await self._finalize_guard_stop(session_id, run_id, session)
                     return
+
+                if (sentence and len(assistant_msg.tool_calls) == 1 and tc.name == "app_do"
+                        and not any_tool_interrupted and not self._has_queued_steers(session_id)
+                        and self.computer and self.computer.is_on(session_id)):
+                    self.computer.desk(session_id).verified = True
+                    reply = ChatMessage(id=str(uuid.uuid4()), session_id=session_id, role="assistant",
+                                        worker=rt.worker, content=sentence, created_at=utc_now())
+                    await self.db.add_message(reply)
+                    await self.broadcaster.broadcast(session_id, {"type": "message_created", "message": reply.model_dump()})
+                    await self.broadcaster.broadcast(
+                        session_id, {"type": "turn_completed", "message": reply.model_dump(), "outcome": "completed"}
+                    )
+                    if await self.finish_run(session_id, run_id, "completed", None):
+                        return
 
         except asyncio.CancelledError:
             tripped = self.guard_trip_of(session_id, run_id)
@@ -6338,7 +6365,7 @@ class AgentRunner:
         app_binding: tuple[Any, str, str] | None = None,
         scrub_text: Callable[[str], str] | None = None,
         delta_scrubber_factory: Callable[[], Any] | None = None,
-    ) -> None:
+    ) -> str | None:
         scrub = scrub_text or (lambda text: text)
         session = await self.session_for_step(session_id)
         if session is None:
@@ -6347,8 +6374,7 @@ class AgentRunner:
             return
 
         if self.computer is not None and tc.name in COMPUTER_TOOLS:
-            await do_in_apps(self, self.computer, session, run_id, assistant_msg, tc)
-            return
+            return await do_in_apps(self, self.computer, session, run_id, assistant_msg, tc)
 
         if tc.name not in ALL_TOOLS:
             await self._emit_tool_validation_error(

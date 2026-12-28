@@ -437,6 +437,8 @@ class Theatre:
             play = {} if is_said else self.plays(do)
             for name, value in play.get("change", {}).items():
                 app.named(name)["value"] = value
+            for name, new in play.get("rename", {}).items():
+                app.named(name)["name"] = new
             if "site" in play:
                 app.set_site(play["site"])
             if play.get("person"):

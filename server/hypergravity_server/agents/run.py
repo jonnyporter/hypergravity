@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..computer.local import first_look
+from ..computer.tools import PROMPT
 from ..conversation import (
     AGREED_MAX_CHARS,
     attachment_source,
@@ -472,9 +474,10 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         await runner.db.clear_agent_ref(session_id, agent_id)
     driver: Driver = await runner.agents.driver(agent_id, turn, ref)
     injected_imported = False
+    first = True
 
     async def prompt(new: list[ChatMessage], before: list[ChatMessage]) -> Ending | None:
-        nonlocal driver, injected_imported
+        nonlocal driver, injected_imported, first
         agreed = await runner._prepare_agreed(turn.session)
         # Abort before sending anything when the session was deleted and nets were forgotten.
         if agreed is None and await _session_gone(runner, session_id):
@@ -514,7 +517,11 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         if is_handover_turn:
             body = scrub(body)
         if new and (note := turn.apps_note()):
-            body = f"{body}\n\n({note})"
+            body = f"{body}\n\n({scrub(note)})"
+            if first:
+                first = False
+                if look := await first_look(runner, turn.session, new[-1]):
+                    body = f"{body}\n\n{PROMPT}\n\n{look}"
 
         def _full(earlier: str) -> str:
             return "\n\n".join(part for part in (agreed_text, earlier + body) if part)
@@ -621,6 +628,9 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         nonlocal seen
         if driver.ref:
             messages = await runner.db.list_messages(session_id)
+            # The driver was interrupted before this answer. Catch it up on the next request.
+            if turn.answered_plan:
+                messages = messages[:-1]
             seen = messages[-1].id if messages else None
             await runner.db.set_agent_ref(session_id, agent_id, driver.ref, seen)
 
@@ -632,7 +642,7 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
                 return
             turn.begins(fresh)
             interrupted, ending = await runner._run_cancellable_step(
-                session_id, run_id, prompt(new, before)
+                session_id, run_id, turn.until_plan(prompt(new, before))
             )
             if not interrupted and ending is None:
                 return

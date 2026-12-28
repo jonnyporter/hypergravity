@@ -11,6 +11,19 @@ import Testing
         WindowState(app: AppName(id: "a", name: "A"), window: 1, title: "Bill", size: [100, 100], states: states, things: things, more: 0, others: [])
     }
 
+    @Test func aFieldTakesItsTextBackAfterLeaving() {
+        let deed = Desk.Deed(mark: nil)
+        deed.written = (2, "Rent")
+        var notes = Set<StepAnswer.Note>()
+        func read(at milliseconds: Int) -> WindowState {
+            window([thing(2, "field", "Note", milliseconds < 25 ? "Rent" : "Old")])
+        }
+        deed.checkWrite(in: read(at: Desk.firstRead), notes: &notes)
+        #expect(notes.isEmpty)
+        deed.checkWrite(in: read(at: Desk.firstRead + Desk.quietRead), notes: &notes)
+        #expect(notes == [.changedByApp])
+    }
+
     @Test func countsWhatAPersonWouldWantToKnow() {
         let before = window([thing(1, "text", "Send $10.00 to Alice"), thing(2, "field", "Note", "Rent"), thing(3, "row", "Monday", nil, ["selected"]), thing(4, "slider", "Tip", "5")])
         let changes: [(inout WindowState) -> Void] = [

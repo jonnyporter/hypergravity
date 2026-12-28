@@ -301,3 +301,31 @@ import Testing
         #expect(back.all == [1])
     }
 }
+
+extension WatchTests {
+    @Test func aReadyControlDoesNotWaitOrIgnoreAStop() throws {
+        var reads = 0
+        let ready = try watch.wait(upTo: 20, for: "a") { reads += 1; return true }
+        #expect(ready && reads == 1)
+        #expect(try !watch.wait(upTo: 0, for: "a") { false })
+        watch.stop("a", by: "escape")
+        #expect(throws: Trouble.self) { try watch.wait(upTo: 20, for: "a") { true } }
+    }
+
+    @Test(arguments: [false, true]) func aChangeWhileWaitingCanStillTakeTheMacBack(ready: Bool) throws {
+        #expect(throws: Trouble.self) {
+            try watch.wait(upTo: 40, for: "a") {
+                senses.set { $0.isLocked = true }
+                return ready
+            }
+        }
+    }
+
+    @Test func longAndShortPointerMovesHaveTimeForAStop() {
+        for way in [CGFloat(10), 400, 1_600] {
+            let steps = Desk.pointerSteps(way)
+            #expect(steps >= 3)
+            #expect(Desk.pointerPause * (steps - 1) <= 20)
+        }
+    }
+}

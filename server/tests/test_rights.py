@@ -220,6 +220,8 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/computer/active": "mac_only",
     "POST /api/computer/stop": "mac_only",
     "GET /api/computer/grants": "mac_only",
+    "GET /api/computer/learned": "mac_only",
+    "DELETE /api/computer/learned/{id}": "mac_only",
     "POST /api/computer/revoke": "mac_only",
     "GET /api/computer": "look",
     "PATCH /api/computer": "all",

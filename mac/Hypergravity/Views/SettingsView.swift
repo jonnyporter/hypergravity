@@ -172,6 +172,7 @@ private struct GeneralPage: View {
             MacLabel(Copy.Slingshot.name).padding(.top, 24).padding(.bottom, 6)
             SwitchRow(title: Copy.Slingshot.title, note: Copy.Slingshot.note, isOn: $preferences.hasSlingshot)
             if preferences.hasSlingshot {
+                SwitchRow(title: Copy.Slingshot.readAloud, note: Copy.Slingshot.readAloudNote, isOn: $preferences.readsSlingshot)
                 HStack {
                     Text(Copy.Screen.labelShortcut).type(.macRow).foregroundStyle(HG.ink)
                     Spacer()

@@ -57187,6 +57187,50 @@
         }
       }
     },
+    "Slingshot.learned": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learned Slingshot tasks"
+          }
+        }
+      }
+    },
+    "Slingshot.learnedNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac can suggest steps for similar tasks. Each task needs fresh entries."
+          }
+        }
+      }
+    },
+    "Slingshot.readAloud": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read Slingshot answers aloud"
+          }
+        }
+      }
+    },
+    "Slingshot.readAloudNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hear the final answer on this Mac."
+          }
+        }
+      }
+    },
     "Slingshot.name": {
       "extractionState": "manual",
       "localizations": {
