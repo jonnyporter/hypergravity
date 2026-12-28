@@ -2,6 +2,53 @@
 import AppKit
 import SwiftUI
 
+/// For the film: no microphone. The words come one after the other as if somebody spoke them.
+@MainActor
+final class FilmMicrophone: SlingshotInput {
+    static let shared = FilmMicrophone()
+    var isListening = false
+    var error: VoiceControlError?
+    var onFinal: ((String) -> Void)?
+    var onSegment: ((String, Bool) -> Void)?
+    var onLevel: ((Float) -> Void)?
+    var onConfigurationChange: (() -> Void)?
+    private var level: Float = 0.002
+    private var words = ""
+    private var meter: Task<Void, Never>?
+
+    func startListening(origin: ListeningOrigin, locale: Locale, dictionary: DictationDictionary) async -> Bool {
+        isListening = true
+        meter?.cancel()
+        meter = Task {
+            while !Task.isCancelled {
+                onLevel?(level)
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
+        return true
+    }
+
+    func say(_ sentence: String, seconds: Double) async {
+        let all = sentence.split(separator: " ")
+        level = 0.06
+        words = ""
+        for word in all {
+            try? await Task.sleep(for: .seconds(seconds / Double(all.count)))
+            words += (words.isEmpty ? "" : " ") + word
+            onSegment?(words, false)
+        }
+        level = 0.002
+    }
+
+    func finishSegment() async {
+        onSegment?(words, true)
+        words = ""
+    }
+    func cancelListening() { isListening = false; meter?.cancel() }
+    func endLiveInput() { cancelListening() }
+    func downloadLanguagePack(for locale: Locale) async -> Bool { false }
+}
+
 /// Only in test builds, never in the app that is given to people. Reads one line at a time
 /// from a folder, does what it says, and draws the app's own windows into files. Its windows
 /// stay below the desktop, take no clicks and never come to the front.
@@ -16,6 +63,7 @@ final class Driver {
     private var desk: Desk!
     private var quick: QuickQuestion!
     private var extra: [String: NSWindow] = [:]
+    private var film: Slingshot?
 
     static func note(_ text: String) {
         FileHandle.standardError.write(Data((text + "\n").utf8))
@@ -52,6 +100,26 @@ final class Driver {
         let word = parts.first ?? "", rest = parts.count > 1 ? parts[1] : ""
         let words = rest.split(separator: " ").map(String.init)
         switch word {
+        case "sling":
+            let sling = film ?? Slingshot(app: desk.app, input: FilmMicrophone.shared)
+            film = sling
+            switch words.first {
+            case "open":
+                desk.app.preferences.readsSlingshot = false
+                desk.app.preferences.listensSlingshot = true
+                sling.worker = Worker(agentID: words[1], modelID: words[2])
+                sling.effort = .low
+                sling.open()
+            case "say": Task { await FilmMicrophone.shared.say(words.dropFirst(2).joined(separator: " "), seconds: Double(words[1]) ?? 3) }
+            case "yes":
+                guard let approval = sling.approval, let question = ComputerQuestion(approval),
+                      let choice = question.choices.first(where: \.isFilled) else { return "no question" }
+                sling.decide(approval, choice.decision)
+                return "yes to " + question.title
+            case "stop": sling.stop()
+            default: break
+            }
+            return "active \(sling.active) ready \(sling.ready) hears \(sling.ear.isListening) works \(sling.isWorking) asks \(sling.approval != nil) messages \(sling.messages.count) problem \(sling.session.problem ?? sling.failure ?? "none") now \(sling.action)"
         case "computer":
             guard let folder else { return "no folder" }
             do { try Self.computerSheet().write(to: folder.appending(path: "computer.png")) }

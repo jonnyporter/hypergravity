@@ -125,13 +125,11 @@ final class Slingshot {
             pointedAt = other.bundleIdentifier ?? ""
         }
         begin(connected: app.isConnected)
-        #if !HG_TESTING
         let panel = panel ?? makePanel()
         self.panel = panel
         place(panel)
+        panel.setFrameOrigin(NSPoint(x: 1030, y: 400))
         panel.orderFrontRegardless()
-        observeKeys()
-        #endif
         watchHelper()
     }
 
