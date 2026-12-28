@@ -3,6 +3,9 @@
 # Emergency stop for agents working in apps. Leaves the work on disk.
 POST computer/stop
 
+# Somebody at this Mac asks for a task in front of them, or ends that. Each app and each serious step still asks as chosen.
+POST sessions/{}/computer/front
+
 # Start a separate conversation without running it or changing files.
 POST sessions/{}/fork
 

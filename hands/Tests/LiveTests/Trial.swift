@@ -12,6 +12,7 @@ final class Person: Senses, @unchecked Sendable {
     struct Said {
         var keys: UInt32 = 0
         var clicks: UInt32 = 0
+        var moves: UInt32 = 0
         var pointer = CGPoint(x: -50, y: -50)
         var isEscapeDown = false
         var isLocked = false
@@ -30,6 +31,7 @@ final class Person: Senses, @unchecked Sendable {
 
     var keys: UInt32 { now.keys }
     var clicks: UInt32 { now.clicks }
+    var moves: UInt32 { now.moves }
     var idle: Double { now.idle }
     var sinceClick: Double { now.idle }
     var pointer: CGPoint { now.pointer }

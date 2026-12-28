@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .. import tools_web, update_paths, words
 from ..computer.local import do_in_apps
-from ..computer.tools import COMPUTER_TOOLS, PROMPT
+from ..computer.tools import COMPUTER_TOOLS, PROMPT, TAKES_OVER
 from ..db import utc_now
 from ..docs.extract import with_ocr_status
 from ..docs.extract import document_format
@@ -1811,6 +1811,10 @@ class AgentTurn:
             getattr(runner, "computer", None) and runner.computer.is_on(self.session.id)
             and runner._rt(self.session.id).active_run_id == self._run_id and not self._is_ending()
         )
+
+    def apps_note(self) -> str:
+        """What an agent has to know when the person gave it the whole Mac."""
+        return TAKES_OVER if self.apps_on() and self._runner.computer.is_in_front(self.session.id) else ""
 
     async def in_apps(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool, str | None]:
         """One step on this run's desk. Only a requested picture goes back over MCP."""

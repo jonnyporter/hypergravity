@@ -221,6 +221,7 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/computer/apps": "look",
     "GET /api/sessions/{session_id}/computer": "look",
     "PATCH /api/sessions/{session_id}/computer": "all",
+    "POST /api/sessions/{session_id}/computer/front": "mac_only",
     "PUT /api/sessions/{session_id}/computer/allowed/{what}": "all",
     "DELETE /api/sessions/{session_id}/computer/allowed/{what:path}": "all",
     "GET /api/sessions/{session_id}/computer/picture": "look",

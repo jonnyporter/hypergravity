@@ -234,4 +234,70 @@ import Testing
         #expect(back.all == [1])
         #expect(heard.all == [.cameToFront(app: "three")])
     }
+
+    // MARK: Taking over the Mac
+
+    private func takeOver() {
+        watch.begin("a", inFront: true)
+        for now in [0, 0.5] { watch.look(at: now) }
+    }
+    private func move(to x: CGFloat, at now: Double, isPerson: Bool = true) {
+        senses.set { if isPerson { $0.moves += 1 }; $0.pointer = CGPoint(x: x, y: 0) }
+        watch.look(at: now)
+    }
+
+    @Test func theMouseGivesTheMacBack() {
+        takeOver()
+        // The hands move it too, and that is no person.
+        move(to: 400, at: 1, isPerson: false)
+        // A bump against the table is none either.
+        move(to: 404, at: 1.1)
+        move(to: 400, at: 1.2)
+        #expect(heard.all.isEmpty)
+        move(to: 430, at: 1.3)
+        move(to: 460, at: 1.4)
+        #expect(heard.all == [.person(session: "a", app: "two", window: 1)])
+        #expect(throws: Trouble(.person, "The person works in this window.")) { try watch.check("a") }
+        // The way back from the button does not take it away again.
+        watch.goOn("a")
+        for step in 1...5 { move(to: 460 + CGFloat(step) * 50, at: 1.5 + Double(step) / 10) }
+        #expect(heard.all.count == 1)
+        watch.look(at: 2.5)
+        for step in 1...3 { move(to: 710 - CGFloat(step) * 20, at: 2.5 + Double(step) / 10) }
+        #expect(heard.all.count == 2)
+    }
+
+    @Test func aHandThatNeverRestsGetsItToo() {
+        watch.begin("a", inFront: true)
+        for step in 0...20 { move(to: CGFloat(step) * 30, at: Double(step) / 10) }
+        #expect(heard.all.isEmpty)
+        for step in 21...30 { move(to: CGFloat(step) * 30, at: Double(step) / 10) }
+        #expect(heard.all == [.person(session: "a", app: "two", window: 1)])
+    }
+
+    @Test func soDoesAKeyInAnyWindow() {
+        takeOver()
+        press()
+        #expect(heard.all == [.person(session: "a", app: "two", window: 1)])
+    }
+
+    @Test func oneEscapeEndsIt() {
+        takeOver()
+        press({ $0.isEscapeDown = true })
+        #expect(heard.all == [.stopped(by: "escape", sessions: ["a"])])
+    }
+
+    @Test func itsAppStaysInFront() {
+        takeOver()
+        senses.set { $0.front = 2 }
+        watch.look(at: 5)
+        #expect(back.all.isEmpty && heard.all.isEmpty)
+        // Once it works behind the person again, it does not.
+        watch.begin("a")
+        senses.set { $0.front = 1 }
+        watch.look(at: 6)
+        senses.set { $0.front = 2 }
+        watch.look(at: 7)
+        #expect(back.all == [1])
+    }
 }

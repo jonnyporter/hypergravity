@@ -5383,6 +5383,19 @@ enum Copy {
 
     // MARK: - Work in other apps
 
+    enum Slingshot {
+        // words: draft
+        static var name: String { tr("Slingshot.name", "Slingshot") }
+        static var title: String { tr("Slingshot.title", "Take over my Mac") }
+        static var note: String { tr("Slingshot.note", "Say what to do from any app. An agent does it on your screen. Move the mouse to take back control.") }
+        static var open: String { tr("Slingshot.open", "Open") }
+        static var ask: String { tr("Slingshot.ask", "What should I do on your Mac?") }
+        static var askMore: String { tr("Slingshot.askMore", "What next?") }
+        static var start: String { tr("Slingshot.start", "Start") }
+        static var thinking: String { tr("Slingshot.thinking", "Thinking") }
+        static var takeBack: String { tr("Slingshot.takeBack", "Move the mouse to take over. Esc stops.") }
+    }
+
     enum Computer {
         // words: draft
         static var grants: String { tr("Computer.grants", "What agents can use") } // words: draft

@@ -76,10 +76,10 @@ struct Apps: Sendable {
     static func id(of app: NSRunningApplication) -> String? { app.bundleIdentifier ?? app.executableURL?.path }
 
     /// Starts an app without bringing it to the front, with a file if there is one.
-    func open(_ id: String, file: String?) async throws -> NSRunningApplication {
+    func open(_ id: String, file: String?, inFront: Bool = false) async throws -> NSRunningApplication {
         guard let place = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { throw Trouble(.noApp, "There is no app \(id) on this Mac.") }
         let settings = NSWorkspace.OpenConfiguration()
-        settings.activates = false
+        settings.activates = inFront
         settings.addsToRecentItems = false
         settings.promptsUserIfNeeded = false
         do {

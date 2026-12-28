@@ -167,6 +167,19 @@ private struct GeneralPage: View {
             GlanceSettings()
             UpdateSettings(updates: MacUpdates.shared)
 
+            MacLabel(Copy.Slingshot.name).padding(.top, 24).padding(.bottom, 6)
+            SwitchRow(title: Copy.Slingshot.title, note: Copy.Slingshot.note, isOn: $preferences.hasSlingshot)
+            if preferences.hasSlingshot {
+                HStack {
+                    Text(Copy.Screen.labelShortcut).type(.macRow).foregroundStyle(HG.ink)
+                    Spacer()
+                    Button(Copy.Slingshot.open) { Desk.shared.onSlingshot() }.buttonStyle(.macPill(isFilled: false))
+                    KeyRecorder(choice: $preferences.slingshotKey)
+                }
+                .frame(minHeight: 46)
+                .overlay(alignment: .top) { Rule() }
+            }
+
             MacLabel(Copy.Screen.labelQuickQuestion).padding(.top, 24).padding(.bottom, 6)
             SwitchRow(
                 title: Copy.Screen.labelAskFromAnyApp,
@@ -1672,6 +1685,7 @@ private struct KeyboardPage: View {
             default: break
             }
         }
+        if app.preferences.hasSlingshot { all.append((Copy.Slingshot.name, app.preferences.slingshotKey.text)) }
         if app.preferences.hasQuickQuestion {
             all.append((Copy.Screen.labelQuickQuestion, app.preferences.quickQuestionKey.text))
         }

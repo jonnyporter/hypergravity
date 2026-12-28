@@ -44,7 +44,8 @@ MainActor.assumeIsolated {
         while true {
             guard let idle = FreeMac.idle, idle >= last else { exit(76) }
             last = idle
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() { exit(4) }
+            // Only the trial of taking over the Mac may bring it to the front.
+            if !CommandLine.arguments.contains("--in-front"), NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() { exit(4) }
             usleep(10_000)
         }
     }

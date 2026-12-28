@@ -16,7 +16,7 @@ This belongs to the [the design notes](../contracts.md). It is built beside step
 1. They write "Put the invoices from Downloads into the table, one row each" in the same box as everything else. No other mode.
 2. The first time an app is needed, one question: "Use Numbers? It can read its windows and work in them." Allow for this task, always in this project, or not.
 3. The conversation shows steps in words, each with a small picture: "Typed 1,204.50 in C14". A picture of the window after each step stands beside it, on the iPhone as well, and a new one when somebody asks for it.
-4. Their pointer, their keyboard and the window in front stay theirs. A small quiet mark on the window says that an agent works there, with Stop beside it.
+4. Their pointer, their keyboard and the window in front stay theirs, unless they gave the Mac away themselves (Slingshot, see below). A small quiet mark on the window says that an agent works there, with Stop beside it.
 5. Before something that cannot be taken back, the task stops with everything prepared: the picture of the mail as it will go out, and one button, "Send". Mac or iPhone.
 6. Something only they can do, such as a code from the phone or one odd row: they do it in the window themselves and press "Go on". The agent looks again and continues from there, also after the Mac slept.
 7. At the end one sentence and a list: "14 of 20 invoices done. 2 have no date, they are marked. 4 are left." The helper counts, not the model. Files that changed can be put back.
@@ -63,7 +63,7 @@ Always the shortest way that exists, in this order:
 2. **The app's own language**: Shortcuts and AppleScript, where the app offers it. One line instead of twenty clicks.
 3. **What the app says about its windows** (accessibility): a short numbered list of what can be read and pressed. Pressing works without the pointer and without being in front.
 4. **A picture of that one window**, for what has no words, and events that go to that one app.
-5. Taking over the real pointer: only after a question, and only while the person looks on.
+5. The real pointer is only taken in Slingshot, which the person starts themselves.
 
 Reading is made for models that run here: the list has only what is visible and useful, about 300 to 1,500 tokens for a window instead of 10,000 and more. After a step only what changed is told. The numbers stay the same as long as the thing is there. A step waits until the window is quiet and checks what it did: "Pressed Save. The sheet closed. The title is now Budget."
 
@@ -78,7 +78,7 @@ hyg -----+      questions, record, stakes         +-- the mark on the window, th
 - `hands/` is a small Swift program inside the Mac app, as an app of its own with its own name and its own permissions: Accessibility, and Screen Recording for pictures. Without the second one it works from words alone. So nothing else in Hypergravity, and no agent in a terminal, ever has these permissions. It speaks JSON lines with the helper, knows nothing about models, and refuses every app that the helper did not allow for this session.
 - `server/hypergravity_server/computer/` decides: which app is allowed, what is written down, and what the models read. What the hands say comes as data, and the helper makes the short lines out of it.
 - `server/hypergravity_server/stakes` is the judge for everything an agent wants to do, also for commands in the terminal.
-- Tools for the workers, the same for all: `list_apps`, `app_look`, `app_press`, `app_write`, `app_choose` (a menu by its path), `app_scroll`, `app_drag`, `app_keys`, `app_wait`, `app_script`, `app_picture` for models that see, `hand_over` for what only the person can do, and `work_list`. Our own models get them directly, the others over MCP on this Mac, with a key for each session. A session that may not use apps doesn't have them at all.
+- Tools for the workers, the same for all: `list_apps`, `app_look`, `app_do` (several steps at once, see below), `app_press`, `app_write`, `app_choose` (a menu by its path), `app_scroll`, `app_drag`, `app_keys`, `app_wait`, `app_script`, `app_picture` for models that see, `hand_over` for what only the person can do, and `work_list`. Our own models get them directly, the others over MCP on this Mac, with a key for each session. A session that may not use apps doesn't have them at all.
 - `app_script` never makes macOS ask. The permission to steer an app by scripts is one of its own for each app, and its question shows only on the Mac. Where it is missing, the agent hears that it should use the other tools, which need no more than Accessibility.
 - The app needs a signature that stays the same between versions. Otherwise macOS forgets the permission with every update. See "The click in macOS".
 
@@ -235,6 +235,28 @@ Outside reads count for the session. App tools keep their own questions in Auto.
 
 A script that only reads is not brought to the judge. `computer/scripts.py` tells which ones do, and every other script needs a yes.
 
+### Several steps from one answer
+
+Most of the time in an app goes by while a model thinks about the next step. So `app_do` takes up to 25 steps in one answer, such as a whole form and the button after it. In it a step is `{"do": "write", "thing": "e6", "text": "Jane"}`, with the same parts as the tool for it.
+
+- Each step is one of its own: with its own question, its own judge and its own line in the record. All of them have the same `call`. Nothing is allowed because it stands in a plan.
+- `name` instead of `thing` stands for something that only comes up on the way. The exact name counts before the beginning of one, and that before a part. When several fit, nothing is done, and the model reads which ones there are.
+- It ends at the first step that goes wrong, when a press, a drag or a wait changes nothing, when the person says no, comes to the window or stops it, and when a window comes up that has to be answered before the next step makes sense. The model reads which steps were done.
+- At the end it reads once what is different since the beginning.
+- Between the steps nobody waits longer than needed: after writing and after a box is ticked, the first change is enough (`quick` in the language of the hands). The next step looks for itself whether its thing is there and is still the same. The look after one step is the look before the next one, for half a second at most.
+- There is a picture after the last step, and after each one that a person was asked about.
+
+### Slingshot: taking over the Mac
+
+The second way to work in apps. A person presses the shortcut (Option, Shift and Space, or their own) in any app, and says or types what they want. The agent works in front of them, with their pointer, until it is done. Everything else is as above: the same tools, the same questions for apps and serious steps as chosen in Settings, the same record, and the same apps that are always closed. It is an ordinary session without a project, on any model.
+
+- Only somebody at this Mac can start it. The session gets the Mac with `POST .../computer/front`, for the next message and no longer.
+- The hands bring the window to the front before a step, and take the pointer to the thing in less than a tenth of a second, so that the person sees where the work goes on. The step itself is still done by name where that is possible, because that is quicker and never misses.
+- The person has the Mac back as soon as they move the pointer a little (24 points within 0.6 seconds), click, or press a key. The step waits, and goes on after "Go on". Escape ends the work. What they do to press a button of Hypergravity's own does not count: after each answer their hand first has to rest. A hand that goes on moving for 2.5 seconds means it.
+- What the hands do with the pointer is never taken for the person, because macOS counts only what comes from a device.
+- `app_look` without an app shows what the person had in front when they asked.
+- As long as the switch is off or macOS does not allow it yet, the small window says so and has the one button that helps, in place of the field.
+
 ## The language of the hands
 
 For whoever works on the helper or on the hands. The screens don't need it. One JSON object per line goes in, one comes out for each question, and events come by themselves. The program ends with its input.
@@ -246,13 +268,13 @@ A question has `id` (a number) and `do`, and for most `session` and `app`. The a
 | `permissions` | `ask`: `accessibility` or `screen` brings up the question of macOS | `accessibility`, `screen`, `is_own` (they belong to the hands and not to who started them), `system` |
 | `apps` | `search`: a part of the name, or the whole `id` | `apps`: `id`, `name`, `pid`, `is_running`, `is_front` |
 | `allow`, `forbid` | `forbid` without `app` means all apps. What is under way there ends | `done` |
-| `watch` | `on`, and `words` with `badge` and `stop` for the mark on the window. Without words there is no mark. Before it every step is refused | `done` |
+| `watch` | `on`, `front` (this session takes over the Mac), and `words` with `badge` and `stop` for the mark on the window. Without words there is no mark. Before it every step is refused | `done` |
 | `stop` | Without `session` all sessions that work | `done`, and the event |
 | `go_on` | After a stop, and after the person was at the window. Only for this session. Ending `watch` and beginning again is no way around it | `done` |
 | `open` | `file` | `app`, `notes` |
 | `look` | `window`. With `thing` its whole text (`text`, `length`). With `search` what has these words, also out of sight (`things`, `is_complete`) | A look |
 | `picture` | `window`, `thing`, `most`: the longest side | `picture` (JPEG in base64), `size`, `scale`, `hidden` (how much is black), `mark` |
-| `press`, `write`, `choose`, `scroll`, `drag`, `keys` | What the step has in `given`. `expect` with `role`, `name`, `site` and `mark`: it is done only if they are still the same. `clipboard`: the person allowed it. `how`: `say` does nothing and answers with `means` | `how`, `changed`, `state` (a look), `notes`, `means`, `choices`, `cut` |
+| `press`, `write`, `choose`, `scroll`, `drag`, `keys` | What the step has in `given`. `expect` with `role`, `name`, `site` and `mark`: it is done only if they are still the same. `clipboard`: the person allowed it. `how`: `say` does nothing and answers with `means`. `quick`: another step follows at once, so after writing and after ticking a box the first change is enough | `how`, `changed`, `state` (a look), `notes`, `means`, `choices`, `cut` |
 | `wait_for` | As in `given` | The same |
 | `cancel` | With the `id` of a question that nobody waits for any more. It ends where nothing is half done | The question answers `stopped` |
 
@@ -284,6 +306,7 @@ What the Mac app, the iPhone and `hyg` get from the helper, and what they send. 
 | `GET /api/computer/apps?search=num` | The apps that can be used. Without `search` those that run, with it also others on this Mac | `{"apps": [{"id": "com.example.expenses", "name": "Expenses", "is_running": true}]}` |
 | `GET /api/sessions/{id}/computer?last=200` | Everything beside a session. `last`: how many steps, 0 to 2,000 | The state, `allowed` and `steps` |
 | `PATCH /api/sessions/{id}/computer` with `{"is_on": true}` | The switch of this session alone. It asks first only while the switch for the whole Mac is off. Off ends the work in apps at once, also a script and a question that waits | The state and `allowed` |
+| `POST /api/sessions/{id}/computer/front` with `{"app": "com.example.expenses"}` | Mac only. This session takes over the Mac (Slingshot). `app`: what the person has in front. `null` ends that | The state and `allowed` |
 | `PUT /api/sessions/{id}/computer/allowed/{app id}` with `{"until": "session"}` or `"project"` | Allows an app before anybody asks. 404 when it is not there or never offered | The same |
 | `DELETE /api/sessions/{id}/computer/allowed/{what}` | Takes a yes back, however long it was meant for. `what` is percent encoded. A step under way there ends, and the agent does not ask for it again before the next message | The same |
 | `GET /api/sessions/{id}/computer/pictures/{name}` | A picture of a step or a question | JPEG, or 404 when it is not there yet or not any more |

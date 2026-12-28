@@ -32,6 +32,12 @@ extension APIClient {
         }
     }
 
+    /// This session works in front of the person from now on, with their pointer. `front`: the app they have there. `nil`:
+    /// it works behind their windows again.
+    func takeOver(_ session: String, front: String?) async throws {
+        let _: ComputerState = try await send(method: "POST", path: "/api/sessions/\(session)/computer/front", body: ["app": front])
+    }
+
     func stopComputer() async throws -> ComputerActive {
         try await send(method: "POST", path: "/api/computer/stop")
     }

@@ -116,8 +116,8 @@ def test_the_tools_are_whole() -> None:
         assert all("description" in one or "enum" in one for one in given["properties"].values())
     # Without eyes there is nothing to do with a picture.
     assert [tool["function"]["name"] for tool in definitions(can_see=False)] == [name for name in names if name != "app_picture"]
-    # Everything a small model has to read once it works in an app, in about 2,000 tokens. Before, it is a fifth of that.
-    assert len(PROMPT) + len(str(DEFINITIONS)) < 8_800
+    # Everything a small model has to read once it works in an app, in about 2,300 tokens. Before, it is a fifth of that.
+    assert len(PROMPT) + len(str(DEFINITIONS)) < 9_800
     assert len(str(WAY_IN)) < 1_700 and [tool["function"]["name"] for tool in WAY_IN] == ["list_apps", "app_look"]
 
 

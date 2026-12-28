@@ -378,6 +378,10 @@ class PermissionBridge:
     def apps_on(self) -> bool:
         return self._computer is not None and self._computer.apps_on()
 
+    def _apps_note(self) -> str:
+        note = getattr(self._computer, "apps_note", None)
+        return note() if note is not None else ""
+
     def _tools(self) -> list[dict[str, Any]]:
         tools: list[dict[str, Any]] = []
         if self._answer is not None:
@@ -461,7 +465,7 @@ class PermissionBridge:
                     "protocolVersion": params.get("protocolVersion") or "2025-06-18",
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": self._server_name, "version": "1"},
-                    "instructions": f"{_ABOUT_PICTURES} {_ABOUT_APPS}" if self.apps_on() else _ABOUT_PICTURES,
+                    "instructions": f"{_ABOUT_PICTURES} {_ABOUT_APPS}\n{self._apps_note()}".rstrip() if self.apps_on() else _ABOUT_PICTURES,
                 }
             }
         if method == "ping":

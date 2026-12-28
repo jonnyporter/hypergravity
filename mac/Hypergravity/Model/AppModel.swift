@@ -2487,7 +2487,10 @@ final class AppModel {
     /// Starts a session and sends its first message. `nil` when it did not work, with the
     /// reason in `problem`.
     /// - Parameter isQuick: a quick question leaves the choices for the next session alone.
-    func startSession(_ new: NewSession, isQuick: Bool = false, audio: AudioPayload? = nil) async -> String? {
+    /// - Parameter before: comes right before the first message goes out.
+    func startSession(
+        _ new: NewSession, isQuick: Bool = false, audio: AudioPayload? = nil, before: ((String) async -> Void)? = nil
+    ) async -> String? {
         problem = nil
         guard let client, isConnected else {
             problem = Copy.Screen.labelHypergravityIsStillStartingTryAgainIn
@@ -2529,6 +2532,7 @@ final class AppModel {
             if !isQuick { preferences.lastMode = preferences.lastMode.remembered(after: start.mode, in: start.path) }
             savedCount += 1
             replace(session)
+            await before?(session.id)
             if let conversation = conversation(session.id) {
                 hold(conversation)
                 conversation.draft = new.text
@@ -2544,6 +2548,15 @@ final class AppModel {
         } catch {
             say(error)
             return nil
+        }
+    }
+
+    /// Hands the Mac over to a session, with the app that the person has in front. `nil` takes it back.
+    @discardableResult
+    func takeOver(_ id: String, from front: String?) -> Task<Void, Never>? {
+        guard let client else { return nil }
+        return Task {
+            do { try await client.takeOver(id, front: front) } catch { if front != nil { say(error) } }
         }
     }
 
@@ -3466,7 +3479,7 @@ final class AppModel {
         }
     }
 
-    private func say(_ error: Error) {
+    func say(_ error: Error) {
         guard !error.isCancellation, (error as? APIError)?.statusCode != 507 else { return }
         deleteKeptNotice = nil
         if case let APIError.serverError(_, message)? = error as? APIError, !message.isEmpty {

@@ -17,6 +17,8 @@ final class Desk: NSObject {
     @ObservationIgnored private var isOffering = false
     /// The last window was closed and it goes on in the menu bar.
     @ObservationIgnored var onLeftAlone: () -> Void = {}
+    /// Brings up the small window for a task on the whole Mac.
+    @ObservationIgnored var onSlingshot: () -> Void = {}
 
     /// A window and what it is for.
     final class Shown {

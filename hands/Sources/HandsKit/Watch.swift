@@ -29,6 +29,17 @@ final class Watch: Sendable {
         var watched: Set<String> = []
         var handedOver: Set<String> = []
         var places: [String: Place] = [:]
+        /// Sessions that took over the Mac: they work in front, until the person takes it back.
+        var inFront: Set<String> = []
+        var moves: UInt32 = 0
+        var pointer = CGPoint.zero
+        /// How far the person moved the pointer just now, and since when.
+        var way = 0.0
+        var wayBegan = -Double.infinity
+        /// After "Go on" the person first takes their hand off the mouse. Only what comes after that rest counts.
+        var isArmed = false
+        var restBegan: Double?
+        var armingBegan: Double?
         /// Sessions that were stopped.
         var halted: Set<String> = []
         /// Sessions whose window the person used. They go on when the person says so.
@@ -53,6 +64,13 @@ final class Watch: Sendable {
 
     /// Escape three times within this many seconds ends everything.
     static let escapeTime = 1.5
+    /// So far, in points, the person moves the pointer within `wayTime` seconds to have the Mac back. Less can be a bump
+    /// against the table.
+    static let wayBack = 24.0
+    static let wayTime = 0.6
+    static let rest = 0.4
+    /// A hand that moves for so long without a rest wants the Mac.
+    static let restless = 2.5
     /// So long after a click or a key with Command, a new app in front is what the person wanted.
     static let switchTime = 1.5
 
@@ -90,10 +108,21 @@ final class Watch: Sendable {
     }
 
     /// A session begins to work. From now on it can be stopped.
-    func begin(_ session: String, isTimed: Bool = false) {
+    func begin(_ session: String, isTimed: Bool = false, inFront: Bool = false) {
+        let keys = senses.keys, clicks = senses.clicks, moves = senses.moves, pointer = senses.pointer
         state.withLock { state in
             state.handedOver.remove(session)
             state.watched.insert(session)
+            if inFront {
+                // What the person did before does not count.
+                if state.inFront.isEmpty {
+                    (state.keys, state.clicks, state.moves, state.pointer, state.way) = (keys, clicks, moves, pointer, 0)
+                    (state.isArmed, state.restBegan, state.armingBegan) = (false, nil, nil)
+                }
+                state.inFront.insert(session)
+            } else {
+                state.inFront.remove(session)
+            }
             if isTimed { listen(&state) }
         }
     }
@@ -108,6 +137,9 @@ final class Watch: Sendable {
         timer.resume()
         state.timer = timer
     }
+
+    /// Whether a session took over the Mac.
+    func isInFront(_ session: String) -> Bool { state.withLock { $0.inFront.contains(session) } }
 
     /// Throws when nobody could see and stop what a session does.
     func mustBeWatched(_ session: String) throws {
@@ -153,6 +185,7 @@ final class Watch: Sendable {
     func rest(_ session: String, handOver: Bool = false) {
         state.withLock { state in
             state.watched.remove(session)
+            state.inFront.remove(session)
             state.places[session] = nil
             if handOver { state.handedOver.insert(session) } else { state.handedOver.remove(session) }
             guard state.watched.isEmpty, state.handedOver.isEmpty else { return }
@@ -189,11 +222,12 @@ final class Watch: Sendable {
 
     /// The person said that it may go on.
     func goOn(_ session: String) {
-        let keys = senses.keys, clicks = senses.clicks
+        let keys = senses.keys, clicks = senses.clicks, moves = senses.moves, pointer = senses.pointer
         state.withLock { state in
             state.halted.remove(session)
             state.touched.remove(session)
-            (state.keys, state.clicks) = (keys, clicks)
+            (state.keys, state.clicks, state.moves, state.pointer, state.way) = (keys, clicks, moves, pointer, 0)
+            (state.isArmed, state.restBegan, state.armingBegan) = (false, nil, nil)
         }
     }
 
@@ -214,6 +248,7 @@ final class Watch: Sendable {
         }
         if isNewlyLocked { tell(isLocked ? .locked : .unlocked) }
         if isStop { stop(nil, by: "escape") }
+        giveBack(at: now, hasUsed: hasTyped || hasClicked, isEscape: isEscapeDown)
         keepFront(at: now)
         guard !places.isEmpty, hasTyped || hasClicked else { return }
 
@@ -221,12 +256,39 @@ final class Watch: Sendable {
         let clicked = hasClicked ? senses.windows.first { $0.frame.contains(pointer) }?.id : nil
         // A key that lands in an app only because it took the front was meant for another one.
         let front = state.withLock { $0.isTaken } ? nil : senses.front
-        for place in places {
+        for place in places where !isInFront(place.session) {
             let isClicked = clicked.map(place.ids.contains) ?? false
             // A key goes to the window in use of the app in front. Escape is for stopping.
             let isTyped = hasTyped && !isEscapeDown && front == place.pid && focused(place.pid).map(place.ids.contains) == true
             guard isClicked || isTyped, state.withLock({ $0.touched.insert(place.session).inserted }) else { continue }
             tell(.person(session: place.session, app: place.app, window: place.window))
+        }
+    }
+
+    /// Whoever took over the Mac gives it back as soon as the person moves the pointer, clicks or presses a key. With Escape
+    /// the work ends, and otherwise it waits.
+    private func giveBack(at now: Double, hasUsed: Bool, isEscape: Bool) {
+        let moves = senses.moves, pointer = senses.pointer
+        let (sessions, isBack) = state.withLock { state -> ([String], Bool) in
+            let sessions = state.inFront.intersection(state.watched).subtracting(state.touched).subtracting(state.halted).sorted()
+            defer { (state.moves, state.pointer) = (moves, pointer) }
+            if !state.isArmed {
+                if moves != state.moves || state.restBegan == nil { state.restBegan = now }
+                if state.armingBegan == nil { state.armingBegan = now }
+                state.isArmed = now - (state.restBegan ?? now) >= Self.rest
+                (state.way, state.wayBegan) = (0, now)
+                return (sessions, hasUsed || (!state.isArmed && now - (state.armingBegan ?? now) >= Self.restless))
+            }
+            if now - state.wayBegan > Self.wayTime { (state.way, state.wayBegan) = (0, now) }
+            if moves != state.moves { state.way += hypot(pointer.x - state.pointer.x, pointer.y - state.pointer.y) }
+            return (sessions, hasUsed || state.way >= Self.wayBack)
+        }
+        guard !sessions.isEmpty else { return }
+        if isEscape { return sessions.forEach { stop($0, by: "escape") } }
+        guard isBack else { return }
+        for session in sessions {
+            let place = state.withLock { $0.touched.insert(session); return $0.places[session] }
+            tell(.person(session: session, app: place?.app ?? "", window: place?.window ?? 0))
         }
     }
 
@@ -240,6 +302,11 @@ final class Watch: Sendable {
             guard let place = state.places.values.first(where: { $0.pid == front }) else {
                 // While an app opens, this may be that one.
                 if state.openings == 0 || hasClicked || now - state.command < Self.switchTime { (state.front, state.isTaken) = (front, false) }
+                return (nil, nil)
+            }
+            // There it belongs in front.
+            if state.inFront.contains(place.session) {
+                (state.front, state.isTaken) = (front, false)
                 return (nil, nil)
             }
             // It was in front before the work began, or the person went there.

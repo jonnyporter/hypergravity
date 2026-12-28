@@ -51,6 +51,7 @@ _ROUTES = {
     "GET /api/computer/apps": 503,
     "GET /api/sessions/{session_id}/computer": 404,
     "PATCH /api/sessions/{session_id}/computer": 404,
+    "POST /api/sessions/{session_id}/computer/front": 403,
     "PUT /api/sessions/{session_id}/computer/allowed/{what}": 404,
     "DELETE /api/sessions/{session_id}/computer/allowed/{what:path}": 404,
     "GET /api/sessions/{session_id}/computer/picture": 404,

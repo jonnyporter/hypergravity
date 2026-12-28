@@ -26,7 +26,7 @@ from . import asking, scripts, words
 from .allowed import AFTER_OUTSIDE, CLIPBOARD, WITHOUT_PROJECT, Until, files, kind, site, typing
 from .hands import HandsProblem
 from .kinds import App, kind_of
-from .looks import Look, Thing, cut, difference, find, framed, in_short, lines, outside_texts
+from .looks import Look, Thing, cut, difference, find, framed, in_short, lines, named, outside_texts
 from .record import Record
 from .sites import site_of
 from .tools import STEPS, number_of
@@ -70,6 +70,12 @@ _NOTES = {
     "system_drag": "The app took it as a drag of files or rows. Check where it ended up.",
     "looks_different": "No words changed, but the picture did.",
 }
+# So long what was read after a step counts as the window before the next one of the same plan, in seconds.
+_STILL_TRUE = 0.5
+# What stands before the whole window in an answer.
+_WHOLE = ("The window is different now:", "This is the window now:")
+# When nothing comes of one of these, what was planned after it is in doubt.
+_MEANT_TO_CHANGE = ("app_press", "app_drag", "app_wait", "app_look")
 _HINTS = {
     "press": "Nothing that can be read changed. If something should have, wait with app_wait, or it was the wrong thing.",
     "write": "The field already had this text, or it takes none.",
@@ -172,6 +178,27 @@ class _Entry:
     matched: str = ""
 
 
+def _has_to_be_answered(look: Look) -> bool:
+    return "modal" in look["states"] or bool(look.get("over"))
+
+
+def _is_for(look: Look, tool: str, given: dict[str, Any]) -> bool:
+    """Whether a planned step can be meant for this window, and not for the one behind it."""
+    if tool in ("app_wait", "app_keys") or "name" in given:
+        return True
+    return "thing" in given and find(look, number_of(given["thing"])) is not None
+
+
+def _counted(said: list[str], reached: int, all_steps: int) -> list[str]:
+    left = all_steps - reached
+    return [*said, *([f"Not done: the last {left} of {all_steps} steps."] if left > 0 else [])]
+
+
+def _worth_saying(said: list[str]) -> list[str]:
+    """Without the steps of which there is nothing to say but that they worked."""
+    return [line for line in said if not line.endswith(": OK")]
+
+
 def _web_under(look: Look, place: Any) -> Thing | None:
     """The smallest web thing in `look` whose frame contains `place`, or `None`."""
     if not (isinstance(place, list | tuple) and len(place) == 2):
@@ -208,6 +235,9 @@ class Desk:
         self._computer = computer
         self._hands = computer.hands
         self._turn = asyncio.Lock()
+        # In the middle of a plan, and when the window was last read there.
+        self._goes_on = False
+        self._read_at = 0.0
         self._ask: Ask
         self._project: Project
         self._entry: _Entry
@@ -262,12 +292,15 @@ class Desk:
 
     # ------------------------------------------------------------ the tools
 
-    async def do(self, tool: str, given: dict[str, Any], ask: Ask, project: Project, *, call: str = "") -> Done:
-        """Does what a model asked for, and says what came of it. What goes wrong in an app is an answer too."""
+    async def do(self, tool: str, given: dict[str, Any], ask: Ask, project: Project, *, call: str = "", goes_on: bool = False) -> Done:
+        """Does what a model asked for, and says what came of it. What goes wrong in an app is an answer too. `goes_on`: the
+        next step of a plan comes at once."""
+        if tool == "app_do":
+            return await self._do_plan(given["steps"], ask, project, call)
         async with self._turn:
             if self._leaving is not None:
                 await asyncio.gather(self._leaving, return_exceptions=True)
-            self._ask, self._project = ask, project
+            self._ask, self._project, self._goes_on = ask, project, goes_on
             if not self._computer.is_on(self.session):
                 return Done(f"BLOCKED {_SWITCHED_OFF}", "BLOCKED", "not_allowed")
             if tool == "work_list":
@@ -320,6 +353,65 @@ class Desk:
                 return await self._script(given["text"])
         return await self._step(STEPS[tool], given)
 
+    async def _do_plan(self, steps: list[dict[str, Any]], ask: Ask, project: Project, call: str) -> Done:
+        """Several steps from one answer, each with its own questions and in the record like any other. It ends where one did not
+        do what it should, because the model has planned the rest on it. The model reads what is different since the beginning."""
+        before, said, done = dict(self._told), [], Done("OK")
+        rest: list[str] = []
+        for number, step in enumerate(steps, 1):
+            tool, given = step["tool"], dict(step["given"])
+            what = tool.removeprefix("app_")
+            shown = self._told.get(self._window or 0)
+            if number > 1 and shown and _has_to_be_answered(shown) and not _is_for(shown, tool, given):
+                over = shown.get("over") or "window"
+                done = Done("ERROR", "ERROR", "changed")
+                said.append(f'{number} {what}: not done, a {over} came up that has to be answered first')
+                break
+            try:
+                if name := given.pop("name", None):
+                    given["thing"] = f"e{await self._number_of(name, tool, ask, project, call)}"
+                done = await self.do(tool, given, ask, project, call=call, goes_on=number < len(steps))
+            except (Refusal, HandsProblem) as problem:
+                done = Done(f"ERROR {problem}", "ERROR", problem.why)
+            except asyncio.CancelledError as exc:
+                raise asyncio.CancelledError("\n".join([str(exc) or "BLOCKED This was stopped.", *_counted(said, number - 1, len(steps))])) from None
+            first, *rest = done.text.split("\n")
+            said.append(f"{number} {what} {given.get('thing', '')}".rstrip() + f": {first}")
+            if done.status in ("BLOCKED", "ERROR") or done.why or done.status == "NO_CHANGE" and tool in _MEANT_TO_CHANGE:
+                break
+        reached = len(said)
+        is_whole = reached == len(steps) and done.status in ("OK", "NO_CHANGE") and not done.why
+        if not (rest and rest[0] in _WHOLE):
+            rest = self._told_since(before)
+        if is_whole:
+            return Done("\n".join([f"OK All {reached} steps are done.", *_worth_saying(said), *rest]), "OK")
+        return Done("\n".join([done.status if done.status != "OK" else "OK Only a part was done.", *_counted(said, reached, len(steps)), *rest]),
+                    done.status, done.why)
+
+    async def _number_of(self, name: str, tool: str, ask: Ask, project: Project, call: str) -> int:
+        """The thing with this name. It may still be on its way, or out of sight."""
+        for more in (None, ("app_wait", {"text": name, "seconds": 3}), ("app_look", {"search": name})):
+            if more is not None:
+                done = await self.do(more[0], more[1], ask, project, call=call)
+                if done.status == "BLOCKED":
+                    raise Refusal(done.why or "unclear", done.text.split("\n")[0].removeprefix("BLOCKED "))
+            window = self._window
+            look = {"things": [thing for thing, _, place in self._known.values() if place == window]} if more and more[0] == "app_look" else (
+                self._told.get(window or 0))
+            found = named(look, name, tool)
+            if len(found) == 1:
+                return int(found[0]["n"])
+            if found:
+                raise Refusal("unclear", f"Which one: {', '.join(in_short(thing) for thing in found[:6])}?")
+        raise Refusal("gone", f'There is nothing called "{cut(name, 60)}" to {tool.removeprefix("app_")} here.')
+
+    def _told_since(self, before: dict[int, Look]) -> list[str]:
+        """What is different in this window since then, or all of it."""
+        if (look := self._told.get(self._window or 0)) is None:
+            return ["There is no window now."]
+        found = difference(before.get(look["window"]), look, _marks(look))
+        return found.lines if not found.is_new else [_WHOLE[0], *lines(look, _marks(look))]
+
     def _do_work_list(self, given: dict[str, Any]) -> Done:
         try:
             if "items" in given:
@@ -355,6 +447,8 @@ class Desk:
             await self._go_to_app(name)
         elif number is not None:
             self._go_to_thing(number)
+        elif self.app is None and (front := self._computer.in_front.get(self.session)):
+            await self._go_to_app(front)
         app = self._current()
         await self._enter(app, is_fresh=number is None and "window" not in given)
         if file := given.get("file"):
@@ -472,7 +566,7 @@ class Desk:
                 return self._choices(said["choices"], given)
             means, look = said.get("means") or {"what": "unknown"}, said["state"]
         else:
-            look = await self._use("look", window=question["window"])
+            look = await self._read(question["window"])
         thing = find(look, number)
         if number is not None and thing is None and do not in ("scroll", "wait_for"):
             # It was found with search and is out of sight. The person has to see in the picture what they say yes to.
@@ -532,7 +626,9 @@ class Desk:
         entry.is_begun = do != "wait_for"
         limit = question["seconds"] + 15.0 if do == "wait_for" else 45.0
         try:
-            answer = await self._use(do, limit=limit, **question, expect=expect or None, clipboard=uses_clipboard or None)
+            answer = await self._use(
+                do, limit=limit, **question, expect=expect or None, clipboard=uses_clipboard or None, quick=self._goes_on or None
+            )
         except _Again:
             entry.is_begun = False
             raise
@@ -549,6 +645,12 @@ class Desk:
         if (choices := answer.get("choices")) is not None:
             return self._choices(choices, given)
         return await self._after(do, answer)
+
+    async def _read(self, window: int | None) -> Look:
+        """The window right before a step. In a plan the end of the step before is as good. Whatever is serious still has to
+        find the window as it was read, or it is read again."""
+        known, self._read_at = time.monotonic() - self._read_at < _STILL_TRUE and self._told.get(window or 0), 0.0
+        return known or await self._use("look", window=window)
 
     def _question(self, do: str, given: dict[str, Any]) -> dict[str, Any]:
         """A step in the language of the hands."""
@@ -604,7 +706,10 @@ class Desk:
             self._window = None
         if not is_done and not said:
             said = [_HINTS[do]]
-        self._photograph_later(look)
+        if self._goes_on:
+            self._read_at = time.monotonic() if look is not None and is_done else 0.0
+        if not self._goes_on or entry.asked:
+            self._photograph_later(look)
         status = "OK" if is_done else "NO_CHANGE"
         return Done("\n".join([" ".join([status, *said]), *told]), status)
 
@@ -696,6 +801,9 @@ class Desk:
             said = await self._while_on(self._ask.decide(question))
         finally:
             self._show(now)
+        if self._computer.is_in_front(self.session) and self._hands.is_running:
+            # They took the mouse to answer, not to have the Mac back.
+            await self._hands.ask("go_on", session=self.session)
         self._noes = 0 if said.decision in _UNTIL else self._noes + 1
         if now:
             await self._ask.say(now)
@@ -860,7 +968,7 @@ class Desk:
             # Only a message of the person starts a run, so this lifts their stop.
             await self._hands.ask("go_on", session=self.session)
             self._may_go_on = True
-        await self._hands.watch(self.session, {"badge": words.MARK, "stop": words.STOP})
+        await self._hands.watch(self.session, {"badge": words.MARK, "stop": words.STOP}, in_front=self._computer.is_in_front(self.session))
         if generation != self._generation:
             self._generation = generation
             had_numbers, self._known, self._told, self._scales, self._window = bool(self._known), {}, {}, {}, None
@@ -1105,7 +1213,7 @@ class Desk:
             self._entry.changes = found.lines
             return found.lines
         self._entry.changes = [f"new: {look['title']}"]
-        return ["The window is different now:", *lines(look, _marks(look))]
+        return [_WHOLE[0], *lines(look, _marks(look))]
 
     def _note_outside(self, app: App, texts: dict[str, list[str]]) -> None:
         """Keeps what others wrote, once. A question to the person names it, and the judge looks for its words in a step."""
@@ -1130,7 +1238,7 @@ class Desk:
             return None
 
     def _told_now(self, look: Look | None) -> list[str]:
-        return ["This is the window now:", *self._tell_whole(look)] if look else ["Look at the window before you go on."]
+        return [_WHOLE[1], *self._tell_whole(look)] if look else ["Look at the window before you go on."]
 
     async def _not_done(self, problem: Refusal | HandsProblem) -> Done:
         """Why a step was not done, with the window as it is now where that helps to go on."""

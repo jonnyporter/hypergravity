@@ -779,4 +779,10 @@ extension ListModelTests {
             try data.write(to: URL(fileURLWithPath: path))
         }
     }
+
+    func testSlingshotSheet() throws {
+        let data = try Driver.slingshotSheet()
+        XCTAssertGreaterThan(try XCTUnwrap(NSBitmapImageRep(data: data)).pixelsWide, 1000)
+        if let path = ProcessInfo.processInfo.environment["HG_SLINGSHOT_SHEET"] { try data.write(to: URL(fileURLWithPath: path)) }
+    }
 }

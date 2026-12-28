@@ -138,8 +138,56 @@ _WORK_LIST = _tool(
     note=(str, "Why it was skipped or failed."),
 )
 
+# What a step in a plan is called there. Small models also write the name of the tool, or another word for it.
+_IN_A_PLAN = {
+    "look": "app_look", "press": "app_press", "write": "app_write", "choose": "app_choose", "keys": "app_keys", "scroll": "app_scroll",
+    "drag": "app_drag", "wait": "app_wait",
+}  # fmt: skip
+_ALSO = {
+    other: word for word, others in {
+        "press": ("click", "tap"), "write": ("type", "fill"), "choose": ("select",), "keys": ("key",), "wait": ("wait_for",),
+    }.items() for other in others
+}  # fmt: skip
+MOST_AT_ONCE = 25
+_PLAN_WAITS = 10
+
+_DO = _tool(
+    "app_do",
+    "Do several steps at once, much faster than one by one. Use it whenever you know more than one step ahead, such as a whole "
+    "form. It stops at the first step that goes wrong. A step has the same parts as its tool, such as app_write.",
+    ("steps",),
+    steps={
+        "type": "array",
+        "description": '[{"do": "write", "thing": "e6", "text": "Jane"}, {"do": "press", "name": "Save"}]',
+        "items": {
+            "type": "object",
+            "properties": {
+                "do": {"type": "string", "enum": list(_IN_A_PLAN)},
+                "thing": {"type": "string"},
+                "name": {"type": "string", "description": "Its words instead of thing, for what only comes up on the way."},
+                "text": {"type": "string"},
+                "menu": {"type": "array", "items": {"type": "string"}},
+                "option": {"type": "string"},
+                "keys": {"type": "string"},
+                "to": {"type": "string"},
+                "app": {"type": "string"},
+                "stakes": {"type": "string"},
+            },
+            "required": ["do"],
+        },
+    },
+)
+
+# For a session that took over the Mac.
+TAKES_OVER = (
+    "The person gave you this Mac for this task and watches. You work in front of them, with their pointer.\n"
+    "- Begin with the first step at once, without a word before it. At the end one short sentence.\n"
+    "- Plan ahead, and give as many steps as you can in each app_do.\n"
+    "- app_look without an app shows what they have in front. That is what they mean with \"this\" and \"here\"."
+)
+
 DEFINITIONS = [
-    _LIST_APPS, _LOOK, _PRESS, _WRITE, _CHOOSE, _SCROLL, _KEYS, _DRAG, _WAIT, _SCRIPT, _PICTURE, _HAND_OVER, _WORK_LIST,
+    _LIST_APPS, _LOOK, _DO, _PRESS, _WRITE, _CHOOSE, _SCROLL, _KEYS, _DRAG, _WAIT, _SCRIPT, _PICTURE, _HAND_OVER, _WORK_LIST,
 ]  # fmt: skip
 # Enough to begin with. The others come with the first look.
 WAY_IN = (_LIST_APPS, _LOOK)
@@ -154,6 +202,7 @@ PROMPT = (
     "You can also work in other apps on this Mac, in the background, while the person goes on working.\n"
     "- Do with files and commands what they can do. Use an app for what only it can do.\n"
     "- Start with app_look. Every thing has a number, such as e20. Use only numbers from the last look or change.\n"
+    "- When you know several steps ahead, give them all at once with app_do.\n"
     "- After each step you read what changed: + is new, - is gone, ~ is different. OK means that something changed, "
     "NO_CHANGE that nothing did, BLOCKED that it was not allowed, ERROR that it did not work. Don't repeat a step that "
     "was blocked, and after two errors in the same place look again and try another way.\n"
@@ -221,6 +270,43 @@ def _path(value: Any) -> list[str]:
     return path
 
 
+def _planned(steps: Any) -> list[dict[str, Any]]:
+    """Every step of a plan in its form, before the first one is done. `name` stands for a thing that is found on the way."""
+    if isinstance(steps, str):
+        steps = _listed(steps)
+    if isinstance(steps, dict):
+        steps = [steps]
+    if not isinstance(steps, list) or not steps:
+        raise ValueError('app_do needs \'steps\', such as [{"do": "write", "thing": "e6", "text": "Jane"}, {"do": "press", "thing": "e9"}]')
+    if len(steps) > MOST_AT_ONCE:
+        raise ValueError(f"app_do takes {MOST_AT_ONCE} steps at most. Do the others afterwards.")
+    planned = []
+    for number, step in enumerate(steps, 1):
+        if not isinstance(step, dict):
+            raise ValueError(f"Step {number} must be an object with 'do'")
+        given = {key: value for key, value in step.items() if value is not None and value != ""}
+        do = str(given.pop("do", "")).strip().casefold().removeprefix("app_")
+        do = _ALSO.get(do, do)
+        if (tool := _IN_A_PLAN.get(do)) is None:
+            raise ValueError(f"Step {number}: 'do' must be one of {', '.join(_IN_A_PLAN)}")
+        wanted = str(given.pop("name", "")).strip()
+        if do == "wait":
+            given.setdefault("seconds", _PLAN_WAITS)
+            if wanted and "thing" not in given:
+                given.setdefault("text", wanted)
+            wanted = ""
+        is_named = bool(wanted) and "thing" not in given and do != "look"
+        try:
+            # Any number does while it is checked. The name takes its place.
+            form = checked(tool, {**given, "thing": "e1"} if is_named else given)
+        except ValueError as exc:
+            raise ValueError(f"Step {number}: {exc}") from exc
+        if is_named and form.pop("thing", None):
+            form["name"] = wanted
+        planned.append({"tool": tool, "given": form})
+    return planned
+
+
 def checked(name: str, given: Any) -> dict[str, Any]:
     """What is asked, with everything in its form and nothing that is not known. Raises `ValueError` with a hint."""
     if not isinstance(given, dict):
@@ -260,6 +346,8 @@ def checked(name: str, given: Any) -> dict[str, Any]:
             if "window" in given:
                 result["window"] = _window(given["window"])
             take_thing()
+        case "app_do":
+            result["steps"] = _planned(given.get("steps"))
         case "app_press":
             take_place("x", "y", "at")
             if "at" not in result:

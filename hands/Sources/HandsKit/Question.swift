@@ -33,9 +33,14 @@ public struct Question: Decodable, Sendable {
     public var search: String?
     public var ask: String?
     public var on: Bool?
+    /// With `watch`: this session takes over the Mac. It works in front of the person, who ends that with the mouse or a key.
+    public var front: Bool?
     public var handOver: Bool?
     /// The person allowed the clipboard for this.
     public var clipboard: Bool?
+    /// More steps follow at once, and the next one looks for itself whether its thing is there. So nobody waits longer than
+    /// needed after one that opens nothing, such as writing into a field.
+    public var quick: Bool?
     /// The longest side of a picture.
     public var most: Int?
     /// What the badge and the menu say.

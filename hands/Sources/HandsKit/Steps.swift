@@ -42,17 +42,28 @@ extension Desk {
     func step(_ question: Question, session: String) throws -> StepAnswer {
         try room.watch.mustBeWatched(session)
         try room.watch.check(session)
-        let view = try view(question.window)
+        var view = try view(question.window)
         noteWhatChangedMeanwhile(view.state)
         func compare(_ state: WindowState, _ mark: String) throws {
             if mark != state.mark { throw Trouble(.changed, "The window is not what it was any more.") }
         }
         if let mark = question.expect?.mark { try compare(view.state, mark) }
         room.watch.work(at: Watch.Place(session: session, app: app.id, pid: pid, window: view.window.number, ids: view.ids))
+        let isInFront = room.watch.isInFront(session)
+        var mark = question.expect?.mark
+        if isInFront, try comeForward(view, session) {
+            // Some apps read their files again when they come to the front.
+            let now = try self.view(view.window.number)
+            if mark != nil {
+                guard now.state.things == view.state.things else { throw Trouble(.changed, "The window is not what it was any more.") }
+                mark = now.state.mark
+            }
+            view = now
+        }
         let number = view.window.number
         var grip = Grip(session: session, view: view, before: room.stage.now(), watch: room.watch, confirm: { [self] mark in
             try compare(try self.view(number).state, mark)
-        }, deed: Deed(mark: question.expect?.mark))
+        }, deed: Deed(mark: mark))
         // A row that was searched for may be out of sight. A person would go there first.
         if let hidden = question.thing, view.found[hidden] == nil, question.do != "scroll" {
             _ = try reveal(try thing(hidden, in: view, expect: question.expect), grip)
@@ -62,6 +73,7 @@ extension Desk {
             (grip.deed.hasBegun, grip.deed.looked) = (false, .now)
             if grip.deed.mark != nil { grip.deed.mark = grip.view.state.mark }
         }
+        if isInFront, question.how != "say", let place = place(for: question, in: grip.view) { try point(to: place, grip) }
         var answer = StepAnswer(how: "nothing", changed: false)
         let eyes = needsEyes(question, view) ? eyes(on: grip.view) : nil
         do {
@@ -80,7 +92,7 @@ extension Desk {
                 answer.notes = room.stage.putBack(pid, since: grip.before)
                 return answer
             }
-            try settle(grip, eyes, &answer)
+            try settle(grip, eyes, isQuick: question.quick == true && opensNothing(question, view), &answer)
             restIfPossible(answer.state)
         } catch {
             // Also a step that went wrong may have brought the app to the front.
@@ -95,6 +107,50 @@ extension Desk {
         return answer
     }
 
+    // MARK: In front
+
+    /// Whoever takes over the Mac works in front of the person. Says whether the window had to be brought there.
+    private func comeForward(_ view: View, _ session: String) throws -> Bool {
+        let senses = room.watch.senses, isInUse = element.element(kAXFocusedWindowAttribute)?.windowID.map(view.ids.contains) ?? true
+        guard senses.front != pid || !isInUse else { return false }
+        try room.watch.check(session)
+        if !isInUse {
+            view.window.element.set(kAXMainAttribute, true)
+            view.window.element.perform(kAXRaiseAction)
+        }
+        if senses.front != pid { element.set(kAXFrontmostAttribute, true) }
+        let end = ContinuousClock.now + .milliseconds(500)
+        while senses.front != pid, ContinuousClock.now < end { try room.watch.pause(10, for: session) }
+        return true
+    }
+
+    /// Where a person would point for this step.
+    private func place(for question: Question, in view: View) -> CGPoint? {
+        if let at = question.at, at.count == 2 { return view.onScreen(CGPoint(x: at[0], y: at[1])) }
+        guard let seen = question.thing.flatMap({ view.found[$0] })?.seen.intersection(view.topFrame), seen.width > 1, seen.height > 1 else { return nil }
+        return CGPoint(x: seen.midX, y: seen.midY)
+    }
+
+    /// Takes the pointer there, so that the person sees where the work goes on. It is quick, and slows down at the end.
+    private func point(to end: CGPoint, _ grip: Grip) throws {
+        let start = room.watch.senses.pointer, way = hypot(end.x - start.x, end.y - start.y)
+        guard way > 3 else { return }
+        let steps = max(4, min(10, Int(way / 80)))
+        for step in 1...steps {
+            let left = pow(1 - CGFloat(step) / CGFloat(steps), 3)
+            CGWarpMouseCursorPosition(CGPoint(x: end.x + (start.x - end.x) * left, y: end.y + (start.y - end.y) * left))
+            // Otherwise macOS does not listen to the mouse of the person for a moment.
+            CGAssociateMouseAndMouseCursorPosition(1)
+            try grip.pause(7)
+        }
+    }
+
+    /// Whether a step only changes the thing itself, as far as anybody can know.
+    private func opensNothing(_ question: Question, _ view: View) -> Bool {
+        guard let role = question.thing.flatMap({ view.found[$0]?.role }) else { return false }
+        return question.do == "write" || question.do == "press" && ["checkbox", "switch", "radio"].contains(role)
+    }
+
     /// Whether a step works on something without words. Then only a picture can say if anything happened.
     private func needsEyes(_ question: Question, _ view: View) -> Bool {
         let silent: Set = ["canvas", "image", "group"]
@@ -104,13 +160,14 @@ extension Desk {
     private func eyes(on view: View) -> CGImage? { view.window.id.flatMap { try? room.pictures.take($0, part: nil, most: 640) } }
 
     /// Waits until the window is quiet: until it changed and two readings in a row say the same, or nothing happened for
-    /// a while. A clock never says the same twice, so what changes with every reading does not hold this up.
-    private func settle(_ grip: Grip, _ eyes: CGImage?, _ answer: inout StepAnswer) throws {
+    /// a while. A clock never says the same twice, so what changes with every reading does not hold this up. `isQuick`: the
+    /// first change is enough.
+    private func settle(_ grip: Grip, _ eyes: CGImage?, isQuick: Bool, _ answer: inout StepAnswer) throws {
         let start = ContinuousClock.now, resting = restless
         var last: WindowState?, notes: Set<StepAnswer.Note> = Set(answer.notes), ticks: [Int: Int] = [:]
         let known = Set(grip.view.state.others.map(\.window) + [grip.view.window.number])
         var number: Int? = grip.view.window.number
-        try grip.pause(50)
+        try grip.pause(isQuick ? 5 : 50)
         while true {
             notes.formUnion(room.stage.putBack(pid, since: grip.before))
             // A part that says nothing yet, such as a page that opens, is waited for.
@@ -134,13 +191,13 @@ extension Desk {
             }
             let isChanged = state.map { !$0.isLike(grip.view.state, besides: resting) } ?? true
             last = state
-            if isChanged, isQuiet { break }
+            if isChanged, isQuiet || isQuick && state != nil { break }
             if !isChanged, let eyes, let now = self.eyes(on: grip.view), Blank.isDifferent(eyes, now) {
                 notes.insert(.looksDifferent)
                 break
             }
             if ContinuousClock.now - start > .milliseconds(1_500) { break }
-            try grip.pause(isChanged ? 80 : 110)
+            try grip.pause(isQuick ? 15 : isChanged ? 80 : 110)
         }
         for (number, count) in ticks where count >= 3 { noteThatItNeverRests(number) }
         remember(last)
@@ -501,7 +558,8 @@ extension Desk {
             return
         }
         let before = thing.element.text(kAXValueAttribute)
-        if thing.role == "popup", let how = try type(choice: option, in: thing, grip) { answer.how = how; return }
+        // In front of the person a menu may open, and that is quicker than typing.
+        if thing.role == "popup", !room.watch.isInFront(grip.session), let how = try type(choice: option, in: thing, grip) { answer.how = how; return }
         if thing.role == "combobox" {
             var written = question
             written.text = option

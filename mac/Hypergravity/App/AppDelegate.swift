@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var notifier = Notifier(desk: desk)
     private lazy var presence = Presence(desk: desk)
     private lazy var quick = QuickQuestion(app: desk.app)
+    private lazy var slingshot = Slingshot(app: desk.app)
     private var iconAppearance: NSKeyValueObservation?
     private var isQuitting = false
 
@@ -48,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.follow()
         desk.onLeftAlone = { [weak self] in self?.statusItem.introduce() }
         quick.follow()
+        slingshot.follow()
+        desk.onSlingshot = { [weak self] in self?.slingshot.open() }
         #if HG_TESTING
         Driver.shared.start(desk, quick)
         #else

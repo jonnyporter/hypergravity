@@ -571,4 +571,52 @@ extension Driver {
         return data
     }
 }
+
+extension Driver {
+    /// The small window as it asks, works and waits for an answer, on one picture. Without a window or a helper.
+    static func slingshotSheet() throws -> Data {
+        let app = AppModel()
+        func card(_ change: (Slingshot) -> Void, _ more: AnyView? = nil) -> some View {
+            let sling = Slingshot(app: app)
+            change(sling)
+            return VStack(alignment: .leading, spacing: 0) {
+                more
+                SlingshotView(sling: sling).environment(sling.window)
+            }
+            .background(HG.raised, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        }
+        let approval = ApprovalRequest(id: "app", sessionID: "bills", toolCallID: "1", toolName: "app_look", summary: "Use Expenses?", argumentsJSON: """
+        {"kind":"app","title":"Use Expenses?","text":"It can read its windows and work in them.",
+         "choices":[{"decision":"approve_session","words":"Allow"},{"decision":"approve_always","words":"Always here"},{"decision":"reject","words":"Don't allow"}]}
+        """)
+        guard let question = ComputerQuestion(approval) else { throw CocoaError(.coderInvalidValue) }
+        let socket = SessionSocket(sessionID: "bills", apiClient: APIClient(config: ConnectionConfig(macName: "Example", lanURL: "http://127.0.0.1:1", token: "fixture")))
+        socket.pendingApprovals = [approval]
+        let missing = try JSONDecoder().decode(ComputerAbout.self, from: Data("""
+        {"is_there":true,"is_on":true,"permissions":[{"name":"accessibility","is_given":false,"is_needed":true,"title":"Use your apps",
+         "text":"macOS calls this Accessibility. Without it no agent can use another app."}]}
+        """.utf8))
+        let sheet = VStack(spacing: 24) {
+            card { _ in }
+            card { $0.text = "Put these three receipts into the expense report" }
+            card { $0.show(missing) }
+            card { $0.show(nil, isStarting: true) }
+            card({ $0.show(nil, isStarting: true) }, AnyView(
+                ComputerCard(approval: approval, question: question, socket: socket, onDecide: { _ in }, isReady: true).padding([.horizontal, .top], 20).macLook()
+            ))
+        }
+        .environment(app)
+        .environment(\.colorScheme, .dark)
+        .environment(\.depthTime, Date(timeIntervalSinceReferenceDate: 40))
+        .padding(30)
+        .background(Color(white: 0.35))
+        let renderer = ImageRenderer(content: sheet)
+        renderer.scale = 2
+        guard let picture = renderer.cgImage, let data = NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:]) else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        return data
+    }
+}
 #endif
