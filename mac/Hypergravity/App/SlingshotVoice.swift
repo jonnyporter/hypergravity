@@ -12,7 +12,10 @@ final class SlingshotHold {
 
     init(_ voice: VoiceControlsModel) { self.voice = voice }
 
-    func press(after delay: Duration = .seconds(MicGesture.holdThreshold), ready: @escaping () -> Bool, send: @escaping (String) -> Void) {
+    func press(
+        after delay: Duration = .seconds(MicGesture.holdThreshold), ready: @escaping () -> Bool,
+        onHold: @escaping () -> Void = {}, send: @escaping (String) -> Void
+    ) {
         guard pending == nil, !voice.isBusy else { return }
         generation &+= 1
         let ticket = generation
@@ -23,6 +26,7 @@ final class SlingshotHold {
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled, ready(), !voice.isBusy else { return }
             pending = nil
+            onHold()
             let began = await voice.startDictation(
                 origin: .userDictateHold, source: .project(path: nil, workspaceName: nil), currentDraft: { "" }
             ) { [weak self] text in

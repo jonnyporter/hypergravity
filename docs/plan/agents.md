@@ -40,6 +40,18 @@ On the iPhone only "Sign in" makes sense. Everything else happens on the Mac, so
 
 **"Sign in" on Claude Code runs its own login.** That is `claude auth login`, unchanged, as it would run in Terminal: the program opens the page of Anthropic in the browser of the person and keeps the login itself. Hypergravity reads the address of the page and the reason when it fails, stores neither, and never sees the login. It works on the Mac only, so `sign_in_on` is `["mac"]`.
 
+## While somebody types
+
+With `starts_agents_early` in `GET /api/status`, one new session may get Codex, Claude Code or Antigravity ready on this Mac.
+At the first letter or a held Slingshot shortcut, `POST /api/models/ready` takes a random `ready_id` for that box and the
+same `agent_id`, `model_id`, `workspace_path`, `reasoning_effort`, `agent_mode`, `bypass`, `sandbox_policy`, `context_length`,
+`auto_approve` and `fast` as creation. Leave out all words and attachments. The answer has `state` of `starting` or empty.
+An empty folder for work without a project gets the date alone because there are no words yet.
+
+Repeat `ready_id` on `POST /api/sessions`. The helper owns the session ID and checks the choices again at the first message.
+Only then can the program use tools. Closing the box sends `ready_id` and `cancel: true` to the same ready route.
+A different start replaces the waiting program. It ends after 120 seconds of silence or when the helper ends.
+
 ## Signing in
 
 `POST /api/agents/{id}/sign-in` with `{"on": "mac"}` in the Mac app and `{"on": "phone"}` on the iPhone. The answer is the agent, usually after a second or two, with the `sign_in` below. Give it 30 seconds. If it takes longer, the list says how it goes on.

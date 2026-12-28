@@ -13,7 +13,7 @@ import base64
 import logging
 import os
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -498,7 +498,10 @@ class Desk:
 
     # ------------------------------------------------------------ looking
 
-    async def first_look(self, front: str, project: Project, call: str, task: str = "") -> str:
+    async def first_look(
+        self, front: str, project: Project, call: str, task: str = "",
+        wait: Callable[[], Awaitable[bool]] | None = None,
+    ) -> str:
         """Only the running app the person pointed at. Never open it or ask for anything here."""
         async with self._turn:
             if self._leaving is not None:
@@ -524,6 +527,16 @@ class Desk:
             self._still_may(app)
             if self._computer.in_front.get(self.session) != front or look["app"]["id"].casefold() != front.casefold():
                 return ""
+            if wait and await wait():
+                self._still_may(app)
+                if self._computer.in_front.get(self.session) != front:
+                    return ""
+                now = await self._hands.ask("look", of=self._generation, session=self.session, app=app.id)
+                self._still_may(app)
+                if self._computer.in_front.get(self.session) != front or now["app"]["id"].casefold() != front.casefold():
+                    return ""
+                if now["mark"] != look["mark"]:
+                    look = now
             look = self._clean_answer(look)
             text = "\n".join(self._tell_whole(look))
             self._write_down(Done(text))

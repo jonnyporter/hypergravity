@@ -825,7 +825,7 @@ class AgentCatalog:
             model = next((m for m in info.models if m.id == info.default_model), None)
         return list(model.efforts) if model is not None else None
 
-    async def driver(self, id: str, turn: AgentTurn, ref: str | None) -> Driver:
+    async def driver(self, id: str, turn: AgentTurn, ref: str | None, *, preparing: bool = False) -> Driver:
         known = await self._checked(id)
         if known.info.kind == "api":
             # run_agent handles HTTP sessions before asking for a program driver.
@@ -845,6 +845,7 @@ class AgentCatalog:
         program, env = current.place.program, self._env_for(current, path)
         if isinstance(turn, AgentTurn):
             env.update(await turn.widget_environment())
+            turn.program_version = (program, current.generation, current.marks, current.acp_args)
 
         generation = current.generation
 
@@ -868,6 +869,8 @@ class AgentCatalog:
 
         def then_refresh(driver: Driver) -> Driver:
             """What the turn has used is known as soon as it is over."""
+            if preparing:
+                return driver
             close = driver.close
 
             async def close_and_refresh() -> None:
@@ -876,6 +879,12 @@ class AgentCatalog:
 
             driver.close = close_and_refresh  # type: ignore[method-assign]
             return driver
+
+        if isinstance(turn, AgentTurn) and turn.first_message and ref is None:
+            if waiting := await turn._runner.early.take(turn, env):
+                if id == "antigravity":
+                    self.refresh_limits(id)
+                return then_refresh(waiting)
 
         spec = ADAPTERS.get(current.info.parent_id or id)
         if spec is not None and spec.driver_kind == "claude":
@@ -897,6 +906,7 @@ class AgentCatalog:
             apps=(current.info.parent_id or id) == "antigravity",
         )
         if (current.info.parent_id or id) == "antigravity":
-            self.refresh_limits(id)
+            if not preparing:
+                self.refresh_limits(id)
             return then_refresh(acp)
         return acp

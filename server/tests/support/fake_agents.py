@@ -49,8 +49,16 @@ def out(message: dict[str, Any]) -> None:
 
 
 def lines() -> Any:
+    delay = told("start-seconds") if os.environ.get("HYPERGRAVITY_WIDGET_TOKEN") else ""
+    if delay:
+        note(launch=os.getpid(), folder=os.getcwd())
+        time.sleep(float(delay))
     for line in sys.stdin:
-        yield json.loads(line)
+        message = json.loads(line)
+        if delay:
+            method = message.get("method") or message.get("type")
+            note(received=[method, os.getpid(), time.monotonic()])
+        yield message
 
 
 def to_read(text: str) -> str:

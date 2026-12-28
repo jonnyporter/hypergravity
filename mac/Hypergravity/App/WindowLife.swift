@@ -52,7 +52,8 @@ private struct WindowLife: ViewModifier {
                 window = found
                 if let found {
                     page.register(found)
-                    found.backgroundColor = NSColor(HG.background)
+                    // Behind the round corners of a floating window there is nothing.
+                    if found.isOpaque { found.backgroundColor = NSColor(HG.background) }
                     found.appearance = NSAppearance(named: .darkAqua)
                     onWindow(found)
                 }

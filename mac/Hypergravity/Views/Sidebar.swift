@@ -734,6 +734,9 @@ struct Sidebar: View {
                 }
                 Spacer(minLength: 8)
             }
+            if app.preferences.hasSlingshot {
+                IconButton(.sling, Copy.Slingshot.name, keys: app.preferences.slingshotKey.text) { Desk.shared.onSlingshot() }
+            }
             IconButton(.phone, Copy.Screen.labelPairAPhone) { Desk.shared.openPairing() }
             IconButton(.settings, Copy.Screen.labelSettings) { Desk.shared.openSettings() }
                 .atEdge(.trailing)

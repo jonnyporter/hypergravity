@@ -1800,6 +1800,7 @@ def create_app(
             "hostname": get_hostname(),
             "bypass_modes": True,
             "work_without_project": True,
+            "starts_agents_early": True,
             "takes_files": True,
             "server_id": cfg.server_id,
             "lan_url": lan_url,
@@ -1943,7 +1944,10 @@ def create_app(
         workspace = body.workspace_path or cfg.default_workspace
         if standalone and (body.own_copy or body.repos is not None or body.issue_number is not None):
             raise HTTPException(409, words.NOT_OFFERED)
-        if workspace == no_project.WORK:
+        reserved = await request.app.state.agent.early.claim(body) if body.ready_id else None
+        if reserved is not None:
+            session_id, workspace = reserved.id, reserved.workspace_path
+        elif workspace == no_project.WORK:
             own_folders = request.app.state.agent.own_folders
             said = request.app.state.agent.nets.out_of("", without_secrets(body.first_words or body.title or ""))
             try:
@@ -2017,6 +2021,8 @@ def create_app(
                 auto_approve=body.auto_approve,
             )
         except BaseException:
+            if reserved:
+                await request.app.state.agent.early.discard(session_id)
             if body.workspace_path == no_project.WORK:
                 await request.app.state.agent.own_folders.let_go(folder)
             elif standalone:

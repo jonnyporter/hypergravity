@@ -2683,7 +2683,8 @@ final class AppState: ObservableObject {
         sandboxPolicy: SandboxPolicy = .workspace,
         contextLength: Int = 0,
         autoApprove: Bool,
-        firstWords: String? = nil
+        firstWords: String? = nil,
+        readyID: String? = nil
     ) async throws -> SessionSummary {
         guard let client = apiClient else { throw APIError.notConfigured }
         let expectedGeneration = pairingGeneration
@@ -2703,7 +2704,8 @@ final class AppState: ObservableObject {
             placeID: worker.isOnThisMac ? nil : worker.placeID,
             firstWords: firstWords,
             // Not every model has it, and it costs more.
-            fast: isFast && worker.fastPrice(agents: agents) != nil
+            fast: isFast && worker.fastPrice(agents: agents) != nil,
+            readyID: worker.isOnThisMac && !worker.isLocal && serverStatus?.startsAgentsEarly == true ? readyID : nil
         )
         let created = try await client.createSession(req, bypassDefault: startMode == .bypass ? bypassDefault : nil)
         guard pairingGeneration == expectedGeneration, apiClient === client else {

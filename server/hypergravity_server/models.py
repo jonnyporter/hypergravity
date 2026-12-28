@@ -873,6 +873,7 @@ class SessionDetail(BaseModel):
 
 
 class CreateSessionRequest(BaseModel):
+    ready_id: str | None = Field(default=None, max_length=64)
     issue_number: int | str | None = None
     tracker: str | None = Field(default=None, max_length=100)
     title: str | None = None
@@ -977,6 +978,13 @@ class ModelReadyRequest(BaseModel):
     """Somebody types: in a session, or in a new one that will be made when the message is sent."""
 
     session_id: str | None = Field(default=None, max_length=64)
+    ready_id: str | None = Field(default=None, max_length=64)
+    cancel: StrictBool = False
+    agent_id: AgentID = "local"
+    sandbox_policy: SandboxPolicy = "workspace"
+    bypass: StrictBool = False
+    fast: StrictBool = False
+    auto_approve: bool = False
     model_id: str = Field(default="", max_length=512)
     workspace_path: str = Field(default="", max_length=4096)
     agent_mode: AgentMode = "agent"

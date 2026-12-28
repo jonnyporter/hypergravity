@@ -73,7 +73,7 @@ final class FirstMessages: ObservableObject {
                 let session = try await app.createSession(
                     workspacePath: message.folder, worker: worker, ownCopy: message.ownCopy, repositories: message.repositories,
                     reasoningEffort: message.effort, isFast: message.isFast, agentMode: message.mode, sandboxPolicy: message.sandbox,
-                    contextLength: message.contextLength, autoApprove: message.approvesAll, firstWords: message.text
+                    contextLength: message.contextLength, autoApprove: message.approvesAll, firstWords: message.text, readyID: draft.readyID
                 )
                 guard generation == app.pairingGeneration, let chat = ChatModel(session: session, appState: app, tipJar: tipJar) else { return }
                 // Until they have arrived they stand in the box of the conversation, so nothing is lost on the way.

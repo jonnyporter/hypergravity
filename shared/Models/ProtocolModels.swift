@@ -1087,6 +1087,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
     let bypassModes: Bool
     /// Work without a project gets a folder of its own there. An older helper only answers questions.
     let workWithoutProject: Bool
+    let startsAgentsEarly: Bool
     /// Documents can go along with a message. An older helper takes only pictures.
     let takesFiles: Bool
     let serverID: String?
@@ -1135,6 +1136,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         case lastModel = "last_model"
         case bypassModes = "bypass_modes"
         case workWithoutProject = "work_without_project"
+        case startsAgentsEarly = "starts_agents_early"
         case takesFiles = "takes_files"
         case pushReady = "push_ready"
         case pushDevices = "push_devices"
@@ -1163,6 +1165,7 @@ struct ServerStatus: Codable, Equatable, Sendable {
         lastModel = c.kindly(.lastModel)
         bypassModes = c.kindly(.bypassModes) ?? false
         workWithoutProject = c.kindly(.workWithoutProject) ?? false
+        startsAgentsEarly = c.kindly(.startsAgentsEarly) ?? false
         takesFiles = c.kindly(.takesFiles) ?? false
         pushReady = c.kindly(.pushReady) ?? false
         pushDevices = max(0, c.kindly(.pushDevices) ?? 0)
@@ -1767,6 +1770,7 @@ struct SessionSummary: Codable, Identifiable, Equatable, Hashable, Sendable {
 }
 
 struct CreateSessionRequest: Codable, Sendable {
+    var readyID: String?
     let title: String?
     let workspacePath: String
     var agentID = Worker.local
@@ -1785,6 +1789,7 @@ struct CreateSessionRequest: Codable, Sendable {
     var fast = false
 
     enum CodingKeys: String, CodingKey {
+        case readyID = "ready_id"
         case title
         case firstWords = "first_words"
         case fast
@@ -1816,8 +1821,10 @@ struct CreateSessionRequest: Codable, Sendable {
         repos: [String]? = nil,
         placeID: String? = nil,
         firstWords: String? = nil,
-        fast: Bool = false
+        fast: Bool = false,
+        readyID: String? = nil
     ) {
+        self.readyID = readyID
         self.title = title
         self.fast = fast
         self.workspacePath = workspacePath
@@ -1838,6 +1845,7 @@ struct CreateSessionRequest: Codable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        readyID = c.kindly(.readyID)
         title = try c.decodeIfPresent(String.self, forKey: .title)
         workspacePath = try c.decode(String.self, forKey: .workspacePath)
         agentID = try c.decodeIfPresent(String.self, forKey: .agentID) ?? Worker.local
@@ -1859,6 +1867,7 @@ struct CreateSessionRequest: Codable, Sendable {
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(readyID, forKey: .readyID)
         if fast { try c.encode(true, forKey: .fast) }
         try c.encodeIfPresent(title, forKey: .title)
         try c.encodeIfPresent(firstWords, forKey: .firstWords)

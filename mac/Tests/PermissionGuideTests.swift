@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -17,6 +18,17 @@ final class PermissionGuideTests: XCTestCase {
         XCTAssertFalse(app.reachableWhilePaired)
         app.setPhonesForTesting([])
         XCTAssertFalse(app.reachableWhilePaired)
+    }
+
+    func testItsWindowNeverKeepsTheAppFromClosing() async throws {
+        let app = AppModel(preferences: Preferences(defaults: try TestDefaults.make(in: self)))
+        let guide = PermissionGuide(SamplePermissions())
+        defer { guide.cancel() }
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        XCTAssertTrue(window.preventsApplicationTerminationWhenModal)
+        window.contentView = NSHostingView(rootView: MacPermissionSheet(guide: guide) {}.environment(app))
+        for _ in 0..<100 where window.preventsApplicationTerminationWhenModal { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(window.preventsApplicationTerminationWhenModal)
     }
 
     func testNoFolderIsListedUntilRequested() async throws {

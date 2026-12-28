@@ -158,7 +158,9 @@ struct StartView: View {
             textOnly: start.chosen,
             coming: !start.chosen && download == nil ? ComingMessage(
                 worker: worker, folder: folder, mode: onlyAsks ? .ask : window.new.mode,
-                effort: window.new.effort, contextLength: window.new.contextLength
+                effort: window.new.effort, contextLength: window.new.contextLength,
+                readyID: app.status?.startsAgentsEarly == true && !window.new.ownCopy && window.new.repositories.ids(in: folder) == nil ? window.readyID : nil,
+                sandbox: window.new.sandbox, fast: window.new.isFast, autoApprove: window.new.approvesAll
             ) : nil,
             onSend: { window.send(now: false, app) }
         ) {
@@ -232,6 +234,7 @@ struct StartView: View {
                     .padding(.horizontal, 16)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
+                    if app.preferences.hasSlingshot { SlingshotButton(keys: app.preferences.slingshotKey.text) }
                     toBeginWith(folder: folder)
                     ReachHint().padding(.horizontal, 12).padding(.top, 6)
                 }
@@ -340,6 +343,25 @@ struct StartView: View {
         }
         .buttonStyle(.macQuiet(HG.dim, .macRow, height: 30))
         .padding(.horizontal, 16)
+    }
+}
+
+/// The other way to give a task: an agent does it on this Mac's screen.
+private struct SlingshotButton: View {
+    let keys: String
+
+    var body: some View {
+        Button { Desk.shared.onSlingshot() } label: {
+            HStack(spacing: 8) {
+                IconView(.sling, size: Sized.iconSmall, color: HG.accentText)
+                Text(Copy.Slingshot.name).foregroundStyle(HG.ink)
+                Text(Copy.Slingshot.title).type(.macNote).foregroundStyle(HG.muted)
+                Text(verbatim: keys).type(.macNote).foregroundStyle(HG.dim)
+            }
+        }
+        .buttonStyle(.macPill(isFilled: false))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
     }
 }
 

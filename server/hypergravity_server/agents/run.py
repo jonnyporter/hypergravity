@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..computer.local import first_look
+from ..computer.local import FirstLook
 from ..computer.tools import PROMPT
 from ..conversation import (
     AGREED_MAX_CHARS,
@@ -472,12 +472,24 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
     elif clean_index is not None and (seen_index is None or seen_index < clean_index):
         ref, seen = None, None
         await runner.db.clear_agent_ref(session_id, agent_id)
-    driver: Driver = await runner.agents.driver(agent_id, turn, ref)
+    early = getattr(runner, "early", None)
+    turn.first_message = bool(early and early.pending(session_id) and new and not before and not has_imported
+                              and not ref and not seen and not session.worker and not session.copy_of and not session.helper_of)
+    watch = bool(new and turn.apps_note())
+    looking = FirstLook(runner, session, new[-1]) if watch and turn.first_message else None
+    try:
+        if turn.first_message:
+            await runner.early.wait(session_id)
+        driver: Driver = await runner.agents.driver(agent_id, turn, ref)
+    except BaseException:
+        if looking:
+            await looking.close()
+        raise
+    turn.first_message = False
     injected_imported = False
-    first = True
 
     async def prompt(new: list[ChatMessage], before: list[ChatMessage]) -> Ending | None:
-        nonlocal driver, injected_imported, first
+        nonlocal driver, injected_imported, looking
         agreed = await runner._prepare_agreed(turn.session)
         # Abort before sending anything when the session was deleted and nets were forgotten.
         if agreed is None and await _session_gone(runner, session_id):
@@ -518,10 +530,11 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             body = scrub(body)
         if new and (note := turn.apps_note()):
             body = f"{body}\n\n({scrub(note)})"
-            if first:
-                first = False
-                if look := await first_look(runner, turn.session, new[-1]):
-                    body = f"{body}\n\n{PROMPT}\n\n{look}"
+            if looking and new[-1].id == history[-1].id and (look := await looking.result()):
+                body = f"{body}\n\n{PROMPT}\n\n{look}"
+        if looking:
+            await looking.close()
+            looking = None
 
         def _full(earlier: str) -> str:
             return "\n\n".join(part for part in (agreed_text, earlier + body) if part)
@@ -635,6 +648,8 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             await runner.db.set_agent_ref(session_id, agent_id, driver.ref, seen)
 
     try:
+        if watch and not looking:
+            looking = FirstLook(runner, session, new[-1])
         await driver.open()
         while True:
             fresh = await runner.db.get_session(session_id)
@@ -684,4 +699,6 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
         runner.agents.recheck(agent_id)
         raise
     finally:
+        if looking:
+            await looking.close()
         await runner.let_close(driver.close())

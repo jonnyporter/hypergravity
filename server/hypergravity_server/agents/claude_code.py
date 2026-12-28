@@ -78,6 +78,7 @@ class ClaudeCode:
     ) -> None:
         self._program = program
         self._env = env
+        self.fresh_environment: dict[str, str] | None = None
         self._turn = turn
         self.ref = ref
         self._note_usage = note_usage or (lambda _: None)
@@ -115,6 +116,13 @@ class ClaudeCode:
         self._proxy_steps: set[str] = set()
 
     async def open(self) -> None:
+        if self._config is not None:
+            return
+        await self._listen()
+        if isinstance(self._turn, AgentTurn) and self._turn.apps_note():
+            await self._prepare_program()
+
+    async def _listen(self) -> None:
         await self._bridge.start()
         # Only its owner can read the bridge key.
         fd, self._config = tempfile.mkstemp(prefix=f"hypergravity-{os.getpid()}-", suffix=".json")
@@ -268,35 +276,75 @@ class ClaudeCode:
         return any(isinstance(source, dict) and source.get(key) in ("disable", True)
                    for source in (data, data.get("permissions")))
 
+    async def prepare(self) -> None:
+        self._bridge.waiting = True
+        await self._listen()
+        await self._prepare_program()
+
+    async def _prepare_program(self) -> None:
+        session = self._turn.session
+        if session.bypass and self._disabled("disableBypassPermissionsMode"):
+            return
+        if session.agent_mode == "auto" and not session.bypass:
+            self._without_auto = self._disabled("disableAutoMode")
+        await self._start(self._arguments(session, await self._key_file_names()))
+        assert self._process
+        # Only initialization is allowed to speak before the message.
+        async with asyncio.timeout(15):
+            while message := await self._process.read():
+                response = message.get("response") or {}
+                if message.get("type") == "control_response" and response.get("request_id") == "initialize":
+                    return
+                if message.get("type") != "system":
+                    break
+        await self._process.stop()
+        self._process = None
+
+    async def _start(self, arguments: list[str]) -> None:
+        self._reset_process_state()
+        self._started_with = arguments
+        resume = ["--resume", self.ref] if self.ref else []
+        self._process = await AgentProcess.start(
+            [self._program, *arguments, *resume], cwd=self._turn.folder, env=self._env
+        )
+        if isinstance(self._turn, AgentTurn):
+            self._turn.process = self._process
+        await self._process.send({
+            "type": "control_request", "request_id": "initialize",
+            "request": {"subtype": "initialize", "hooks": {
+                "PreToolUse": [{"matcher": "Bash", "hookCallbackIds": ["folder"]}],
+            }},
+        })
+
     async def prompt(self, text: str, images: list[str]) -> Ending:
         found = await self._key_file_names()
         session = await self._turn.session_now()
         if session.bypass and self._disabled("disableBypassPermissionsMode"):
             await self._use_auto()
             session = await self._turn.session_now()
-        if session.agent_mode == "auto" and not session.bypass and self._disabled("disableAutoMode"):
-            self._without_auto = True
+        if session.agent_mode == "auto" and not session.bypass:
+            self._without_auto = (self.fresh_environment is None and self._without_auto) or self._disabled("disableAutoMode")
         arguments = self._arguments(session, found)
         if self._process is not None and (
             arguments != self._started_with or not self._process.is_running
         ):
             await self._process.stop()
             self._process = None
+        if self.fresh_environment is not None:
+            turn = self._turn if isinstance(self._turn, AgentTurn) else None
+            if self._process and turn:
+                turn.activate_widget(self._env)
+            else:
+                # A changed command line gets a new bridge key as well.
+                self._env = self.fresh_environment
+                await self.close()
+                await self._listen()
+                arguments = self._arguments(session, found)
+            self.fresh_environment = None
         if self._process is None:
-            self._reset_process_state()
-            self._started_with = arguments
-            resume = ["--resume", self.ref] if self.ref else []
-            self._process = await AgentProcess.start(
-                [self._program, *arguments, *resume], cwd=self._turn.folder, env=self._env
-            )
-            if isinstance(self._turn, AgentTurn):
-                self._turn.process = self._process
-            await self._process.send({
-                "type": "control_request", "request_id": "initialize",
-                "request": {"subtype": "initialize", "hooks": {
-                    "PreToolUse": [{"matcher": "Bash", "hookCallbackIds": ["folder"]}],
-                }},
-            })
+            await self._start(arguments)
+        assert self._process is not None
+        self._bridge.waiting = False
         self._commands.clear()
         process = self._process
         content: list[dict[str, Any]] = [{"type": "text", "text": text}] if text else []

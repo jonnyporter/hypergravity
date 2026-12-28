@@ -9,6 +9,8 @@ struct MacPermissionSheet: View {
         PermissionSheet(guide: guide, interacted: { app.preferences.offeredPermissions = true }, close: close)
             .frame(width: 500, height: guide.ready && guide.remaining.isEmpty ? 640 : 400)
             .macLook()
+            // macOS keeps an app open while a sheet waits. Nothing in this one can be lost, and an update must get through.
+            .background(WindowReader { $0?.preventsApplicationTerminationWhenModal = false })
             .task { await guide.refresh() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 Task { await guide.refresh() }

@@ -229,3 +229,22 @@ async def test_an_explicit_final_look_replaces_the_previous_result(begin: Any, s
     assert await session.done() == "completed"
     assert len(model.requests) == 2 and "Changed again" in model.told.last
     assert stage.things()["Name"] == "Changed again"
+
+
+async def test_local_look_runs_while_the_model_gets_ready(begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    model = ScriptedModel("Done.")
+    session = await begin(model)
+    session.computer.take_over(session.id, TEST_APP)
+    stage.play("look", change={"Name": "First name"})
+    stage.play("look", change={"Name": "New name"})
+    look_for = model.look_for
+
+    async def loading(model_id: str) -> None:
+        await session.until(lambda: stage.asked("look"))
+        await look_for(model_id)
+
+    monkeypatch.setattr(model, "look_for", loading)
+    await session.says("Look here")
+    assert await session.done() == "completed"
+    assert "New name" in str(model.requests) and "First name" not in str(model.requests)
+    assert len(session.computer.desk(session.id).record.steps()) == 1

@@ -157,6 +157,7 @@ class PermissionBridge:
         self._ask_for_key = ask_for_key
         self._proxy_tool = proxy_tool
         self._computer = computer
+        self.waiting = False
         self._preview_ready = preview_ready or (computer.preview_ready if computer else None)
         self._helping = helping
         self._scrub = scrub
@@ -175,6 +176,9 @@ class PermissionBridge:
         self._open: set[asyncio.Task[None]] = set()
         self._authenticated: set[asyncio.Task[None]] = set()
         self._task_versions: dict[asyncio.Task[None], int] = {}
+
+    def begin(self, turn: AgentTurn) -> None:
+        self._computer = turn
 
     @property
     def token_version(self) -> int:
@@ -267,6 +271,7 @@ class PermissionBridge:
             writer.close()
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        waiting = self.waiting
         timeout = _READ_TIMEOUT if self._read_timeout is None else self._read_timeout
         async with asyncio.timeout(timeout):
             head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1")
@@ -323,6 +328,9 @@ class PermissionBridge:
             self._authenticated.add(current_task)
         if not isinstance(message, dict) or "id" not in message:
             return await finish("202 Accepted")
+
+        if waiting and message.get("method") == "tools/call":
+            return await finish("403 Forbidden")
 
         writer.write(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
@@ -473,6 +481,8 @@ class PermissionBridge:
         return {"error": {"code": -32601, "message": "Method not found"}}
 
     async def _call_tool(self, params: dict[str, Any]) -> dict[str, Any]:
+        if self.waiting:
+            return {"error": {"code": -32601, "message": "No session"}}
         name = params.get("name")
         asked = params.get("arguments") or {}
         if not isinstance(asked, dict):
