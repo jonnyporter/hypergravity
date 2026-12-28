@@ -8,6 +8,8 @@ import Observation
 final class AppModel {
     let supervisor: HelperSupervisor
     let preferences: Preferences
+    @ObservationIgnored lazy var permissions = makePermissionGuide()
+    private var permissionTask: Task<Void, Never>?
     let keepAwake = KeepAwake()
     private(set) var night: NightOverviewResponse?
     private(set) var supportsWeek = true
@@ -160,7 +162,9 @@ final class AppModel {
     var canUndoList: Bool { listUndo.isActive && !listUndo.isUndoing }
     private(set) var settings: HelperSettings?
     /// Every phone that may come in, connected or not.
-    private(set) var phones: [PairedPhone] = []
+    private(set) var phones: [PairedPhone] = [] {
+        didSet { updateKeepAwake() }
+    }
     private(set) var updatingPhoneTerminalIDs: Set<String> = []
     private(set) var phoneTerminalProblem: String?
     /// After the update to version 3, until a phone is paired. The old key of a phone opens nothing any
@@ -428,6 +432,21 @@ final class AppModel {
         if supervisor.running == nil { supervisor.start() }
         launchList = launchStore.read(serverID: supervisor.readSettings()?.serverID)
         returning = launchList != nil
+        permissionTask = Task { [weak self] in
+            var reported: Int?
+            while !Task.isCancelled {
+                if let self, self.isConnected {
+                    if reported != self.connectionGeneration {
+                        reported = self.connectionGeneration
+                        await self.permissions.refresh()
+                    }
+                    if self.preferences.awakeForPhone { await self.lookForPhones() }
+                } else {
+                    reported = nil
+                }
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
         activityTask = Task { [weak self] in
             while !Task.isCancelled, let delay = await self?.readActivity() {
                 try? await Task.sleep(for: delay)
@@ -453,6 +472,8 @@ final class AppModel {
     }
 
     func stop() async {
+        permissionTask?.cancel()
+        permissions.cancel()
         activityTask?.cancel()
         loop?.cancel()
         wake?.finish()
@@ -876,10 +897,15 @@ final class AppModel {
         }
     }
 
+    var reachableWhilePaired: Bool {
+        isConnected && preferences.awakeForPhone && phones.contains { $0.kind == .phone }
+    }
+
     func updateKeepAwake() {
         // One that waits for you does nothing meanwhile, so the Mac may sleep.
-        guard preferences.keepsAwake && isConnected else { keepAwake.update(false); return }
-        keepAwake.update(sessions.contains { $0.isActive && !$0.isWaiting }, night: night)
+        guard isConnected else { keepAwake.update(false); return }
+        let working = preferences.keepsAwake && sessions.contains { $0.isActive && !$0.isWaiting }
+        keepAwake.update(working || reachableWhilePaired, night: preferences.keepsAwake ? night : nil)
     }
 
     func setNotificationPermission(_ permission: NotificationPermission) {

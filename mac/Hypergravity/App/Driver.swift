@@ -56,6 +56,7 @@ final class Driver {
             guard let folder else { return "no folder" }
             do { try Self.computerSheet().write(to: folder.appending(path: "computer.png")) }
             catch { return error.localizedDescription }
+        case "permissions": desk.openMain().offersPermissions = true
         case "main": desk.openMain()
         case "pair": desk.openPairing()
         case "about": desk.openAbout()

@@ -270,6 +270,7 @@ struct MacScreen: View {
         ScreenPage {
             VStack(spacing: 0) {
                 memory
+                MacPermissionCheck().padding(.horizontal, Space.side)
                 if !planLimits.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         SectionLabel(Copy.Limits.heading)

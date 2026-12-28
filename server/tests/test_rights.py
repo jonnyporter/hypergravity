@@ -218,6 +218,10 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/computer": "look",
     "PATCH /api/computer": "all",
     "POST /api/computer/permissions": "mac_only",
+    "GET /api/permissions": "all",
+    "POST /api/permissions": "mac_only",
+    "GET /api/permissions/folders": "mac_only",
+    "POST /api/permissions/folders": "mac_only",
     "GET /api/computer/apps": "look",
     "GET /api/sessions/{session_id}/computer": "look",
     "PATCH /api/sessions/{session_id}/computer": "all",
@@ -477,6 +481,9 @@ async def test_computer_rights_on_paired_phones(tmp_path: Path) -> None:
                 assert (await phone.get(path)).json()["is_on"] is True
                 assert (await phone.get(path + "/pictures/1-before.jpg")).status == 200
                 assert (await phone.request("POST", "/api/computer/permissions", json={"ask": "screen"})).status == 403
+                assert (await phone.get("/api/permissions")).status == (200 if level == "all" else 403)
+                assert (await phone.get("/api/permissions/folders")).status == 403
+                assert (await phone.request("POST", "/api/permissions", json={"states": {}})).status == 403
                 for route in ("active", "grants"):
                     assert (await phone.get(f"/api/computer/{route}")).status == 403
                 for route in ("stop", "revoke"):

@@ -54,7 +54,7 @@ def _folded(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
-def connected() -> dict[str, bytes]:
+def connected(*, exact: bool = False) -> dict[str, bytes]:
     """The drives that macOS lists, and what tells each from another one of the same name. It asks
     none of them, so nobody has to wait."""
     lib = ctypes.CDLL(None)
@@ -66,7 +66,8 @@ def connected() -> dict[str, bytes]:
         folder = os.fsdecode(volume[_FOLDER:_DEVICE].split(b"\0")[0])
         if folder.startswith("/Volumes/"):
             device = volume[_DEVICE:].split(b"\0")[0]
-            found[_folded(folder.removeprefix("/Volumes/"))] = volume[_ID : _ID + 8] + device
+            name = folder.removeprefix("/Volumes/")
+            found[name if exact else _folded(name)] = volume[_ID : _ID + 8] + device
     return found
 
 

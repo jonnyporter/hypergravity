@@ -3,14 +3,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, thisMac, models, agents, voice, colors, connection, language, keyboard, computer, trackers
+    case general, permissions, thisMac, models, agents, voice, colors, connection, language, keyboard, computer, trackers
 
     static var allCases: [Self] {
         pages(for: .shared)
     }
 
     static func pages(for language: AppLanguage) -> [Self] {
-        var pages: [Self] = [.general, .thisMac, .models, .agents, .voice, .colors, .connection]
+        var pages: [Self] = [.general, .permissions, .thisMac, .models, .agents, .voice, .colors, .connection]
         if language.available.count > 1 { pages.append(.language) }
         return pages + [.keyboard, .computer, .trackers]
     }
@@ -19,6 +19,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .permissions: return Copy.Permissions.title
         case .general: return Copy.Screen.labelGeneral
         case .thisMac: return Copy.List.thisMac
         case .models: return Copy.Models.settingsName
@@ -56,6 +57,7 @@ struct SettingsView: View {
             Group {
                 switch page {
                 case .general: GeneralPage()
+                case .permissions: PermissionSettings()
                 case .thisMac: ThisMacPage()
                 case .models: ModelSettingsView()
                 case .agents: AgentsPage()

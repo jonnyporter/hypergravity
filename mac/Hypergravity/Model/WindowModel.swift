@@ -225,6 +225,7 @@ final class WindowModel {
         }
     }
     var isSearching = false
+    var offersPermissions = false
     var isImporting = false
     var isSharing = false
     var ask: Ask?

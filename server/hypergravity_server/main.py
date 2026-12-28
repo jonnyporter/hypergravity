@@ -1610,6 +1610,7 @@ def create_app(
         from .actions_api import register_actions_routes
         from .agents_api import register_agent_routes
         from .computer.api import register_computer_routes
+        from .permissions import MacFolders, register_permissions
         from .docs.api import register_docs_routes
         from .first_start import register_first_start_routes
         from .git_api import register_git_routes
@@ -1627,6 +1628,7 @@ def create_app(
         register_actions_routes(app, require_auth)
         register_agent_routes(app, require_auth, require_this_mac)
         register_computer_routes(app, require_auth)
+        register_permissions(app, require_auth, MacFolders())
         register_docs_routes(app, require_auth)
         register_first_start_routes(app, require_auth)
         register_git_routes(app, require_auth)

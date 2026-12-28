@@ -308,7 +308,7 @@ private struct RootView: View {
     var body: some View {
         NavigationStack(path: $navigator.path) {
             Group {
-                if appState.isPaired { HomeColumns() } else { PairScreen().modifier(FoldPage()) }
+                if appState.isPaired { HomeColumns().modifier(PhonePermissionOffer()) } else { PairScreen().modifier(FoldPage()) }
             }
             .background(SwipeBack().frame(width: 0, height: 0).accessibilityHidden(true))
             // A screen that takes the place of another of its kind starts anew. Without this it

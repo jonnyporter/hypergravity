@@ -31,6 +31,8 @@ enum LaunchPolicy {
 @MainActor
 @Observable
 final class Preferences {
+    var offeredPermissions: Bool { didSet { store(offeredPermissions, "OfferedPermissions") } }
+    var awakeForPhone: Bool { didSet { store(awakeForPhone, "AwakeForPhone") } }
     var keepsAwake: Bool { didSet { store(keepsAwake, "KeepAwake") } }
     var notifications: NotificationChoice { didSet { defaults.set(notifications.rawValue, forKey: "Notifications") } }
     var showsMenuBarItem: Bool { didSet { store(showsMenuBarItem, "MenuBarItem") } }
@@ -58,6 +60,12 @@ final class Preferences {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
+        #if HG_TESTING
+        offeredPermissions = true
+        #else
+        offeredPermissions = flag("OfferedPermissions", false)
+        #endif
+        awakeForPhone = flag("AwakeForPhone", false)
         keepsAwake = flag("KeepAwake", true)
         if let raw = defaults.string(forKey: "Notifications"), let choice = NotificationChoice(rawValue: raw) {
             notifications = choice

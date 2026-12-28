@@ -68,3 +68,6 @@ PUT sessions/{}/preview/proxy/{}/{}
 # Holding finished work against the request. It reads only, can be stopped, and a point set aside can be counted again.
 DELETE sessions/{}/asked
 POST sessions/{}/asked sessions/{}/asked/fine
+
+# Local status report and a read of a fixed folder chosen on this Mac. Neither grants access.
+POST permissions permissions/folders

@@ -398,8 +398,6 @@ struct ComputerSettingsPage: View {
     @State private var legacy = false
     @State private var problem: String?
     @State private var isOlder = false
-    /// macOS asks once by itself. After that the same button leads to its settings.
-    @State private var asked: Set<String> = []
 
     var body: some View {
         PageScroll {
@@ -422,7 +420,7 @@ struct ComputerSettingsPage: View {
                         if let asks = about.asks {
                             ComputerAsksRows(asks: asks) { one in Task { await choose(one) } }
                         }
-                        ComputerPermissions(permissions: about.permissions) { name in Task { await ask(name) } }
+                        PermissionRows(guide: app.permissions, only: [.accessibility, .screen])
                     }
                 }
             }
@@ -433,6 +431,7 @@ struct ComputerSettingsPage: View {
         }
         .task {
             await load()
+            await app.permissions.refresh()
             while !Task.isCancelled && !legacy && !isOlder {
                 do {
                     try await Task.sleep(for: .seconds(2))
@@ -441,8 +440,9 @@ struct ComputerSettingsPage: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await load() }
+            Task { await load(); await app.permissions.refresh() }
         }
+        .onDisappear { app.permissions.cancel() }
     }
 
     private func load() async {
@@ -494,16 +494,6 @@ struct ComputerSettingsPage: View {
             problem = nil
         } catch is CancellationError {
             return
-        } catch {
-            problem = error.localizedDescription
-        }
-    }
-
-    private func ask(_ name: String) async {
-        guard let client = app.client else { return }
-        guard asked.insert(name).inserted else { return Outside.openComputerPermission(name) }
-        do {
-            about = try await client.askForComputerPermission(name)
         } catch {
             problem = error.localizedDescription
         }
