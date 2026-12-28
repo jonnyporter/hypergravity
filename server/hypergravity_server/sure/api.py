@@ -89,7 +89,7 @@ class Confirmations:
                                "POST /api/groups", "POST /api/groups/propose", "PATCH /api/groups/{group_id}",
                                "POST /api/races"}
         legacy = CLIENT not in request.headers and CODE not in request.headers
-        if legacy and not unattended and label not in SESSION_WRITES:
+        if legacy and not unattended and label not in SESSION_WRITES and label != "PATCH /api/screen/{device}":
             return
         if not unattended and label not in ROUTES.keys() | CONDITIONAL:
             if CODE in request.headers:

@@ -34,6 +34,7 @@
   "PATCH /api/project/issues/one": {},
   "PATCH /api/rules/one": {},
   "PATCH /api/sessions/one/computer": {"is_on": true},
+  "PATCH /api/screen/one": {"mode": "see"},
   "PATCH /api/computer": {"is_on": true},
   "PATCH /api/tools/servers/one": {"enabled": false},
   "PATCH /api/tools/skills/one": {"enabled": false},

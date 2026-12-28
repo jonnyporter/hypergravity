@@ -13,6 +13,7 @@
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)net.oovra.hypergravity.shared</string>
+		<string>$(AppIdentifierPrefix)net.oovra.hypergravity.mac.screen</string>
 	</array>
 </dict>
 </plist>

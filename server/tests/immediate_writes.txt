@@ -1,5 +1,8 @@
 # Writes without a separate decision. Paths follow /api/. A new write needs a classification.
 
+# Offers a public key. Only a separate decision in the Mac app grants access.
+POST screen/key screen/restore
+
 # Emergency stop for agents working in apps. Leaves the work on disk.
 POST computer/stop
 

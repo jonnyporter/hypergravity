@@ -45,6 +45,12 @@ from tests.test_server import MockLMStudioClient
 _TOKEN = "t" * 32
 
 _EXPECTED_SCOPES: dict[str, str] = {
+    "GET /api/screen/check": "all",
+    "POST /api/screen/key": "all",
+    "POST /api/screen/restore": "mac_only",
+    "GET /api/screen/{device}": "mac_only",
+    "PATCH /api/screen/{device}": "mac_only",
+    "WS /ws/screen": "all",
     "GET /api/sessions/search": "look",
     "GET /api/workspaces/suggested": "look",
     "GET /api/workspaces/starters": "look",

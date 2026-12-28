@@ -217,6 +217,9 @@ class Computer:
         """The apps that can be used: those that run, and with a part of a name also others on this Mac."""
         return list((await self._ask("apps", search=search))["apps"])
 
+    async def mac_check(self) -> dict[str, Any]:
+        return await self._ask("mac_check", limit=3)
+
     async def permissions(self, ask: str | None = None) -> dict[str, bool]:
         """What macOS allows the hands. With `ask` it brings up its own question for the person."""
         if not self._can_photograph and not self._owners:

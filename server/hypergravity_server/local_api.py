@@ -223,6 +223,7 @@ def register_local_routes(
             rotate_pairing_secrets(cfg)
         except (ConfigError, OSError) as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+        request.app.state.screen.reset()
         request.app.state.devices.end_all()
         await request.app.state.notifications.clear_all_devices()
         await request.app.state.relay.restart()

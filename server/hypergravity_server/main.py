@@ -1175,6 +1175,8 @@ def create_app(
 
         app.state.config = cfg
         app.state.db = database
+        from .screen_stream import recover_screen_record
+        await asyncio.to_thread(recover_screen_record, database.db_path)
         app.state.lmstudio = lm_client
         app.state.voices = voices = Voices(database.db_path.parent / "voices", installed())
         await voices.start()
@@ -1621,6 +1623,7 @@ def create_app(
         from .phone_import import register_phone_import_routes
         from .places.api import register_places_routes
         from .project_api import register_project_routes
+        from .screen import register_screen_routes
         from .speaking_api import register_speaking_routes
         from .voices.routes import register_voice_routes
         from .workers_api import register_worker_routes
@@ -1629,6 +1632,7 @@ def create_app(
         register_agent_routes(app, require_auth, require_this_mac)
         register_computer_routes(app, require_auth)
         register_permissions(app, require_auth, MacFolders())
+        register_screen_routes(app, require_auth)
         register_docs_routes(app, require_auth)
         register_first_start_routes(app, require_auth)
         register_git_routes(app, require_auth)

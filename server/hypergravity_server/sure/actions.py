@@ -98,6 +98,7 @@ CONDITIONAL = {
     "POST /api/rules/pause-all", "POST /api/agents/mcp/requests/{id}",
     "POST /api/sessions/{session_id}/do", "POST /api/approvals/{approval_id}",
     "POST /api/sessions/{session_id}/request/{action}", "POST /api/sessions/{session_id}/git/commit",
+    "PATCH /api/screen/{device}",
     "PATCH /api/sessions/{session_id}/computer", "PATCH /api/computer", "PATCH /api/project", "POST /api/pairing",
     "POST /api/rules", "POST /api/rules/{rule_id}/enable", "POST /api/models/downloads/{id}",
     "POST /api/sessions/{session_id}/checks", "POST /api/sessions/{session_id}/setup/retry",
@@ -145,6 +146,8 @@ def action(route: str, path: dict[str, str], body: dict[str, Any]) -> str | None
         return REQUESTS.get(path["action"])
     if route.endswith("/git/commit"):
         return "commit_push" if enabled(body.get("push")) else None
+    if route == "PATCH /api/screen/{device}":
+        return "screen" if body.get("mode") in ("see", "control") else None
     if route == "PATCH /api/computer" and body.get("asks") in ("serious", "never"):
         return "apps_free"
     if route.endswith("/computer"):

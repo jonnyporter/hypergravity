@@ -251,6 +251,9 @@ struct Sure: Decodable, Equatable, Sendable {
         "POST /api/sessions/{}/git/commit": { body, _ in
             Choice(action: body["push"] as? Bool == true ? Copy.Sure.commitPush : Copy.Sure.commit)
         },
+        "PATCH /api/screen/{}": { body, _ in
+            body["mode"] as? String == "off" ? nil : Choice(action: ScreenWords.allow)
+        },
         "PATCH /api/computer": appsHere,
         "PATCH /api/sessions/{}/computer": apps,
         "POST /api/pairing": { body, _ in

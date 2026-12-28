@@ -4511,7 +4511,11 @@ CLAUDE_UNVERIFIED = _i.Word("CLAUDE_UNVERIFIED", "Your Mac couldn’t verify Cla
 
 SURE_LOCAL_MODEL = _i.Word("SURE_LOCAL_MODEL", "A model on this Mac")  # words: draft
 SURE_BYPASS = _i.Word("SURE_BYPASS", "The agent can read what you can read on this Mac and change files outside this folder without asking.")  # words: draft
+SURE_SEE = _i.Word("SURE_SEE", "It can see everything on the main screen while this Mac is unlocked.")  # words: draft
+SURE_CONTROL = _i.Word("SURE_CONTROL", "It can see your screen, type and click as you, including in Terminal.")  # words: draft
+SURE_SCREEN_END = _i.Word("SURE_SCREEN_END", "Turn access off here at any time.")  # words: draft
 SURE_ACTIONS = {
+    "screen": _i.Word("sure.actions.screen", "Allow screen access"),  # words: draft
     "bypass": _i.Word("sure.actions.bypass", "Turn on Bypass"),  # words: draft
     "incoming": _i.Word("sure.actions.incoming", "Merge new changes into this copy"),  # words: draft
     "restore_mode": _i.Word("sure.actions.restore_mode", "Restore session mode"),  # words: draft
@@ -4681,6 +4685,10 @@ def sure_undo_merge(branch: str) -> str:
 
 def sure_bypass(target: str) -> str:
     return _i.t("sure.bypass.question", "Turn on Bypass for “{target}”?", target=target)  # words: draft
+
+
+def sure_screen(target: str) -> str:
+    return _i.t("sure.screen", "Allow screen access for “{target}”?", target=target)  # words: draft
 
 
 def sure_question(action: str, target: str) -> str:

@@ -72,6 +72,18 @@ async def test_what_has_left_its_parent_is_still_from_the_app(
         assert await _callers(server).problem(HERE, theirs) is None
 
 
+def test_screen_decisions_require_the_apps_own_loopback_socket(server: socket.socket) -> None:
+    callers = _callers(server)
+    with socket.create_connection(server.getsockname()) as here:
+        port = here.getsockname()[1]
+        assert not callers.is_app(HERE, port)
+        callers._app = os.getpid()
+        assert callers.is_app(HERE, port)
+        assert not callers.is_app(HERE, 1)
+        assert not callers.is_app("127.0.0.2", port)
+    assert not callers.is_app(HERE, port)
+
+
 async def test_the_app_itself_and_nobody_at_all(server: socket.socket) -> None:
     assert await _callers(server).problem(HERE, 1) == UNKNOWN
     callers = _callers(server, started_by_app=True)

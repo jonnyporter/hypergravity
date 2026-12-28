@@ -1,6 +1,655 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "MacCheck.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the Mac…"
+          }
+        }
+      }
+    },
+    "MacCheck.preparing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Setting up…"
+          }
+        }
+      }
+    },
+    "MacCheck.verifying": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm it’s you on this phone."
+          }
+        }
+      }
+    },
+    "MacCheck.connecting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the Mac’s screen…"
+          }
+        }
+      }
+    },
+    "MacCheck.viewing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View only. Pinch to zoom."
+          }
+        }
+      }
+    },
+    "MacCheck.takeControl": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Control screen"
+          }
+        }
+      }
+    },
+    "MacCheck.keyboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type"
+          }
+        }
+      }
+    },
+    "MacCheck.hideKeyboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide keyboard"
+          }
+        }
+      }
+    },
+    "MacCheck.command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cmd"
+          }
+        }
+      }
+    },
+    "MacCheck.shift": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shift"
+          }
+        }
+      }
+    },
+    "MacCheck.nextTap": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold for the next tap."
+          }
+        }
+      }
+    },
+    "MacCheck.gestures": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap or double-tap. Hold to right-click or drag. Swipe to scroll. Pinch to zoom. Cmd and Shift apply to one tap."
+          }
+        }
+      }
+    },
+    "MacCheck.secure": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This field or dialog needs someone at the Mac."
+          }
+        }
+      }
+    },
+    "MacCheck.unresponsive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app took too long. Check the screen before trying again."
+          }
+        }
+      }
+    },
+    "MacCheck.permissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check Screen Recording and Accessibility on the Mac."
+          }
+        }
+      }
+    },
+    "MacCheck.view": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View screen"
+          }
+        }
+      }
+    },
+    "MacCheck.prepare": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set up viewing"
+          }
+        }
+      }
+    },
+    "MacCheck.setup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set up this phone first. You’ll choose what it can do on the Mac."
+          }
+        }
+      }
+    },
+    "MacCheck.setupMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Hypergravity on the Mac. In Settings, open Connection. Choose screen access for this phone."
+          }
+        }
+      }
+    },
+    "MacCheck.setupPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On this phone, open Mac check and tap Set up viewing."
+          }
+        }
+      }
+    },
+    "MacCheck.untilQuit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access ends when Hypergravity closes.\nUpdates restart the app. Choose access again here."
+          }
+        }
+      }
+    },
+    "MacCheck.saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac remembers your choice. You can turn it off here."
+          }
+        }
+      }
+    },
+    "MacCheck.allowScreen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Screen Recording"
+          }
+        }
+      }
+    },
+    "MacCheck.allowInput": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Accessibility"
+          }
+        }
+      }
+    },
+    "MacCheck.record": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Screen Recording for Hypergravity Hands on the Mac. macOS may ask again each month."
+          }
+        }
+      }
+    },
+    "MacCheck.access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Accessibility for Hypergravity Hands on the Mac to use the keyboard and pointer."
+          }
+        }
+      }
+    },
+    "MacCheck.settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac screen"
+          }
+        }
+      }
+    },
+    "MacCheck.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
+    "MacCheck.see": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See"
+          }
+        }
+      }
+    },
+    "MacCheck.control": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See and control"
+          }
+        }
+      }
+    },
+    "MacCheck.confirmMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow this phone to use your Mac screen."
+          }
+        }
+      }
+    },
+    "MacCheck.confirmPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See the screen of your Mac."
+          }
+        }
+      }
+    },
+    "MacCheck.confirmControl": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Control your Mac from this phone."
+          }
+        }
+      }
+    },
+    "MacCheck.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t start. Check access in Hypergravity on the Mac and try again."
+          }
+        }
+      }
+    },
+    "MacCheck.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t change access. Check the pairing and try again."
+          }
+        }
+      }
+    },
+    "MacCheck.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t check access. Restart Hypergravity on the Mac."
+          }
+        }
+      }
+    },
+    "MacCheck.stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen sharing ended."
+          }
+        }
+      }
+    },
+    "MacCheck.busyScreen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A phone is already viewing this Mac."
+          }
+        }
+      }
+    },
+    "MacCheck.expired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It’s been an hour. Start again?"
+          }
+        }
+      }
+    },
+    "MacCheck.away": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The phone lost contact with the Mac."
+          }
+        }
+      }
+    },
+    "MacCheck.stop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        }
+      }
+    },
+    "MacCheck.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow screen access"
+          }
+        }
+      }
+    },
+    "MacCheck.check": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac check"
+          }
+        }
+      }
+    },
+    "MacCheck.here": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See what needs you on this Mac."
+          }
+        }
+      }
+    },
+    "MacCheck.locked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac is locked. You can’t see its screen or unlock it from here."
+          }
+        }
+      }
+    },
+    "MacCheck.available": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can still read conversations, answer questions and start work."
+          }
+        }
+      }
+    },
+    "MacCheck.unlocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac is unlocked."
+          }
+        }
+      }
+    },
+    "MacCheck.unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t tell whether the Mac is locked. Check again before viewing."
+          }
+        }
+      }
+    },
+    "MacCheck.question": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS may be waiting for an answer."
+          }
+        }
+      }
+    },
+    "MacCheck.battery": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running on battery."
+          }
+        }
+      }
+    },
+    "MacCheck.shut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The lid is closed."
+          }
+        }
+      }
+    },
+    "MacCheck.low": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disk nearly full. Less than 5 GB left."
+          }
+        }
+      }
+    },
+    "MacCheck.good": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everything else looks good."
+          }
+        }
+      }
+    },
+    "MacCheck.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for you"
+          }
+        }
+      }
+    },
+    "MacCheck.work": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open work"
+          }
+        }
+      }
+    },
+    "MacCheck.retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check again"
+          }
+        }
+      }
+    },
+    "MacCheck.update": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Hypergravity on the Mac to check it here."
+          }
+        }
+      }
+    },
+    "MacCheck.offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t reach the Mac. Check that it’s awake and connected."
+          }
+        }
+      }
+    },
+    "MacCheck.denied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This phone needs full access. Review it on the Mac."
+          }
+        }
+      }
+    },
     "Permissions.desktop": {
       "extractionState": "manual",
       "localizations": {

@@ -2158,6 +2158,18 @@ struct SessionIndex: View {
     }
 }
 
+private struct HomeMacCheck: View {
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var navigator: Navigator
+
+    var body: some View {
+        if appState.deviceIdentity?.rights == .all, appState.deviceIdentity?.kind == .phone {
+            Button(ScreenWords.check) { navigator.open(.macCheck) }
+                .buttonStyle(.quiet(HG.ink, .smallStrong))
+        }
+    }
+}
+
 /// The Mac at a glance: its memory as a ring, its model and what is free in words.
 private struct MacHero: View {
     let isCovered: Bool
@@ -2182,27 +2194,30 @@ private struct MacHero: View {
                 onTap: { navigator.open(.mac) }
             )
             .modelFlow(appState.isConnected ? now : nil)
-            Button { navigator.open(.mac) } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Copy.List.yourMac(MacWords.kind(appState.connectionConfig?.macName ?? "")))
-                        .type(.name)
-                        .foregroundStyle(HG.ink)
-                    Group {
-                        Text(words.model)
-                        if !words.memory.isEmpty { Text(words.memory) }
+            VStack(alignment: .leading, spacing: 0) {
+                Button { navigator.open(.mac) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Copy.List.yourMac(MacWords.kind(appState.connectionConfig?.macName ?? "")))
+                            .type(.name)
+                            .foregroundStyle(HG.ink)
+                        Group {
+                            Text(words.model)
+                            if !words.memory.isEmpty { Text(words.memory) }
+                        }
+                        .type(.label)
+                        .foregroundStyle(HG.muted)
                     }
-                    .type(.label)
-                    .foregroundStyle(HG.muted)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: 44)
                 }
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(minHeight: 44)
+                .buttonStyle(.row)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint(Copy.Screen.labelShowsModelsAndMemory)
+                HomeMacCheck()
             }
-            .buttonStyle(.row)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint(Copy.Screen.labelShowsModelsAndMemory)
         }
     }
 
@@ -2372,6 +2387,7 @@ private struct EmptyHome: View {
     var body: some View {
         FirstMessage(draft: first.open, isOnTop: isOnTop, typesAtOnce: false) {
             VStack(alignment: .leading, spacing: 0) {
+                HomeMacCheck()
                 if RulesPhoneEntry.showsInEmptyHome(isSupported: appState.supportsRules, overview: appState.rulesOverview) {
                     HomeRulesRow(summary: appState.rulesSummary, hasBottomRule: true) { navigator.open(.rules) }
                 }

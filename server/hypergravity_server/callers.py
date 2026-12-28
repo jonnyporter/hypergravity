@@ -106,11 +106,15 @@ class Callers:
         logger.warning("macOS doesn't tell which program is calling")
         return None
 
+    def is_app(self, host: str, port: int) -> bool:
+        """Only the app that launched this helper. No fallback for an unknown caller."""
+        return host == _HERE and self._app is not None and self._mac.holds(self._app, port, self._port)
+
     async def problem(self, host: str, port: int) -> str | None:
         """Why the program that calls from there is sent away. `None` for one that the person uses."""
         if host != _HERE:
             return UNKNOWN  # A program may also call from the address this Mac has in the network.
-        if self._app is not None and self._mac.holds(self._app, port, self._port):
+        if self.is_app(host, port):
             self._has_seen_app = True
             return None
         found = await asyncio.to_thread(self._look, port)

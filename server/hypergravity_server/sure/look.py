@@ -62,6 +62,8 @@ class View:
         if self.kind == "push" and self.commits > 0:
             verb = words.sure_push(self.commits)
         title = words.sure_question(verb, self.subject)
+        if self.kind == "screen" and self.subject:
+            title = words.sure_screen(self.subject)
         if self.kind == "bypass" and self.subject:
             title = words.sure_bypass(self.subject)
         if self.kind in {"merge", "merge_all"} and self.branch:
@@ -319,6 +321,13 @@ async def look(
         return await _bypass(request, path.get("session_id"), body)
     view = View(kind, undo=words.SURE_UNDO.get(kind, words.SURE_NO_UNDO),
                 reversible=kind in {"file", "model", "apps", "apps_free", "allow_app", "rights"})
+    if kind == "screen":
+        device = path["device"]
+        row = next((item for item in state.devices.summary() if item["id"] == device), {})
+        view.subject = _short(row.get("name") or device)
+        view.facts.extend([view.subject, _short(get_hostname()), words.SURE_CONTROL if body.get("mode") == "control" else words.SURE_SEE])
+        view.seen.append((row.get("rights"), row.get("kind"), state.screen.version(device)))
+        view.undo = words.SURE_SCREEN_END
     if kind == "stop_left":
         view.leftovers = await asyncio.to_thread(CommandRegistry.shared().leftovers)
         view.seen.append(view.leftovers)

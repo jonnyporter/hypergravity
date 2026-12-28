@@ -1544,6 +1544,7 @@ private struct PairedPhoneRow: View {
             .toggleStyle(MacSwitchStyle())
             .disabled(app.isOldHelper || !phone.canToggleTerminal || isBusy)
             .accessibilityLabel(Copy.Phrase.allowPhone("\(Copy.Terminal.allowPhone)", "\(phone.name)"))
+            if phone.hasFullRights, !app.isOldHelper { ScreenSetting(device: phone.id) }
         }
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
