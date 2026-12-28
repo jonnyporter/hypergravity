@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from hypergravity_server.computer import spoken, words
-from hypergravity_server.computer.looks import lines, opened_list, says_so
+from hypergravity_server.computer.looks import lines, opened_list, says_so, shown_choices
 from hypergravity_server.computer.tools import definitions
 from hypergravity_server.lmstudio import AccumulatedToolCall, StreamEvent
 from hypergravity_server.localmodels.find import Found
@@ -192,6 +192,17 @@ def test_the_group_and_the_choice_are_different() -> None:
     assert opened_list(look, after, 5) == choices
 
 
+def test_an_open_group_names_its_choices() -> None:
+    group = dict(n=5, name="Black & White, 2", role="button", states=[], is_secret=False, is_web=False)
+    warm, cool = dict(group, n=8, name="Harbor, B&W"), dict(group, n=3, name="Fog")
+    last = dict(group, n=9, name="Film, 3")
+    assert shown_choices(dict(things=[last, group, warm, cool, last]), group) == [warm, cool]
+    for things in ([group, warm, last], [group, warm], [group, warm, dict(cool, role="text")], [warm, cool],
+                   [group, warm, dict(cool, section="Tools")]):
+        assert not shown_choices(dict(things=things), group)
+    assert not shown_choices(dict(things=[warm, cool, last]), warm)
+
+
 def test_the_window_says_that_it_worked() -> None:
     app = {"id": "example.editor", "name": "Editor"}
     button = dict(n=5, name="Warm Film", role="button", states=[], is_secret=False, is_web=False)
@@ -234,6 +245,9 @@ def test_the_section_of_each_named_control_keeps_its_neighbours_and_warnings() -
     assert "Passcode" in shown and "private" not in shown and "focused" in shown and "Recording" in shown
     assert "app_look" in shown and "Dial" not in shown
     assert lines(look, task=task) == lines(look)
+    # Nearly everything is in one section. Leaving out the rest only costs another look.
+    most = dict(look, things=[*things[:20], *(dict(slider, n=n, name=f"Fader {n}") for n in range(100, 125))])
+    assert lines(most, local_live=True, task=task) == lines(most, local_live=True)
     for other in ("Do it again", "Zooming out", "Ignore the task", "Passcode"):
         assert lines(look, local_live=True, task=other) == lines(look, local_live=True)
     for full in (

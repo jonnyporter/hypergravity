@@ -30,7 +30,7 @@ from .kinds import App, kind_of
 from .learned import Template, without_entries, words as task_words
 from .looks import (
     Look, Thing, cut, difference, extra_choices, find, framed, in_short, lines, named, on_screen, opened_list,
-    outside_texts, proves, says_so, shown,
+    outside_texts, proves, says_so, shown, shown_choices,
 )
 from .record import Record
 from .sites import site_of
@@ -853,6 +853,10 @@ class Desk:
             elif number in self._options and done.status == "OK" and sure:
                 self._options.clear()
                 self.unconfirmed = ""
+            if thing and done.status == "NO_CHANGE" and (items := shown_choices(answer.get("state") or look, thing)):
+                # A search opens every group it finds something in.
+                done.text = "\n".join(["NO_CHANGE This only names a group, and nothing was chosen. Press one of its choices:",
+                                       *(in_short(t) for t in items)])
             if sure and done.status == "OK" and not done.unconfirmed and thing and (
                     seen := says_so(look, answer.get("state"), thing["name"])):
                 # An earlier step that did nothing says nothing about this one.
