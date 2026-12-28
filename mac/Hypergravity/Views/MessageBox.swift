@@ -27,6 +27,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isInFront) private var isInFront
     @Environment(WindowModel.self) private var window
+    @Environment(AppModel.self) private var app: AppModel?
     @State private var hostID: ObjectIdentifier?
     @State private var sheetPresented = false
     var voice: VoiceControlsModel? = nil
@@ -42,6 +43,8 @@ struct MessageBox<Choices: View, Actions: View>: View {
     var onFolder: ((URL) -> Void)? = nil
     /// Where documents go before their message. An older helper takes none, and gets their names.
     var documents: (any GivenService)? = nil
+    /// What a model on this Mac gets ready for while the words are typed.
+    var coming: ComingMessage? = nil
     let onSend: () -> Void
     @ViewBuilder let choices: Choices
     @ViewBuilder let actions: Actions
@@ -220,6 +223,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
         .onChange(of: isImportedPhoneSession) { _, new in
             voice?.syncCapabilities(acceptsAudio: acceptsAudio, isImportedPhoneSession: new)
         }
+        .getsModelReady(for: coming, text: text, client: isInFront ? app?.client : nil)
         .task(id: dictionaryTaskID) {
             guard let voice, let voiceSource else { return }
             await voice.loadDictionary(for: voiceSource)
@@ -379,7 +383,7 @@ struct MessageBox<Choices: View, Actions: View>: View {
         ScrollView(.horizontal) {
             HStack(spacing: 10) {
                 ForEach(Array(pictures.enumerated()), id: \.element) { index, picture in
-                    AttachedPicture(dataURL: picture, width: 76, height: 58)
+                    OpenPicture(all: pictures.map(PictureSource.dataURL), index: index) { AttachedPicture(dataURL: picture, width: 76, height: 58) }
                         .overlay(alignment: .topTrailing) {
                             Button { pictures.remove(at: index) } label: {
                                 RemoveMark()

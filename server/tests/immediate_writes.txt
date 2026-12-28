@@ -12,7 +12,7 @@ POST sessions/{}/project
 # Cancel pending, unfinished or temporary work. No saved work is removed.
 DELETE agents/{}/sign-in pairing project/merge-all sessions/{}/checks sessions/{}/land sessions/{}/review
 DELETE places/{}/ports/{} rules/suggestions/{}
-POST models/load/cancel night/pause rules/suggestions/{}/never rules/suggestions/{}/snooze
+POST models/load/cancel models/ready night/pause rules/suggestions/{}/never rules/suggestions/{}/snooze
 
 # Ordinary messages, local edits, drafts and answers. Saving checks the file version.
 PATCH sessions/{}/agreed sessions/{}/comments/{} sessions/{}/parts/include sessions/{}/steers/{}

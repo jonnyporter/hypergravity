@@ -972,6 +972,17 @@ class LoadModelRequest(BaseModel):
     context_length: ContextLength = 0
 
 
+class ModelReadyRequest(BaseModel):
+    """Somebody types: in a session, or in a new one that will be made when the message is sent."""
+
+    session_id: str | None = Field(default=None, max_length=64)
+    model_id: str = Field(default="", max_length=512)
+    workspace_path: str = Field(default="", max_length=4096)
+    agent_mode: AgentMode = "agent"
+    reasoning_effort: ReasoningEffort = "medium"
+    context_length: ContextLength = 0
+
+
 class ApprovalDecisionRequest(BaseModel):
     decision: ApprovalDecision
     hook_sha256: str | None = Field(default=None, max_length=64)

@@ -141,6 +141,10 @@ struct FirstMessage<More: View>: View {
         }
         .disabled(first.isStarting)
         .looksForKeys(in: draft.prompt, keys)
+        .getsModelReady(
+            for: ComingMessage(worker: worker, folder: folder, mode: mode, effort: draft.effort, contextLength: draft.context),
+            text: draft.prompt, client: isActive && !first.isStarting ? appState.apiClient : nil
+        )
         .background {
             if let work = appState.modelsWork { ModelsWorkWatcher(work: work, isActive: isActive && somebody == .nobody && waiting == nil) }
         }
@@ -306,7 +310,9 @@ struct FirstMessage<More: View>: View {
         ScrollView(.horizontal) {
             HStack(spacing: 10) {
                 ForEach(draft.pictures, id: \.self) { picture in
-                    AttachedPicture(dataURL: picture, width: 72, height: 56)
+                    OpenPicture(all: draft.pictures.map(PictureSource.dataURL), index: draft.pictures.firstIndex(of: picture) ?? 0) {
+                        AttachedPicture(dataURL: picture, width: 72, height: 56)
+                    }
                         .overlay(alignment: .topTrailing) {
                             Button { draft.pictures.removeAll { $0 == picture } } label: {
                                 RemoveMark()

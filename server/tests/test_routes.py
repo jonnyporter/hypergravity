@@ -76,6 +76,7 @@ _ROUTES = {
     "GET /api/models/loading": 200,
     "POST /api/models/load": 422,
     "POST /api/models/load/cancel": 200,
+    "POST /api/models/ready": 422,
     "POST /api/models/unload": 200,
     "GET /api/models/settings": 409,
     "PATCH /api/models/settings": _HERE,

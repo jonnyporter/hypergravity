@@ -123,6 +123,10 @@ struct StartView: View {
             isHeld: isOver,
             onFolder: { window.work(in: $0.path) },
             documents: app.takesDocuments,
+            coming: download == nil ? ComingMessage(
+                worker: worker, folder: folder, mode: onlyAsks ? .ask : window.new.mode,
+                effort: window.new.effort, contextLength: window.new.contextLength
+            ) : nil,
             onSend: { window.send(now: false, app) }
         ) {
             ModeChoice(mode: onlyAsks ? .ask : window.new.mode, bypassModes: app.status?.bypassModes == true,

@@ -240,6 +240,19 @@ struct MessageRichTests {
             Issue.record("Expected rejection for \(path).")
         }
 
+        #expect(InlineImageSource.classify("charts/last%20week.png") == .local(path: "charts/last week.png", isSVG: false))
+
+        // A whole path counts when it lies in the session's folder, and only then.
+        let folder = "/Users/sam/Developer/fieldnotes"
+        #expect(InlineImageSource.inside(folder, "\(folder)/charts/q3.png") == .local(path: "charts/q3.png", isSVG: false))
+        #expect(InlineImageSource.inside("/private/tmp/work/", "/tmp/work/a.png") == .local(path: "a.png", isSVG: false))
+        for (place, path) in [
+            (folder, "/etc/passwd.png"), (folder, "\(folder)-old/a.png"), (folder, "\(folder)/../secret.png"),
+            (folder, "\(folder)/charts/%2e%2e/a.png"), (folder, "\(folder)/notes.txt"), (folder, folder), (folder, "charts/q3.png"),
+            ("/", "/etc/a.png"), ("", "/etc/a.png"), ("fieldnotes", "/etc/a.png"),
+        ] { #expect(InlineImageSource.inside(place, path) == nil, "\(place) \(path)") }
+        #expect(InlineImageSource.inside(nil, "/etc/a.png") == nil)
+
         let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
         let pngBase64 = pngBytes.base64EncodedString()
         if case let .dataRaster(mime, data) = InlineImageSource.classify("data:image/png;base64,\(pngBase64)") {

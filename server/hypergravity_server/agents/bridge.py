@@ -59,6 +59,11 @@ _ABOUT_APPS = (
     "the person goes on working. When they name an app or want what only an app can do, begin with app_look and its name. "
     "Use these tools for it, not osascript, screencapture or others that control the screen."
 )
+# What the conversation can show.
+_ABOUT_PICTURES = (
+    "The person reads your answer in an app that shows pictures. To show one, such as a chart or a screenshot, write "
+    "![what it shows](path) with a file in the project folder."
+)
 _PRIVATE_KEY_BLOCK = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?"
     r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)",
@@ -456,7 +461,7 @@ class PermissionBridge:
                     "protocolVersion": params.get("protocolVersion") or "2025-06-18",
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": self._server_name, "version": "1"},
-                    **({"instructions": _ABOUT_APPS} if self.apps_on() else {}),
+                    "instructions": f"{_ABOUT_PICTURES} {_ABOUT_APPS}" if self.apps_on() else _ABOUT_PICTURES,
                 }
             }
         if method == "ping":

@@ -55954,6 +55954,17 @@
           }
         }
       }
+    },
+    "Screen.opensLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens it large"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
