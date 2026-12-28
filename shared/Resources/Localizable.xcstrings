@@ -57374,6 +57374,17 @@
         }
       }
     },
+    "Slingshot.example": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try “Open my calendar.”"
+          }
+        }
+      }
+    },
     "Slingshot.hearing": {
       "extractionState": "manual",
       "localizations": {
@@ -57634,17 +57645,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Open"
-          }
-        }
-      }
-    },
-    "Slingshot.ask": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What should I do on your Mac?"
           }
         }
       }

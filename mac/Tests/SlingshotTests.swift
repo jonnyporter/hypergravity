@@ -370,6 +370,26 @@ extension SlingshotTests {
         return image
     }
 
+    /// An unsupported AppKit view in ImageRenderer leaves a yellow line along the clip.
+    private func checkRim(_ image: NSBitmapImageRep, file: StaticString = #filePath, line: UInt = #line) throws {
+        let w = image.pixelsWide, h = image.pixelsHigh
+        let corner = Int(2 * SlingshotPanel.radius) + 2
+        var peak: CGFloat = 0
+        for y in 0..<h {
+            let dy = min(y, h - 1 - y)
+            let width = dy < 2 ? w / 2 : (dy < corner ? corner : 2)
+            for offset in 0..<width {
+                for x in [offset, w - 1 - offset] {
+                    let color = try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                    if min(offset, dy) >= 2 && color.alphaComponent == 1 { continue }
+                    let yellow = min(color.redComponent, color.greenComponent) - color.blueComponent
+                    peak = max(peak, yellow * color.alphaComponent)
+                }
+            }
+        }
+        XCTAssertLessThanOrEqual(peak * 255, 3, "Yellow at the panel edge", file: file, line: line)
+    }
+
     func testRealPanelHasNoPaintBehindTheCorners() async throws {
         _ = NSApplication.shared
         let sling = try make(TestMicrophone(), Helper(), listen: false)
@@ -394,6 +414,11 @@ extension SlingshotTests {
             XCTAssertEqual(panel.backgroundColor.alphaComponent, 0)
             XCTAssertEqual(view.layer?.cornerRadius, 26)
             let image = try draw(view)
+            try checkRim(image)
+            if let path = ProcessInfo.processInfo.environment["X_SLINGSHOT_PANELS"] {
+                let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                try data.write(to: URL(fileURLWithPath: path).appending(path: "panel-\(count).png"))
+            }
             heights.insert(image.pixelsHigh)
             XCTAssertEqual(image.pixelsHigh, Int(panel.frame.height * 2))
             XCTAssertEqual(image.pixelsWide, 680)
@@ -405,6 +430,49 @@ extension SlingshotTests {
             XCTAssertGreaterThan(try XCTUnwrap(image.colorAt(x: 340, y: image.pixelsHigh / 2)).alphaComponent, 0.95)
         }
         XCTAssertEqual(heights.count, 3)
+    }
+
+    func testStopIsNamedAndReachableAtTheLargestTypeSize() async throws {
+        _ = NSApplication.shared
+        let sling = try make(TestMicrophone(), Helper(), listen: false)
+        let screen = NSRect(x: 0, y: 0, width: 360, height: 380)
+        sling.size(in: screen)
+        sling.show(nil, messages: (0..<80).map { index in
+            ChatMessage(id: String(index), sessionID: "panel", role: .assistant, content: "Line \(index)")
+        })
+        let host = NSHostingController(rootView: SlingshotView(sling: sling)
+            .environment(sling.app).environment(sling.window).appLanguage()
+            .environment(\.accessibilityEnabled, true).dynamicTypeSize(.accessibility5))
+        let panel = SlingshotPanel(contentViewController: host)
+        defer { panel.contentViewController = nil; sling.stop() }
+        panel.setContentSize(host.view.fittingSize)
+        host.view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertLessThanOrEqual(panel.frame.height, screen.height)
+        XCTAssertLessThanOrEqual(panel.frame.width, screen.width)
+        var seen = Set<ObjectIdentifier>()
+        var buttons: [String: CGRect] = [:]
+        func visit(_ item: AnyObject) {
+            guard seen.insert(ObjectIdentifier(item)).inserted else { return }
+            if item.accessibilityRole?() == .button, let node = item as? NSAccessibilityElementProtocol,
+               let object = item as? NSObject {
+                for key in ["accessibilityLabel", "accessibilityTitle"] where object.responds(to: NSSelectorFromString(key)) {
+                    let value = object.value(forKey: key)
+                    if let label = (value as? NSAttributedString)?.string ?? value as? String, !label.isEmpty {
+                        buttons[label] = node.accessibilityFrame()
+                    }
+                }
+            }
+            for child in item.accessibilityChildren?() ?? [] { visit(child as AnyObject) }
+        }
+        for item in host.view.accessibilityChildrenInNavigationOrder() ?? [] { visit(item) }
+        for name in [Copy.Slingshot.stop, Copy.Slingshot.micOn] {
+            let frame = try XCTUnwrap(buttons[name], name)
+            XCTAssertGreaterThanOrEqual(frame.height, 44)
+            XCTAssertGreaterThanOrEqual(frame.width, 44)
+            XCTAssertTrue(panel.frame.insetBy(dx: -1, dy: -1).contains(frame))
+        }
     }
 
     func testPanelStaysInTheVisibleFrame() {
@@ -431,6 +499,7 @@ extension SlingshotTests {
             let image = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
             XCTAssertEqual(image.pixelsWide, 680)
             XCTAssertLessThanOrEqual(image.pixelsHigh, 1120)
+            try checkRim(image)
             let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
             try data.write(to: URL(fileURLWithPath: path).appending(path: scene.rawValue + ".png"))
         }

@@ -471,10 +471,14 @@ final class Slingshot {
         return panel
     }
 
-    private func place(_ panel: NSPanel) {
-        guard let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+    func size(in screen: NSRect) {
         width = min(340, screen.width - 16)
         maxHeight = min(560, screen.height - 24)
+    }
+
+    private func place(_ panel: NSPanel) {
+        guard let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+        size(in: screen)
         let home = NSPoint(x: screen.maxX - width - 20, y: screen.minY + 20)
         let saved = panel.setFrameUsingName("Slingshot") ? panel.frame.origin : home
         let visible = NSScreen.screens.first { $0.visibleFrame.contains(saved) }?.visibleFrame ?? screen

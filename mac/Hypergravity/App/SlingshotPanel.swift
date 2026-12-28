@@ -172,7 +172,7 @@ struct SlingshotView: View {
             if speaking {
                 line(sling.ear.partial, user: true)
             } else if rows.isEmpty && sling.ready && !waiting && !sling.isWorking && issue == nil {
-                Text(Copy.Slingshot.ask).type(bodyStyle).foregroundStyle(HG.muted)
+                Text(Copy.Slingshot.example).type(bodyStyle).foregroundStyle(HG.muted)
             }
             if sling.isOff || sling.missing != nil { setup }
             if waiting { question }
@@ -187,7 +187,7 @@ struct SlingshotView: View {
 
     private func line(_ words: String, user: Bool) -> some View {
         Text(verbatim: words).type(bodyStyle)
-            .foregroundStyle(user ? HG.accentText : HG.ink)
+            .foregroundStyle(HG.ink)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, user ? 12 : 0)
             .padding(.vertical, user ? 7 : 0)

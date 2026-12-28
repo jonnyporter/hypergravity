@@ -5455,7 +5455,7 @@ enum Copy {
         static var title: String { tr("Slingshot.title", "Take over my Mac") }
         static var note: String { tr("Slingshot.liveNote", "Speak or type from any app. Slingshot stays on until you stop it.") } // words: draft
         static var open: String { tr("Slingshot.open", "Open") }
-        static var ask: String { tr("Slingshot.ask", "What should I do on your Mac?") }
+        static var example: String { tr("Slingshot.example", "Try “Open my calendar.”") } // words: draft
         static var askMore: String { tr("Slingshot.askMore", "What next?") }
         static var start: String { tr("Slingshot.start", "Start") }
         static var thinking: String { tr("Slingshot.thinking", "Thinking") }
