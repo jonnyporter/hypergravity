@@ -720,7 +720,8 @@ struct Sidebar: View {
                 Spacer(minLength: 8)
             }
             IconButton(.phone, Copy.Screen.labelPairAPhone) { Desk.shared.openPairing() }
-                .atEdge(.trailing, of: 9)
+            IconButton(.settings, Copy.Screen.labelSettings) { Desk.shared.openSettings() }
+                .atEdge(.trailing)
         }
         .buttonStyle(.macQuiet())
         .padding(.horizontal, 20)

@@ -168,6 +168,10 @@ class Computer:
                 desk.switch(now)
                 self.changed(session)
 
+    def ask(self, asks: str) -> None:
+        """How much agents ask before they do something in an app, on this whole Mac."""
+        self.allowed.ask(asks)
+
     def keep_out(self, *sessions: str) -> None:
         """Sessions that the app itself made: rules, night work, races, parts of a plan and helping agents."""
         self.allowed.keep_out(sessions)

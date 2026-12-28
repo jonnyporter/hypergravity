@@ -461,7 +461,7 @@ extension Driver {
         let socket = SessionSocket(sessionID: "bills", apiClient: client)
         let decoder = JSONDecoder()
         let about = try decoder.decode(ComputerAbout.self, from: Data("""
-        {"is_there":true,"is_on":true,"permissions":[
+        {"is_there":true,"is_on":true,"asks":"each","permissions":[
           {"name":"accessibility","is_given":true,"is_needed":true,"title":"Use your apps",
            "text":"macOS calls this Accessibility. Without it no agent can use another app."},
           {"name":"screen","is_given":false,"title":"See their windows",
@@ -552,6 +552,7 @@ extension Driver {
                 card("Steps") { ComputerStepLines(steps: steps, socket: socket) }
                 card("Other apps in Settings") {
                     ComputerEverywhere(about: about) { _ in }
+                    if let asks = about.asks { ComputerAsksRows(asks: asks) { _ in } }
                     ComputerPermissions(permissions: about.permissions) { _ in }
                     ComputerGrantRows(grants: grants) { _ in }
                 }

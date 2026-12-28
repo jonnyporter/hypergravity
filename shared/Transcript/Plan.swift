@@ -49,11 +49,21 @@ struct PlanProgress: Equatable, Sendable {
     }
 }
 
+extension PlanProgress {
+    /// Nothing is open and nothing failed, so there is nothing left to follow.
+    var isDone: Bool { !steps.isEmpty && steps.allSatisfy { $0.status == .done || $0.status == .skipped } }
+    /// How many steps somebody could still start.
+    static func open(_ steps: [PlanStep]) -> Int { steps.filter { $0.status == .pending || $0.status == .inProgress }.count }
+}
+
 /// The plan on one line, with a segment for each step. A tap opens the whole list.
 struct PlanStrip: View {
     let progress: PlanProgress
-
-    @State private var isOpen = false
+    /// On a phone: the line is as low as it can be, and the segments are the edge below it.
+    var isSlim = false
+    /// Set where the open steps can go to several agents. Stands below the list.
+    var onSplit: (() -> Void)?
+    @State var isOpen = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -77,8 +87,13 @@ struct PlanStrip: View {
                 }
                 .frame(maxHeight: 210)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 10)
+                .padding(.bottom, onSplit == nil ? 10 : 0)
                 .transition(.opacity)
+                if let onSplit {
+                    Button(Copy.Workers.splitPlan, action: onSplit)
+                        .buttonStyle(.quiet(HG.accentText, .label))
+                        .padding(.bottom, 4)
+                }
             }
         }
         #if os(macOS)
@@ -97,15 +112,8 @@ struct PlanStrip: View {
         Button {
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { isOpen.toggle() }
         } label: {
-            VStack(alignment: .leading, spacing: 9) {
-                if !progress.steps.isEmpty {
-                    HStack(spacing: progress.steps.count > 12 ? 2 : 4) {
-                        ForEach(Array(progress.steps.enumerated()), id: \.offset) { _, step in
-                            Capsule().fill(color(for: step.status)).frame(height: 3)
-                        }
-                    }
-                    .accessibilityHidden(true)
-                }
+            VStack(alignment: .leading, spacing: isSlim ? 7 : 9) {
+                if !isSlim { segments }
                 let isLarge = typeSize.isAccessibilitySize && !isShort
                 let layout = isLarge
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
@@ -122,8 +130,11 @@ struct PlanStrip: View {
                     }
                 }
                 .type(.label)
+                if isSlim { segments }
             }
-            .padding(.bottom, 14)
+            .padding(.top, isSlim ? 6 : 0)
+            .padding(.bottom, isSlim ? (isOpen ? 8 : 0) : 14)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.row)
         // It never runs into the line above it, however little room there is.
@@ -132,6 +143,18 @@ struct PlanStrip: View {
         .accessibilityElement(children: .combine)
         .accessibilityValue(isOpen ? Copy.Files.isOpen : Copy.Files.isClosed)
         .accessibilityHint(isOpen ? Copy.Screen.labelHidesThePlan : Copy.Screen.labelShowsThePlan)
+    }
+
+    @ViewBuilder
+    private var segments: some View {
+        if !progress.steps.isEmpty {
+            HStack(spacing: progress.steps.count > 12 ? 2 : 4) {
+                ForEach(Array(progress.steps.enumerated()), id: \.offset) { _, step in
+                    Capsule().fill(color(for: step.status)).frame(height: 3)
+                }
+            }
+            .accessibilityHidden(true)
+        }
     }
 
     private var rows: some View {

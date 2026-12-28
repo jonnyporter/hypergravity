@@ -51,7 +51,7 @@ class Terminal:
             data = {"pending_approvals": [approval(asking.use_app(APP))], "pending_questions": [WAIT],
                     "messages": [{"tool_calls": [{"id": "who", "name": "hand_over"}]}]}
         elif path in ("/api/computer", "/api/computer/permissions"):
-            data = {"is_there": True, "is_on": True, "permissions": [{"name": "accessibility", "text": "Let it read.", "is_needed": True}]}
+            data = {"is_there": True, "is_on": True, "asks": "serious", "permissions": [{"name": "accessibility", "text": "Let it read.", "is_needed": True}]}
         elif path == "/api/computer/apps":
             data = {"apps": [APP.as_data()]}
         elif path in (PATH, PATH + "/allowed/" + APP.id, PATH + "/allowed/" + GRANT):
@@ -86,6 +86,9 @@ async def test_permissions_and_switch(terminal: Terminal) -> None:
         assert terminal.sent[-1] == ("PATCH", "/api/computer", {"is_on": switch == "--on"})
     assert await terminal.run("--ask", "screen")
     assert terminal.sent[-1] == ("POST", "/api/computer/permissions", {"ask": "screen"})
+    for asks in ("each", "serious", "never"):
+        assert "Asks only before serious steps" in await terminal.run("--asks", asks)
+        assert terminal.sent[-1] == ("PATCH", "/api/computer", {"asks": asks})
     assert "Invoices" in await terminal.run("--apps", "In")
     assert terminal.sent[-1] == ("GET", "/api/computer/apps", {"search": "In"})
     for switch in ("--on", "--off"):

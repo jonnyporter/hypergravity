@@ -348,6 +348,21 @@ struct ComputerEverywhere: View {
     }
 }
 
+/// How much agents ask, for the whole Mac.
+struct ComputerAsksRows: View {
+    let asks: ComputerAsks
+    let onChoose: (ComputerAsks) -> Void
+
+    var body: some View {
+        MacLabel(Copy.Computer.asksHeading).padding(.top, 20).padding(.bottom, 2)
+        ForEach(ComputerAsks.allCases) { one in
+            MacChoiceRow(title: one.title, note: one.note, isOn: one == asks, hasRule: one != .each) { onChoose(one) }
+                .accessibilityIdentifier("computer.asks.\(one.rawValue)")
+        }
+        Text(Copy.Computer.alwaysClosed).type(.macNote).foregroundStyle(HG.dim).padding(.top, 6)
+    }
+}
+
 struct ComputerPermissions: View {
     let permissions: [ComputerPermission]
     let onAsk: (String) -> Void
@@ -401,6 +416,9 @@ struct ComputerSettingsPage: View {
                 } else {
                     ComputerEverywhere(about: about) { isOn in Task { await turn(isOn) } }
                     if about.isOn != false {
+                        if let asks = about.asks {
+                            ComputerAsksRows(asks: asks) { one in Task { await choose(one) } }
+                        }
                         ComputerPermissions(permissions: about.permissions) { name in Task { await ask(name) } }
                     }
                 }
@@ -458,6 +476,18 @@ struct ComputerSettingsPage: View {
         guard let client = app.client else { return }
         do {
             about = try await client.setComputer(isOn: isOn)
+            problem = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    private func choose(_ asks: ComputerAsks) async {
+        guard let client = app.client, asks != about?.asks else { return }
+        do {
+            about = try await client.setComputer(asks: asks)
             problem = nil
         } catch is CancellationError {
             return

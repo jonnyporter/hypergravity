@@ -5392,7 +5392,37 @@ enum Copy {
         static var switchName: String { tr("Computer.switchName", "Work in other apps") }
         // words: draft
         /// Where: below the switch for the whole Mac, on the settings page “Other apps”. When: it is on, as it is from the start.
-        static var onHere: String { tr("Computer.onHere", "Agents can work in your apps in every session. They ask before they use an app.") }
+        static var onHere: String { tr("Computer.onHere", "Agents can work in your apps in every session.") }
+        // words: draft
+        /// Where: above the three choices below the switch, on the same page. Longest: 30.
+        static var asksHeading: String { tr("Computer.asksHeading", "When agents ask") }
+        // words: draft
+        /// Where: the three choices. Each has a line below it that says what it means.
+        static var asksEach: String { tr("Computer.asksEach", "Each app and serious steps") }
+        // words: draft
+        static var asksEachNote: String { tr("Computer.asksEachNote", "They ask once for each app, and before they send, buy, publish or delete.") }
+        // words: draft
+        static var asksSerious: String { tr("Computer.asksSerious", "Only serious steps") }
+        // words: draft
+        static var asksSeriousNote: String { tr("Computer.asksSeriousNote", "They use any app, and ask before they send, buy, publish or delete.") }
+        // words: draft
+        static var asksNever: String { tr("Computer.asksNever", "Never") }
+        // words: draft
+        static var asksNeverNote: String { tr("Computer.asksNeverNote", "They do everything without asking. Rules still ask.") }
+        // words: draft
+        /// Where: on the iPhone's settings, below “Other apps”. What is chosen on that page. Longest: 40.
+        static var nowOn: String { tr("Computer.nowOn", "On") }
+        // words: draft
+        static var nowOff: String { tr("Computer.nowOff", "Off") }
+        // words: draft
+        static var nowEach: String { tr("Computer.nowEach", "On, asks for each app") }
+        // words: draft
+        static var nowSerious: String { tr("Computer.nowSerious", "On, asks before serious steps") }
+        // words: draft
+        static var nowNever: String { tr("Computer.nowNever", "On, never asks") }
+        // words: draft
+        /// Where: below the three choices.
+        static var alwaysClosed: String { tr("Computer.alwaysClosed", "Password, banking and terminal apps always stay closed to agents.") }
         // words: draft
         /// Where: above the two permissions of macOS on the same page. Longest: 30.
         static var fromMacOS: String { tr("Computer.fromMacOS", "What macOS allows") }
@@ -5402,7 +5432,7 @@ enum Copy {
         // words: draft
         static var switchOff: String { tr("Computer.switchOff", "The agent can’t see or use your apps.") }
         // words: draft
-        static var switchOn: String { tr("Computer.switchOn", "The agent can work in apps you allow. It asks before each one.") }
+        static var switchOn: String { tr("Computer.switchOn", "The agent can work in your apps.") }
         // words: draft
         static var site: String { tr("Computer.site", "Site") }
         // words: draft
@@ -11794,6 +11824,7 @@ extension Copy {
         static var allowApp: String { tr("Sure.allow_app", "Allow app") }  // words: draft
         static var always: String { tr("Sure.always", "Always allow") }  // words: draft
         static var apps: String { tr("Sure.apps", "Allow app use") }  // words: draft
+        static var appsFree: String { tr("Sure.appsFree", "Allow without asking") }  // words: draft
         static var autoMerge: String { tr("Sure.auto_merge", "Change automatic merge") }  // words: draft
         static var base: String { tr("Sure.base", "Change target branch") }  // words: draft
         static var closePr: String { tr("Sure.close_pr", "Close pull request") }  // words: draft

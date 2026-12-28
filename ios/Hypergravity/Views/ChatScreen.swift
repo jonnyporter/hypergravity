@@ -30,6 +30,8 @@ struct ChatScreen: View {
     @State private var isForking = false
     @State private var forkProblem: String?
     @State private var editsGoal = false
+    /// A finished plan leaves the head. The menu brings it back.
+    @State private var showsPlan = false
     @State private var showsShareSheet = false
     @State private var showsMoveSheet = false
     @State private var setupStrip = SetupStripState()
@@ -55,7 +57,7 @@ struct ChatScreen: View {
         GroupViewState.canSplitPlan(
             isWorkersSupported: workersSupported,
             hasGroup: chat.work?.group != nil,
-            planStepCount: planSteps.count,
+            planStepCount: PlanProgress.open(planSteps),
             isGitRepo: chat.changesResponse?.isGitRepo
         )
     }
@@ -486,7 +488,7 @@ struct ChatScreen: View {
                 ), let handover = chat.work?.handover {
                     HandOverNoticeLine(handover: handover, agents: appState.agents)
                 }
-                if chat.work?.race != nil || chat.work?.group != nil || canSplitPlan {
+                if chat.work?.race != nil || chat.work?.group != nil {
                     workersContextStrip
                 }
             }
@@ -542,15 +544,15 @@ struct ChatScreen: View {
         return VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
                 BackButton { navigator.back() }
-                VStack(alignment: .leading, spacing: 0) {
-                    SessionHeading(title: chat.session.title, mode: chat.session.agentMode)
-                        .type(.bar)
-                        .foregroundStyle(HG.ink)
-                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        .accessibilityAddTraits(.isHeader)
-                    Button {
-                        navigator.open(.project(ProjectWork.projectPath(of: chat.session)))
-                    } label: {
+                // Both lines together are what a finger touches, so they need no room of their own below them.
+                Button {
+                    navigator.open(.project(ProjectWork.projectPath(of: chat.session)))
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        SessionHeading(title: chat.session.title, mode: chat.session.agentMode)
+                            .type(.bar)
+                            .foregroundStyle(HG.ink)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         ViewThatFits(in: .horizontal) {
                             Text(place(appState.name(chat.session.worker)))
                             // The box below names the model as well.
@@ -559,25 +561,21 @@ struct ChatScreen: View {
                         .type(.label)
                         .foregroundStyle(HG.muted)
                         .lineLimit(1)
-                        .padding(.top, 2)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.row)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint(Copy.Project.openProject)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .padding(.top, 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .buttonStyle(.row)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits([.isButton, .isHeader])
+                .accessibilityHint(Copy.Project.openProject)
                 // Otherwise it is the first of the facts.
                 if facts.isEmpty { changes }
                 sessionMenu
             }
             .padding(.leading, 12)
             .padding(.trailing, Space.side)
-            .padding(.top, 2)
-            .padding(.bottom, chat.plan == nil || isTight || !facts.isEmpty ? 0 : 6)
+            .padding(.bottom, 2)
             if !facts.isEmpty, !isTight {
                 FactLine(facts: facts) { navigator.open(.page($0, of: chat)) }
                     .padding(.horizontal, Space.side)
@@ -602,13 +600,30 @@ struct ChatScreen: View {
                 })
                 .padding(.horizontal, Space.side)
             }
-            if let plan = chat.plan, !isTight {
-                PlanStrip(progress: plan).padding(.horizontal, Space.side)
+            if let plan = shownPlan {
+                PlanStrip(progress: plan, isSlim: true, onSplit: canSplitPlan ? splitPlan : nil, isOpen: showsPlan)
+                    .id(showsPlan)
+                    .padding(.horizontal, Space.side)
             }
         }
         .frame(maxWidth: ScreenWidth.column)
         .frame(maxWidth: .infinity)
-        .overlay(alignment: .bottom) { Rule() }
+        // The segments of a plan are an edge already.
+        .overlay(alignment: .bottom) { if shownPlan == nil { Rule() } }
+    }
+
+    /// The plan while there is something to follow in it, or when somebody asked for it.
+    private var shownPlan: PlanProgress? {
+        guard !isTight, let plan = chat.plan, showsPlan || !plan.isDone else { return nil }
+        return plan
+    }
+
+    private func splitPlan() {
+        navigator.openWorkersSheet(.splitPlan(
+            sessionID: chat.session.id,
+            project: chat.session.copyOf ?? chat.session.workspacePath,
+            isGitRepo: true
+        ))
     }
 
     private var sessionMenu: some View {
@@ -625,6 +640,9 @@ struct ChatScreen: View {
                 }
             }
             Button(Copy.Screen.sideQuestion, sign: .ask) { chat.sideQuestion = SideQuestion() }
+            if chat.plan?.isDone == true {
+                Button(Copy.Screen.labelPlan, sign: .tasks) { showsPlan.toggle() }
+            }
             if offersGoal {
                 Button(Copy.Agreed.goal, sign: .plan) {
                     chat.voice.cancelAll()
@@ -723,26 +741,6 @@ struct ChatScreen: View {
                         Chevron().foregroundStyle(HG.dim)
                     }
                     .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.row)
-                .overlay(alignment: .top) { if chat.work?.race != nil { Rule() } }
-            } else if canSplitPlan {
-                Button {
-                    navigator.openWorkersSheet(.splitPlan(
-                        sessionID: chat.session.id,
-                        project: chat.session.copyOf ?? chat.session.workspacePath,
-                        isGitRepo: true
-                    ))
-                } label: {
-                    HStack(spacing: 10) {
-                        Text(Copy.Workers.splitPlan)
-                            .type(.label)
-                            .foregroundStyle(HG.accentText)
-                        Spacer(minLength: 8)
-                        Chevron().foregroundStyle(HG.dim)
-                    }
-                    .frame(minHeight: 40)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.row)

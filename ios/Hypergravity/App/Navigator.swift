@@ -3,6 +3,8 @@ import SwiftUI
 /// Every screen that can lie on top of the home screen.
 enum Route: Hashable {
     case mac
+    case settings
+    case appsHere
     case model(String)
     case getModel
     case loading

@@ -47,6 +47,10 @@ def kind(what: str) -> Kind:
     return first if first in ("clipboard", "typing", "files", "site") else "app"  # type: ignore[return-value]
 
 
+# How much somebody wants to be asked about work in apps, on this whole Mac. The first is what holds when nothing was chosen.
+ASKS = ("each", "serious", "never")
+
+
 class Allowed:
     def __init__(self, file: Path) -> None:
         self._file = file
@@ -60,6 +64,8 @@ class Allowed:
         # What can't be read allows nothing, or a switch that somebody turned off would be on again.
         self.is_on_here = isinstance(known, dict) and known.get("is_on", True) is True
         known = known if isinstance(known, dict) else {}
+        # A word that is not known asks as if nothing was chosen.
+        self.asks: str = asks if (asks := known.get("asks")) in ASKS else ASKS[0]
         self._sessions: dict[str, dict[str, Any]] = known.get("sessions") or {}
         self._projects: dict[str, dict[str, str]] = known.get("projects") or {}
 
@@ -87,6 +93,13 @@ class Allowed:
                 if known.get("is_on"):
                     del known["is_on"]
             self._runs.clear()
+        self._save()
+
+    def ask(self, asks: str) -> None:
+        """How much to ask on this whole Mac: for each app, only before what is serious, or never."""
+        if asks not in ASKS:
+            raise ValueError(asks)
+        self.asks = asks
         self._save()
 
     def keep_out(self, sessions: Iterable[str]) -> None:
@@ -169,6 +182,6 @@ class Allowed:
         self._file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         number, name = tempfile.mkstemp(dir=self._file.parent, prefix=".allowed-")
         with os.fdopen(number, "w", encoding="utf-8") as file:
-            known = {"is_on": self.is_on_here, "sessions": self._sessions, "projects": self._projects}
+            known = {"is_on": self.is_on_here, "asks": self.asks, "sessions": self._sessions, "projects": self._projects}
             json.dump(known, file, ensure_ascii=False)
         os.replace(name, self._file)

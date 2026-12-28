@@ -50648,7 +50648,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The agent can work in apps you allow. It asks before each one."
+            "value": "The agent can work in your apps."
           }
         }
       }
@@ -55741,7 +55741,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agents can work in your apps in every session. They ask before they use an app."
+            "value": "Agents can work in your apps in every session."
           }
         }
       }
@@ -55797,6 +55797,160 @@
           "stringUnit": {
             "state": "translated",
             "value": "What macOS allows"
+          }
+        }
+      }
+    },
+    "Computer.asksHeading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When agents ask"
+          }
+        }
+      }
+    },
+    "Computer.asksEach": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each app and serious steps"
+          }
+        }
+      }
+    },
+    "Computer.asksEachNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "They ask once for each app, and before they send, buy, publish or delete."
+          }
+        }
+      }
+    },
+    "Computer.asksSerious": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only serious steps"
+          }
+        }
+      }
+    },
+    "Computer.asksSeriousNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "They use any app, and ask before they send, buy, publish or delete."
+          }
+        }
+      }
+    },
+    "Computer.asksNever": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never"
+          }
+        }
+      }
+    },
+    "Computer.asksNeverNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "They do everything without asking. Rules still ask."
+          }
+        }
+      }
+    },
+    "Computer.nowOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        }
+      }
+    },
+    "Computer.nowOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
+    "Computer.nowEach": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On, asks for each app"
+          }
+        }
+      }
+    },
+    "Computer.nowSerious": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On, asks before serious steps"
+          }
+        }
+      }
+    },
+    "Computer.nowNever": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On, never asks"
+          }
+        }
+      }
+    },
+    "Computer.alwaysClosed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Password, banking and terminal apps always stay closed to agents."
+          }
+        }
+      }
+    },
+    "Sure.appsFree": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow without asking"
           }
         }
       }

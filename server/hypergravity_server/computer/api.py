@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from ..git_api import Session
 from ..rights import allow as scope, writable_session
@@ -29,6 +29,17 @@ class AskForPermission(BaseModel):
 
 class Switch(BaseModel):
     is_on: bool
+
+
+class SwitchHere(BaseModel):
+    is_on: bool | None = None
+    asks: Literal["each", "serious", "never"] | None = None
+
+    @model_validator(mode="after")
+    def _says_something(self) -> SwitchHere:
+        if self.is_on is None and self.asks is None:
+            raise ValueError("is_on or asks")
+        return self
 
 
 class Revoke(BaseModel):
@@ -60,13 +71,15 @@ async def _tried[T](work: Coroutine[Any, Any, T]) -> T:
 
 async def _about(computer: Computer, ask: str | None = None) -> dict[str, Any]:
     if not computer.hands.is_there:
-        return {"is_there": False, "is_on": False, "text": words.NO_HANDS, "permissions": []}
+        return {"is_there": False, "is_on": False, "asks": computer.allowed.asks, "text": words.NO_HANDS, "permissions": []}
     given = await _tried(computer.permissions(ask))
     permissions = [
         {"name": name, "is_given": given[name], "is_needed": name == "accessibility", "title": title, "text": text}
         for name, (title, text) in words.PERMISSIONS.items()
     ]
-    return {"is_there": True, "is_on": computer.allowed.is_on_here, "text": "", "permissions": permissions}
+    return {
+        "is_there": True, "is_on": computer.allowed.is_on_here, "asks": computer.allowed.asks, "text": "", "permissions": permissions,
+    }
 
 
 def _shown(computer: Computer, session: SessionSummary) -> dict[str, Any]:
@@ -123,9 +136,12 @@ def register_computer_routes(app: FastAPI, require_auth: Callable[..., Any]) -> 
         return await _about(computer)
 
     @app.patch("/api/computer", dependencies=[Depends(require_auth), scope("all")])
-    async def switch_here(body: Switch, computer: Its) -> dict[str, Any]:
-        """The switch for this whole Mac. Off ends all work in apps at once."""
-        computer.switch_here(body.is_on)
+    async def switch_here(body: SwitchHere, computer: Its) -> dict[str, Any]:
+        """The switch for this whole Mac, and how much agents ask. Off ends all work in apps at once."""
+        if body.asks is not None:
+            computer.ask(body.asks)
+        if body.is_on is not None:
+            computer.switch_here(body.is_on)
         return await _about(computer)
 
     @app.post("/api/computer/permissions", dependencies=[Depends(require_auth), scope("mac_only")])

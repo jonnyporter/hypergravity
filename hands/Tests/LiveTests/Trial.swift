@@ -218,9 +218,12 @@ final class Trial: @unchecked Sendable {
 }
 
 extension WindowState {
-    /// The number of a thing, by its role and the beginning of its name.
+    /// The number of a thing, by its role and its name, or how that begins.
     func n(_ role: String, _ name: String = "") -> Value { .number(Double(thing(role, name)?.n ?? 0)) }
-    func thing(_ role: String, _ name: String = "") -> Thing? { things.first { $0.role == role && $0.name.hasPrefix(name) } }
+    func thing(_ role: String, _ name: String = "") -> Thing? {
+        let some = things.filter { $0.role == role }
+        return some.first { $0.name == name } ?? some.first { $0.name.hasPrefix(name) }
+    }
 }
 
 /// Checks that something is refused, and for the right reason.

@@ -39,6 +39,16 @@ def needs_person(question: Question) -> bool:
     return False
 
 
+def is_free(question: Question, asks: str, *, is_bypass: bool) -> bool:
+    """Whether this is done without asking. "never" is a person's own word and covers everything that is a question at all.
+    What no app may do here (passwords, banking, the Terminal) is refused before and never becomes a question."""
+    if asks == "never":
+        return True
+    if asks == "serious":
+        return question["kind"] == "app" or not needs_person(question)
+    return is_bypass and not needs_person(question)
+
+
 def _choices(*pairs: tuple[str, str]) -> list[dict[str, str]]:
     return [{"decision": decision, "words": said} for decision, said in pairs]
 

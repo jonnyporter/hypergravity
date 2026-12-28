@@ -8,6 +8,7 @@ import json
 import os
 import plistlib
 import signal
+import subprocess
 import wave
 from collections.abc import AsyncIterator, Callable
 from io import BytesIO
@@ -66,6 +67,18 @@ async def make(site: Site, tmp_path: Path) -> AsyncIterator[Make]:
         await one.close()
 
 
+@pytest.fixture(scope="module")
+def fence() -> None:
+    """macOS puts no fence inside another one, so where the tests are behind one themselves, nothing here can speak."""
+    tried = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"], capture_output=True)
+    if tried.returncode == 71 and b"sandbox_apply" in tried.stderr:
+        pytest.skip("macOS allows no fence inside the one that these tests run in")
+
+
+# For the tests in which the stand-in has to speak.
+speaks = pytest.mark.usefixtures("fence")
+
+
 # Much longer than any of it takes, for a Mac that has something else to do as well.
 PATIENCE = 60
 
@@ -103,6 +116,7 @@ async def gone(pid: int) -> None:
 # --- Coming and going --------------------------------------------------------------------------
 
 
+@speaks
 async def test_they_come_once_and_take_half_the_room(make: Make, tmp_path: Path, site: Site) -> None:
     voices = make()
     await voices.start()
@@ -128,6 +142,7 @@ async def test_the_real_files_are_fixed() -> None:
     assert {part.name for part in KOKORO.parts} == {"model", *(voice.id for voice in VOICES)}
 
 
+@speaks
 async def test_a_damaged_download_never_speaks(make: Make, site: Site, tmp_path: Path) -> None:
     site.faults = ["damaged"] * 9
     voices = make()
@@ -141,6 +156,7 @@ async def test_a_damaged_download_never_speaks(make: Make, site: Site, tmp_path:
     await until(voices, "ready")
 
 
+@speaks
 async def test_what_cannot_be_packed_goes_and_says_so(make: Make, site: Site, tmp_path: Path) -> None:
     files = FILES | {"model.safetensors": b"cannot be packed"}
     site.add(REPO, files)
@@ -166,6 +182,7 @@ async def test_stopping_removes_what_has_arrived(make: Make, site: Site, tmp_pat
     assert not (tmp_path / "voices/coming").exists()
 
 
+@speaks
 async def test_the_download_goes_on_after_the_helper_ended(make: Make, site: Site) -> None:
     site.faults = [""] * 8 + ["wait"]
     voices = make()
@@ -181,6 +198,7 @@ async def test_the_download_goes_on_after_the_helper_ended(make: Make, site: Sit
     await until(again, "ready")
 
 
+@speaks
 async def test_removing_leaves_only_the_choice(make: Make, tmp_path: Path) -> None:
     voices = await ready(make)
     await voices.choose("bm_george", 1.2)
@@ -207,6 +225,7 @@ async def test_without_the_engine_the_page_says_why(tmp_path: Path) -> None:
 # --- The choice ---------------------------------------------------------------------------------
 
 
+@speaks
 async def test_the_choice_stays(make: Make, tmp_path: Path) -> None:
     voices = make()
     await voices.start()
@@ -242,6 +261,7 @@ def test_every_voice_has_a_sample(tmp_path: Path) -> None:
 # --- Speaking -----------------------------------------------------------------------------------
 
 
+@speaks
 async def test_speaking(make: Make, tmp_path: Path) -> None:
     voices = await ready(make)
     assert length(await voices.speak("Hello")) == 5000
@@ -258,6 +278,7 @@ async def test_speaking(make: Make, tmp_path: Path) -> None:
     assert voices._child is child
 
 
+@speaks
 async def test_it_ends_when_nobody_listens_any_more(make: Make, tmp_path: Path) -> None:
     voices = await ready(make, patience=0.2)
     await voices.speak("Hello")
@@ -270,6 +291,7 @@ async def test_it_ends_when_nobody_listens_any_more(make: Make, tmp_path: Path) 
     assert length(await voices.speak("Hello")) == 5000
 
 
+@speaks
 async def test_a_new_one_takes_over_when_macos_ends_it(make: Make) -> None:
     voices = await ready(make)
     await voices.speak("Hello")
@@ -279,6 +301,7 @@ async def test_a_new_one_takes_over_when_macos_ends_it(make: Make) -> None:
     assert voices._child is not None and voices._child.pid != pid
 
 
+@speaks
 async def test_one_that_fails_or_hangs_says_so(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
     voices = await ready(make)
     with pytest.raises(VoiceError, match=words.STOPPED):
@@ -291,6 +314,7 @@ async def test_one_that_fails_or_hangs_says_so(make: Make, monkeypatch: pytest.M
     assert length(await voices.speak("Hello")) == 5000
 
 
+@speaks
 async def test_nobody_gets_the_sound_of_another_one(make: Make) -> None:
     voices = await ready(make)
     task = asyncio.create_task(voices.speak("wait"))
@@ -301,6 +325,7 @@ async def test_nobody_gets_the_sound_of_another_one(make: Make) -> None:
     assert [length(sound) for sound in sounds] == [1000, 2000, 3000, 4000, 5000]
 
 
+@speaks
 async def test_the_helper_can_end_while_it_speaks(make: Make, tmp_path: Path) -> None:
     voices = await ready(make)
     task = asyncio.create_task(voices.speak("wait"))
@@ -325,6 +350,7 @@ async def test_what_a_crash_left_behind_goes(make: Make, tmp_path: Path) -> None
 # --- The calls ------------------------------------------------------------------------------------
 
 
+@speaks
 async def test_what_the_apps_ask_for(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
     voices = make()
     await voices.start()

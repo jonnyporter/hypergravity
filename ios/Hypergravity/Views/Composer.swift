@@ -118,6 +118,7 @@ struct ComposerBar: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var showsWho = false
+    @State private var isResting = true
     /// So little of a name is enough before the buttons go below.
     @ScaledMetric(relativeTo: .subheadline) private var leastName: CGFloat = 84
     /// Looks for keys in the message that is being written.
@@ -168,6 +169,12 @@ struct ComposerBar: View {
         isCommand && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines) == "/"
     }
 
+    /// Nobody writes and nothing was begun: the box is one line, and the conversation gets the rest.
+    private var mayRest: Bool {
+        !isTyping.wrappedValue && !typeSize.isAccessibilitySize && chat.draft.isEmpty && chat.pictures.isEmpty && !chat.isAddingPictures
+            && chat.pins.isEmpty && chat.voice.state.attachedClip == nil && chat.socket.firstWords.inBox($chat.draft).wrappedValue.isEmpty
+    }
+
     private var hasFooter: Bool { canSteer && !isTight }
     private var canSteer: Bool {
         chat.isWorking && chat.canSend && !isCommand && chat.socket.connectionState.isConnected && chat.socket.waiting.isEmpty
@@ -198,7 +205,7 @@ struct ComposerBar: View {
                         showsWho = true
                     }
                 }
-                .padding(.bottom, 10)
+                .padding(.bottom, 6)
             }
             VStack(alignment: .leading, spacing: 0) {
                 if showsSlashMenu {
@@ -224,16 +231,29 @@ struct ComposerBar: View {
                         SuggestionLine(text: offered) { chat.draft = offered; isTyping.wrappedValue = true }
                             .padding(.bottom, 4)
                     }
-                    field
-                    HStack(alignment: .bottom, spacing: 3) {
-                        attach
-                        buttons(isFilled)
+                    // The field keeps its place in both, or the keyboard would go the moment it comes.
+                    let layout = isResting
+                        ? AnyLayout(HStackLayout(alignment: .center, spacing: 4)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                    layout {
+                        if isResting { attach }
+                        field
+                        if isResting {
+                            HStack(spacing: 4) {
+                                mic
+                                sendButton(isFilled)
+                            }
+                            .fixedSize()
+                        } else {
+                            HStack(alignment: .bottom, spacing: 3) {
+                                attach
+                                buttons(isFilled)
+                            }
+                        }
                     }
-                    .padding(.top, 10)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 12)
+                .padding(.horizontal, isResting ? 6 : 16)
+                .padding(.top, isResting ? 4 : 14)
+                .padding(.bottom, isResting ? 4 : 12)
             }
             .clipShape(RoundedRectangle(cornerRadius: 18))
             .raisedCard(radius: 18, held: isTyping.wrappedValue)
@@ -254,9 +274,12 @@ struct ComposerBar: View {
             PhoneFiles.of(chat.client).runChanged(in: .session(chat.session.id), isWorking: chat.socket.agentState.isActive)
         }
         .keepsKeyboard()
-        .padding(.horizontal, Space.side)
-        .padding(.top, 10)
-        .padding(.bottom, max(bottomSpace, 10))
+        // While somebody speaks, the button under the finger stays where it is.
+        .onChange(of: mayRest, initial: true) { _, rests in if !chat.voice.isBusy { isResting = rests } }
+        .onChange(of: chat.voice.isBusy) { _, isBusy in if !isBusy { isResting = mayRest } }
+        .padding(.horizontal, isResting ? 12 : Space.side)
+        .padding(.top, 6)
+        .padding(.bottom, isTyping.wrappedValue ? max(bottomSpace, 10) : 0)
         .frame(maxWidth: ScreenWidth.column)
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) { Rule() }
@@ -576,7 +599,7 @@ struct ComposerBar: View {
         .type(isCommand ? .mono : .body)
         .foregroundStyle(HG.ink)
         .tint(HG.accent)
-        .lineLimit(1...(typeSize.isAccessibilitySize || isTight ? 2 : 7))
+        .lineLimit(1...(isResting ? 1 : typeSize.isAccessibilitySize || isTight ? 2 : 7))
         .fixedSize(horizontal: false, vertical: true)
         .focused(isTyping)
         .onChange(of: chat.draft) { _, draft in
@@ -603,9 +626,6 @@ struct ComposerBar: View {
     private func buttons(_ isFilled: Bool) -> some View {
         // Two answers need the room while it works, and nobody else can take over then.
         let isSteering = canSteer
-        let mic = VoiceMicControls(voice: chat.voice, draft: $chat.draft, acceptsAudio: chat.acceptsAudio,
-                                   source: source, imported: chat.session.isImportedPhone)
-            .disabled(chat.sendingDraft)
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 reach
@@ -614,6 +634,15 @@ struct ComposerBar: View {
                 mic
                 if isSteering { steerButton }
                 sendButton(isFilled)
+            }
+            // Two ways to send leave no room for the mode. One line is worth more then, and the empty box shows it again.
+            if isSteering, !typeSize.isAccessibilitySize {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    mic
+                    steerButton
+                    sendButton(isFilled)
+                }
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 16) {
@@ -652,6 +681,12 @@ struct ComposerBar: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
+    }
+
+    private var mic: some View {
+        VoiceMicControls(voice: chat.voice, draft: $chat.draft, acceptsAudio: chat.acceptsAudio,
+                         source: source, imported: chat.session.isImportedPhone)
+            .disabled(chat.sendingDraft)
     }
 
     private var reach: some View {
