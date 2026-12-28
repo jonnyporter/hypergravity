@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import os
@@ -1545,7 +1546,7 @@ def create_app(
     @app.exception_handler(RuntimeError)
     @app.exception_handler(sqlite3.Error)
     @app.exception_handler(OSError)
-    async def disk_error(request: Request, exc: Exception) -> Response:
+    async def disk_error(request: Request | WebSocket, exc: Exception) -> Response | None:
         if history := getattr(request.app.state, "diagnostics", None):
             if isinstance(exc, HTTPException):
                 history.errors.append(Failure(utc=int(time.time()), kind="http", status=exc.status_code))
@@ -1556,18 +1557,34 @@ def create_app(
         database: Database | None = getattr(request.app.state, "db", db)
         path = database.db_path if database else None
         if not disk_space.is_disk_full_error(exc, path):
+            # Older routes passed system errors, including absolute paths, straight through.
+            cause = exc.__cause__
+            if (isinstance(exc, HTTPException) and isinstance(cause, OSError)
+                    and cause.errno is not None and exc.detail == str(cause)):
+                exc = cause
             if isinstance(exc, HTTPException):
                 if isinstance(exc.detail, i18n.Word) and exc.detail.key in {"NOT_OFFERED", "CHECKS_ARE_RUNNING"}:
                     return JSONResponse({"detail": exc.detail, "code": exc.detail.key.lower()},
                                         status_code=exc.status_code, headers=exc.headers)
                 return await http_exception_handler(request, exc)
-            raise exc
-        if database:
-            database.disk_warning = True
-        return JSONResponse(
-            {"detail": words.disk_full(disk_space.free_bytes(path))}, status_code=507,
-            headers={"Cache-Control": "no-store"},
-        )
+            if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+                status, detail = 404, words.PATH_GONE
+            elif isinstance(exc, PermissionError):
+                status, detail = 403, words.PATH_DENIED
+            elif isinstance(exc, OSError) and exc.errno in {errno.ENODEV, errno.ENXIO, errno.EIO, errno.ESTALE}:
+                status, detail = 503, words.DRIVE_UNAVAILABLE
+            elif isinstance(exc, OSError) and exc is cause:
+                status, detail = 409, words.PATH_TROUBLE
+            else:
+                raise exc
+        else:
+            if database:
+                database.disk_warning = True
+            status, detail = 507, words.disk_full(disk_space.free_bytes(path))
+        if isinstance(request, WebSocket):
+            await request.close(code=4000 + status, reason=str(detail).encode()[:123].decode(errors="ignore"))
+            return None
+        return JSONResponse({"detail": detail}, status_code=status, headers={"Cache-Control": "no-store"})
 
     app.state.devices, app.state.before, app.state.callers = devices, before, callers
     app.state.mac_app_secret = mac_app_secret
@@ -2622,7 +2639,7 @@ def create_app(
         except WorkspaceSecurityError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            raise HTTPException(status_code=404, detail=words.NO_SUCH_FILE) from exc
         except IsADirectoryError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileTooLargeError as exc:

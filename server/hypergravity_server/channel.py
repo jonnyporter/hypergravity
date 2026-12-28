@@ -62,6 +62,10 @@ class Line(Protocol):
         """At once, or `politely` after what was written."""
 
 
+class ReadInterrupted(Exception):
+    """The source went away after the phone received the response headers."""
+
+
 class PhoneLeft(ConnectionError):
     """There is nobody any more who could read this."""
 
@@ -115,6 +119,8 @@ class _Stream:
             await self.phone.app(scope, self.receive, self.send)
         except PhoneLeft:
             pass
+        except ReadInterrupted as exc:
+            self.close(4503, str(exc))
         except Exception as exc:
             # Exceptions can quote the request, including a value from a file. Where in our code says enough.
             logger.error("A request of a phone failed: %s in %s", type(exc).__name__, _where(exc))

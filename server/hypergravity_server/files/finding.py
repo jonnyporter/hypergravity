@@ -21,7 +21,7 @@ from . import disk
 from . import text as texts
 from .hiding import looks_secret
 from .pages import Files, Place, kind_of
-from .spots import Refused, find, true_folder
+from .spots import Refused, find, refused, true_folder
 from .where import listed, walk
 
 # A list that is older than this is still used, and a new one is made behind it.
@@ -165,7 +165,7 @@ class Finder:
                 with os.scandir(spot.full) as found:
                     there = [(entry.name, entry.is_dir(), _about(entry)) for entry in found if entry.name not in (".git", ".DS_Store")]
             except OSError as exc:
-                raise Refused(403, words.FILE_NOT_ALLOWED) from exc
+                raise refused(exc) from exc
             there.sort(key=lambda entry: (not entry[1], unicodedata.normalize("NFC", entry[0]).casefold()))
             return spot.full, spot.path, there[:_MOST_ENTRIES]
 

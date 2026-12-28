@@ -780,6 +780,12 @@ extension ListModelTests {
         }
     }
 
+    func testInterruptedFileRead() throws {
+        let error = try XCTUnwrap(APIError.from(MacChannelError.closed(code: 4503, reason: "Drive missing.")) as? APIError)
+        XCTAssertEqual(error.statusCode, 503)
+        XCTAssertEqual(error.errorDescription, "Drive missing.")
+    }
+
     func testSlingshotReview() throws {
         let question = try XCTUnwrap(ComputerQuestion(json: #"""
         {"kind":"step","title":"Send?","choices":[{"decision":"reject","words":"No"},{"decision":"approve","words":"Yes"}],

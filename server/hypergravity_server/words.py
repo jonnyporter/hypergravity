@@ -1567,6 +1567,11 @@ ENGINE_SAYS: dict[str, Sentence] = {
 # A person has a file open, or makes, renames or deletes one. Each of these is the answer when that was not
 # done, and stands on the page of the file. Nothing was written then, and what they typed is still there.
 
+PATH_TROUBLE: Sentence = _i.Word("PATH_TROUBLE", "The Mac couldn’t access the file or folder.")  # words: draft
+PATH_GONE: Sentence = _i.Word("PATH_GONE", "The Mac couldn’t find the file, folder or program.")  # words: draft
+DRIVE_UNAVAILABLE: Sentence = _i.Word("DRIVE_UNAVAILABLE", "The Mac lost access to the drive. Check its connection.")  # words: draft
+PATH_DENIED: Sentence = _i.Word("PATH_DENIED", "The Mac denied access to the file or folder.")  # words: draft
+
 # There is no such file. Somebody has deleted or renamed it, or the name leads nowhere.
 # words: draft
 NO_SUCH_FILE: Sentence = _i.Word("NO_SUCH_FILE", "This file wasn’t found.")

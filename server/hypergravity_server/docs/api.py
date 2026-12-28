@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import mimetypes
 import os
@@ -19,6 +20,7 @@ from starlette.background import BackgroundTask
 
 from .. import words
 from ..agent import _ToolCallBlocked, _visible_to_project
+from ..channel import ReadInterrupted
 from ..files.api import place_for
 from ..files.hiding import looks_secret
 from ..files.pages import (
@@ -528,13 +530,29 @@ def register_docs_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None
 
         raw = _OpenedRawFile(fd, start=start)
 
+        async def read(remaining: int) -> bytes:
+            chunk = await asyncio.to_thread(raw.read, min(_STREAM_CHUNK, remaining))
+            if not chunk and remaining:
+                raise OSError(errno.EIO, "Short read")
+            return chunk
+
+        # StreamingResponse commits the status before asking for the first byte.
+        try:
+            first = await read(length)
+        except BaseException:
+            raw.close()
+            raise
+
         async def body() -> AsyncIterator[bytes]:
-            remaining = length
+            remaining = length - len(first)
             try:
+                yield first
                 while remaining > 0:
-                    chunk = await asyncio.to_thread(raw.read, min(_STREAM_CHUNK, remaining))
-                    if not chunk:
-                        break
+                    try:
+                        chunk = await read(remaining)
+                    except OSError as exc:
+                        # A second status line would corrupt the file.
+                        raise ReadInterrupted(words.DRIVE_UNAVAILABLE) from exc
                     remaining -= len(chunk)
                     yield chunk
             finally:

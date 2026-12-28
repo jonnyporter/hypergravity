@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import uuid
 from collections.abc import Callable, Coroutine
 from contextlib import nullcontext
@@ -92,6 +93,8 @@ def register_git_routes(app: FastAPI, require_auth: Callable[..., Any]) -> None:
 
     @app.get("/api/sessions/{session_id}/git", dependencies=look_guards)
     async def get_git(session: Session, request: Request, pull_request: bool = False) -> GitState:
+        if not await asyncio.to_thread(os.path.isdir, session.workspace_path):
+            raise HTTPException(404, words.NO_SUCH_FOLDER)
         keeper = request.app.state.work
         cfg = keeper._chosen.of(keeper.project_of(session))
         url, account = cfg.bitbucket_binding()

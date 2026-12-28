@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from ..localmodels.downloads import NoRoom
@@ -68,11 +68,11 @@ def register_voice_routes(app: FastAPI, require_auth: Guard) -> None:
         return ours(request).about()
 
     @app.get("/api/voices/{voice}/sample", dependencies=look_guards)
-    async def get_voice_sample(voice: str, request: Request) -> FileResponse:
+    async def get_voice_sample(voice: str, request: Request) -> Response:
         file = ours(request).sample(voice)
         if file is None:
             raise HTTPException(status_code=404, detail="unknown voice")
-        return FileResponse(file, media_type="audio/mp4")
+        return Response(await asyncio.to_thread(file.read_bytes), media_type="audio/mp4")
 
     @app.post("/api/voices/speak", dependencies=look_guards)
     async def speak(body: SpeakRequest, request: Request) -> Response:
