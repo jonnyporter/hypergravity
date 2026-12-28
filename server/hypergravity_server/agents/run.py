@@ -664,6 +664,9 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             if fresh is None:
                 return
             turn.begins(fresh)
+            turn.timeline = runner._rt(session_id).timeline
+            if turn.timeline:
+                turn.timeline.mark("ready")
             if not looking and new and turn.apps_note():
                 looking = FirstLook(runner, fresh, new)
             interrupted, ending = await runner._run_cancellable_step(

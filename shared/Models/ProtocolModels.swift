@@ -2585,9 +2585,16 @@ struct BrowserCommand: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Seconds on this Mac's clock. Omitted outside the side chat.
+struct LiveTimes: Encodable, Sendable {
+    var speech: TimeInterval?
+    var submitted: TimeInterval = Date().timeIntervalSince1970
+    var session: TimeInterval?
+}
+
 enum ClientEvent: Encodable, Sendable {
-    case sendMessage(content: String, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?, worker: TurnWorker? = nil)
-    case steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?, worker: TurnWorker? = nil)
+    case sendMessage(content: String, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?, worker: TurnWorker? = nil, times: LiveTimes? = nil)
+    case steer(content: String, mode: SteerMode, images: [String], attachments: [MessageAttachment], pins: [PreviewPin], audio: AudioPayload?, worker: TurnWorker? = nil, times: LiveTimes? = nil)
     case cancelSteer(steerID: String)
     case approvalDecision(approvalID: String, decision: ApprovalDecision)
     case questionAnswer(questionID: String, answer: String)
@@ -2627,6 +2634,7 @@ enum ClientEvent: Encodable, Sendable {
         case agentMode = "agent_mode"
         case bypass, code
         case previewRPC = "preview_rpc"
+        case times = "live_times"
         case locale
         case type
         case content
@@ -2648,8 +2656,9 @@ enum ClientEvent: Encodable, Sendable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case let .sendMessage(content, images, attachments, pins, audio, worker):
+        case let .sendMessage(content, images, attachments, pins, audio, worker, times):
             try c.encode("send_message", forKey: .type)
+            try c.encodeIfPresent(times, forKey: .times)
             try c.encodeIfPresent(worker, forKey: .worker)
             try c.encode(content, forKey: .content)
             try c.encode(images, forKey: .images)
@@ -2660,8 +2669,9 @@ enum ClientEvent: Encodable, Sendable {
             if let audio {
                 try c.encode(audio, forKey: .audio)
             }
-        case let .steer(content, mode, images, attachments, pins, audio, worker):
+        case let .steer(content, mode, images, attachments, pins, audio, worker, times):
             try c.encode("steer", forKey: .type)
+            try c.encodeIfPresent(times, forKey: .times)
             try c.encodeIfPresent(worker, forKey: .worker)
             try c.encode(content, forKey: .content)
             try c.encode(mode, forKey: .mode)

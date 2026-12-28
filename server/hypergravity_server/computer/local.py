@@ -52,6 +52,8 @@ class FirstLook:
                 computer.end_run(session.id)
             if text := await self._read(runner, session, message):
                 looks[message.id] = text
+                if computer and session.id in computer.live:
+                    computer.desk(session.id).record.timeline.looked(index)
         return looks
 
     async def _read(self, runner: AgentRunner, session: SessionSummary, message: ChatMessage) -> str:

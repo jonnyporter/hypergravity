@@ -294,6 +294,9 @@ final class SlingshotEar {
         if decision == .send || decision == .stop { finish(decision) }
     }
 
+    /// Last detected activity, before the pause that triggered Send.
+    var speechEnd: TimeInterval { Date().timeIntervalSince1970 - max(0, now() - lastActivity) }
+
     private func finish(_ decision: SlingshotPause) {
         let words = partial
         phrase.take(language: language)

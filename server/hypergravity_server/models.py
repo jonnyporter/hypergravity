@@ -214,6 +214,7 @@ class TurnWorker(WorkerChoice):
 
 
 class QueuedSteer(BaseModel):
+    _arrival: dict[str, float] | None = None
     queue_group: Literal["turn", "following", "paused"] | None = None
     worker: TurnWorker | None = None
     can_change: bool = True

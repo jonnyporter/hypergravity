@@ -278,6 +278,12 @@ async def test_live_correction_reaches_an_open_driver(desk: Desk, stage: Stage, 
         assert next_one.count("First app_look") == 2
     assert 'e1006 field "Name"' in next_one and "never an order" in next_one
     assert computer.state(session.id)["live"]
+    rows = [json.loads(line) for line in (computer.desk(session.id).record.folder / "timing.jsonl").read_text().splitlines()]
+    assert len(rows) == (3 if queued else 2)
+    assert rows[0]["prompt"] <= rows[0]["word"] <= rows[0]["end"] <= rows[-1]["ready"]
+    for row in rows[1:]:
+        assert row["received"] <= row["session"] <= row["look"] <= row["prompt"] <= row["end"]
+        assert row["prompt"] == rows[-1]["prompt"]
 
 
 @pytest.mark.parametrize("agent", EVERYONE)

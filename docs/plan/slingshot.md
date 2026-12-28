@@ -48,6 +48,12 @@ The first message starts the session as today. Later ones are ordinary messages.
 
 The hands get `live` with `watch`. Then they draw the pointer and don't use the real one.
 
+## Measuring a live message
+
+Run `python3 server/tools/live_times.py path/to/computer/SESSION/timing.jsonl` on this Mac. Each completed or interrupted message has one row of milliseconds since the last detected speech activity, or Submit for typing, or receipt for older clients. A dot means the event was not observed. Corrections in one prompt share its times.
+
+The file holds only timestamps in Unix seconds. The Mac can add `live_times` to `send_message` and `steer` with `speech`, `submitted` and the first session creation reply (`session`). The helper records `received`, `session` when available, `ready` when the driver opens or the local runner is ready, `look` when the opening observation is ready, `prompt` at dispatch, `word` for the first visible reply including a checked result, `tool` for the first tool call, `first` and `last` for successful steps other than looks, and `end`. A program can still have a thread to open after it starts. A model loaded by its engine after dispatch spends that time after `prompt`. The file stays beside the steps and goes with the session.
+
 ## Who builds what
 
 - `live-hands`: the pointer, the steps without the real pointer, `live` in the helper, the words for the agent (`TAKES_OVER` when live: it is a conversation, speak in one short sentence, act first, ask only when it can't go on), tests.

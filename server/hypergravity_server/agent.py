@@ -45,6 +45,7 @@ from .agents.turn import (
     scan_file_baseline,
 )
 from .computer.local import FirstLook, do_in_apps, pictures_for
+from .computer.record import Timeline, arrival
 from .computer.tools import COMPUTER_TOOLS
 from .db import Database, utc_now
 from .delivery import Delivery
@@ -1105,6 +1106,7 @@ class _RunUsage:
 
 @dataclass
 class _SessionRuntime:
+    timeline: Timeline | None = None
     saved_before: str | None = None
     extra_files: int = 0
     own_temp: dict[str, tuple[int, int]] = field(default_factory=dict)
@@ -2076,6 +2078,10 @@ class AgentRunner:
     ) -> tuple[LastRun | None, str | None, _RunUsage]:
         active_run_id = run_id or self._rt(session_id).active_run_id
         run = await self.db.end_run(session_id, outcome, detail)
+        rt = self._rt(session_id)
+        if rt.timeline and rt.active_run_id in (None, active_run_id):
+            rt.timeline.end()
+            rt.timeline = None
         if run is not None and self.computer is not None:
             self.computer.end_run(session_id, completed=outcome == "completed")
         usage = self._take_run_usage(session_id) if run is not None else _RunUsage()
@@ -3135,8 +3141,12 @@ class AgentRunner:
         audio_input: AudioPayload | None = None,
         pins: list[PreviewPin | dict[str, Any]] | None = None,
         attachments: Sequence[MessageAttachment | dict[str, Any]] | None = None,
+        live_times: Any = None,
     ) -> None:
+        arrived = arrival(live_times) if self.computer and session_id in self.computer.live else None
         session = await self.db.get_session(session_id)
+        if arrived:
+            arrived.setdefault("session", time.time())
         if session is None:
             await self.broadcaster.broadcast(
                 session_id, {"type": "error", "message": "Session not found."}
@@ -3299,6 +3309,7 @@ class AgentRunner:
                     created_at=utc_now(),
                     attachments=scrubbed_attachments,
                 )
+                steer._arrival = arrived
                 separate = bool(selected or rt.worker or rt.following)
                 if separate:
                     steer.worker = selected
@@ -3328,6 +3339,7 @@ class AgentRunner:
                 audio_input=audio_input,
                 audio_checked_for=audio_checked_for,
                 worker=selected,
+                arrived=arrived,
             )
             return
 
@@ -3749,6 +3761,7 @@ class AgentRunner:
         pins_scan_failed: bool, fresh_values: Values | None, attach_comments: bool, scrub_comment: Callable[[str], str] | None,
     ) -> list[ChatMessage]:
         applied: list[ChatMessage] = []
+        arrivals: list[dict[str, float]] = []
         drained_audio: list[AudioPayload] = []
         superseded = False
         deleted = False
@@ -3852,6 +3865,8 @@ class AgentRunner:
                 },
             )
             applied.append(saved)
+            if steer._arrival:
+                arrivals.append(steer._arrival)
         if deleted:
             async with rt.lock:
                 if run_id is None or rt.active_run_id == run_id:
@@ -3867,6 +3882,8 @@ class AgentRunner:
             # The pointed app lasts for one message, even when the live conversation continues.
             if self.computer and self.computer.is_in_front(session_id):
                 self.computer.end_run(session_id)
+            if rt.timeline:
+                rt.timeline.start(arrivals)
             await self._note_files(session, applied[-1].id, begins_run=False)
         return applied
 
@@ -4160,7 +4177,11 @@ class AgentRunner:
         audio_checked_for: tuple[str, str] | None = None,
         pins: list[PreviewPin | dict[str, Any]] | None = None,
         attachments: Sequence[MessageAttachment | dict[str, Any]] | None = None,
+        live_times: Any = None,
+        arrived: dict[str, float] | None = None,
     ) -> None:
+        if self.computer and session_id in self.computer.live and not arrived:
+            arrived = (queued and queued._arrival) or arrival(live_times)
         selected = await self._selected(session_id, worker, queued) if worker else None
         if worker and not selected:
             return
@@ -4294,6 +4315,9 @@ class AgentRunner:
                     session_id, {"type": "error", "message": "Session not found."}
                 )
                 return
+            if arrived and self.computer and session_id in self.computer.live:
+                rt.timeline = self.computer.desk(session_id).record.timeline
+                rt.timeline.start([arrived])
             if session.without_project:
                 await self.own_folders.begin(session.workspace_path, run_id)
             if self.keeper is not None:
@@ -4826,18 +4850,23 @@ class AgentRunner:
             if audio and self._lmstudio_supports_audio()
             else {}
         )
+        rt = self._rt(session.id)
         if not self.lmstudio.is_ours(session.model_id):
+            messages = write_out()
+            tools = await self._tools_for(session)
+            if rt.timeline:
+                rt.timeline.mark("prompt")
             answer = self.lmstudio.stream_chat_completion(
                 model_id=session.model_id,
-                messages=write_out(),
-                tools=await self._tools_for(session),
+                messages=messages,
+                tools=tools,
                 **audio_arg,
             )
             async with aclosing(answer) as events:  # type: ignore[type-var]
                 async for event in events:
                     yield event
             return
-        rt, estimated = self._rt(session.id), 1
+        estimated = 1
         if session.workspace_path:
             self.lmstudio.prepare_project(session.id, session.workspace_path)
 
@@ -4848,10 +4877,13 @@ class AgentRunner:
             return messages
 
         for is_last_try in (False, True):
+            tools = await self._tools_for(session)
+            if rt.timeline:
+                rt.timeline.mark("prompt")
             answer = self.lmstudio.stream_chat_completion(
                 model_id=session.model_id,
                 messages=write,
-                tools=await self._tools_for(session),
+                tools=tools,
                 conversation=session.id,
                 effort=session.reasoning_effort,
                 context_length=session.context_length,
@@ -5052,6 +5084,9 @@ class AgentRunner:
                 # A long file takes minutes to write. Once a second is enough to see it grow.
                 await asyncio.sleep(DRAFT_CHECK_EVERY)
 
+        timeline = self._rt(session.id).timeline
+        if timeline and session.agent_id != LOCAL_AGENT:
+            timeline.mark("prompt")
         teller = asyncio.create_task(tell_what_it_writes())
         stream = (
             events_of()
@@ -5091,6 +5126,8 @@ class AgentRunner:
                             },
                         )
                     elif event.kind == "content_delta":
+                        if timeline and event.text.strip():
+                            timeline.mark("word")
                         if (
                             event.text
                             and reasoning_started_mono is not None
@@ -5127,6 +5164,8 @@ class AgentRunner:
                             and reasoning_ended_mono is None
                         ):
                             reasoning_ended_mono = time.monotonic()
+                        if timeline and event.tool_calls:
+                            timeline.mark("tool")
                         accumulated_calls = event.tool_calls
                     elif event.kind == "done":
                         finish_reason = event.finish_reason
@@ -5270,6 +5309,8 @@ class AgentRunner:
                         await self.lmstudio.look_for(session.model_id)
                         if not self.lmstudio.is_ours(session.model_id):
                             await self._ensure_model_loaded(session)
+                        if rt.timeline:
+                            rt.timeline.mark("ready")
                         if looking:
                             observations = await looking.result()
                     finally:
@@ -5280,6 +5321,8 @@ class AgentRunner:
                         if message.role in ("user", "steer") and (observation := observations.get(message.id)):
                             history[i] = message.model_copy(update={"content": message.content + "\n\n" + observation})
                 prepared = await prepare_step(session, history, bool(empty_replies))
+                if rt.timeline:
+                    rt.timeline.mark("ready")
 
                 await self._set_status_and_broadcast(
                     session_id,
@@ -5414,6 +5457,8 @@ class AgentRunner:
 
                 empty_replies = 0
 
+                if rt.timeline:
+                    rt.timeline.mark("tool")
                 assistant_msg.tool_calls = [
                     ToolCallItem(
                         id=call.id,
@@ -5519,6 +5564,8 @@ class AgentRunner:
                         and not any_tool_interrupted and not self._has_queued_steers(session_id)
                         and self.computer and self.computer.is_on(session_id)):
                     self.computer.desk(session_id).verified = True
+                    if rt.timeline:
+                        rt.timeline.mark("word")
                     reply = ChatMessage(id=str(uuid.uuid4()), session_id=session_id, role="assistant",
                                         worker=rt.worker, content=sentence, created_at=utc_now())
                     await self.db.add_message(reply)

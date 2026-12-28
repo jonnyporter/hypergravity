@@ -259,7 +259,7 @@ final class Slingshot {
             decide(shown, choice)
             return
         }
-        send(words)
+        send(words, speech: ear.speechEnd)
     }
 
     static func spokenDecision(_ words: String, question: ComputerQuestion, language: String) -> ApprovalDecision? {
@@ -300,7 +300,7 @@ final class Slingshot {
         send(words)
     }
 
-    private func send(_ words: String) {
+    private func send(_ words: String, speech: TimeInterval? = nil) {
         guard ready else { return }
         reader.cancel()
         notice = nil
@@ -314,7 +314,7 @@ final class Slingshot {
         new.contextLength = context
         new.isFast = isFast
         new.mode = .auto
-        session.submit(new, readyID: readyID, front: session.id == nil ? pointedAt : "", working: working)
+        session.submit(new, readyID: readyID, front: session.id == nil ? pointedAt : "", working: working, speech: speech)
         pointedAt = ""
     }
 

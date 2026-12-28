@@ -735,6 +735,7 @@ async def dispatch_ws_client_event(
                 content,
                 images,
                 audio_input=audio_input,
+                live_times=None if caller_is_phone else payload.get("live_times"),
                 **extra,
             )
         else:
@@ -791,6 +792,7 @@ async def dispatch_ws_client_event(
                 mode=mode,
                 images=images,
                 audio_input=audio_input,
+                live_times=None if caller_is_phone else payload.get("live_times"),
                 **extra,
             )
         else:

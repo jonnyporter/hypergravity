@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Any
 
 import pytest
@@ -11,6 +12,50 @@ from support.fake_hands import MAIL, TEST_APP, Stage
 from support.scripted_model import ScriptedModel
 from test_computer import Work, computer, until, work  # noqa: F401
 from test_computer_session import KEY, LOOK, SEND, Helper, begin, helper, stage  # noqa: F401
+
+
+def test_timeline_contents(helper: Helper, stage: Stage) -> None:
+    from tools.live_times import EVENTS, lines
+
+    assert helper.asks("POST", helper.place + "/front", app="", live=True).json()["live"]
+    helper.model.turns = [("app_do", {"steps": [
+        {"do": "write", "thing": "e6", "text": "June"}, {"do": "write", "thing": "e8", "text": "July"},
+    ]}), "Ready."]
+    stage.play("apps", front=TEST_APP)
+    now = time.time()
+    times = {"speech": now - 0.9, "submitted": now - 0.2, "session": now - 0.1, "word": "secret", "extra": "private"}
+    with helper.client.websocket_connect(f"/ws/sessions/{helper.id}", headers=KEY) as socket:
+        socket.send_json({"type": "send_message", "content": "Fill the form", "live_times": times})
+        while socket.receive_json().get("state") != "thinking":
+            pass
+    record = helper.computer.desk(helper.id).record
+    path = record.folder / "timing.jsonl"
+    helper.until(lambda: path.exists() and path.stat().st_size)
+    row = json.loads(path.read_text())
+    assert set(row) == set(EVENTS) and all(isinstance(t, float) for t in row.values())
+    assert row["speech"] == times["speech"] and row["submitted"] == times["submitted"]
+    assert row["session"] == times["session"] < row["received"] <= min(row["ready"], row["look"])
+    assert max(row["ready"], row["look"]) <= row["prompt"] <= row["tool"] < row["first"] < row["last"] < row["word"] <= row["end"]
+    assert path.stat().st_mode & 0o077 == 0 and record.file("timing.jsonl") is None
+    assert "live_times" not in str(helper.model.requests) and str(times["speech"]) not in str(helper.model.requests)
+    with path.open("ab") as out:
+        out.write(b'{"received":')
+    title, values = lines(path)
+    assert title.split() == list(EVENTS) and values.split()[:2] == ["0.0", "700.0"]
+
+
+async def test_stopped_message_has_no_invented_step_or_answer(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel(SEND))
+    record = session.computer.desk(session.id).record
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    await session.says("Send this")
+    await session.question()
+    await session.runner.stop(session.id)
+    await session.until(lambda: not session.runner.is_running(session.id))
+    row = json.loads((record.folder / "timing.jsonl").read_text())
+    assert set(row) == {"received", "session", "ready", "look", "prompt", "tool", "end"}
+    assert not stage.asked("press")
 
 
 def test_older_shortcut_still_points_once(helper: Helper, stage: Stage) -> None:
@@ -22,6 +67,7 @@ def test_older_shortcut_still_points_once(helper: Helper, stage: Stage) -> None:
     assert stage.asked("watch")[0]["front"] and "live" not in stage.asked("watch")[0]
     assert not helper.computer.is_in_front(helper.id)
     assert "APP Hands Test" in str(helper.model.requests)
+    assert not (helper.computer.desk(helper.id).record.folder / "timing.jsonl").exists()
 
 
 @pytest.mark.parametrize("end", ["null", "stop", "keys", "off"])

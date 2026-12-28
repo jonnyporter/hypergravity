@@ -5,7 +5,7 @@ import Observation
 protocol SlingshotService: AnyObject {
     func create(_ request: NewSession, readyID: String) async throws -> String
     func front(_ id: String, app: String?) async throws -> Bool
-    func post(_ text: String, to id: String, interrupt: Bool) async throws
+    func post(_ text: String, to id: String, interrupt: Bool, times: LiveTimes) async throws
     func stopRun(_ id: String) async
 }
 
@@ -28,15 +28,15 @@ extension AppModel: SlingshotService {
     }
 
     /// A side chat has no attachments or offline outbox. Leave any main window draft alone.
-    func post(_ text: String, to id: String, interrupt: Bool) async throws {
+    func post(_ text: String, to id: String, interrupt: Bool, times: LiveTimes) async throws {
         guard let socket = conversation(id)?.socket, isConnected, !Task.isCancelled else {
             throw SlingshotProblem(line: Copy.Slingshot.disconnected)
         }
         let sent: Bool
         if interrupt || socket.agentState.canSteer {
-            sent = await socket.sendSteer(content: text, mode: .interrupt)
+            sent = await socket.sendSteer(content: text, mode: .interrupt, times: times)
         } else {
-            sent = await socket.sendMessage(content: text, images: [])
+            sent = await socket.sendMessage(content: text, images: [], times: times)
         }
         if !sent { throw SlingshotProblem(line: socket.problem ?? Copy.Slingshot.disconnected) }
     }
@@ -66,7 +66,8 @@ final class SlingshotSession {
         self.service = service
     }
 
-    func submit(_ request: NewSession, readyID: String, front: String, working: Bool) {
+    func submit(_ request: NewSession, readyID: String, front: String, working: Bool, speech: TimeInterval? = nil) {
+        let submitted = LiveTimes(speech: speech)
         let earlier = turns[sequence]
         let cleanup = cleanup
         let ticket = generation
@@ -88,9 +89,11 @@ final class SlingshotSession {
                 }
             }
             do {
+                var times = submitted
                 if id == nil {
                     let created = try await service.create(request, readyID: readyID)
                     guard generation == ticket else { return }
+                    times.session = Date().timeIntervalSince1970
                     id = created
                     attached(created)
                 }
@@ -106,7 +109,7 @@ final class SlingshotSession {
                     live = true
                 }
                 willSend()
-                try await service.post(request.text, to: id, interrupt: interrupt)
+                try await service.post(request.text, to: id, interrupt: interrupt, times: times)
             } catch {
                 guard generation == ticket else { return }
                 problem = error.localizedDescription

@@ -7,6 +7,7 @@ final class SlingshotTests: XCTestCase {
     private final class Helper: SlingshotService {
         var requests: [NewSession] = []
         var operations: [String] = []
+        var timings: [LiveTimes] = []
         var pauseCreation: (() -> Void)?
         var pauseGrant: (() -> Void)?
         var beforePost: (() async -> Void)?
@@ -25,8 +26,9 @@ final class SlingshotTests: XCTestCase {
             if app != nil { pauseGrant?() }
             return app != nil && available
         }
-        func post(_ text: String, to id: String, interrupt: Bool) async throws {
+        func post(_ text: String, to id: String, interrupt: Bool, times: LiveTimes) async throws {
             XCTAssertEqual(id, "room")
+            timings.append(times)
             await beforePost?()
             try Task.checkCancellation()
             if fail { throw SlingshotProblem(line: "Try again") }
@@ -106,6 +108,11 @@ final class SlingshotTests: XCTestCase {
         XCTAssertEqual(helper.requests.count, 1)
         XCTAssertEqual(helper.requests.first?.folder, WithoutProject.folder)
         XCTAssertEqual(helper.operations, ["live", "send Open Notes", "interrupt Make it blue"])
+        let first = try XCTUnwrap(helper.timings.first)
+        XCTAssertEqual(first.submitted - (try XCTUnwrap(first.speech)), 0.8, accuracy: 0.05)
+        XCTAssertNotNil(first.session)
+        XCTAssertNil(helper.timings.last?.speech)
+        XCTAssertNil(helper.timings.last?.session)
         sling.show(nil, isStarting: true)
         mic.onSegment?("Make it green", true)
         mic.pause(0.8)

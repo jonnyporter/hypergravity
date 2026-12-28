@@ -352,6 +352,8 @@ class ClaudeCode:
             if match := re.match(r"data:([\w/+.-]+);base64,(.*)", url, re.S):
                 source = {"type": "base64", "media_type": match[1], "data": match[2]}
                 content.append({"type": "image", "source": source})
+        if isinstance(self._turn, AgentTurn) and self._turn.timeline:
+            self._turn.timeline.mark("prompt")
         await process.send(
             {
                 "type": "user",

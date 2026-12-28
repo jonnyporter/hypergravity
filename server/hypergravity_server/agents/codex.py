@@ -253,6 +253,8 @@ class Codex:
                 turn_params["serviceTierForTurn"] = "priority"
             if effort := self._effort(session):
                 turn_params["effort"] = effort
+            if isinstance(self._turn, AgentTurn) and self._turn.timeline:
+                self._turn.timeline.mark("prompt")
             started = await self._ask("turn/start", turn_params)
             self._turn_id = str(started["turn"]["id"])
             self._fold_pending_usage(self._turn_id)

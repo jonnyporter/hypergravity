@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .. import tools_web, update_paths, words
 from ..computer.local import do_in_apps
+from ..computer.record import Timeline
 from ..computer.tools import COMPUTER_TOOLS, PROMPT
 from ..db import utc_now
 from ..docs.extract import with_ocr_status
@@ -783,6 +784,7 @@ class AgentTurn:
         self._steps: dict[str, tuple[ChatMessage, ToolCallItem]] = {}
         self.process: AgentProcess | None = None
         self.first_message = False
+        self.timeline: Timeline | None = None
         self.program_version: tuple[Any, ...] = ()
         self._created: dict[str, set[str]] = {}
         self._before: dict[str, dict[str, bytes]] = {}
@@ -882,6 +884,8 @@ class AgentTurn:
     async def say(self, words: str) -> None:
         if not words:
             return
+        if self.timeline and words.strip():
+            self.timeline.mark("word")
         message = self._message
         if message is None or message.tool_calls:
             message = await self._begin_message()
@@ -1003,6 +1007,8 @@ class AgentTurn:
         helper_name: str | None = None,
     ) -> None:
         """A tool it uses. Called again for one that is known, it completes what is known."""
+        if self.timeline:
+            self.timeline.mark("tool")
         await self._ensure_nets()
         self._runner.nets.hear(self.session.id, arguments)
         written = json.dumps(arguments, ensure_ascii=False)
