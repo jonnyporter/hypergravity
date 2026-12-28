@@ -352,6 +352,19 @@ def test_the_third_stop_is_confirm_and_its_old_word_still_works(home: Home, word
     assert "confirm" in refused.stderr and "agent" not in refused.stderr
 
 
+def test_help_starts_with_ten_commands(capsys: pytest.CaptureFixture[str]) -> None:
+    from hypergravity_server.hyg.__main__ import HELP, main
+
+    for flag in ("help", "-h", "--help"):
+        assert main([flag]) == 0
+        first = capsys.readouterr().out
+        assert len([line for line in first.splitlines() if line.startswith("  hyg ")]) == 10
+        assert "hyg help all" in first and "hyg ls" in first
+        assert "hyg doc info" not in first
+    assert main(["help", "all"]) == 0
+    assert capsys.readouterr().out == HELP
+
+
 def test_auto_explains_automatic_review(home: Home) -> None:
     repo = home.folder("Auto")
     help_text = home.hyg(repo, "--help")
@@ -1918,7 +1931,7 @@ def test_project_argument_parsing(home: Home) -> None:
         with pytest.raises(HygProblem):
             read(bad)
 
-    helped = home.hyg(home.root, "help")
+    helped = home.hyg(home.root, "help", "all")
     assert helped.returncode == 0
     for text in ("--open [FOLDER]", "init", "checkpoints", "save [LABEL]", "restore ID [--file PATH] [--undo]"):
         assert text in helped.stdout

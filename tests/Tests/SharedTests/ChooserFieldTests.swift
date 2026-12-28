@@ -219,6 +219,13 @@ struct ChooserFieldTests {
 
     @Test func tonightKeepsWhoeverIsChosen() {
         func agent(_ worker: Worker?) -> String? { NightTaskCreateRequest(project: "/work/app", prompt: "Fix", worker: worker).preferredAgent }
+        func model(_ worker: Worker) -> String? {
+            NightTaskCreateRequest(project: "/work/app", prompt: "Fix", worker: worker).preferredModel
+        }
+        #expect(model(Worker(agentID: "helper", modelID: "fast")) == "fast")
+        #expect(model(Worker(agentID: "helper", modelID: Worker.anyModel)) == nil)
+        #expect(model(Worker(modelID: "qwen")) == nil)
+        #expect(model(Worker(agentID: "helper", modelID: "fast", placeID: "studio")) == nil)
         #expect(agent(astra) == "codex")
         #expect(agent(Worker(modelID: "qwen")) == Worker.local)
         #expect(agent(nil) == nil)

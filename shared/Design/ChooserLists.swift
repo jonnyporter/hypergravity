@@ -139,6 +139,7 @@ struct ModelRow: View {
     let look: ChooserLook
     /// Where the keys or the pointer stand.
     let spot: ModelChooserState.Spot?
+    var owner: String?
     let onTake: (Worker) -> Void
     var onPoint: (ModelChooserState.Spot) -> Void = { _ in }
 
@@ -152,7 +153,7 @@ struct ModelRow: View {
         .disabled(!choice.canTake)
         .padding(.horizontal, look.inset)
         .help(choice.note.map { "\(choice.name)\n\($0)" } ?? choice.name)
-        .accessibilityLabel(choice.spoken)
+        .accessibilityLabel([owner, choice.spoken].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(choice.isChosen ? .isSelected : [])
         #if os(macOS)
         .onHover { isOver in if isOver, choice.canTake { onPoint(own) } }
@@ -189,6 +190,7 @@ struct WhoLine: View {
 
     let row: ModelChoices.Row
     let look: ChooserLook
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let isAble = row.need == nil
@@ -207,7 +209,8 @@ struct WhoLine: View {
             Text(row.name)
                 .type(!isAble ? look.note : row.holdsChosen ? look.strong : look.name)
                 .foregroundStyle(!isAble ? HG.dim : row.holdsChosen ? HG.accentText : HG.ink)
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize || !look.isSheet ? 2 : 1)
+                .fixedSize(horizontal: false, vertical: true)
                 // Two accounts of the same agent differ at the end.
                 .truncationMode(.middle)
             Spacer(minLength: 7)
@@ -324,7 +327,8 @@ struct ChoiceLine: View {
         Text(choice.name)
             .type(choice.isChosen ? look.strong : look.name)
             .foregroundStyle(HG.ink)
-            .lineLimit(1)
+            .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+            .fixedSize(horizontal: false, vertical: true)
             .truncationMode(.middle)
     }
 

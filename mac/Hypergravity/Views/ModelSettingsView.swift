@@ -93,6 +93,7 @@ struct ModelSettingsView: View {
                 destinationSection(modelSettings, work: work)
                 idleSection(modelSettings, work: work)
                 keepReadSection(modelSettings, work: work)
+                helperModelsSection(modelSettings, work: work)
                 runnerSection(modelSettings, work: work)
 
                 if ModelSettingsModel.showsLMStudioAddress(
@@ -503,6 +504,32 @@ struct ModelSettingsView: View {
             if let confirmed = app.modelsWork?.settings?.keepReadGB {
                 keepReadFieldState.syncAfterSave(confirmed: confirmed)
             }
+        }
+    }
+
+    // MARK: - Helper models
+
+    @ViewBuilder
+    private func helperModelsSection(_ modelSettings: ModelSettings, work: ModelsWork) -> some View {
+        MacLabel(Copy.Models.helperHeading)
+            .padding(.top, 24)
+            .padding(.bottom, 6)
+
+        SwitchRow(
+            title: Copy.Models.useHelperModels,
+            note: Copy.Models.useHelperModelsNote,
+            isOn: Binding(
+                get: { modelSettings.useHelperModels },
+                set: { next in
+                    guard next != modelSettings.useHelperModels else { return }
+                    Task { await app.changeModelSettings(ModelSettingsChange(useHelperModels: next)) }
+                }
+            )
+        )
+
+        if let problem = work.settingsProblem(for: .useHelperModels) {
+            ProblemLine(text: problem) { work.dismissSettingsProblem(for: .useHelperModels) }
+                .padding(.top, 8)
         }
     }
 

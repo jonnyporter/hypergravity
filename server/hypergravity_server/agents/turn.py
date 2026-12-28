@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .. import tools_web, update_paths, words
 from ..computer.local import do_in_apps
-from ..computer.tools import COMPUTER_TOOLS, PROMPT
+from ..computer.tools import COMPUTER_TOOLS, PROMPT, TAKES_OVER
 from ..db import utc_now
 from ..docs.extract import with_ocr_status
 from ..docs.extract import document_format
@@ -67,11 +67,20 @@ logger = logging.getLogger(__name__)
 _OPEN = ("running", "pending_approval", "waiting_answer")
 _CHANGES = ("edit_file", "write_file")
 _MAC_TOOLS = COMPUTER_TOOLS | {"computer", "computer_use", "computeruse"}
+_MAC_SERVERS = frozenset({"computer_use", "cua_repl"})
 # Refuse direct requests for other ways into apps before considering Auto or a saved yes.
 _MAC_COMMAND = re.compile(
     r"""(?:^|[;&|(\s/'"])(?:osascript|hypergravity-hands|screencapture|cliclick|automator|shortcuts\s+run)(?=$|[;&|)\s'"])""",
     re.IGNORECASE,
 )
+
+
+def _steers_apps(server: Any, tool: Any) -> bool:
+    """Whether this is an agent's own way of working in other apps."""
+    return (str(tool or "").strip().casefold() in _MAC_TOOLS
+            or str(server or "").strip().casefold().replace("-", "_") in _MAC_SERVERS)
+
+
 _ONLY_LOOKS = frozenset({
     "ask_for_key", "ask_user", "describe_tool", "find_files", "git_diff", "git_status", "list_dir",
     "read_document", "suggest_rule", "read_file", "search_files", "update_focus", "update_plan", "use_skill", "web_fetch", "web_search",
@@ -1240,7 +1249,7 @@ class AgentTurn:
             await self.refuse_step(id, words.UPDATE_PRIVATE)
             return False
         other = given.get("tool") if tool.name == "other_tool" else None
-        if str(other).strip().casefold() in _MAC_TOOLS or (command and _MAC_COMMAND.search(command)):
+        if _steers_apps(given.get("from") if other else None, other) or (command and _MAC_COMMAND.search(command)):
             await self.refuse_step(id, "Use this session's app tools instead.")  # words: draft
             return False
         is_change = tool.name in _CHANGES
@@ -1639,7 +1648,7 @@ class AgentTurn:
             server_ref = str(arguments.get("server") or "").strip()
             tool_ref = str(arguments.get("tool") or "").strip()
             raw_args = arguments.get("arguments")
-            if not server_ref or not tool_ref or tool_ref.casefold() in _MAC_TOOLS or store is None:
+            if not server_ref or not tool_ref or _steers_apps(server_ref, tool_ref) or store is None:
                 return False
             if raw_args is None:
                 tool_args: dict[str, Any] = {}
@@ -1811,6 +1820,15 @@ class AgentTurn:
             getattr(runner, "computer", None) and runner.computer.is_on(self.session.id)
             and runner._rt(self.session.id).active_run_id == self._run_id and not self._is_ending()
         )
+
+    def apps_note(self) -> str:
+        """What an agent has to know when the person gave it the whole Mac. It goes with the message: what a server of
+        tools says about itself is read once, or not at all."""
+        computer, sid = self._runner.computer, self.session.id
+        if not self.apps_on() or not computer.is_in_front(sid):
+            return ""
+        front = computer.in_front[sid]
+        return TAKES_OVER + (f"\n- In front now: {front}" if front else "")
 
     async def in_apps(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool, str | None]:
         """One step on this run's desk. Only a requested picture goes back over MCP."""
@@ -2148,7 +2166,7 @@ class AgentTurn:
         server_ref = str(arguments.get("server") or "").strip()
         tool_ref = str(arguments.get("tool") or "").strip()
         raw_args = arguments.get("arguments")
-        if tool_ref.casefold() in _MAC_TOOLS:
+        if _steers_apps(server_ref, tool_ref):
             return "Use this session's app tools instead.", True  # words: draft
         if not server_ref or not tool_ref:
             return "Specify both an MCP server and a tool.", True  # words: draft

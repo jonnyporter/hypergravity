@@ -60,10 +60,18 @@ _LOOK_ONLY = {
 }
 
 
+# Codex brings its own way of working in apps and approves it by itself. Two ways side by side would mean that what
+# the person chose for an app, and the list of apps that stay closed, hold for one of them only. This changes nothing
+# in the person's settings of Codex, and a Codex that doesn't have them ignores it.
+_WITHOUT_ITS_OWN_HANDS = (
+    "-c", 'plugins={"unified-computer-use@openai-bundled"={enabled=false},"computer-use@openai-bundled"={enabled=false}}',
+)
+
+
 async def start_codex(
     program: str, env: dict[str, str], cwd: str, on_request: Any, on_notice: Any
 ) -> RpcPeer:
-    process = await AgentProcess.start([program, "app-server"], cwd=cwd, env=env)
+    process = await AgentProcess.start([program, "app-server", *_WITHOUT_ITS_OWN_HANDS], cwd=cwd, env=env)
     peer = RpcPeer(process, name="Codex", on_request=on_request, on_notice=on_notice, stamp={})
     try:
         client = {"name": "hypergravity", "title": "Hypergravity", "version": __version__}

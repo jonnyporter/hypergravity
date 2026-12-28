@@ -287,6 +287,9 @@ class Engine:
     def hint(self, conversation: str, path: str, text: str) -> None:
         """The model is about to rewrite this file, so guesses about its next words can come from it."""
 
+    def set_project(self, conversation: str, project: str, files: list[tuple[str, str]]) -> None:
+        """Project files for speculative lookup during answers in `conversation`."""
+
     def read_ahead(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         conversation: str, effort: str = "",

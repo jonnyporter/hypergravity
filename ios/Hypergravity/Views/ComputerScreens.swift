@@ -109,6 +109,7 @@ struct ComputerCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(verbatim: question.title).type(.headline).foregroundStyle(HG.ink)
+                .accessibilityAddTraits(.isHeader)
                 .fixedSize(horizontal: false, vertical: true)
             if !question.text.isEmpty { words(question.text) }
             if !question.window.isEmpty { words(question.window) }
@@ -122,6 +123,7 @@ struct ComputerCard: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .accessibilityElement(children: .combine)
             }
             if let read = question.read {
                 VStack(alignment: .leading, spacing: 8) {
@@ -180,7 +182,7 @@ struct ComputerStepsList: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(steps) { step in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: step.line).type(.small).foregroundStyle(HG.muted)
+                    Text(verbatim: step.line.isEmpty ? step.action : step.line).type(.small).foregroundStyle(HG.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if let name = step.pictures.best {
                         ComputerPictureView(name: name, maxHeight: 90, load: load)
@@ -269,6 +271,7 @@ struct ComputerScreen: View {
                 VStack(alignment: .leading, spacing: 8) {
                     note(Copy.Computer.before)
                     TextField(Copy.Preview.find, text: $search)
+                        .accessibilityLabel([Copy.Sure.allowApp, Copy.Preview.find].joined(separator: ", "))
                         .textFieldStyle(.roundedBorder)
                         .frame(minHeight: 44)
                     if let loadError { ProblemText(loadError) }
@@ -284,7 +287,10 @@ struct ComputerScreen: View {
                                     Text(verbatim: app.name).type(.body)
                                     Text(verbatim: app.id).type(.small).foregroundStyle(HG.muted)
                                 }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            }.disabled(granting)
+                            }
+                            .accessibilityLabel([Copy.Sure.allowApp, app.name].joined(separator: ", "))
+                            .accessibilityValue(app.id)
+                            .disabled(granting)
                         }
                     } else { ProgressView() }
                 }

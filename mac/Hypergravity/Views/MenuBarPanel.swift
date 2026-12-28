@@ -75,6 +75,19 @@ struct MenuBarPanel: View {
                 Rule()
             }
 
+            if preferences.hasSlingshot {
+                Button { Desk.shared.onSlingshot() } label: {
+                    HStack {
+                        Text(Copy.Slingshot.title).type(.macRow).foregroundStyle(HG.ink)
+                        Spacer()
+                        Text(verbatim: preferences.slingshotKey.text).type(.macNote).foregroundStyle(HG.dim)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.row)
+                Rule()
+            }
             phone.padding(.vertical, 14)
             OpenAtStartRow()
             Rule()

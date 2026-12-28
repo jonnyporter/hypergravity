@@ -31,6 +31,7 @@ struct PairedPhones: Decodable, Equatable, Sendable {
 }
 
 struct PairedPhone: Decodable, Equatable, Identifiable, Sendable {
+    let kind: DeviceKind
     let id: String
     /// "iPhone" or "iPad". The phone does not learn the name its person has given it.
     let name: String
@@ -53,7 +54,7 @@ struct PairedPhone: Decodable, Equatable, Identifiable, Sendable {
     let supportsTerminal: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id, name, model, app, connected, route, rights
+        case id, kind, name, model, app, connected, route, rights
         case pairedAt = "paired_at"
         case lastSeen = "last_seen"
         case hasPush = "has_push"
@@ -74,6 +75,7 @@ struct PairedPhone: Decodable, Equatable, Identifiable, Sendable {
         allowTerminal: Bool = false,
         supportsTerminal: Bool = false
     ) {
+        self.kind = .phone
         self.id = id
         self.name = name
         self.model = model
@@ -90,6 +92,7 @@ struct PairedPhone: Decodable, Equatable, Identifiable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = c.kindly(.kind) ?? .phone
         id = try c.decode(String.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
         model = try c.decode(String.self, forKey: .model)

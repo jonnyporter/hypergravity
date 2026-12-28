@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from office import Desk, Office, client, default_model, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
 
 from hypergravity_server import words, work_steps
+from hypergravity_server.agents.checks import AgentModel
 from hypergravity_server.engine import Engine
 from hypergravity_server.models import SessionSummary, Work
 from hypergravity_server.projects import Projects
@@ -124,6 +125,23 @@ async def test_another_agent_takes_over(office: Office) -> None:  # noqa: F811
     now = await office.desk.runner.db.get_session(session.id)
     assert now is not None and (now.agent_id, now.model_id) == ("codex", "default")
     assert (await office.settled(session)).why == "answered"
+
+
+async def test_switch_keeps_the_chosen_model(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    catalog = office.desk.runner.agents
+    await catalog.settled()
+    session = await office.desk.session("claude")
+    assert await office.desk.says(session, "fail") == "error"
+    await office.until(session, lambda work: work.why == "limit")
+    infos = catalog.infos()
+    next(info for info in infos if info.id == "codex").models = [AgentModel(id="fast", name="Fast")]
+    monkeypatch.setattr(catalog, "infos", lambda: infos)
+    with pytest.raises(StepRefused):
+        await office.do(session, "switch", agent="codex", model="gone")
+    await office.do(session, "switch", agent="codex", model="fast")
+    assert await office.desk.done(session) == "completed"
+    now = await office.desk.runner.db.get_session(session.id)
+    assert now is not None and (now.agent_id, now.model_id) == ("codex", "fast")
 
 
 def in_a_while(**time: float) -> str:

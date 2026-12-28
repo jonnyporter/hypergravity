@@ -7,7 +7,12 @@ import notify
 /// go dark.
 @MainActor
 final class KeepAwake {
+    #if HG_TESTING
+    private(set) var isHeld = false
+    #else
     private var assertion: IOPMAssertionID?
+    var isHeld: Bool { assertion != nil }
+    #endif
 
     private let onAC: () -> Bool
     private var active = false
@@ -30,10 +35,10 @@ final class KeepAwake {
 
     deinit {
         if notification >= 0 { notify_cancel(notification) }
+        #if !HG_TESTING
         if let assertion { IOPMAssertionRelease(assertion) }
+        #endif
     }
-
-    var isHeld: Bool { assertion != nil }
 
     func update(_ active: Bool, night: NightOverviewResponse? = nil) {
         self.active = active
@@ -46,6 +51,9 @@ final class KeepAwake {
         let shouldHold = NightPowerPolicy.shouldHoldAwake(
             isOnACPower: onAC(), hasActiveWork: active, nightKeepAwake: nightRequested, shiftState: shift
         )
+        #if HG_TESTING
+        isHeld = shouldHold
+        #else
         if shouldHold, assertion == nil {
             var id = IOPMAssertionID(0)
             let result = IOPMAssertionCreateWithName(
@@ -59,5 +67,6 @@ final class KeepAwake {
             IOPMAssertionRelease(held)
             assertion = nil
         }
+        #endif
     }
 }

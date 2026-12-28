@@ -308,7 +308,7 @@ private struct RootView: View {
     var body: some View {
         NavigationStack(path: $navigator.path) {
             Group {
-                if appState.isPaired { HomeColumns() } else { PairScreen().modifier(FoldPage()) }
+                if appState.isPaired { HomeColumns().modifier(PhonePermissionOffer()) } else { PairScreen().modifier(FoldPage()) }
             }
             .background(SwipeBack().frame(width: 0, height: 0).accessibilityHidden(true))
             // A screen that takes the place of another of its kind starts anew. Without this it
@@ -411,6 +411,11 @@ struct RouteScreen: View {
         case .imports: ImportScreen()
         case .tip: TipScreen()
         case .projects: ProjectsScreen()
+        case .findProject:
+            FolderScreen(start: nil) { folder in
+                navigator.back()
+                navigator.open(.project(folder))
+            }
         case let .project(path): ProjectScreen(path: path)
         case let .projectPiece(path, pieceID): ProjectPieceScreen(path: path, pieceID: pieceID)
         case let .projectCheckpoint(path, checkpoint): ProjectCheckpointScreen(path: path, checkpoint: checkpoint)

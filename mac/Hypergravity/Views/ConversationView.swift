@@ -3,6 +3,7 @@ import SwiftUI
 /// One session: what was said and done, what it waits for, and the message box.
 struct ConversationView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(WindowModel.self) private var window
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isInFront) private var isInFront
@@ -242,7 +243,7 @@ struct ConversationView: View {
         let suffix = MultiRepoHeaderText.suffix(
             workerName: app.name(session.worker), fast: session.fast, isInCopy: session.isInCopy,
             repoCount: MultiRepoHeaderText.multiRepoCount(in: now.work) ?? 1)
-        return TopBar(height: facts.isEmpty ? 52 : 76) {
+        return TopBar(height: facts.isEmpty ? (typeSize.isAccessibilitySize ? 60 : 52) : 76) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     SessionHeading(title: session.title, mode: session.agentMode)
@@ -574,13 +575,15 @@ struct ConversationView: View {
                     }
                     ForEach(Array(socket.queuedSteers.enumerated()), id: \.element.id) { index, steer in
                         if let worker = steer.worker { Text(verbatim: worker.chip).type(Sized.note) }
+                        let place = steer.paused ? Copy.Screen.labelPausedMessage
+                                : index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)")
                         QueuedMessage(
                             text: steer.content,
                             pictureCount: steer.imageDataURLs.count,
                             attachments: steer.attachments,
                             audio: steer.audioClips,
-                            place: steer.paused ? Copy.Screen.labelPausedMessage
-                                : index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
+                            place: place,
+                            position: QueuePosition(socket: socket, item: steer, place: place),
                             isBusy: socket.cancellingSteerIDs.contains(steer.id),
                             canChange: steer.canChange && steer.mode == .queue,
                             onChange: { original, content in
@@ -1372,13 +1375,13 @@ private struct NextStep: View {
                 isReady: isReady,
                 showsWholeSentence: now.question != nil,
                 stopsBelow: MessageButton(row: now.row, hasDraft: conversation.hasDraft) == .stop,
-                onOpen: more.map { more in { more() } }
+                onOpen: more.map { more in { more() } }, agents: app.agents
             ) { choice in
                 switch choice {
                 case let .step(step):
                     if step.action == .cleanSwitch {
                         guard app.workersSupported else { return }
-                        Task { _ = await conversation.steps.run(.cleanSwitch, work: now.work) }
+                        Task { _ = await conversation.steps.run(.cleanSwitch, work: now.work, agent: step.agentID, model: step.modelID) }
                     } else if step.action == .keepRace || step.action == .removeLoser {
                         window.open(.race)
                     } else if step.action == .splitPlan || step.action == .startGroup || step.action == .landGroup {

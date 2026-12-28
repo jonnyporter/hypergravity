@@ -1064,6 +1064,9 @@ struct ModelSettingsTests {
             Copy.Models.runnerLMStudioNote,
             Copy.Models.lmStudioAddress,
             Copy.Models.lmStudioAddressNote,
+            Copy.Models.useHelperModel,
+            Copy.Models.useHelperModels,
+            Copy.Models.useHelperModelsNote,
             Copy.Models.save,
         ]
 
@@ -1096,5 +1099,21 @@ struct ModelSettingsTests {
         // Perigee appears only as the runner option name in model settings.
         let perigeeOccurrences = samples.filter { $0.localizedCaseInsensitiveContains("perigee") }
         #expect(perigeeOccurrences == ["Perigee"])
+    }
+
+    @Test func useHelperModelsDefaultsOffAndRoundTrips() throws {
+        let older = try JSONDecoder().decode(ModelSettings.self, from: Data("{\"idle_minutes\":15}".utf8))
+        #expect(older.useHelperModels == false)
+
+        let optedIn = try JSONDecoder().decode(
+            ModelSettings.self,
+            from: Data("{\"idle_minutes\":15,\"use_helper_models\":true}".utf8)
+        )
+        #expect(optedIn.useHelperModels == true)
+
+        let encoded = try JSONEncoder().encode(ModelSettingsChange(useHelperModels: true))
+        let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(object["use_helper_models"] as? Bool == true)
+        #expect(object.count == 1)
     }
 }

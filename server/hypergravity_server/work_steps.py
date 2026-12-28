@@ -50,6 +50,7 @@ class StepRequest(BaseModel):
     message: str | None = Field(default=None, max_length=20_000)
     # Optional target agent for `switch`, validated against `WorkKeeper._helpers()`.
     agent: AgentID | None = None
+    model: str | None = Field(default=None, min_length=1, max_length=512)
     # For `switch`: keeps agreed state and progress while dropping failed tries and earlier thread.
     clean: StrictBool = False
     hook_sha256: str | None = Field(default=None, max_length=64)
@@ -279,6 +280,7 @@ class WorkSteps:
                 await self._switch(
                     session,
                     target_agent=target_agent,
+                    model=wanted.model,
                     target_name=allowed[target_agent],
                     clean=bool(wanted.clean or wanted.do == "clean_switch"),
                     auto=False,
@@ -404,6 +406,7 @@ class WorkSteps:
         target_name: str,
         clean: bool,
         auto: bool,
+        model: str | None = None,
     ) -> None:
         prev_agent_id = session.agent_id
         if prev_agent_id == "phone":
@@ -422,6 +425,8 @@ class WorkSteps:
         prev_attempted = list(live.attempted_agents)
         prev_auto_switches = live.auto_switches
 
+        if model and not self._agent.agents.offers_model(target_agent, model):
+            raise StepRefused(words.hand_over_failed(target_name))
         await self._agent.finish_before_switch(session.id)
         if target_agent == LOCAL_AGENT:
             best = self._keeper.best_local_model()
@@ -429,7 +434,7 @@ class WorkSteps:
                 raise StepRefused(words.hand_over_failed(target_name))
             target_model = best.id
         else:
-            target_model = await self._default_model_of(target_agent)
+            target_model = model or await self._default_model_of(target_agent)
 
         if clean or record is None or not record.failed_tries:
             kept_attempts = 0

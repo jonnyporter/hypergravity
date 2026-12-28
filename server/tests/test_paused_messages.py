@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+
+import pytest
+
 from test_agents import Desk, desk  # noqa: F401
 from test_turn_worker import CODEX
 
@@ -75,3 +80,56 @@ async def test_a_paused_message_sent_during_other_work_goes_next(desk: Desk) -> 
     await desk.until(lambda: not runner.get_queued_steers(sid), "it is sent")
     await runner.stop(sid)
     assert "waiting" in [m.content for m in await desk.messages(session)]
+
+
+async def test_move_keeps_worker_and_paused_order_after_restart(desk: Desk) -> None:  # noqa: F811
+    runner = desk.runner
+    await runner.agents.settled()
+    session = await desk.session("claude")
+    sid = session.id
+    await runner.handle_user_message(sid, "long")
+    await desk.until(desk.words("Working on it"))
+    await runner.handle_steer(sid, "current")
+    await runner.handle_steer(sid, "next", worker=CODEX)
+    await runner.handle_steer(sid, "last", images=[PICTURE], worker=CODEX)
+    current, one, two = runner.get_queued_steers(sid)
+    assert not await runner.move_steer(sid, one.id, "turn", [current.id, one.id], current.id)
+    assert await runner.move_steer(sid, two.id, "following", [one.id, two.id], one.id)
+    await runner.stop(sid)
+    await desk.done(session)
+    assert queued(runner, sid) == [("current", True), ("last", True), ("next", True)]
+    assert await runner.move_steer(sid, two.id, "paused", [current.id, two.id, one.id], current.id)
+    other = AgentRunner(db=runner.db, lmstudio=runner.lmstudio, broadcaster=runner.broadcaster,
+                        approvals=runner.approvals, questions=runner.questions)
+    await other.reconcile_startup()
+    assert queued(other, sid) == [("last", True), ("current", True), ("next", True)]
+    first = other.get_queued_steers(sid)[0]
+    assert first.worker == two.worker and first.image_data_urls == [PICTURE]
+
+
+async def test_stop_waits_for_a_message_already_leaving_the_queue(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = desk.runner
+    await runner.agents.settled()
+    session = await desk.session("claude")
+    sid = session.id
+    await runner.handle_user_message(sid, "long")
+    await desk.until(desk.words("Working on it"))
+    writing, release = asyncio.Event(), asyncio.Event()
+    original = runner.db.add_message
+
+    async def slow_save(message: Any, **kwargs: Any) -> Any:
+        if message.role == "steer":
+            writing.set()
+            await release.wait()
+        return await original(message, **kwargs)
+
+    monkeypatch.setattr(runner.db, "add_message", slow_save)
+    await runner.handle_steer(sid, "keep me", mode="interrupt")
+    await asyncio.wait_for(writing.wait(), timeout=5)
+    stopping = asyncio.create_task(runner.stop(sid))
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.wait_for(stopping, timeout=5)
+    assert [m.content for m in await desk.messages(session)].count("keep me") == 1

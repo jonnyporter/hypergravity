@@ -871,6 +871,8 @@ struct TurnWorker: Codable, Identifiable, Hashable, Sendable {
 }
 
 struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
+    /// Only messages delivered together can trade places. Older helpers omit this.
+    var queueGroup: String?
     var worker: TurnWorker?
     let id: String
     let content: String
@@ -890,6 +892,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         case id
         case content
         case worker
+        case queueGroup = "queue_group"
         case canChange = "can_change"
         case paused
         case mode
@@ -920,6 +923,7 @@ struct QueuedSteer: Codable, Identifiable, Equatable, Sendable {
         id = try c.decode(String.self, forKey: .id)
         content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
         worker = c.kindly(.worker)
+        queueGroup = c.kindly(.queueGroup)
         canChange = try c.decodeIfPresent(Bool.self, forKey: .canChange) ?? false
         let rawMode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "queue"
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
@@ -2750,6 +2754,7 @@ enum ServerEvent: Decodable, Sendable {
     case modelLoadProgress(modelID: String, progress: Double, detail: String?)
     case focusUpdated(focus: String?)
     case planUpdated(steps: [PlanStep])
+    case steersReordered([String])
     case steerQueued(steer: QueuedSteer)
     case steerApplied(steerID: String, message: ChatMessage)
     case steerCancelled(steerID: String)
@@ -2792,7 +2797,7 @@ enum ServerEvent: Decodable, Sendable {
         case progress
         case focus
         case steps
-        case steer
+        case steer, ids
         case steerID = "steer_id"
         case message
         case statusCode = "status_code"
@@ -2844,6 +2849,8 @@ enum ServerEvent: Decodable, Sendable {
         case "plan_updated":
             let steps = try c.decodeIfPresent([PlanStep].self, forKey: .steps) ?? []
             self = .planUpdated(steps: steps)
+        case "steers_reordered":
+            self = .steersReordered(try c.decode([String].self, forKey: .ids))
         case "steer_queued":
             let steer = try c.decode(QueuedSteer.self, forKey: .steer)
             self = .steerQueued(steer: steer)

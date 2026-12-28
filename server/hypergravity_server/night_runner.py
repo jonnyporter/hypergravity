@@ -1101,13 +1101,16 @@ class NightRunner:
         copy_path: str | None = None
 
         try:
+            chosen = task.get("preferred_model")
+            if chosen and (agent_id != task.get("preferred_agent") or not self.agent.agents.offers_model(agent_id, chosen)):
+                raise ValueError(words.NOT_OFFERED)
             copy_path = await git_work.make_copy(
                 project,
                 session_id,
                 base_commit=str(task["base_commit"]) if task.get("base_commit") else None,
             )
             base_commit = await git_work.tip_of(copy_path, "HEAD")
-            model_id = await self._default_model_of(agent_id)
+            model_id = chosen or await self._default_model_of(agent_id)
             await self._begin_nets(session_id, copy_path, project)
 
             session = await self.db.create_session(

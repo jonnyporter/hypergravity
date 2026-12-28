@@ -2249,6 +2249,7 @@ final class AppState: ObservableObject {
                     shown: shown,
                     message: nil,
                     agent: agent,
+                    model: step.modelID,
                     clean: action == .cleanSwitch
                 )
             } else {

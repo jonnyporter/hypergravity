@@ -105,8 +105,27 @@ struct LiveState: Codable, Hashable, Sendable {
         return now.timeIntervalSince1970 >= updatedAt + Self.staleInterval
     }
 
-    var deepLinkURL: URL {
-        guard let sessionID, !sessionID.isEmpty else {
+    var deepLinkURL: URL { Self.sessionLink(sessionID) }
+
+    static func cleanSessionID(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed != ".",
+              trimmed != "..",
+              !trimmed.contains("/"),
+              !trimmed.contains("\\"),
+              !trimmed.contains("?"),
+              !trimmed.contains("#"),
+              !trimmed.contains("%"),
+              trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            return nil
+        }
+        return trimmed
+    }
+
+    static func sessionLink(_ id: String?) -> URL {
+        guard let sessionID = id.flatMap(cleanSessionID) else {
             return URL(string: "hypergravity://session")!
         }
         var components = URLComponents()

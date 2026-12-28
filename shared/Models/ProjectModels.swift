@@ -4,6 +4,7 @@ import Foundation
 struct ProjectRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let path: String
     var name: String
+    var missing = false
     var pinned = false
     var archived = false
     var canOrganize = false
@@ -16,7 +17,7 @@ struct ProjectRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var id: String { path }
 
     enum CodingKeys: String, CodingKey {
-        case path, name, ready, working, done, pinned, archived
+        case path, name, ready, working, done, pinned, archived, missing
         case needsYou = "needs_you"
         case updatedAt = "updated_at"
     }
@@ -44,6 +45,7 @@ struct ProjectRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
         path = try c.decode(String.self, forKey: .path)
         let decodedName: String? = c.kindly(.name)
         name = (decodedName?.isEmpty == false ? decodedName : nil) ?? PathWords.name(path)
+        missing = c.kindly(.missing) ?? false
         canOrganize = c.contains(.pinned) && c.contains(.archived)
         pinned = c.kindly(.pinned) ?? false
         archived = c.kindly(.archived) ?? false

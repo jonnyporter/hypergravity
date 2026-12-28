@@ -78,6 +78,17 @@ private struct Desk {
 private func bytes(_ count: Int) -> Data { Data((0..<count).map { UInt8(truncatingIfNeeded: $0 &* 31) }) }
 
 @Suite struct GivenFileTests {
+    @Test func severalPastesFoldTogetherWithoutChangingTheirContents() {
+        var draft = PastedDraft("Compare")
+        draft.files = [.init(text: "First")]
+        #expect(draft.groupTitle == nil)
+        draft.files.append(.init(text: "Second"))
+        let sent = PastedDraft(draft.message)
+        #expect(sent.groupTitle == CountWords.files(2))
+        #expect(sent.prompt == "Compare")
+        #expect(sent.files.map(\.text) == ["First", "Second"])
+    }
+
     private let contract = GivenFile(name: "Contract, final (2).pdf", size: 1_200_000)
     private let table = GivenFile(name: "Übersicht 📊 ~~~End-.xlsx", size: 24_000)
 

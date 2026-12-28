@@ -105,7 +105,7 @@ public final class Hands: Sendable {
         case "watch":
             let session = try session(question)
             if question.on ?? true {
-                watch.begin(session, isTimed: true)
+                watch.begin(session, isTimed: true, inFront: question.front == true)
                 if let words = question.words { Task { @MainActor in badge.show(session, words) } }
             } else {
                 let handOver = question.handOver == true
@@ -121,16 +121,18 @@ public final class Hands: Sendable {
             try watch.check(session)
             if let file = question.file, !Rules.mayOpen(file) { throw Trouble(.never, "This file is not opened.") }
             Task { @MainActor in
-                let before = stage.now()
+                let before = stage.now(), inFront = watch.isInFront(session)
                 watch.beginOpening()
                 do {
-                    let opened = try await apps.open(app, file: question.file)
+                    let opened = try await apps.open(app, file: question.file, inFront: inFront)
                     watch.work(at: Watch.Place(session: session, app: app, pid: opened.processIdentifier, window: 0, ids: []))
                     watch.endOpening()
                     // Its windows come a moment later, and some apps come to the front whatever they were told.
                     var notes: Set<StepAnswer.Note> = []
                     for _ in 0..<12 {
                         try? await Task.sleep(for: .milliseconds(60))
+                        if inFront, let now = Optional(stage.now()), now.front == opened.processIdentifier, now.top != nil { break }
+                        if inFront { continue }
                         notes.formUnion(stage.putBack(opened.processIdentifier, since: before))
                     }
                     voice.answer(question.id, .success(OpenAnswer(

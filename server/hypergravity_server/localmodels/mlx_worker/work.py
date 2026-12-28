@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from .drafts import Costs, Guesser, Lookup
+from .drafts import Costs, Guesser, Lookup, ProjectIndex, ProjectMatcher
 from .kept import Kept, Talk, places
 from .prompt import Message, Piece, Refused, Said, Template, Unreadable, common, whole, without_pictures
 from .speech import Speech
@@ -112,6 +112,7 @@ class Worker:
         self._eyes = brain.eyes
         self._kept = Kept(brain.fresh, self._encode)
         self._costs = Costs(mixture=getattr(brain, "mixture", False))
+        self._project_indexes: dict[str, ProjectIndex] = {}
 
         self._orders: dict[str, Callable[[Order], dict[str, Any]]] = {
             "answer": self._answer, "ahead": self._ahead, "save": self._save, "restore": self._restore,
@@ -159,11 +160,18 @@ class Worker:
         first = self._read(order, opened, lambda: self._wire.stopped(order))
         talk.remember(self._marks)
         self._look_into(talk, tokens, kept, order["messages"])
+        project_matcher = self._project_matcher(order.get("project"), tokens)
         halfway = time.monotonic()
 
         room, tools = self._context - len(tokens), order.get("tools")
         how = How(
-            Guesser(talk.lookup, self._costs, self._brain.helper_most, on=order.get("guess", True)),
+            Guesser(
+                talk.lookup,
+                self._costs,
+                self._brain.helper_most,
+                on=order.get("guess", True),
+                project=project_matcher,
+            ),
             self._known.ends, min(room, order.get("longest") or room), lambda: self._wire.stopped(order),
             order.get("temperature", 0.0), self._known.top_p, self._known.top_k, order.get("seed", 0),
             self._known.rules(tools, opened.begun) if self._known.rules and tools else None,
@@ -407,6 +415,23 @@ class Worker:
                 talk.files.add(mark)
                 talk.lookup.add(self._tokens.encode(self._as_written(content)), apart=True)
         talk.lookup.begin(tokens[-32:])
+
+    def _project_matcher(self, project: Any, tokens: list[int]) -> ProjectMatcher | None:
+        if not isinstance(project, str) or not project:
+            return None
+        incoming = self._wire.projects.pop(project, None)
+        if incoming is not None:
+            self._project_indexes.pop(project, None)
+            if incoming:
+                self._project_indexes[project] = ProjectIndex.build(incoming, self._tokens.encode)
+                while len(self._project_indexes) > 2:
+                    self._project_indexes.pop(next(iter(self._project_indexes)))
+        index = self._project_indexes.get(project)
+        if index is None or not len(index):
+            return None
+        matcher = index.matcher()
+        matcher.begin(tokens[-32:])
+        return matcher
 
     def _take_hint(self, order: Order, talk: Talk) -> None:
         hint = self._wire.hints.pop(order["conversation"], None)

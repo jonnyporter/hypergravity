@@ -457,6 +457,18 @@ actor APIClient {
         try await send(method: "POST", path: "/api/sessions/\(id)/project", timeout: 15)
     }
 
+    func moveSteer(sessionID: String, id: String, group: String, order: [String], target: String) async throws {
+        struct Move: Encodable {
+            let group: String
+            let order: [String]
+            let target: String
+        }
+        let _: [String: Bool] = try await send(
+            method: "PATCH", path: "/api/sessions/\(sessionID)/steers/\(id)",
+            body: Move(group: group, order: order, target: target), timeout: 15
+        )
+    }
+
     func changeSteer(sessionID: String, id: String, original: String, content: String?) async throws {
         struct Change: Encodable {
             let original: String
@@ -1349,6 +1361,7 @@ actor APIClient {
         message: String? = nil,
         alsoAsks: [String] = [],
         agent: String? = nil,
+        model: String? = nil,
         clean: Bool = false
     ) async throws -> Work? {
         struct Body: Encodable {
@@ -1358,10 +1371,11 @@ actor APIClient {
             let message: String?
             let alsoAsks: [String]?
             let agent: String?
+            let model: String?
             let clean: Bool?
 
             enum CodingKeys: String, CodingKey {
-                case `do`, why, asks, message, agent, clean
+                case `do`, why, asks, message, agent, model, clean
                 case alsoAsks = "also_asks"
             }
         }
@@ -1398,6 +1412,7 @@ actor APIClient {
             message: message,
             alsoAsks: alsoAsks.isEmpty ? nil : alsoAsks,
             agent: support == .supported ? agent : nil,
+            model: support == .supported ? model : nil,
             clean: isClean ? true : nil
         )
         let path = try Self.safePathSegment(sessionID, under: "/api/sessions") + "/do"

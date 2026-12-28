@@ -4,6 +4,11 @@ import Testing
 
 /// Who does the work: what is left, who stands where, which models, what a search finds, and what the keys do.
 struct ModelChoicesTests {
+    @Test func loadingIsSpokenAlongsideTheAgentName() {
+        let row = ModelChoices.Row(who: .agent("sample"), name: "Sample", isLooking: true)
+        #expect(row.spoken == "Sample, " + Copy.Transcript.labelLoading)
+    }
+
     typealias Who = ModelChoices.Who
     typealias Spot = ModelChooserState.Spot
 

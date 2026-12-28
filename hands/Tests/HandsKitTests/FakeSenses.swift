@@ -10,6 +10,7 @@ final class FakeSenses: Senses, @unchecked Sendable {
     struct Facts {
         var keys: UInt32 = 0
         var clicks: UInt32 = 0
+        var moves: UInt32 = 0
         var idle = 100.0
         var sinceClick = 100.0
         var pointer = CGPoint.zero
@@ -35,6 +36,7 @@ final class FakeSenses: Senses, @unchecked Sendable {
 
     var keys: UInt32 { now.keys }
     var clicks: UInt32 { now.clicks }
+    var moves: UInt32 { now.moves }
     var idle: Double { now.idle }
     var sinceClick: Double { now.sinceClick }
     var pointer: CGPoint { now.pointer }

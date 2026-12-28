@@ -59,6 +59,24 @@ def test_a_few_rows(shape: tuple[int, int, int], length: int) -> None:
         assert off(*(f(q, k, v, scale=scale, mask=other) for f in (window._attention, window._usual))) == 0
 
 
+def test_fits_targets_shapes_where_few_rows_beats_mlx() -> None:
+    def check(heads: int, shared: int, tokens: int, size: int, *, window: bool) -> bool:
+        q = mx.zeros((1, heads, tokens, size), mx.bfloat16)
+        k = mx.zeros((1, shared, 512, size), mx.bfloat16)
+        return attention.fits(q, k, k, window=window)
+
+    # Head dim <= 128: wins on windowed attention with >= 48 rows/KV-head and full attention with < 48.
+    assert check(32, 2, 4, 128, window=True)
+    assert check(32, 4, 8, 128, window=True)
+    assert check(32, 8, 8, 128, window=False)
+    assert check(16, 4, 4, 64, window=False)
+    assert not check(32, 2, 4, 128, window=False)
+    assert not check(16, 4, 4, 128, window=True)
+    # Head dim > 128 splits across two SIMD groups and loses to MLX 0.33 SDPA.
+    assert not check(24, 4, 8, 256, window=False)
+    assert not check(32, 16, 8, 256, window=True)
+
+
 def test_a_row_is_the_same_alone_and_with_others() -> None:
     k, v = (mx.random.normal((1, 2, 1500, 128)).astype(mx.bfloat16) for _ in range(2))
     q = mx.random.normal((1, 32, 8, 128)).astype(mx.bfloat16)

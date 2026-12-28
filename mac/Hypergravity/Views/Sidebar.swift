@@ -558,6 +558,9 @@ struct Sidebar: View {
                     }
                 }
             }
+            if let path = projectPath(of: group), let project = app.projects.first(where: { $0.path == path && $0.missing }) {
+                MissingMacProject(project: project)
+            }
         } else {
             MacLabel(group.title)
         }
@@ -953,6 +956,7 @@ enum MacStepRunner {
     @MainActor
     static func run(
         _ action: Work.Action,
+        model: String? = nil,
         session: SessionSummary,
         liveWork: Work?,
         app: AppModel,
@@ -971,6 +975,7 @@ enum MacStepRunner {
                     sessionID: session.id,
                     shown: shown,
                     agent: agent,
+                    model: model,
                     clean: action == .cleanSwitch
                 )
             } else {
@@ -1706,15 +1711,11 @@ struct SessionActionControls: View {
         if step.action == .stop {
             stopButton(isBusy: isBusy)
         } else if isPrimary && !step.isQuiet {
-            Button(step.title) {
-                runStep(step)
-            }
+            HandoverButton(step: step, agents: app.agents) { runStep($0) }
             .buttonStyle(.macPill(isFilled: isFirstFilled, height: pillHeight))
             .disabled(isBusy)
         } else {
-            Button(step.title) {
-                runStep(step)
-            }
+            HandoverButton(step: step, agents: app.agents) { runStep($0) }
             .buttonStyle(.macQuiet(HG.muted, .macNote, height: pillHeight))
             .disabled(isBusy)
         }
@@ -1811,6 +1812,7 @@ struct SessionActionControls: View {
             defer { busyLabel = nil }
             await MacStepRunner.run(
                 action,
+                model: step.modelID,
                 session: session,
                 liveWork: baseWork,
                 app: app,
@@ -1957,6 +1959,20 @@ struct SessionTime: View {
 }
 
 /// A quiet project entry reused by the sidebar and search panel.
+private struct MissingMacProject: View {
+    @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
+    let project: ProjectRow
+
+    var body: some View {
+        MissingProjectMenu(project: project, find: {
+            FolderPanel.choose(from: project.path) { window.showProject($0) }
+        }, check: { await app.loadProjects() }, move: { await app.organize(project, $0) })
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+}
+
 struct SidebarProjectRow: View {
     @Environment(AppModel.self) private var app
     let project: ProjectRow
@@ -1967,6 +1983,19 @@ struct SidebarProjectRow: View {
     @State private var isOver = false
 
     var body: some View {
+        if project.missing {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: project.name).type(.macRow).lineLimit(1).truncationMode(.middle)
+                MissingMacProject(project: project)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+        } else {
+            available
+        }
+    }
+
+    private var available: some View {
         Button(action: onOpen) {
             HStack(alignment: .center, spacing: 8) {
                 if isOpen && !showsPath {

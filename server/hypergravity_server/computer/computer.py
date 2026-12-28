@@ -17,7 +17,7 @@ from .allowed import Allowed, Until
 from .desk import Desk
 from .hands import Hands, HandsProblem
 from .record import clean
-from .tools import PROMPT, WAY_IN, definitions
+from .tools import PROMPT, TAKES_OVER, WAY_IN, definitions
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,8 @@ class Computer:
         self.stop_session: Callable[[str], Awaitable[None]] = _nobody
         self._desks: dict[str, Desk] = {}
         self._owners: dict[str, Desk] = {}
+        # Sessions that took over the Mac, with the app that the person had in front.
+        self.in_front: dict[str, str] = {}
         self._own: dict[str, Own] = {}
         self.began = asyncio.Event()
         self._is_unlocked = asyncio.Event()
@@ -71,7 +73,7 @@ class Computer:
 
     def is_used(self, session: str) -> bool:
         """Whether it has worked in an app, or a person has switched it on for this session alone."""
-        return self.is_on(session) and (self.allowed.chosen(session) is True or self.desk(session).record.count > 0)
+        return self.is_on(session) and (self.is_in_front(session) or self.allowed.chosen(session) is True or self.desk(session).record.count > 0)
 
     def definitions(self, session: str, *, can_see: bool) -> list[dict[str, Any]]:
         """The tools for a session. One that may not use apps does not even see them, and one that has used none yet
@@ -82,7 +84,19 @@ class Computer:
 
     def prompt(self, session: str) -> str:
         """What a model has to know about them, for the end of its instructions."""
-        return f"\n\n{PROMPT}" if self.is_used(session) else ""
+        front = f"\n\n{TAKES_OVER}" if self.is_in_front(session) else ""
+        return f"\n\n{PROMPT}{front}" if self.is_used(session) or front else ""
+
+    def is_in_front(self, session: str) -> bool:
+        return session in self.in_front and self.is_on(session)
+
+    def take_over(self, session: str, app: str | None) -> None:
+        """The person gave the Mac to this session for one message. It works in front of them until the answer is there.
+        `app`: what they had in front. With `None` it works behind their windows again."""
+        if app is None:
+            self.in_front.pop(session, None)
+        else:
+            self.in_front[session] = app
 
     def desk(self, session: str) -> Desk:
         if (desk := self._desks.get(session)) is None:
@@ -138,6 +152,7 @@ class Computer:
 
     def end_run(self, session: str) -> None:
         """The work on a message is over, however it ended."""
+        self.in_front.pop(session, None)
         if (desk := self._desks.get(session)) is not None:
             desk.end_run()
 

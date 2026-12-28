@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS night_tasks (
     source TEXT NOT NULL,
     source_ref TEXT,
     preferred_agent TEXT,
+    preferred_model TEXT,
     assigned_agent TEXT,
     agent_mode TEXT NOT NULL DEFAULT 'agent',
     sandbox_policy TEXT NOT NULL DEFAULT 'workspace',
@@ -637,7 +638,7 @@ class NightStore:
                     await conn.executescript(_SCHEMA_SQL)
                     for table, fields in (
                         ("night_shifts", ("stop_reason_json",)),
-                        ("night_tasks", ("outcome_reason_json", "defer_reason_json")),
+                        ("night_tasks", ("outcome_reason_json", "defer_reason_json", "preferred_model")),
                     ):
                         async with conn.execute(f"PRAGMA table_info({table})") as cur:
                             columns = {row[1] for row in await cur.fetchall()}
@@ -1016,6 +1017,7 @@ class NightStore:
         source_ref: str | None = None,
         title: str | None = None,
         preferred_agent: str | None = None,
+        preferred_model: str | None = None,
         assigned_agent: str | None = None,
         agent_mode: str = "agent",
         sandbox_policy: str = "workspace",
@@ -1098,12 +1100,12 @@ class NightStore:
                         """
                         INSERT INTO night_tasks (
                             id, shift_id, project, title, prompt, source, source_ref,
-                            preferred_agent, assigned_agent, agent_mode, sandbox_policy,
+                            preferred_agent, preferred_model, assigned_agent, agent_mode, sandbox_policy,
                             auto_approve, fit_state, defer_reason, defer_reason_json, position, state,
                             session_id, copy_path, base_commit, dispatch_msg_count,
                             run_started_at, pending_kind, pending_text, resumed_count,
                             outcome_reason, cost_usd, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued',
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued',
                                   NULL, NULL, ?, NULL, NULL, NULL, NULL, 0, NULL, NULL, ?, ?)
                         """,
                         (
@@ -1115,6 +1117,7 @@ class NightStore:
                             valid_source,
                             clean_source_ref,
                             preferred_agent,
+                            preferred_model,
                             assigned_agent,
                             valid_mode,
                             valid_policy,

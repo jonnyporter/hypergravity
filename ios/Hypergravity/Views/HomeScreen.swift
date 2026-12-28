@@ -660,6 +660,10 @@ private struct BusyHome: View {
             .accessibilityLabel(group.title)
             .accessibilityValue([Copy.Rules.sessionsCount(group.count), isCollapsed ? Copy.Files.isClosed : Copy.Files.isOpen].joined(separator: ", "))
             .accessibilityHint(isCollapsed ? Copy.Screen.labelShowsSessions : Copy.Screen.labelHidesSessions) // words: draft
+            if case let .project(path) = group.kind,
+               let project = appState.projects.first(where: { $0.path == path && $0.missing }) {
+                MissingPhoneProject(project: project)
+            }
         } else {
             SectionLabel(group.title)
         }
@@ -1549,6 +1553,7 @@ extension SessionSummary {
 
 /// One session: how it stands, its name, and inline actions that stay safe on a narrow screen.
 private struct SessionRow: View {
+    @EnvironmentObject private var appState: AppState
     let session: SessionSummary
     var need: SessionNeed?
     var sameInProject: [PendingWork.SameCommand] = []
@@ -1951,15 +1956,11 @@ private struct SessionRow: View {
         if step.action == .stop {
             stopButton(isBusy: isBusy)
         } else if isPrimary && !step.isQuiet {
-            Button(step.title) {
-                runStep(step)
-            }
+            HandoverButton(step: step, agents: appState.agents) { runStep($0) }
             .mainButton(isFilled: isFirst, size: .small)
             .disabled(isBusy || isBlocked)
         } else {
-            Button(step.title) {
-                runStep(step)
-            }
+            HandoverButton(step: step, agents: appState.agents) { runStep($0) }
             .plainButton()
             .disabled(isBusy || isBlocked)
         }

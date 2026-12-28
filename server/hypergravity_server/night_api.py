@@ -520,6 +520,7 @@ class AddNightTaskRequest(BaseModel):
     source_ref: str | None = Field(default=None, max_length=500)
     title: str | None = Field(default=None, max_length=200)
     preferred_agent: str | None = Field(default=None, max_length=64)
+    preferred_model: str | None = Field(default=None, min_length=1, max_length=512)
     agent_mode: Literal["ask", "plan", "agent", "auto"] = "agent"
     sandbox_policy: Literal["workspace", "read_only"] = "workspace"
     auto_approve: bool = True
@@ -778,6 +779,11 @@ def register_night_routes(
     async def add_night_task(body: AddNightTaskRequest, request: Request) -> dict[str, Any]:
         """Queue a Git-backed task for the next draft night shift."""
         await _check_remote_project(request, body.project)
+        if body.preferred_model and (
+            not body.preferred_agent
+            or not request.app.state.agent.agents.offers_model(body.preferred_agent, body.preferred_model)
+        ):
+            raise HTTPException(409, detail=words.NOT_OFFERED)
         store: NightStore = request.app.state.night_store
         async with _night_lock(request.app):
             try:
@@ -788,6 +794,7 @@ def register_night_routes(
                     source_ref=body.source_ref,
                     title=body.title,
                     preferred_agent=body.preferred_agent,
+                    preferred_model=body.preferred_model,
                     agent_mode=body.agent_mode,
                     sandbox_policy=body.sandbox_policy,
                     auto_approve=body.auto_approve,

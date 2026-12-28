@@ -8,6 +8,8 @@ protocol Senses: Sendable {
     var keys: UInt32 { get }
     /// Goes up with every click of the person.
     var clicks: UInt32 { get }
+    /// Goes up whenever the person moves the pointer. Where the hands put it is not in it.
+    var moves: UInt32 { get }
     /// Seconds since the person pressed a key or clicked.
     var idle: Double { get }
     /// Seconds since the person clicked.
@@ -41,6 +43,10 @@ struct RealSenses: Senses {
     var clicks: UInt32 {
         [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown]
             .reduce(0) { $0 &+ CGEventSource.counterForEventType(.hidSystemState, eventType: $1) }
+    }
+
+    var moves: UInt32 {
+        [CGEventType.mouseMoved, .leftMouseDragged].reduce(0) { $0 &+ CGEventSource.counterForEventType(.hidSystemState, eventType: $1) }
     }
 
     var idle: Double { min(sinceClick, CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)) }

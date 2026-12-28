@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 private let bubbleShape = UnevenRoundedRectangle(
     topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 4, topTrailingRadius: 16
@@ -145,6 +146,7 @@ struct OwnMessage: View {
     var maxWidth: CGFloat = 330
 
     var body: some View {
+        let pasted = PastedDraft(text)
         VStack(alignment: .trailing, spacing: 8) {
             if !pictures.isEmpty { MessagePictures(pictures: pictures, maxWidth: maxWidth) }
             ClipLabels(clips: audio)
@@ -156,13 +158,12 @@ struct OwnMessage: View {
                     }
                 }
             }
-            let pasted = PastedDraft(text)
             // On its way it still stands in the words.
             GivenRow(files: MessageAttachment.files(in: attachments) + pasted.given, alignment: .trailing)
-            ForEach(pasted.files) { file in
-                DisclosureGroup(file.name) {
-                    Text(verbatim: file.text).textSelection(.enabled)
-                }
+            if let summary = pasted.groupTitle {
+                DisclosureGroup(summary) { pastes(pasted.files) }
+            } else {
+                pastes(pasted.files)
             }
             if !pasted.prompt.isEmpty {
                 SaidText(text: pasted.prompt)
@@ -179,7 +180,16 @@ struct OwnMessage: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 20)
         // Keep interactive attachment chips reachable individually in VoiceOver.
-        .accessibilityElement(children: attachments.isEmpty && pictures.isEmpty ? .combine : .contain)
+        .accessibilityElement(children: attachments.isEmpty && pictures.isEmpty && pasted.files.isEmpty && pasted.given.isEmpty
+                              ? .combine : .contain)
+    }
+
+    private func pastes(_ files: [PastedDraft.File]) -> some View {
+        ForEach(files) { file in
+            DisclosureGroup(file.name) {
+                Text(verbatim: file.text).textSelection(.enabled)
+            }
+        }
     }
 }
 
@@ -398,6 +408,62 @@ final class QueueEdit {
 }
 
 /// A message that waits its turn. It has a broken outline until it is on its way.
+private struct QueueDrag: Codable, Transferable {
+    let id: String
+    let order: [String]
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .json).visibility(.ownProcess)
+    }
+}
+
+struct QueuePosition: View {
+    @ObservedObject var socket: SessionSocket
+    let item: QueuedSteer
+    let place: String
+
+    var body: some View {
+        let label = Text(place).type(.label).foregroundStyle(HG.dim)
+        let items = socket.queuedSteers.filter { $0.queueGroup == item.queueGroup }
+        if let group = item.queueGroup, items.count > 1, item.mode == .queue,
+           let index = items.firstIndex(where: { $0.id == item.id }),
+           index > 0 && items[index - 1].mode == .queue || index + 1 < items.count && items[index + 1].mode == .queue {
+            let order = items.map(\.id)
+            let busy = !socket.cancellingSteerIDs.isDisjoint(with: order)
+            Menu {
+                if index > 0, items[index - 1].mode == .queue {
+                    Button(Copy.Screen.labelMoveUp, systemImage: "arrow.up") {
+                        Task { await socket.moveSteer(item.id, to: order[index - 1], group: group, order: order) }
+                    }
+                }
+                if index + 1 < items.count, items[index + 1].mode == .queue {
+                    Button(Copy.Screen.labelMoveDown, systemImage: "arrow.down") {
+                        Task { await socket.moveSteer(item.id, to: order[index + 1], group: group, order: order) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.arrow.down").accessibilityHidden(true)
+                    label
+                }
+            }
+            .fixedSize()
+            .accessibilityLabel("\(Copy.List.reorder), \(place)")
+            .accessibilityValue(Copy.Screen.labelOf2("\(index + 1)", "\(items.count)"))
+            .disabled(busy)
+            .draggable(QueueDrag(id: item.id, order: order))
+            .dropDestination(for: QueueDrag.self) { drops, _ in
+                guard !busy, let drag = drops.first, drag.order == order,
+                      drag.id != item.id, order.contains(drag.id) else { return false }
+                Task { await socket.moveSteer(drag.id, to: item.id, group: group, order: order) }
+                return true
+            }
+        } else {
+            label.fixedSize()
+        }
+    }
+}
+
 struct QueuedMessage: View {
     let text: String
     var pictureCount = 0
@@ -405,6 +471,7 @@ struct QueuedMessage: View {
     var audio: [AudioClip] = []
     /// "Next in line", or its place further back.
     let place: String
+    var position: QueuePosition?
     var isBusy = false
     let canChange: Bool
     let onChange: (String, String?) async -> Bool
@@ -414,8 +481,9 @@ struct QueuedMessage: View {
 
     let onRemove: () -> Void
 
-    private var placeLine: some View {
-        Text(place).type(.label).foregroundStyle(HG.dim).fixedSize()
+    @ViewBuilder private var placeLine: some View {
+        if let position, draft.original == nil { position }
+        else { Text(place).type(.label).foregroundStyle(HG.dim).fixedSize() }
     }
 
     @ViewBuilder
@@ -435,11 +503,14 @@ struct QueuedMessage: View {
             } else {
                 if canChange {
                     Button(Copy.Screen.labelSendNow) { Task { _ = await onChange(text, nil) } }
+                        .accessibilityValue(place)
                     IconButton(.edit, Copy.Screen.labelEdit, size: Sized.iconSmall) {
                         draft = QueueEdit(text)
                     }
+                    .accessibilityValue(place)
                 }
                 IconButton(.close, Copy.Screen.labelRemove, size: Sized.iconSmall, action: onRemove)
+                    .accessibilityValue(place)
             }
         }
         .fixedSize()
@@ -506,6 +577,7 @@ struct QueuedMessage: View {
         .frame(maxWidth: 290, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 40)
+        .accessibilityElement(children: .contain)
         .onDisappear { draft.leave(recover: onRecover) }
     }
 }
@@ -554,6 +626,7 @@ struct PastedDraft {
     }
     var prompt: String
     var files: [File] = []
+    var groupTitle: String? { files.count > 1 ? CountWords.files(files.count) : nil }
     /// Documents, which go with the message and are no part of its words.
     var given: [GivenFile] = []
 

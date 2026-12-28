@@ -258,7 +258,7 @@ async def test_an_app_that_does_not_run_is_started(work: Work) -> None:
 
 async def test_without_the_switch_there_is_nothing(work: Work) -> None:
     assert work.computer.is_on("a")
-    assert len(work.computer.definitions("a", can_see=False)) == 12 and "app_look" in work.computer.prompt("a")
+    assert len(work.computer.definitions("a", can_see=False)) == 13 and "app_look" in work.computer.prompt("a")
     await work.look()
     work.computer.switch("a", False)
     assert work.computer.definitions("a", can_see=True) == [] and work.computer.prompt("a") == ""

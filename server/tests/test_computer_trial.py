@@ -95,10 +95,10 @@ class Real:
         self.hands = Hands(BUILT / "hypergravity-hands", ["--with-parent", "--only", TEST_APP])
 
     @classmethod
-    async def start(cls) -> Real:
+    async def start(cls, *, may_be_in_front: bool = False) -> Real:
         packed = await asyncio.to_thread(subprocess.run, [SOURCE / "TestApp" / "bundle.sh", BUILT], capture_output=True, text=True, check=True)
         pipe = asyncio.subprocess.PIPE
-        real = cls(await asyncio.create_subprocess_exec(packed.stdout.strip(), "--corner", "7", stdin=pipe, stdout=pipe))
+        real = cls(await asyncio.create_subprocess_exec(packed.stdout.strip(), "--corner", "7", *(["--in-front"] if may_be_in_front else []), stdin=pipe, stdout=pipe))
         try:
             await real._until(lambda: real.did("ready") or real.did("somebody is here"), "the test app")
             if not real.did("ready"):

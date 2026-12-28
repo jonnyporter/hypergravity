@@ -50,6 +50,17 @@ struct PlanProgress: Equatable, Sendable {
 }
 
 extension PlanProgress {
+    /// The answer row already says the question in full.
+    func repeats(_ question: String?) -> Bool {
+        guard let question else { return false }
+        let words = question.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return false }
+        if steps.isEmpty { return title.split(whereSeparator: \.isWhitespace) == words }
+        let step = steps[position - 1]
+        guard step.status == .inProgress || step.status == .pending else { return false }
+        return step.title.split(whereSeparator: \.isWhitespace) == words
+    }
+
     /// Nothing is open and nothing failed, so there is nothing left to follow.
     var isDone: Bool { !steps.isEmpty && steps.allSatisfy { $0.status == .done || $0.status == .skipped } }
     /// How many steps somebody could still start.
@@ -63,6 +74,7 @@ struct PlanStrip: View {
     var isSlim = false
     /// Set where the open steps can go to several agents. Stands below the list.
     var onSplit: (() -> Void)?
+    var repeatsQuestion = false
     @State var isOpen = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -108,41 +120,50 @@ struct PlanStrip: View {
         }
     }
 
+    @ViewBuilder
     private func line(isShort: Bool) -> some View {
-        Button {
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { isOpen.toggle() }
-        } label: {
-            VStack(alignment: .leading, spacing: isSlim ? 7 : 9) {
-                if !isSlim { segments }
-                let isLarge = typeSize.isAccessibilitySize && !isShort
-                let layout = isLarge
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-                layout {
-                    // Open, the list below names the step itself.
-                    Text(isOpen ? Copy.Screen.labelPlan : progress.title)
-                        .foregroundStyle(isOpen ? HG.muted : HG.ink)
-                        .lineLimit(isLarge ? nil : 1)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if !isShort, let count = progress.count {
-                        Text(count).foregroundStyle(HG.dim).fixedSize()
-                    }
-                }
-                .type(.label)
-                if isSlim { segments }
+        if progress.steps.isEmpty {
+            heading(isShort: isShort)
+                .accessibilityElement(children: .combine)
+        } else {
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { isOpen.toggle() }
+            } label: {
+                heading(isShort: isShort)
             }
-            .padding(.top, isSlim ? 6 : 0)
-            .padding(.bottom, isSlim ? (isOpen ? 8 : 0) : 14)
-            .contentShape(Rectangle())
+            .buttonStyle(.row)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(isOpen || repeatsQuestion ? Copy.Screen.labelPlan : progress.title)
+            .accessibilityValue([progress.count, isOpen ? Copy.Files.isOpen : Copy.Files.isClosed]
+                .compactMap { $0 }.joined(separator: ", "))
+            .accessibilityHint(isOpen ? Copy.Screen.labelHidesThePlan : Copy.Screen.labelShowsThePlan)
         }
-        .buttonStyle(.row)
-        // It never runs into the line above it, however little room there is.
-        .fixedSize(horizontal: false, vertical: true)
-        .disabled(progress.steps.isEmpty)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(isOpen ? Copy.Files.isOpen : Copy.Files.isClosed)
-        .accessibilityHint(isOpen ? Copy.Screen.labelHidesThePlan : Copy.Screen.labelShowsThePlan)
+    }
+
+    private func heading(isShort: Bool) -> some View {
+        VStack(alignment: .leading, spacing: isSlim ? 7 : 9) {
+            if !isSlim { segments }
+            let isLarge = typeSize.isAccessibilitySize && !isShort
+            let layout = isLarge
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+            layout {
+                // Open, the list below names the step itself.
+                Text(isOpen || repeatsQuestion ? Copy.Screen.labelPlan : progress.title)
+                    .foregroundStyle(isOpen ? HG.muted : HG.ink)
+                    .lineLimit(isLarge ? nil : 1)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !isShort, let count = progress.count {
+                    Text(count).foregroundStyle(HG.dim).fixedSize()
+                }
+            }
+            .type(.label)
+            if isSlim { segments }
+        }
+        .padding(.top, isSlim ? 6 : 0)
+        .padding(.bottom, isSlim ? (isOpen ? 8 : 0) : 14)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder

@@ -41,7 +41,7 @@ from ..lmstudio import (
 )
 from ..model_memory import ModelMemory
 from ..models import ModelInfo
-from . import drives, families, fit, words
+from . import drives, families, fit, project_files, words
 from .getting import Getting
 from .kept import Kept
 from .find import Found, file_size, read_json
@@ -248,6 +248,7 @@ class LocalModels(LMStudioClient):
         self.library = library
         self.engines = engines
         self.getting = Getting(library, library.engines, self.look)
+        self.getting.helper_arrived = self._on_helper_arrived
         self._closed = False
         # What goes on after a person has been answered.
         self._later: set[asyncio.Task[None]] = set()
@@ -271,11 +272,20 @@ class LocalModels(LMStudioClient):
         self._watching: asyncio.Task[None] | None = None
         self._lm_studio_memory = ModelMemory()
         self._asking_lm_studio: asyncio.Task[list[LoadedModelInstance]] | None = None
+        # Project file snapshots cached by workspace path: (monotonic_time, files).
+        self._project_cache: dict[str, tuple[float, list[tuple[str, str]]]] = {}
+        self._project_tasks: dict[str, asyncio.Task[None]] = {}
+        self._conversation_workspace: dict[str, str] = {}
 
     @property
     def _room_for_reading(self) -> int:
         """Bytes on the disk for what models have read."""
         return int(self.library.settings["keep_read_gb"]) * 10**9
+
+    @property
+    def use_helper_models(self) -> bool:
+        """Whether helper models are opted in to speed up local replies."""
+        return bool(self.library.settings.get("use_helper_models", False))
 
     async def start(self) -> None:
         self._closed = False
@@ -291,7 +301,7 @@ class LocalModels(LMStudioClient):
 
     async def _close(self) -> None:
         await self._turns.stop()
-        for task in (self._early, self._watching, self._looking, self._asking_lm_studio):
+        for task in (self._early, self._watching, self._looking, self._asking_lm_studio, *self._project_tasks.values()):
             if task is not None:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
@@ -376,12 +386,14 @@ class LocalModels(LMStudioClient):
 
         def read() -> list[ModelInfo]:
             rows = []
+            helper_enabled = self.use_helper_models
             for entry in self.library.entries():
                 is_loaded, loaded = entry.id in there, self._loaded
                 helps = loaded.engine.helper is not None if is_loaded and loaded else None
                 rows.append(describe(
                     entry, self.engine_for(entry), room, loaded=is_loaded, helps=helps,
-                    helper=self._helper_for(entry.found),
+                    helper=self._available_helper_for(entry.found),
+                    helper_enabled=helper_enabled,
                 ))
             return rows
 
@@ -509,18 +521,55 @@ class LocalModels(LMStudioClient):
             await finish(asyncio.to_thread(self.kept.clean, 0))
 
     async def change_settings(self, changes: dict[str, Any]) -> None:
-        """A model that is loaded stays, unless another app is to run it from now on."""
-        before = self.library.settings["run_with"]
-        if changes.get("run_with", before) == before:
-            await asyncio.to_thread(self.library.change_settings, changes)
-        else:
+        """A model that is loaded stays, unless another app is to run it or its helper status changes."""
+        before_run = self.library.settings["run_with"]
+        before_helper = self.use_helper_models
+        run_changed = changes.get("run_with", before_run) != before_run
+        helper_changed = (
+            "use_helper_models" in changes and bool(changes["use_helper_models"]) != before_helper
+        )
+        if run_changed:
             async with self._exclusive_model_op():
                 # First, while it is still known which app has loaded it.
                 await self._unload_all_unlocked()
                 await finish(asyncio.to_thread(self.library.change_settings, changes))
+        elif helper_changed:
+            want_helper = bool(changes["use_helper_models"])
+            async with self._exclusive_model_op():
+                await finish(asyncio.to_thread(self.library.change_settings, changes))
+                loaded = self._loaded
+                if loaded is not None:
+                    has_helper = loaded.engine.helper is not None
+                    can_pair = await asyncio.to_thread(self._available_helper_for, loaded.entry.found) is not None
+                    if (not want_helper and has_helper) or (want_helper and not has_helper and can_pair):
+                        await self._end_engine()
+        else:
+            await asyncio.to_thread(self.library.change_settings, changes)
         if "keep_read_gb" in changes:
             async with self._exclusive_model_op():
                 await finish(asyncio.to_thread(self.kept.clean, self._room_for_reading))
+
+    async def _on_helper_arrived(self, model_id: str) -> None:
+        """When a downloaded helper finishes for an idle loaded model, unload so the next use pairs them."""
+        if not self.use_helper_models or self._is_wanted():
+            return
+        loaded = self._loaded
+        if loaded is None or loaded.entry.id != model_id or loaded.engine.helper is not None:
+            return
+        async with self._exclusive_model_op():
+            loaded = self._loaded
+            if (
+                self.use_helper_models
+                and not self._closed
+                and not self._turns.is_taken
+                and not self._turns.others_wait
+                and loaded is not None
+                and not loaded.doing
+                and loaded.entry.id == model_id
+                and loaded.engine.helper is None
+                and await asyncio.to_thread(self._available_helper_for, loaded.entry.found) is not None
+            ):
+                await self._end_engine()
 
     async def _room(self) -> fit.Room:
         """What a model could have if the one that is loaded now went away."""
@@ -602,9 +651,14 @@ class LocalModels(LMStudioClient):
         await self._start(engine, entry.title, progress_cb)
         self._loaded, self._went = Loaded(entry, engine, wished), None
 
-    def _helper_for(self, found: Found) -> Helper | None:
+    def _available_helper_for(self, found: Found) -> Helper | None:
         helper = self.library.helper_for(found)
         return None if helper and (found.path, helper.path) in self._refused else helper
+
+    def _helper_for(self, found: Found) -> Helper | None:
+        if not self.use_helper_models:
+            return None
+        return self._available_helper_for(found)
 
     def _make(self, entry: Entry, length: int, spare: int, helper: Helper | None) -> Engine:
         """`spare` is the memory that is free beside all that the model needs."""
@@ -895,6 +949,9 @@ class LocalModels(LMStudioClient):
             async with aclosing(turning) as steps:  # type: ignore[type-var]
                 async for event in steps:
                     yield event
+            if workspace := self._conversation_workspace.get(conversation):
+                if cached := self._project_cache.get(workspace):
+                    loaded.engine.set_project(conversation, workspace, cached[1])
             answer = loaded.engine.answer(messages, tools, temperature, conversation, effort)
             async with aclosing(answer) as events:  # type: ignore[type-var]
                 async for event in events:
@@ -1136,6 +1193,38 @@ class LocalModels(LMStudioClient):
         if self._loaded is not None and self._loaded.session == conversation:
             self._loaded.engine.hint(conversation, path, text)
 
+    def prepare_project(self, conversation: str, workspace: str) -> None:
+        if not workspace or self._closed:
+            return
+        self._conversation_workspace[conversation] = workspace
+        cached = self._project_cache.get(workspace)
+        now = time.monotonic()
+        if cached is not None and now - cached[0] < 60.0:
+            if self._loaded is not None and self._loaded.engine.alive:
+                self._loaded.engine.set_project(conversation, workspace, cached[1])
+            return
+        existing = self._project_tasks.get(workspace)
+        if existing is not None and not existing.done():
+            return
+
+        async def load_and_send() -> None:
+            files = await project_files.collect(workspace)
+            if self._closed:
+                return
+            self._project_cache[workspace] = (time.monotonic(), files)
+            while len(self._project_cache) > 4:
+                self._project_cache.pop(next(iter(self._project_cache)))
+            loaded = self._loaded
+            if loaded is not None and loaded.engine.alive and files:
+                for conv, ws in list(self._conversation_workspace.items()):
+                    if ws == workspace:
+                        loaded.engine.set_project(conv, workspace, files)
+
+        task = asyncio.create_task(load_and_send())
+        self._project_tasks[workspace] = task
+        task.add_done_callback(lambda t: self._project_tasks.pop(workspace, None) if self._project_tasks.get(workspace) is t else None)
+        task.add_done_callback(_log_trouble)
+
     def tell_everyone(self, tell: Callable[[dict[str, Any]], Awaitable[None]]) -> None:
         async def changed(download: dict[str, Any]) -> None:
             await tell({"type": "download_updated", "download": download})
@@ -1155,6 +1244,7 @@ class LocalModels(LMStudioClient):
     async def forget(self, conversation: str) -> None:
         """Its session was deleted. That is done at once, also while a model is loading. The engine
         lets go of it as soon as it can."""
+        self._conversation_workspace.pop(conversation, None)
         await asyncio.to_thread(self.kept.forget, conversation)
         task = asyncio.create_task(self._let_go_for_good(conversation))
         self._later.add(task)

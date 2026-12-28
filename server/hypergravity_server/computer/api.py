@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from ..git_api import Session
 from ..rights import allow as scope, writable_session
@@ -46,6 +46,10 @@ class Revoke(BaseModel):
     owner: str
     until: Until
     what: str
+
+
+class Front(BaseModel):
+    app: str | None = Field(max_length=300)
 
 
 class Allow(BaseModel):
@@ -162,6 +166,12 @@ def register_computer_routes(app: FastAPI, require_auth: Callable[..., Any]) -> 
     @app.patch("/api/sessions/{session_id}/computer", dependencies=changes)
     async def switch(session: Session, body: Switch, computer: Its) -> dict[str, Any]:
         computer.switch(session.id, body.is_on)
+        return _shown(computer, session)
+
+    @app.post("/api/sessions/{session_id}/computer/front", dependencies=[Depends(require_auth), scope("mac_only")])
+    async def take_over(session: Session, body: Front, computer: Its) -> dict[str, Any]:
+        """Somebody at this Mac gives it to this session, or takes it back."""
+        computer.take_over(session.id, body.app)
         return _shown(computer, session)
 
     @app.put("/api/sessions/{session_id}/computer/allowed/{what}", dependencies=changes)

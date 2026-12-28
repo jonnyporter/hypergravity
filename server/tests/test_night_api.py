@@ -29,7 +29,7 @@ from hypergravity_server.agent import (
     QuestionManager,
     SessionBroadcaster,
 )
-from hypergravity_server.agents.checks import AgentInfo, AgentUsage
+from hypergravity_server.agents.checks import AgentInfo, AgentModel, AgentUsage
 from hypergravity_server.config import ServerConfig, decode_key
 from hypergravity_server.db import Database
 from hypergravity_server.lmstudio import LMStudioClient
@@ -1192,3 +1192,22 @@ def test_project_rechecks_a_suggestion_before_saving(tmp_path: Path, monkeypatch
             result = client.patch("/api/project", params=params, json={"add_always_allowed": [command]})
             assert result.status_code == 409
         assert not client.get("/api/project", params=params).json()["always_allowed"]
+
+
+def test_queue_keeps_only_models_of_the_chosen_agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _configure_env(tmp_path, monkeypatch)
+    repo = _make_repo(tmp_path / "repo")
+    app = _make_app(tmp_path)
+    with TestClient(app, client=_LOCAL) as client:
+        client.headers.update(_HEADERS)
+        agent = AgentInfo(
+            id="helper", name="Helper", kind="acp", state="ready",
+            models=[AgentModel(id="fast", name="Fast")],
+        )
+        monkeypatch.setattr(app.state.agent.agents, "infos", lambda: [agent])
+        body = {"project": str(repo), "prompt": "Check", "preferred_agent": "helper", "preferred_model": "fast"}
+        wrong = client.post("/api/night/tasks", json={**body, "preferred_agent": "other"})
+        assert wrong.status_code == 409
+        result = client.post("/api/night/tasks", json=body)
+        assert result.status_code == 200
+        assert result.json()["preferred_model"] == "fast"

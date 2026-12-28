@@ -36,6 +36,7 @@ enum Transcript {
         state: AgentState,
         startedAt: Date? = nil,
         thinkingStartedAt: [String: Date] = [:],
+        questionAboveBox: UserQuestion? = nil,
         isPending: (ToolCallItem, String) -> Bool = { _, _ in false }
     ) -> [TranscriptItem] {
         let visible = messages.filter { $0.role != .tool }
@@ -77,7 +78,15 @@ enum Transcript {
             }
 
             let topLevelSlots = (folded.slotsByMessage[index] ?? []).filter { folded.directParent[$0] == nil }
-            let words = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            var words = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Some agents repeat the entire question as prose alongside the call.
+            if let question = questionAboveBox, !words.isEmpty,
+               message.toolCalls.contains(where: {
+                   ($0.questionID == question.id || $0.questionID == nil && $0.id == question.toolCallID)
+                       && isPending($0, message.id)
+               }), words.split(whereSeparator: \.isWhitespace) == question.question.split(whereSeparator: \.isWhitespace) {
+                words = ""
+            }
             let reasoning = message.reasoningContent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if words.isEmpty, reasoning.isEmpty, topLevelSlots.isEmpty { continue }
             if steps.isEmpty, waitingThoughts.isEmpty, waitingRemarks.isEmpty { activityID = message.id }

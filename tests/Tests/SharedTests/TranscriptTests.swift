@@ -76,6 +76,17 @@ private func allStepIDs(in items: [TranscriptItem]) -> [String] {
 }
 
 struct TranscriptTests {
+    @Test func thePendingQuestionKeepsItsExplanationButDoesNotEcho() {
+        let question = Made.question("Which format?")
+        let call = makeTool(id: question.toolCallID, name: "ask_user", status: .waitingAnswer)
+        let echo = makeMessage(id: "a", role: .assistant, content: "Which\nformat?", toolCalls: [call])
+        let note = makeMessage(id: "b", role: .assistant, content: "For this report, which format?", toolCalls: [call])
+        let items = Transcript.items(from: [echo], state: .waitingAnswer, questionAboveBox: question) { _, _ in true }
+        #expect(items.isEmpty)
+        #expect(!Transcript.items(from: [note], state: .waitingAnswer, questionAboveBox: question, isPending: { _, _ in true }).isEmpty)
+        #expect(!Transcript.items(from: [echo], state: .idle, isPending: { _, _ in true }).isEmpty)
+    }
+
     @MainActor @Test func streamingTheLastMessageNeedsNoHistoryIndex() {
         var history = (0..<3_000).map { ChatMessage(id: String($0), sessionID: "s", role: .assistant, content: "") }
         var index = SessionSocket.DeltaIndex()
@@ -397,6 +408,15 @@ struct TranscriptTests {
 }
 
 struct PlanProgressTests {
+    @Test func onlyTheCurrentQuestionIsAlreadyAboveTheBox() throws {
+        let steps = [PlanStep(title: "Which format?", status: .inProgress), PlanStep(title: "Save", status: .pending)]
+        let plan = try #require(PlanProgress(steps: steps, isWorking: false))
+        #expect(plan.repeats("Which\n format?"))
+        #expect(!plan.repeats("Save"))
+        #expect(!plan.repeats(nil))
+        #expect(PlanProgress(steps: [], focus: "Which format?")?.repeats("Which format?") == true)
+    }
+
     @Test func thirdRunningStepOfFiveShowsThreeOfFive() throws {
         let steps = [
             PlanStep(title: "Read files", status: .done),

@@ -104,6 +104,10 @@ struct LiveActivityStateTests {
         #expect(stripped.sessionID == nil)
         #expect(stripped.deepLinkURL.absoluteString == "hypergravity://session")
 
+        for bad in ["..", "a/b", "a\\b", "a%2Fb", "a?b", "a#b", "a b", "a\u{0}b"] {
+            let state = LiveState(needsYou: 1, sessionID: bad)
+            #expect(state.deepLinkURL.absoluteString == "hypergravity://session")
+        }
         let emptyID = LiveState(needsYou: 1, sessionID: "")
         #expect(emptyID.deepLinkURL.absoluteString == "hypergravity://session")
     }

@@ -75,7 +75,7 @@ class Hands:
         # What new hands have to know before anybody asks them something: the apps of each session, and the words of its mark.
         self._allowed: defaultdict[str, set[str]] = defaultdict(set)
         self._handed_over: set[str] = set()
-        self._watched: dict[str, dict[str, str]] = {}
+        self._watched: dict[str, tuple[dict[str, str], bool]] = {}
         self._work: set[asyncio.Task[Any]] = set()
         self._is_closed = False
         self.generation = 0
@@ -110,11 +110,12 @@ class Hands:
         if self.is_running:
             await self.ask("forbid", session=session, app=app)
 
-    async def watch(self, session: str, words: dict[str, str]) -> None:
-        """Puts a mark on the window that this session works in, and looks after the person there. No step without it."""
-        if self._watched.get(session) != words:
-            await self.ask("watch", session=session, on=True, words=words)
-            self._watched[session] = words
+    async def watch(self, session: str, words: dict[str, str], *, in_front: bool = False) -> None:
+        """Puts a mark on the window that this session works in, and looks after the person there. No step without it.
+        `in_front`: it took over the Mac, until the person moves the mouse or presses a key."""
+        if self._watched.get(session) != (words, in_front):
+            await self.ask("watch", session=session, on=True, words=words, front=in_front or None)
+            self._watched[session] = (words, in_front)
             self._handed_over.discard(session)
 
     async def hand_over(self, session: str) -> None:
@@ -188,7 +189,10 @@ class Hands:
             self._process = process
             self.generation += 1
             known = [{"do": "allow", "session": session, "app": app} for session, apps in self._allowed.items() for app in apps]
-            known += [{"do": "watch", "session": session, "on": True, "words": said} for session, said in self._watched.items()]
+            known += [
+                {"do": "watch", "session": session, "on": True, "words": said, **({"front": True} if in_front else {})}
+                for session, (said, in_front) in self._watched.items()
+            ]
             for question in known:
                 await process.send({"id": 0, **question})
             self._reader = asyncio.create_task(self._read(process))

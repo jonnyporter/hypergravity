@@ -16,12 +16,13 @@ struct MorningLink: View {
                 .buttonStyle(.row)
             }
         }
-        .task(id: active) {
-            guard active, let client = appState.apiClient else { return }
+        .onChange(of: appState.pairingGeneration) { _, _ in summary = nil }
+        .task(id: "\(appState.pairingGeneration)-\(appState.networkGeneration)-\(active)-\(appState.isConnected)") {
+            guard active, appState.isConnected, let client = appState.apiClient else { return }
             while !Task.isCancelled {
                 do {
                     let result = try await client.fetchNightOverviewIfSupported()
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, appState.apiClient === client else { return }
                     summary = result?.lastReport
                     guard result != nil else { return }
                 } catch {
@@ -71,18 +72,22 @@ struct NightReportScreen: View {
             }
         }
         .screen()
-        .task(id: "\(appState.networkGeneration)-\(appState.isConnected)-\(retry)") {
+        .onChange(of: appState.pairingGeneration) { _, _ in report = nil }
+        .task(id: "\(shiftID)-\(appState.pairingGeneration)-\(appState.networkGeneration)-\(appState.isConnected)-\(retry)") {
             guard appState.isConnected, let client = appState.apiClient else { return }
             problem = nil
             do {
                 let loaded = try await client.fetchNightReport(shiftID: shiftID)
                 try Task.checkCancellation()
+                guard appState.apiClient === client else { return }
                 report = loaded
-                if loaded.isUnread, loaded.shiftID == shiftID {
-                    let result = try await client.markNightReportSeen(shiftID: shiftID)
-                    if !result.ok { problem = Copy.Night.couldNotSave }
+                if loaded.shiftID == shiftID {
+                    let saved = try await client.markDisplayedReportSeen(loaded)
+                    guard !Task.isCancelled, appState.apiClient === client else { return }
+                    if !saved { problem = Copy.Night.couldNotSave }
                 }
             } catch {
+                guard !Task.isCancelled, appState.apiClient === client else { return }
                 if !error.isCancellation { problem = NightSupport.errorMessage(for: error) }
             }
         }

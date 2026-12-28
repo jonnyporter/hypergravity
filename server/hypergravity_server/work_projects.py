@@ -94,6 +94,7 @@ class ProjectRow(BaseModel):
 
     path: str
     name: str
+    missing: bool = False
     pinned: bool = False
     archived: bool = False
     needs_you: int = 0
@@ -383,7 +384,9 @@ class WorkProjects:
             state = self._keeper.work_for(self._agent.with_status(session)).state
             setattr(row, state, getattr(row, state) + 1)
             row.updated_at = max(row.updated_at, session.updated_at)
+        missing = await asyncio.to_thread(lambda: {path for path in rows if not os.path.isdir(path)})
         for row in rows.values():
+            row.missing = row.path in missing
             chosen = self._chosen.of(row.path)
             row.pinned, row.archived = chosen.pinned, chosen.archived
         newest = sorted(rows.values(), key=lambda row: row.updated_at, reverse=True)
@@ -496,6 +499,16 @@ class WorkProjects:
                 self._seen.pop(key, None)
         await self._keeper.refresh_project(root)
         return await self.picture(root, wait=0)
+
+    async def archive_missing(self, path: str, archived: bool) -> ProjectPicture | None:
+        # No file operations or new paths. Only change a listed folder's archive flag.
+        row = next((row for row in await self.listed() if row.path == path and row.missing), None)
+        if row is None:
+            return None
+        chosen = await self._chosen.update(path, lambda current: current.model_copy(update={"archived": archived}))
+        self._keeper.tell_project(path)
+        return ProjectPicture(path=path, name=row.name, has_git=False, headline=words.NO_SUCH_FOLDER,
+                              is_complete=False, pinned=chosen.pinned, archived=chosen.archived)
 
     async def change(self, path: str, wanted: ProjectChange) -> ProjectPicture:
         root = await project_of(path)

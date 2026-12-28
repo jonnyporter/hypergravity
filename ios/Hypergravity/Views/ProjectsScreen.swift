@@ -1,5 +1,18 @@
 import SwiftUI
 
+struct MissingPhoneProject: View {
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var navigator: Navigator
+    let project: ProjectRow
+
+    var body: some View {
+        MissingProjectMenu(project: project, find: { navigator.open(.findProject) },
+                           check: { await appState.refreshProjects() },
+                           move: { await appState.organize(project, $0) })
+            .frame(minHeight: 44)
+    }
+}
+
 /// List of projects with sessions on the paired Mac.
 struct ProjectsScreen: View {
     @EnvironmentObject private var appState: AppState
@@ -53,7 +66,22 @@ struct ProjectsScreen: View {
         }
     }
 
+    @ViewBuilder
     private func row(_ project: ProjectRow) -> some View {
+        if project.missing {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: project.name).type(Sized.row)
+                MissingPhoneProject(project: project)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 10)
+            .overlay(alignment: .top) { Rule() }
+        } else {
+            listed(project)
+        }
+    }
+
+    private func listed(_ project: ProjectRow) -> some View {
         ProjectListRow(project: project, hasRule: true) {
             navigator.open(.project(project.path))
         }

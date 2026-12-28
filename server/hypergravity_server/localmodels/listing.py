@@ -22,14 +22,18 @@ _STATES: dict[str, ModelState] = {
 def describe(
     entry: Entry, engine: str, room: fit.Room, *, loaded: bool = False,
     helper: Helper | None = None, helps: bool | None = None,
+    helper_enabled: bool = True,
 ) -> ModelInfo:
     """`engine` is what runs it, or nothing where nothing can. `helper` is there for it, and `helps`
     says whether it does, where that is known because the model is loaded."""
     found = entry.found
     length = fit.longest(found, room) if engine else 0
     can_help = helper if engine in ("llama", "mlx") else None
-    longest = fit.length_with_helper(found, can_help.found, 0, room) if can_help else 0
-    uses_helper = bool(can_help) and (bool(longest) if helps is None else helps)
+    active_helper = can_help if helper_enabled else None
+    longest = fit.length_with_helper(found, active_helper.found, 0, room) if active_helper else 0
+    uses_helper = bool(can_help) and (
+        helps if helps is not None else (bool(longest) if helper_enabled else False)
+    )
     counted = fit.together(found, can_help.found) if can_help and uses_helper else found
     context_auto = longest or length
     fits = fit.fits(found, context_auto or fit.LEAST, room) if engine else "yes"
@@ -71,7 +75,7 @@ def describe(
         owners=list(found.owners),
         publisher=found.publisher or None,
         repo=_repo_of(found) if state == "incomplete" else None,
-        helper=_helper(found, can_help, uses_helper)
+        helper=_helper(found, can_help, uses_helper, helper_enabled)
         if engine in ("llama", "mlx") else None,
     )
 
@@ -86,9 +90,16 @@ def _context_memory(found: Found) -> list[ContextMemory]:
     return [ContextMemory(tokens=t, bytes=fit.needed(found, t)) for t in points]
 
 
-def _helper(found: Found, helper: Helper | None, is_used: bool) -> ModelHelper | None:
+def _helper(
+    found: Found, helper: Helper | None, is_used: bool, helper_enabled: bool = True
+) -> ModelHelper | None:
     if helper is not None:
-        line = words.HELPER_USED if is_used else words.HELPER_NO_ROOM
+        if is_used:
+            line = words.HELPER_USED
+        elif not helper_enabled:
+            line = words.HELPER_OFF
+        else:
+            line = words.HELPER_NO_ROOM
         state: Literal["there", "built_in"] = "there" if helper.path else "built_in"
         return ModelHelper(state=state, used=is_used, size_bytes=helper.size, line=line)
     if known := helpers.known_for(found):

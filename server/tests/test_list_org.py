@@ -214,6 +214,26 @@ def test_archived_only_pagination(client: TestClient, tmp_path: Path) -> None:
     assert custom["has_more"] is True
 
 
+def test_missing_project_can_be_archived_without_removing_work(client: TestClient, tmp_path: Path) -> None:
+    folder = tmp_path / "missing"
+    folder.mkdir()
+    sid = client.post("/api/sessions", json={"workspace_path": str(folder)}).json()["id"]
+    path = client.get("/api/projects").json()["projects"][0]["path"]
+    assert path == str(folder.resolve())
+    moved = folder.rename(tmp_path / "moved")
+    assert client.get("/api/projects").json()["projects"][0]["missing"]
+    for bad, change in [(path, {"checks": [], "archived": True}), (path + "/unknown", {"archived": True})]:
+        assert client.patch("/api/project", params={"path": bad}, json=change).status_code == 404
+    for value in (True, False):
+        response = client.patch("/api/project", params={"path": path}, json={"archived": value})
+        assert response.status_code == 200, response.text
+        assert client.get("/api/projects").json()["projects"][0]["archived"] is value
+        assert not folder.exists()
+    moved.rename(folder)
+    assert not client.get("/api/projects").json()["projects"][0]["missing"]
+    assert client.get(f"/api/sessions/{sid}").status_code == 200
+
+
 def test_patch_org_fields_and_later_validation(
     client: TestClient, tmp_path: Path
 ) -> None:

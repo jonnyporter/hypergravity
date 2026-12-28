@@ -358,6 +358,12 @@ async def _purge_session(
     return kept, note
 
 
+class MoveSteerRequest(BaseModel, extra="forbid"):
+    group: Literal["turn", "following", "paused"]
+    order: list[str]
+    target: str
+
+
 class ChangeSteerRequest(BaseModel):
     original: str
     content: str | None = None
@@ -1604,6 +1610,7 @@ def create_app(
         from .actions_api import register_actions_routes
         from .agents_api import register_agent_routes
         from .computer.api import register_computer_routes
+        from .permissions import MacFolders, register_permissions
         from .docs.api import register_docs_routes
         from .first_start import register_first_start_routes
         from .git_api import register_git_routes
@@ -1621,6 +1628,7 @@ def create_app(
         register_actions_routes(app, require_auth)
         register_agent_routes(app, require_auth, require_this_mac)
         register_computer_routes(app, require_auth)
+        register_permissions(app, require_auth, MacFolders())
         register_docs_routes(app, require_auth)
         register_first_start_routes(app, require_auth)
         register_git_routes(app, require_auth)
@@ -2059,10 +2067,14 @@ def create_app(
 
     @app.patch("/api/sessions/{session_id}/steers/{steer_id}", dependencies=all_guards)
     async def change_steer(
-        session_id: str, steer_id: str, body: ChangeSteerRequest, request: Request
+        session_id: str, steer_id: str, body: ChangeSteerRequest | MoveSteerRequest, request: Request
     ) -> dict[str, bool]:
         agent: AgentRunner = request.app.state.agent
-        if not await agent.change_steer(session_id, steer_id, body.original, body.content, body.interrupt):
+        if isinstance(body, MoveSteerRequest):
+            changed = await agent.move_steer(session_id, steer_id, body.group, body.order, body.target)
+        else:
+            changed = await agent.change_steer(session_id, steer_id, body.original, body.content, body.interrupt)
+        if not changed:
             raise HTTPException(status_code=409, detail="Could not change the queued message.")  # words: draft
         return {"changed": True}
 

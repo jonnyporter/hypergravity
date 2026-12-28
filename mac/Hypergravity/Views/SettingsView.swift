@@ -3,14 +3,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, thisMac, models, agents, voice, colors, connection, language, keyboard, computer, trackers
+    case general, permissions, thisMac, models, agents, voice, colors, connection, language, keyboard, computer, trackers
 
     static var allCases: [Self] {
         pages(for: .shared)
     }
 
     static func pages(for language: AppLanguage) -> [Self] {
-        var pages: [Self] = [.general, .thisMac, .models, .agents, .voice, .colors, .connection]
+        var pages: [Self] = [.general, .permissions, .thisMac, .models, .agents, .voice, .colors, .connection]
         if language.available.count > 1 { pages.append(.language) }
         return pages + [.keyboard, .computer, .trackers]
     }
@@ -19,6 +19,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .permissions: return Copy.Permissions.title
         case .general: return Copy.Screen.labelGeneral
         case .thisMac: return Copy.List.thisMac
         case .models: return Copy.Models.settingsName
@@ -56,6 +57,7 @@ struct SettingsView: View {
             Group {
                 switch page {
                 case .general: GeneralPage()
+                case .permissions: PermissionSettings()
                 case .thisMac: ThisMacPage()
                 case .models: ModelSettingsView()
                 case .agents: AgentsPage()
@@ -166,6 +168,19 @@ private struct GeneralPage: View {
             NotificationsSection()
             GlanceSettings()
             UpdateSettings(updates: MacUpdates.shared)
+
+            MacLabel(Copy.Slingshot.name).padding(.top, 24).padding(.bottom, 6)
+            SwitchRow(title: Copy.Slingshot.title, note: Copy.Slingshot.note, isOn: $preferences.hasSlingshot)
+            if preferences.hasSlingshot {
+                HStack {
+                    Text(Copy.Screen.labelShortcut).type(.macRow).foregroundStyle(HG.ink)
+                    Spacer()
+                    Button(Copy.Slingshot.open) { Desk.shared.onSlingshot() }.buttonStyle(.macPill(isFilled: false))
+                    KeyRecorder(choice: $preferences.slingshotKey)
+                }
+                .frame(minHeight: 46)
+                .overlay(alignment: .top) { Rule() }
+            }
 
             MacLabel(Copy.Screen.labelQuickQuestion).padding(.top, 24).padding(.bottom, 6)
             SwitchRow(
@@ -1672,6 +1687,7 @@ private struct KeyboardPage: View {
             default: break
             }
         }
+        if app.preferences.hasSlingshot { all.append((Copy.Slingshot.name, app.preferences.slingshotKey.text)) }
         if app.preferences.hasQuickQuestion {
             all.append((Copy.Screen.labelQuickQuestion, app.preferences.quickQuestionKey.text))
         }

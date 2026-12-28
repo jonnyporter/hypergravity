@@ -33,6 +33,8 @@ struct FirstMessage<More: View>: View {
     /// Comes back to the text from a page that lay on top.
     @State private var wasTyping = false
     @State private var keys = KeyWatch()
+    @State private var night = NightComposer()
+    private var tonight: Bool { NightComposer.matches(draft.prompt) }
     @State private var folders: [SuggestedFolder] = []
     @State private var starters: [FolderStarter] = []
     /// Copies and branches are only for a folder with Git.
@@ -256,6 +258,9 @@ struct FirstMessage<More: View>: View {
 
     private var box: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let notice = night.notice {
+                NoticeLine(text: notice, isProblem: night.failed) { night.notice = nil }
+            }
             if let problem = first.problem ?? picturesProblem {
                 NoticeLine(text: problem, isProblem: true) { (first.problem, picturesProblem) = (nil, nil) }
             }
@@ -419,9 +424,10 @@ struct FirstMessage<More: View>: View {
         HStack(spacing: 0) {
             VoiceMicControls(voice: draft.voice, draft: $draft.prompt, acceptsAudio: acceptsAudio, source: source)
             SendButton(label: first.isStarting ? Copy.Screen.labelStarting : worker == nil ? Copy.FirstStart.startWhenReady : Copy.Screen.labelStart,
-                       isFilled: somebody != .nobody, action: send)
+                       isFilled: somebody != .nobody, isForTonight: tonight, action: send)
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!canSend)
+                .contextMenu { Button(Copy.Night.queueForTonight, systemImage: "moon") { queueTonight() } }
+                .disabled(!canSend || night.saving)
         }
         .fixedSize()
     }
@@ -431,8 +437,21 @@ struct FirstMessage<More: View>: View {
         self.choice = choice
     }
 
-    private func send() {
+    private func queueTonight() {
         guard canSend else { return }
+        // A retry from the key warning must still go to the plan.
+        let text = NightComposer.marked(draft.prompt)
+        if draft.prompt != text { draft.prompt = text }
+        night.queue(text, project: folder, worker: worker,
+                    attached: !draft.pictures.isEmpty || draft.voice.state.attachedClip != nil,
+                    keys: keys, client: appState.apiClient) {
+            if draft.prompt == text { draft.prompt = "" }
+        }
+    }
+
+    private func send() {
+        guard canSend, !night.saving else { return }
+        if tonight { queueTonight(); return }
         if let worker, appState.isConnected {
             guard keys.maySend(draft.prompt) else { return }
             isTyping = false

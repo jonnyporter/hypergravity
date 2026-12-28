@@ -31,6 +31,8 @@ enum LaunchPolicy {
 @MainActor
 @Observable
 final class Preferences {
+    var offeredPermissions: Bool { didSet { store(offeredPermissions, "OfferedPermissions") } }
+    var awakeForPhone: Bool { didSet { store(awakeForPhone, "AwakeForPhone") } }
     var keepsAwake: Bool { didSet { store(keepsAwake, "KeepAwake") } }
     var notifications: NotificationChoice { didSet { defaults.set(notifications.rawValue, forKey: "Notifications") } }
     var showsMenuBarItem: Bool { didSet { store(showsMenuBarItem, "MenuBarItem") } }
@@ -43,6 +45,8 @@ final class Preferences {
     var hidesReachHint: Bool { didSet { store(hidesReachHint, "HidesReachHint") } }
     var hasQuickQuestion: Bool { didSet { store(hasQuickQuestion, "QuickQuestion") } }
     var quickQuestionKey: KeyChoice { didSet { storeKey() } }
+    var hasSlingshot: Bool { didSet { store(hasSlingshot, "Slingshot") } }
+    var slingshotKey: KeyChoice { didSet { defaults.set(try? JSONEncoder().encode(slingshotKey), forKey: "SlingshotKey") } }
     var listOrder: ListOrder { didSet { defaults.set(listOrder.rawValue, forKey: "ListOrder") } }
 
     /// The choices of the last new session, for the next one.
@@ -56,6 +60,12 @@ final class Preferences {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
+        #if HG_TESTING
+        offeredPermissions = true
+        #else
+        offeredPermissions = flag("OfferedPermissions", false)
+        #endif
+        awakeForPhone = flag("AwakeForPhone", false)
         keepsAwake = flag("KeepAwake", true)
         if let raw = defaults.string(forKey: "Notifications"), let choice = NotificationChoice(rawValue: raw) {
             notifications = choice
@@ -74,6 +84,9 @@ final class Preferences {
         hasQuickQuestion = flag("QuickQuestion", false)
         quickQuestionKey = defaults.data(forKey: "QuickQuestionKey")
             .flatMap { try? JSONDecoder().decode(KeyChoice.self, from: $0) } ?? .original
+        hasSlingshot = flag("Slingshot", true)
+        slingshotKey = defaults.data(forKey: "SlingshotKey")
+            .flatMap { try? JSONDecoder().decode(KeyChoice.self, from: $0) } ?? .slingshot
         listOrder = defaults.string(forKey: "ListOrder").flatMap(ListOrder.init) ?? .state
         lastFolder = defaults.string(forKey: "LastFolder")
         recentFolders = defaults.stringArray(forKey: "RecentFolders") ?? []
@@ -154,6 +167,11 @@ struct KeyChoice: Codable, Equatable, Sendable {
 
     /// Option and Space.
     static let original = KeyChoice(code: 49, modifiers: NSEvent.ModifierFlags.option.rawValue, character: " ")
+
+    /// Option, Shift and Space. With Control and Option macOS changes the keyboard's language.
+    static let slingshot = KeyChoice(
+        code: 49, modifiers: NSEvent.ModifierFlags([.option, .shift]).rawValue, character: " "
+    )
 
     var flags: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: modifiers) }
 

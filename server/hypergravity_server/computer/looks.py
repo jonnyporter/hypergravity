@@ -49,6 +49,33 @@ def find(look: Look | None, number: int | None) -> Thing | None:
     return next((thing for thing in (look or {}).get("things", []) if thing["n"] == number), None)
 
 
+_WRITTEN_INTO = ("field", "password", "textarea", "combobox", "search", "date", "slider", "stepper")
+_ONLY_READ = ("text", "heading", "image")
+
+
+def named(look: Look | None, name: str, tool: str) -> list[Thing]:
+    """The things that go by this name and can be meant by a step. More than one, when nobody can tell which."""
+
+    def plain(text: str) -> str:
+        return " ".join(text.casefold().split()).strip(" :*….")
+
+    def fits(thing: Thing) -> bool:
+        if tool == "app_write":
+            return thing["role"] in _WRITTEN_INTO
+        return thing["role"] not in _ONLY_READ
+
+    wanted, there = plain(name), (look or {}).get("things", [])
+    if not wanted:
+        return []
+    able = [thing for thing in there if fits(thing)]
+    # A text can be pressed too, where nothing else has the name.
+    for things in (able, [] if tool == "app_write" else there):
+        for is_it in (str.__eq__, str.startswith, str.__contains__):
+            if found := [thing for thing in things if is_it(plain(thing["name"]), wanted)]:
+                return found if len(found) < 2 else [t for t in found if "disabled" not in t["states"]] or found
+    return []
+
+
 def in_short(thing: Thing) -> str:
     """`e20 button "Send"`"""
     longest = _LONGEST_TEXT if thing["role"] in _READ else _LONGEST_NAME

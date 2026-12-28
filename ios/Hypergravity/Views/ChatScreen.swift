@@ -539,43 +539,52 @@ struct ChatScreen: View {
         .layoutPriority(1)
     }
 
+    private var conversationTitle: some View {
+        // Both lines together are what a finger touches, so they need no room of their own below them.
+        Button {
+            navigator.open(.project(ProjectWork.projectPath(of: chat.session)))
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                SessionHeading(title: chat.session.title, mode: chat.session.agentMode)
+                    .type(.bar)
+                    .foregroundStyle(HG.ink)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                ViewThatFits(in: .horizontal) {
+                    Text(place(appState.name(chat.session.worker)))
+                    // The box below names the model as well.
+                    Text(place(agentName))
+                }
+                .type(.label)
+                .foregroundStyle(HG.muted)
+                .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.row)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits([.isButton, .isHeader])
+        .accessibilityHint(Copy.Project.openProject)
+    }
+
     private var head: some View {
         let facts = chat.work.map(WorkFact.all) ?? []
         return VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
                 BackButton { navigator.back() }
-                // Both lines together are what a finger touches, so they need no room of their own below them.
-                Button {
-                    navigator.open(.project(ProjectWork.projectPath(of: chat.session)))
-                } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        SessionHeading(title: chat.session.title, mode: chat.session.agentMode)
-                            .type(.bar)
-                            .foregroundStyle(HG.ink)
-                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        ViewThatFits(in: .horizontal) {
-                            Text(place(appState.name(chat.session.worker)))
-                            // The box below names the model as well.
-                            Text(place(agentName))
-                        }
-                        .type(.label)
-                        .foregroundStyle(HG.muted)
-                        .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.row)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits([.isButton, .isHeader])
-                .accessibilityHint(Copy.Project.openProject)
+                if !typeSize.isAccessibilitySize || isTight { conversationTitle }
+                else { Spacer(minLength: 0) }
                 // Otherwise it is the first of the facts.
                 if facts.isEmpty { changes }
                 sessionMenu
             }
             .padding(.leading, 12)
             .padding(.trailing, Space.side)
+            .padding(.top, 4)
             .padding(.bottom, 2)
+            if typeSize.isAccessibilitySize, !isTight {
+                conversationTitle.padding(.horizontal, Space.side)
+            }
             if !facts.isEmpty, !isTight {
                 FactLine(facts: facts) { navigator.open(.page($0, of: chat)) }
                     .padding(.horizontal, Space.side)
@@ -601,7 +610,8 @@ struct ChatScreen: View {
                 .padding(.horizontal, Space.side)
             }
             if let plan = shownPlan {
-                PlanStrip(progress: plan, isSlim: true, onSplit: canSplitPlan ? splitPlan : nil, isOpen: showsPlan)
+                PlanStrip(progress: plan, isSlim: true, onSplit: canSplitPlan ? splitPlan : nil,
+                          repeatsQuestion: plan.repeats(chat.need?.question?.question), isOpen: showsPlan)
                     .id(showsPlan)
                     .padding(.horizontal, Space.side)
             }
@@ -615,6 +625,7 @@ struct ChatScreen: View {
     /// The plan while there is something to follow in it, or when somebody asked for it.
     private var shownPlan: PlanProgress? {
         guard !isTight, let plan = chat.plan, showsPlan || !plan.isDone else { return nil }
+        if plan.steps.isEmpty, plan.repeats(chat.need?.question?.question) { return nil }
         return plan
     }
 
@@ -1559,13 +1570,15 @@ private struct Conversation: View {
         }
         ForEach(Array(chat.socket.queuedSteers.enumerated()), id: \.element.id) { index, queued in
             if let worker = queued.worker { Text(verbatim: worker.chip).type(Sized.note) }
+            let place = queued.paused ? Copy.Screen.labelPausedMessage
+                    : index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)")
             QueuedMessage(
                 text: queued.content,
                 pictureCount: queued.imageDataURLs.count,
                 attachments: queued.attachments,
                 audio: queued.audioClips,
-                place: queued.paused ? Copy.Screen.labelPausedMessage
-                    : index == 0 ? Copy.Screen.labelNextInQueue : Copy.Screen.labelNumberInQueue("\(index + 1)"),
+                place: place,
+                position: QueuePosition(socket: chat.socket, item: queued, place: place),
                 isBusy: chat.socket.cancellingSteerIDs.contains(queued.id),
                 canChange: queued.canChange && queued.mode == .queue,
                 onChange: { original, content in

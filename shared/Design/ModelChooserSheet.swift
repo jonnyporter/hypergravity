@@ -204,7 +204,7 @@ struct ModelChooserSheet: View {
                             .padding(.horizontal, look.inset)
                             .padding(.top, group.id == found.first?.id ? 0 : 8)
                             ForEach(group.choices) { choice in
-                                ModelRow(choice: choice, columns: columns, look: look, spot: nil, onTake: take)
+                                ModelRow(choice: choice, columns: columns, look: look, spot: nil, owner: group.row.name, onTake: take)
                             }
                         }
                     }

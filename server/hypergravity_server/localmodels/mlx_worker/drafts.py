@@ -11,13 +11,18 @@ small helper model that was trained to guess for the large one.
 
 from __future__ import annotations
 
+from array import array
 import math
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 # The most guesses in one step. More rows than 32 cost the graphics chip too much.
 MOST = 31
 _GAP = -1
+# Minimum matching tokens required before guessing from project files (keeps wrong-first rate low).
+PROJECT_MIN_MATCH = 6
+_PROJECT_MAX_MATCH = 12
+_PROJECT_MAX_PLACES = 32
 
 
 class Lookup:
@@ -115,6 +120,147 @@ class Lookup:
         """Pictures are numbers below zero too, and no answer has any."""
         found = self._text[at : at + most]
         return found[: next((n for n, token in enumerate(found) if token < 0), most)]
+
+
+class ProjectIndex:
+    """Compact trigram index over tokenized project files, with gaps between files."""
+
+    def __init__(
+        self,
+        text: array,
+        file_of: array,
+        file_ends: list[int],
+        after: dict[tuple[int, int, int], list[int]],
+        file_count: int,
+    ) -> None:
+        self._text = text
+        self._file_of = file_of
+        self._file_ends = file_ends
+        self._after = after
+        self.file_count = file_count
+
+    @classmethod
+    def build(cls, files: Sequence[tuple[str, str]], encode: Callable[[str], list[int]]) -> ProjectIndex:
+        text = array("i")
+        file_of = array("i")
+        file_ends: list[int] = []
+        after: dict[tuple[int, int, int], list[int]] = {}
+
+        for file_id, (_, body) in enumerate(files):
+            tokens = encode(body)
+            if tokens and text:
+                text.append(_GAP)
+                file_of.append(_GAP)
+            start = len(text)
+            if tokens:
+                text.extend(tokens)
+                file_of.extend([file_id] * len(tokens))
+            stop = len(text)
+            file_ends.append(stop)
+            for end in range(start + 3, stop):
+                key = (text[end - 3], text[end - 2], text[end - 1])
+                places = after.setdefault(key, [])
+                if len(places) < _PROJECT_MAX_PLACES:
+                    places.append(end)
+
+        return cls(text, file_of, file_ends, after, len(files))
+
+    def __len__(self) -> int:
+        return len(self._text)
+
+    def matcher(self, *, min_match: int = PROJECT_MIN_MATCH, max_match: int = _PROJECT_MAX_MATCH) -> ProjectMatcher:
+        return ProjectMatcher(self, min_match=min_match, max_match=max_match)
+
+
+class ProjectMatcher:
+    """Finds strict matches (6 to 12 tokens) in a `ProjectIndex`, favoring the last-used file."""
+
+    def __init__(
+        self, index: ProjectIndex, *, min_match: int = PROJECT_MIN_MATCH, max_match: int = _PROJECT_MAX_MATCH
+    ) -> None:
+        self._index = index
+        self._min_match = max(3, min_match)
+        self._max_match = max(self._min_match, max_match)
+        self._said: list[int] = []
+        self._last_used: list[int] = [0] * index.file_count
+        self._cursor: list[int] = [-1] * index.file_count
+        self._tick = 0
+        self._last_hit: tuple[int, int] = (-1, -1)
+
+    def begin(self, before: Sequence[int]) -> None:
+        self._said = list(before[-32:])
+        self._last_hit = (-1, -1)
+
+    def said(self, tokens: Sequence[int]) -> None:
+        self._said.extend(tokens)
+        if len(self._said) > 128:
+            del self._said[:-64]
+
+    def mark_hit(self, right: int) -> None:
+        file_id, pos = self._last_hit
+        if right > 0 and 0 <= file_id < len(self._last_used):
+            self._tick += 1
+            self._last_used[file_id] = self._tick
+            self._cursor[file_id] = pos + right + 1
+
+    def guess(self, most: int) -> tuple[list[int], int]:
+        said = self._said
+        min_match = self._min_match
+        if most <= 0 or len(said) < min_match:
+            self._last_hit = (-1, -1)
+            return [], 0
+        index = self._index
+        places = index._after.get((said[-3], said[-2], said[-1]))
+        if not places:
+            self._last_hit = (-1, -1)
+            return [], 0
+
+        text = index._text
+        file_of = index._file_of
+        last_used = self._last_used
+        cursor = self._cursor
+        max_len = min(self._max_match, len(said))
+
+        best_at = -1
+        best_len = 0
+        best_rec = -1
+        best_file = -1
+        best_cur = False
+
+        for at in places:
+            fid = file_of[at]
+            rec = last_used[fid]
+            is_cur = at == cursor[fid]
+            if best_len:
+                can_tie = rec > best_rec or (rec == best_rec and is_cur and not best_cur)
+                can_beat = best_len < max_len and at > best_len and text[at - 1 - best_len] == said[-1 - best_len]
+                if not can_beat and not can_tie:
+                    continue
+                if not can_beat and (at < best_len or text[at - best_len] != said[-best_len]):
+                    continue
+            elif at < min_match or text[at - min_match] != said[-min_match]:
+                continue
+
+            length = 3
+            while length < max_len and at > length and text[at - 1 - length] == said[-1 - length]:
+                length += 1
+            if length < min_match:
+                continue
+            if length > best_len or (
+                length == best_len and (rec > best_rec or (rec == best_rec and is_cur and not best_cur))
+            ):
+                best_at = at
+                best_len = length
+                best_rec = rec
+                best_file = fid
+                best_cur = is_cur
+
+        if best_at < 0:
+            self._last_hit = (-1, -1)
+            return [], 0
+        self._last_hit = (best_file, best_at)
+        stop = min(best_at + most, index._file_ends[best_file])
+        return list(text[best_at:stop]), best_len
 
 
 # --- What is worth it --------------------------------------------------------------------------
@@ -253,15 +399,29 @@ class Guesser:
     # The longest pause of the helper, in steps, where it does not pay.
     _PAUSE = 32
 
-    def __init__(self, lookup: Lookup, costs: Costs, helper_most: int = 0, *, on: bool = True) -> None:
+    def __init__(
+        self,
+        lookup: Lookup,
+        costs: Costs,
+        helper_most: int = 0,
+        *,
+        on: bool = True,
+        project: ProjectMatcher | None = None,
+    ) -> None:
         self.lookup, self.costs, self._on = lookup, costs, on
+        self.project = project
         self._helper_most = helper_most
-        self._luck = {"helper": Luck(0.85), "text": Luck(0.85)}
+        self._luck = {"helper": Luck(0.85), "text": Luck(0.85), "project": Luck(0.85)}
         # Steps without the helper that are still to come, how many it will be the next time, and
         # whether it has been tried since.
         # For the mixture, even a short unsuccessful probe costs more than two singles.
         self._first_pause = 8 if costs.mixture else 2
         self._rest, self._pause, self._tried = 0, self._first_pause, False
+
+    def said(self, tokens: Sequence[int]) -> None:
+        self.lookup.said(tokens)
+        if self.project is not None:
+            self.project.said(tokens)
 
     def plan(self, room: int, sure: Sequence[int] = ()) -> Plan:
         """`room` is how many tokens may still be written after the next one, and `sure` are those
@@ -284,7 +444,14 @@ class Guesser:
             signs = (_agreeing(length),) * len(found)
             count, speed = self._most_worth("text", signs)
             if speed > best_speed:
-                best = Plan("text", tuple(found[:count]), count, signs[:count])
+                best, best_speed = Plan("text", tuple(found[:count]), count, signs[:count]), speed
+        if self.project is not None:
+            found, length = self.project.guess(min(MOST, room))
+            if found:
+                signs = (_agreeing(length),) * len(found)
+                count, speed = self._most_worth("project", signs)
+                if speed > best_speed:
+                    best, best_speed = Plan("project", tuple(found[:count]), count, signs[:count]), speed
         return best
 
     def _helper(self, room: int) -> tuple[Plan, float]:
@@ -302,8 +469,13 @@ class Guesser:
         """Only a few widths need compiling. A short match buys one guess, a longer one buys more."""
         if room <= 0:
             return NOTHING
+        source = "text"
         found, length = self.lookup.guess(min(7, room)) if self._on else ([], 0)
         fixed = list(sure[:room])
+        if not found and not fixed and self._on and self.project is not None:
+            found, length = self.project.guess(min(7, room))
+            if found:
+                source = "project"
         if found[: len(fixed)] != fixed:
             found = fixed
         if not found or length < 2 and not fixed:
@@ -319,7 +491,7 @@ class Guesser:
             rate = expected / self.costs.of(rows)
             if rate > speed:
                 count, speed = rows - 1, rate
-        return Plan("sure" if fixed else "text", tuple(found[:count]), count) if count else NOTHING
+        return Plan("sure" if fixed else source, tuple(found[:count]), count) if count else NOTHING
 
     def _resting(self) -> bool:
         """The helper does not pay just now. It is tried again after a pause, because the text may have
@@ -350,6 +522,8 @@ class Guesser:
     def learn(self, plan: Plan, right: int, seconds: float) -> None:
         if plan.signs:
             self._luck[plan.source].learn(plan.signs, right)
+        if plan.source == "project" and self.project is not None:
+            self.project.mark_hit(right)
         if plan.source == "helper":
             self._tried = True
             if right > 1:

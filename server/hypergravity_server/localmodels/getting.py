@@ -60,6 +60,7 @@ class Getting:
         self.downloads.arrived = self._arrived
         self.downloads.needed = self._needed
         self._look = look
+        self.helper_arrived: Callable[[str], Awaitable[None]] | None = None
 
     async def start(self) -> None:
         await self.downloads.start()
@@ -184,8 +185,10 @@ class Getting:
             return None
 
     def _missing_helper(self, variant: Variant, room: fit.Room) -> helpers.Known | Variant | None:
-        """The helper of a model on offer, when it is of use on this Mac and not there yet. First
-        the one that we have measured, then the one that its maker has put beside it."""
+        """The helper of a model on offer, when opted in, of use on this Mac, and not there yet.
+        First the one that we have measured, then the one that its maker has put beside it."""
+        if not self.library.settings.get("use_helper_models", False):
+            return None
         coming = helpers.known_for(variant.found, variant.repo) or variant.helper
         if coming is None or self.library.helper_for(variant.found, variant.repo):
             return None
@@ -206,6 +209,8 @@ class Getting:
         """The name of the model that a download has become."""
         await self._look()
         if download.helper_of:
+            if self.helper_arrived is not None:
+                await self.helper_arrived(download.helper_of)
             return download.helper_of
         folder = Path(download.folder)
         here = [e for e in self.library.entries() if _is_in(e.found.path, folder)]

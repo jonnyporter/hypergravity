@@ -133,6 +133,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         ])
         add(to: bar, Copy.Screen.labelFile, [
             command(.newSession), command(.openFolder), command(.ownWindow),
+            item(Copy.Slingshot.title, #selector(slingshot)),
             .separator(),
             command(.save),
             .separator(),
@@ -334,6 +335,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     @objc private func settings() { desk.openSettings() }
+    @objc private func slingshot() { desk.onSlingshot() }
     @objc private func mainWindow() { desk.openMain() }
 
     @objc private func run(_ item: NSMenuItem) {

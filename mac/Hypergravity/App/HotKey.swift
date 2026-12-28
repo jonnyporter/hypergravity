@@ -9,8 +9,15 @@ final class HotKey {
     private var handler: EventHandlerRef?
     private var key: KeyChoice?
     private let action: () -> Void
+    /// Every key hears of all of them, so each has a number of its own.
+    private let number: UInt32
+    private static var last: UInt32 = 0
 
-    init(_ action: @escaping () -> Void) { self.action = action }
+    init(_ action: @escaping () -> Void) {
+        self.action = action
+        Self.last += 1
+        number = Self.last
+    }
 
     /// `nil` takes it away. Says whether the key is free.
     @discardableResult
@@ -21,7 +28,7 @@ final class HotKey {
         key = nil
         guard let new else { return true }
         listen()
-        let id = EventHotKeyID(signature: 0x4859_5052, id: 1)
+        let id = EventHotKeyID(signature: 0x4859_5052, id: number)
         let status = RegisterEventHotKey(UInt32(new.code), Self.carbon(new.flags), id, GetApplicationEventTarget(), 0, &reference)
         if status == noErr { key = new }
         return status == noErr
@@ -31,11 +38,17 @@ final class HotKey {
         guard handler == nil else { return }
         var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let me = Unmanaged.passUnretained(self).toOpaque()
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, context in
-            guard let context else { return OSStatus(eventNotHandledErr) }
-            let key = Unmanaged<HotKey>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated { key.action() }
-            return noErr
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
+            var id = EventHotKeyID()
+            guard let context, GetEventParameter(
+                event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id
+            ) == noErr else { return OSStatus(eventNotHandledErr) }
+            let key = Unmanaged<HotKey>.fromOpaque(context).takeUnretainedValue(), number = id.id
+            return MainActor.assumeIsolated {
+                guard key.number == number else { return OSStatus(eventNotHandledErr) }
+                key.action()
+                return noErr
+            }
         }, 1, &type, me, &handler)
     }
 

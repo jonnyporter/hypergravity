@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import mlx.core as mx
 
-from . import experts, mixture, muse
+from . import experts, mixture, muse, pair
 from .drafts import Costs
 from .helper import Helper
 from .long import Long
@@ -44,8 +44,15 @@ class Machine:
         holder = next(part for part in (self.words, self.words.get("model"), self.words.get("backbone")) if part and "layers" in part)
         self.watch = Watch(holder["layers"])
         self._quick = muse.QuickMuse(holder) if muse.fits(holder) else None
+        self._pair_model: Any = None
         if self._quick:
             self.words.model = self._quick
+        elif pair.fits_qwen35(holder):
+            self._pair_model = pair.PairQwen(holder)
+            self.words.model = self._pair_model
+        elif pair.fits_gemma4(holder):
+            self._pair_model = pair.PairGemma4(holder)
+            self.words.model = self._pair_model
         self._length = length
         # The same for a few tokens at once, and for the experts when a long text is read.
         self._few = mixture.QuickMixture(self.words) if mixture.fits(self.words) else None
@@ -116,7 +123,10 @@ class Machine:
             # The graphics chip does it alone from now on.
             print(f"without the Neural Engine: {why}", file=sys.stderr, flush=True)
             state.return_to(place)
-            self._quick.pair = None
+            if self._quick:
+                self._quick.pair = None
+            if self._pair_model:
+                self._pair_model.pair = None
             return self._read_piece(state, tokens, told, is_last)
         except BaseException:
             state.return_to(place)
@@ -165,8 +175,9 @@ class Machine:
 
     def rest(self) -> None:
         """Gives back the memory that only makes things quicker, until somebody wants something."""
-        if self._quick and self._quick.pair:
-            self._quick.pair.rest()
+        for runner in (self._quick, self._pair_model):
+            if runner and runner.pair:
+                runner.pair.rest()
         mx.clear_cache()
 
     def write(self, state: State, first: mx.array, how: How) -> Writer:
@@ -187,6 +198,8 @@ class Machine:
             given["logits_to_keep"] = 1
         if self._quick:
             self._quick.last_only = last_only
+        elif self._pair_model:
+            self._pair_model.last_only = last_only
         return self.words(tokens, cache=state.caches, **given).logits
 
 

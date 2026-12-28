@@ -8,6 +8,8 @@ import Observation
 final class AppModel {
     let supervisor: HelperSupervisor
     let preferences: Preferences
+    @ObservationIgnored lazy var permissions = makePermissionGuide()
+    private var permissionTask: Task<Void, Never>?
     let keepAwake = KeepAwake()
     private(set) var night: NightOverviewResponse?
     private(set) var supportsWeek = true
@@ -160,7 +162,9 @@ final class AppModel {
     var canUndoList: Bool { listUndo.isActive && !listUndo.isUndoing }
     private(set) var settings: HelperSettings?
     /// Every phone that may come in, connected or not.
-    private(set) var phones: [PairedPhone] = []
+    private(set) var phones: [PairedPhone] = [] {
+        didSet { updateKeepAwake() }
+    }
     private(set) var updatingPhoneTerminalIDs: Set<String> = []
     private(set) var phoneTerminalProblem: String?
     /// After the update to version 3, until a phone is paired. The old key of a phone opens nothing any
@@ -428,6 +432,21 @@ final class AppModel {
         if supervisor.running == nil { supervisor.start() }
         launchList = launchStore.read(serverID: supervisor.readSettings()?.serverID)
         returning = launchList != nil
+        permissionTask = Task { [weak self] in
+            var reported: Int?
+            while !Task.isCancelled {
+                if let self, self.isConnected {
+                    if reported != self.connectionGeneration {
+                        reported = self.connectionGeneration
+                        await self.permissions.refresh()
+                    }
+                    if self.preferences.awakeForPhone { await self.lookForPhones() }
+                } else {
+                    reported = nil
+                }
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
         activityTask = Task { [weak self] in
             while !Task.isCancelled, let delay = await self?.readActivity() {
                 try? await Task.sleep(for: delay)
@@ -453,6 +472,8 @@ final class AppModel {
     }
 
     func stop() async {
+        permissionTask?.cancel()
+        permissions.cancel()
         activityTask?.cancel()
         loop?.cancel()
         wake?.finish()
@@ -876,10 +897,15 @@ final class AppModel {
         }
     }
 
+    var reachableWhilePaired: Bool {
+        isConnected && preferences.awakeForPhone && phones.contains { $0.kind == .phone }
+    }
+
     func updateKeepAwake() {
         // One that waits for you does nothing meanwhile, so the Mac may sleep.
-        guard preferences.keepsAwake && isConnected else { keepAwake.update(false); return }
-        keepAwake.update(sessions.contains { $0.isActive && !$0.isWaiting }, night: night)
+        guard isConnected else { keepAwake.update(false); return }
+        let working = preferences.keepsAwake && sessions.contains { $0.isActive && !$0.isWaiting }
+        keepAwake.update(working || reachableWhilePaired, night: preferences.keepsAwake ? night : nil)
     }
 
     func setNotificationPermission(_ permission: NotificationPermission) {
@@ -1641,6 +1667,7 @@ final class AppModel {
                 sessionID: sessionID,
                 shown: shown,
                 agent: worker.agentID,
+                model: worker.chosenAgentModel,
                 clean: true
             ) {
                 conversation.socket.take(updated)
@@ -2487,7 +2514,10 @@ final class AppModel {
     /// Starts a session and sends its first message. `nil` when it did not work, with the
     /// reason in `problem`.
     /// - Parameter isQuick: a quick question leaves the choices for the next session alone.
-    func startSession(_ new: NewSession, isQuick: Bool = false, audio: AudioPayload? = nil) async -> String? {
+    /// - Parameter before: comes right before the first message goes out.
+    func startSession(
+        _ new: NewSession, isQuick: Bool = false, audio: AudioPayload? = nil, before: ((String) async -> Void)? = nil
+    ) async -> String? {
         problem = nil
         guard let client, isConnected else {
             problem = Copy.Screen.labelHypergravityIsStillStartingTryAgainIn
@@ -2529,6 +2559,7 @@ final class AppModel {
             if !isQuick { preferences.lastMode = preferences.lastMode.remembered(after: start.mode, in: start.path) }
             savedCount += 1
             replace(session)
+            await before?(session.id)
             if let conversation = conversation(session.id) {
                 hold(conversation)
                 conversation.draft = new.text
@@ -2544,6 +2575,15 @@ final class AppModel {
         } catch {
             say(error)
             return nil
+        }
+    }
+
+    /// Hands the Mac over to a session, with the app that the person has in front. `nil` takes it back.
+    @discardableResult
+    func takeOver(_ id: String, from front: String?) -> Task<Void, Never>? {
+        guard let client else { return nil }
+        return Task {
+            do { try await client.takeOver(id, front: front) } catch { if front != nil { say(error) } }
         }
     }
 
@@ -3366,6 +3406,18 @@ final class AppModel {
             statusLoadedContext = nil
             reading = nil
             refresh(all: true)
+        } else if change.useHelperModels != nil {
+            refresh(all: true)
+        }
+    }
+
+    /// Opts in or out of helper models, and starts fetching the helper if turning on for a model whose helper is missing.
+    func setHelperModels(enabled: Bool, for modelID: String) async {
+        guard let work = modelsWork else { return }
+        await changeModelSettings(ModelSettingsChange(useHelperModels: enabled))
+        guard enabled, work.settings?.useHelperModels == true else { return }
+        if let row = work.rows.first(where: { $0.id == modelID }), row.helper?.state == .missing {
+            await performModelOffer(.getHelper(modelID: modelID))
         }
     }
 
@@ -3466,7 +3518,7 @@ final class AppModel {
         }
     }
 
-    private func say(_ error: Error) {
+    func say(_ error: Error) {
         guard !error.isCancellation, (error as? APIError)?.statusCode != 507 else { return }
         deleteKeptNotice = nil
         if case let APIError.serverError(_, message)? = error as? APIError, !message.isEmpty {

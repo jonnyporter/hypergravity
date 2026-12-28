@@ -214,6 +214,7 @@ class TurnWorker(WorkerChoice):
 
 
 class QueuedSteer(BaseModel):
+    queue_group: Literal["turn", "following", "paused"] | None = None
     worker: TurnWorker | None = None
     can_change: bool = True
     # A Stop came before it was sent. It waits until a person sends it, and is never sent by itself.

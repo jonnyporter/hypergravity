@@ -1115,9 +1115,9 @@ enum Copy {
 
         // words: draft
         /// Where: section heading and button in Settings, Agents. Longest: 24.
-        static var customACPHeading: String { tr("Agents.customACPHeading", "Custom ACP agents") }
+        static var customACPHeading: String { tr("Agents.customACPHeading", "Run an agent program") }
         // words: draft
-        static var addACP: String { tr("Agents.addACP", "Add ACP agent") }
+        static var addACP: String { tr("Agents.addACP", "Add agent program") }
         // words: draft
         /// Where: note in the Add ACP agent sheet. Longest: 90.
         static var acpProbeNote: String { tr("Agents.acpProbeNote", "Hypergravity runs the program once to verify ACP version 1 before saving it.") }
@@ -1126,9 +1126,9 @@ enum Copy {
 
         // words: draft
         /// Where: section heading and button in Settings, Agents. Longest: 24.
-        static var customEndpointsHeading: String { tr("Agents.customEndpointsHeading", "Custom endpoints") }
+        static var customEndpointsHeading: String { tr("Agents.customEndpointsHeading", "Models by web address") }
         // words: draft
-        static var addEndpoint: String { tr("Agents.addEndpoint", "Add endpoint") }
+        static var addEndpoint: String { tr("Agents.addEndpoint", "Add model address") }
         // words: draft
         /// Where: standing text on an endpoint row. Longest: 24.
         static var endpointKeySaved: String { tr("Agents.endpointKeySaved", "Custom, key saved") }
@@ -1208,7 +1208,7 @@ enum Copy {
         // words: draft
         static var pickerAgents: String { tr("Agents.pickerAgents", "Agents") }
         // words: draft
-        static var pickerEndpoints: String { tr("Agents.pickerEndpoints", "Custom endpoints") }
+        static var pickerEndpoints: String { tr("Agents.pickerEndpoints", "Models by web address") }
         // words: draft
         static var pickerNoMatch: String { tr("Agents.pickerNoMatch", "No matching agents or models.") }
 
@@ -2364,6 +2364,15 @@ enum Copy {
         // words: draft
         /// Where: one sentence under the heading explaining what a helper model does. Longest: 120.
         static var helperNote: String { tr("Models.helperNote", "A small second model guesses the next words ahead so replies arrive faster. Answers stay the same.") }
+        // words: draft
+        /// Where: switch label inside the helper model section on a model's page. Longest: 24.
+        static var useHelperModel: String { tr("Models.useHelperModel", "Use helper model") }
+        // words: draft
+        /// Where: switch label in Model Settings to opt in to helper models. Longest: 24.
+        static var useHelperModels: String { tr("Models.useHelperModels", "Use helper models") }
+        // words: draft
+        /// Where: note under the opt-in switch in Model Settings. Longest: 140.
+        static var useHelperModelsNote: String { tr("Models.useHelperModelsNote", "Download and run small helper models alongside compatible models for faster replies. Answers stay the same.") }
 
         // MARK: Trash
 
@@ -2587,6 +2596,9 @@ enum Copy {
     // MARK: - The project page
 
     enum Project {
+        static var missingFolder: String { tr("Project.missingFolder", "Folder not found") } // words: draft
+        static var findFolder: String { tr("Project.findFolder", "Find folder") } // words: draft
+        static var archiveMissing: String { tr("Project.archiveMissing", "Remove from list and keep sessions") } // words: draft
         static var chooseIcon: String { tr("Project.chooseIcon", "Choose project image") } // words: draft
         static var removeIcon: String { tr("Project.removeIcon", "Remove project image") } // words: draft
         static var badIcon: String { tr("Project.badIcon", "Choose a PNG or JPEG up to 256 KB and 2,048 pixels per side.") } // words: draft
@@ -5382,6 +5394,19 @@ enum Copy {
     }
 
     // MARK: - Work in other apps
+
+    enum Slingshot {
+        // words: draft
+        static var name: String { tr("Slingshot.name", "Slingshot") }
+        static var title: String { tr("Slingshot.title", "Take over my Mac") }
+        static var note: String { tr("Slingshot.note", "Say what to do from any app. An agent does it on your screen. Move the mouse to take back control.") }
+        static var open: String { tr("Slingshot.open", "Open") }
+        static var ask: String { tr("Slingshot.ask", "What should I do on your Mac?") }
+        static var askMore: String { tr("Slingshot.askMore", "What next?") }
+        static var start: String { tr("Slingshot.start", "Start") }
+        static var thinking: String { tr("Slingshot.thinking", "Thinking") }
+        static var takeBack: String { tr("Slingshot.takeBack", "Move the mouse to take over. Esc stops.") }
+    }
 
     enum Computer {
         // words: draft
@@ -12055,5 +12080,59 @@ extension Copy {
         }
         /// Where: said by VoiceOver for the name of a project below the box.
         static func work(in folder: String) -> String { tr("StartPage.workIn", "Work in {1}", folder) }  // words: draft
+    }
+}
+
+extension Copy {
+    enum Permissions {
+        static var desktop: String { tr("Permissions.desktop", "Desktop") } // words: draft
+        static var documents: String { tr("Permissions.documents", "Documents") } // words: draft
+        static var downloads: String { tr("Permissions.downloads", "Downloads") } // words: draft
+        static var drives: String { tr("Permissions.drives", "Connected drives") } // words: draft
+        static var accessibility: String { tr("Permissions.accessibility", "Accessibility") } // words: draft
+        static var screen: String { tr("Permissions.screen", "Screen Recording") } // words: draft
+        static var network: String { tr("Permissions.network", "Local network") } // words: draft
+        static var login: String { tr("Permissions.login", "Open at login") } // words: draft
+        static var awake: String { tr("Permissions.awake", "Stay awake on power") } // words: draft
+        static var notifications: String { tr("Permissions.notifications", "Notifications") } // words: draft
+        static var microphone: String { tr("Permissions.microphone", "Microphone") } // words: draft
+        static var speech: String { tr("Permissions.speech", "Speech recognition") } // words: draft
+        static var disk: String { tr("Permissions.disk", "Full Disk Access") } // words: draft
+        static var files: String { tr("Permissions.files", "Your files") } // words: draft
+        static var filesNote: String { tr("Permissions.filesNote", "Let agents use files on your Desktop, in Documents and Downloads, and on connected drives.") } // words: draft
+        static var allow: String { tr("Permissions.allow", "Allow") } // words: draft
+        static var apps: String { tr("Permissions.apps", "Work in your apps") } // words: draft
+        static var appsNote: String { tr("Permissions.appsNote", "Turn on Accessibility for Hypergravity Hands so agents can click and type.") } // words: draft
+        static var settings: String { tr("Permissions.settings", "Open Settings") } // words: draft
+        static var windows: String { tr("Permissions.windows", "See your apps") } // words: draft
+        static var windowsNote: String { tr("Permissions.windowsNote", "Turn on Screen Recording for Hypergravity Hands so agents can see windows.") } // words: draft
+        static var reach: String { tr("Permissions.reach", "Reach this Mac") } // words: draft
+        static var reachNote: String { tr("Permissions.reachNote", "Let your phone find this Mac on the same network.") } // words: draft
+        static var loginNote: String { tr("Permissions.loginNote", "Open Hypergravity when you log in so your phone can reach this Mac.") } // words: draft
+        static var turnOn: String { tr("Permissions.turnOn", "Turn on") } // words: draft
+        static var reachable: String { tr("Permissions.reachable", "Stay reachable") } // words: draft
+        static var awakeNote: String { tr("Permissions.awakeNote", "While a phone is paired, keep this Mac awake when plugged in, even if the screen goes dark.") } // words: draft
+        static var keep: String { tr("Permissions.keep", "Keep awake") } // words: draft
+        static var alerts: String { tr("Permissions.alerts", "When work needs you") } // words: draft
+        static var alertsNote: String { tr("Permissions.alertsNote", "Get a notification when an agent needs your answer.") } // words: draft
+        static var talk: String { tr("Permissions.talk", "Talk to Hypergravity") } // words: draft
+        static var voiceNote: String { tr("Permissions.voiceNote", "Use the microphone and speech recognition to dictate messages.") } // words: draft
+        static var diskNote: String { tr("Permissions.diskNote", "Can stop prompts for other apps’ data and lets agents read mail and messages.") } // words: draft
+        static func more(_ v0: String, _ v1: String) -> String { tr("Permissions.more", "Your Mac still needs {1} and {2} more.", v0, v1) } // words: draft
+        static func missing(_ v0: String) -> String { tr("Permissions.missing", "Your Mac still needs {1}.", v0) } // words: draft
+        static var allowed: String { tr("Permissions.allowed", "Allowed") } // words: draft
+        static var notAllowed: String { tr("Permissions.notAllowed", "Not allowed") } // words: draft
+        static var turnOff: String { tr("Permissions.turnOff", "Turn off") } // words: draft
+        static var turnOffNote: String { tr("Permissions.turnOffNote", "Turn off staying awake for a paired phone") } // words: draft
+        static func allowItem(_ v0: String) -> String { tr("Permissions.allowItem", "Allow {1}", v0) } // words: draft
+        static var app: String { tr("Permissions.app", "Hypergravity") } // words: draft
+        static var hands: String { tr("Permissions.hands", "Hypergravity Hands") } // words: draft
+        static var close: String { tr("Permissions.close", "Close") } // words: draft
+        static func switchOn(_ v0: String) -> String { tr("Permissions.switchOn", "Switch on {1} in the window that opened. This goes on by itself.", v0) } // words: draft
+        static func left(_ v0: String) -> String { tr("Permissions.left", "{1} left", v0) } // words: draft
+        static var title: String { tr("Permissions.title", "Permissions") } // words: draft
+        static var begin: String { tr("Permissions.begin", "Begin") } // words: draft
+        static var reopen: String { tr("Permissions.reopen", "Open again") } // words: draft
+        static var skip: String { tr("Permissions.skip", "Not now") } // words: draft
     }
 }

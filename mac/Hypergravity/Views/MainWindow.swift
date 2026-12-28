@@ -89,6 +89,16 @@ struct MainWindow: View {
             }
         }
         .background { if !window.isSingle { RulesWatcher() } }
+        .onChange(of: app.isConnected, initial: true) { _, connected in
+            guard connected, !window.isSingle, !app.preferences.offeredPermissions else { return }
+            window.offersPermissions = true
+        }
+        .sheet(isPresented: Binding(get: { window.offersPermissions }, set: { shown in
+            if !shown { app.preferences.offeredPermissions = true }
+            window.offersPermissions = shown
+        })) {
+            MacPermissionSheet(guide: app.permissions) { window.offersPermissions = false }
+        }
         .windowLife()
         .macLook()
         .opensFiles(window.door)

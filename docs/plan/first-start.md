@@ -1,6 +1,6 @@
 # The first minute, and every new session after it
 
-What happens between opening Hypergravity and the first message, on the Mac and on the iPhone, for somebody who only knows ChatGPT in a browser and for somebody with five agents and thirty projects. It is the same screen for both. There is no simple mode, no tour and no question before the first word. It builds on [agents.md](agents.md), [models.md](models.md), [modes.md](modes.md) and [voice.md](../voice.md).
+What happens between opening Hypergravity and the first message, on the Mac and on the iPhone, for somebody who only knows ChatGPT in a browser and for somebody with five agents and thirty projects. It is the same screen for both. A skippable [permissions sheet](permissions.md) comes first, once. It builds on [agents.md](agents.md), [models.md](models.md), [modes.md](modes.md) and [voice.md](../voice.md).
 
 ## 1. The rule
 
@@ -126,7 +126,7 @@ Another program may already listen on Hypergravity's port. While nothing is pair
 +-----------------------------------+
 ```
 
-- The box stands above the keyboard, and the keyboard is up. There is no page of settings before the first word.
+- The box stands above the keyboard, and the keyboard is up. The optional permissions sheet follows pairing.
 - With the largest type, and on a phone that lies on its side, the page scrolls as a whole. The box comes first there, as on the Mac.
 - Three chips: how freely, who, where. Each opens a sheet, and closing it leads back to the text.
 - While nobody can work, the same short choice as on the Mac stands above the box. A program that can only be signed in to on the Mac says so in its row: "With Claude Code, sign in on your Mac".
@@ -216,9 +216,9 @@ Every control on the Mac can be reached and used with the keyboard. What stands 
 
 ### Before macOS and iOS ask on their own
 
-Half a sentence stands beside the control that makes the system ask, never earlier:
+Outside the [permissions sheet](permissions.md), half a sentence stands beside the control that makes the system ask, never earlier:
 
-- **Folders in Desktop, Documents and Downloads**: never looked into at launch. The half sentence stands where a folder is chosen.
+- **Folders in Desktop, Documents and Downloads**: never checked before the first request. The half sentence stands where a folder is chosen.
 - **Other drives and network drives**: not looked into unless somebody added a folder there. The half sentence stands beside `Add folder` on This Mac.
 - **The local network, Mac**: the helper shows itself on the network only once an iPhone is paired or being paired.
 - **Login items**: never without a click.
@@ -273,7 +273,7 @@ Half a sentence stands beside the control that makes the system ask, never earli
 - **A simple mode.** Two apps to learn instead of one, and nobody knows when to change over.
 - **Starting by itself after a click on a starting point.** Whoever tries one out wants to see first what will be sent.
 - **A folder in Documents.** It would be easier to find, and macOS would ask for access before the first word was answered.
-- **Reading Desktop, Documents, Downloads or other drives at launch.** The same question from macOS, and nobody would know why.
+- **Checking an unrequested folder at launch.** Only recheck folders already requested through the permissions sheet.
 - **A starting point that changes the stop.** The page would become stricter or freer without anybody having said so.
 
 ## 11. What is not certain

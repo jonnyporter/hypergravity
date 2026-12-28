@@ -21,6 +21,7 @@ enum Route: Hashable {
     case imports
     case tip
     case projects
+    case findProject
     case project(String)
     case projectPiece(path: String, pieceID: String)
     case projectCheckpoint(path: String, checkpoint: ProjectCheckpoint)
