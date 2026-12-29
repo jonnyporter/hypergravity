@@ -5,8 +5,8 @@ enum ScreenWords {
     static var direct: String { tr("MacCheck.direct", "Touch") }
     static var trackpad: String { tr("MacCheck.trackpad", "Trackpad") }
     static var padHelp: String { tr("MacCheck.padHelp", "Swipe to aim. Tap to click. Hold for a right-click or drag. Scroll with two fingers.") }
-    static var viewOnly: String { tr("MacCheck.viewOnly", "View only. For control, choose See and control for this phone in Hypergravity’s Connection settings on the Mac.") }
-    static var controlReady: String { tr("MacCheck.controlReady", "Control uses your Mac’s pointer and keyboard. Confirm on this phone each time. Tap Stop to disconnect.") }
+    static var viewOnly: String { tr("MacCheck.viewOnly", "View only. On your computer, open Settings in Hypergravity. Under Connection, choose See and control for this phone.") }
+    static var controlReady: String { tr("MacCheck.controlReady", "Use your computer’s pointer and keyboard from this phone. Confirm each time. Tap Stop to disconnect.") }
     static var checking: String { tr("MacCheck.checking", "Checking the computer…") }
     static var preparing: String { tr("MacCheck.preparing", "Setting up…") }
     static var verifying: String { tr("MacCheck.verifying", "Confirm it’s you on this phone.") }
@@ -31,7 +31,7 @@ enum ScreenWords {
     static var saved: String { tr("MacCheck.saved", "This computer remembers your choice. You can turn it off here.") }
     static var allowScreen: String { tr("MacCheck.allowScreen", "Allow Screen Recording") }
     static var allowInput: String { tr("MacCheck.allowInput", "Allow Accessibility") }
-    static var record: String { tr("MacCheck.record", "Allow Screen Recording for Hypergravity Hands on the computer. macOS may ask again each month.") }
+    static var record: String { tr("MacCheck.record", "Allow screen recording for Hypergravity Hands on your computer.") }
     static var access: String { tr("MacCheck.access", "Allow Accessibility for Hypergravity Hands on the computer to use the keyboard and pointer.") }
     static var settings: String { tr("MacCheck.settings", "Computer screen") }
     static var off: String { tr("MacCheck.off", "Off") }
@@ -55,7 +55,7 @@ enum ScreenWords {
     static var available: String { tr("MacCheck.available", "You can still read conversations, answer questions and start work.") }
     static var unlocked: String { tr("MacCheck.unlocked", "The computer is unlocked.") }
     static var unknown: String { tr("MacCheck.unknown", "Can’t tell whether the computer is locked. Check again before viewing.") }
-    static var question: String { tr("MacCheck.question", "macOS may be waiting for an answer.") }
+    static var question: String { tr("MacCheck.question", "Your computer may be waiting for an answer.") }
     static var battery: String { tr("MacCheck.battery", "Running on battery.") }
     static var shut: String { tr("MacCheck.shut", "The lid is closed.") }
     static var low: String { tr("MacCheck.low", "Disk nearly full. Less than 5 GB left.") }

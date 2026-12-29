@@ -1055,7 +1055,7 @@ class Desk:
         if by == "secret":
             said = ["OK", *said, "A field for a password came next, so the rest was not typed. Passwords are for the person."]
         else:
-            what = "The person used this window" if by == "person" else "The Mac was locked"
+            what = "The person used this window" if by == "person" else "The computer was locked"
             said = ["OK", *said, f"{what} while this step was done, so maybe only a part of it was. Check it before you do it again."]
         look = await self._look_now()
         self._photograph_later(look)

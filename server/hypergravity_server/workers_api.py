@@ -96,7 +96,7 @@ def _advice_line(
     if advice.worker is None:
         return words.limit_starts_again(plan_name, until) if until else words.limit_used_up(plan_name)
     recommended = (
-        (local_name or "This Mac")
+        (local_name or "This computer")
         if advice.worker == LOCAL_AGENT
         else names.get(advice.worker, advice.worker)
     )

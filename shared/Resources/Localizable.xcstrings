@@ -5424,7 +5424,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} and {2} stay on this Mac"
+            "value": "{1} and {2} stay on this computer"
           }
         }
       }
@@ -5468,7 +5468,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t check this branch. Check GitHub access on the Mac."
+            "value": "Couldn’t check this branch. Check GitHub access on the computer."
           }
         }
       }
@@ -5710,7 +5710,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This Mac"
+            "value": "This computer"
           }
         }
       }
@@ -5798,7 +5798,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Local edits and unpushed commits stay on this Mac."
+            "value": "Local edits and unpushed commits stay on this computer."
           }
         }
       }
@@ -5809,7 +5809,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} stay on this Mac"
+            "value": "{1} stay on this computer"
           }
         }
       }
@@ -5820,7 +5820,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} stay on this Mac"
+            "value": "{1} stay on this computer"
           }
         }
       }
@@ -5831,7 +5831,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} stays on this Mac"
+            "value": "{1} stays on this computer"
           }
         }
       }
@@ -5842,7 +5842,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "{1} stay on this Mac"
+            "value": "{1} stay on this computer"
           }
         }
       }
@@ -5853,7 +5853,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude’s cloud takes text only. Remove attachments or choose This Mac."
+            "value": "Claude’s cloud takes text only. Remove attachments or choose This computer."
           }
         }
       }
@@ -13175,7 +13175,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your camera is only used to scan the QR code."
+            "value": "Your camera scans the QR code."
           }
         }
       },
@@ -13187,7 +13187,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "iOS may ask for local network access to reach your computer on Wi-Fi."
+            "value": "Local network access lets you connect over Wi-Fi."
           }
         }
       },
@@ -13391,13 +13391,24 @@
         }
       }
     },
+    "FirstStart.pairHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing help"
+          }
+        }
+      }
+    },
     "FirstStart.pairMacRequirement": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Hypergravity on your computer and choose “Pair a device” to show a QR code."
+            "value": "On your computer, choose “Pair a device” in Hypergravity to show the QR code."
           }
         }
       },
@@ -16693,6 +16704,17 @@
         }
       }
     },
+    "MacCheck.controlReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use your computer’s pointer and keyboard from this phone. Confirm each time. Tap Stop to disconnect."
+          }
+        }
+      }
+    },
     "MacCheck.expired": {
       "extractionState": "manual",
       "localizations": {
@@ -16864,7 +16886,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS may be waiting for an answer."
+            "value": "Your computer may be waiting for an answer."
           }
         }
       }
@@ -16875,7 +16897,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow Screen Recording for Hypergravity Hands on the computer. macOS may ask again each month."
+            "value": "Allow screen recording for Hypergravity Hands on your computer."
           }
         }
       }
@@ -17107,6 +17129,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "View screen"
+          }
+        }
+      }
+    },
+    "MacCheck.viewOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View only. On your computer, open Settings in Hypergravity. Under Connection, choose See and control for this phone."
           }
         }
       }
@@ -19177,7 +19210,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You need an account and must accept this model’s terms on huggingface.co."
+            "value": "Sign in at huggingface.co and accept the model’s terms."
           }
         }
       },
@@ -19846,7 +19879,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS may be asking on your computer’s screen whether Hypergravity can read {1}. Allow it there."
+            "value": "Check your computer’s screen for a request to let Hypergravity read {1}. Allow access there."
           }
         }
       }
@@ -35882,7 +35915,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In Auto mode, the agent edits files and runs commands on your Mac without asking. Shell commands can only write in this folder, temporary folders, and build caches:"
+            "value": "In Auto mode, the agent edits files and runs commands on your computer without asking. Shell commands can only write in this folder, temporary folders, and build caches:"
           }
         }
       }
@@ -35893,7 +35926,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In Auto mode, the agent edits files and runs commands on your Mac without asking. Shell commands still can’t write anywhere. The agent works in this folder:"
+            "value": "In Auto mode, the agent edits files and runs commands on your computer without asking. Shell commands still can’t write anywhere. The agent works in this folder:"
           }
         }
       }
@@ -35904,7 +35937,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In Auto mode, the agent edits files and runs commands on your Mac without asking. Shell commands can write anywhere on your Mac, not just in this folder:"
+            "value": "In Auto mode, the agent edits files and runs commands on your computer without asking. Shell commands can write anywhere on your computer, not just in this folder:"
           }
         }
       }
@@ -44582,7 +44615,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Run agents and models on your computer, where your projects and conversations live."
+            "value": "Run agents and models on your computer. Follow their work here."
           }
         }
       },
@@ -49085,7 +49118,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hear the final answer on this Mac."
+            "value": "Hear the final answer on this computer."
           }
         }
       }

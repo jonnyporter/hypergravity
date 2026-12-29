@@ -14,7 +14,7 @@ def coming(percent: int) -> str:
 # The page for voices. Everything was downloaded, and making it ready failed. 78 characters.
 NOT_PREPARED = "The download is damaged. Get the voices again."  # words: draft
 # Answered to an app that asked for speech. It reads with the voice of its own system then. 78 characters.
-NOT_HERE = "These voices aren’t on your Mac yet."  # words: draft
+NOT_HERE = "These voices aren’t on your computer yet."  # words: draft
 STOPPED = "The voice stopped. Try again."  # words: draft
 # Answered to an app that asked for speech although a person chose the voice of each device. 78 characters.
 DEVICE_VOICE = "Each device reads with its own voice."  # words: draft

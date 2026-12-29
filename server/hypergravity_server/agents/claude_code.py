@@ -405,7 +405,7 @@ class ClaudeCode:
         await runner.db.update_session(session.id, bypass=False)
         if runner.keeper:
             runner.keeper.tell(session.id)
-        await self._turn.say("Claude Code has Bypass turned off on this Mac. Using Auto.\n\n")  # words: draft
+        await self._turn.say("Claude Code has Bypass turned off on this computer. Using Auto.\n\n")  # words: draft
 
     # What it says
 

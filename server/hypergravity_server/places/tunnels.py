@@ -239,7 +239,7 @@ class TunnelManager:
             raise TunnelError(404, words.PLACE_NOT_FOUND)
         if kind == "this_mac" or place_id == THIS_MAC_ID:
             validate_tunnel_port(port, blocked_port=self._own_port)
-            raise TunnelError(400, "Ports on this Mac don’t need a tunnel.")  # words: draft
+            raise TunnelError(400, "Ports on this computer don’t need a tunnel.")  # words: draft
 
         blocked = self._registry.helper_port_of(place_id) if kind == "mac" else None
         remote_port = validate_tunnel_port(port, blocked_port=blocked)

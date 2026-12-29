@@ -134,7 +134,7 @@ def named_in(said: Iterable[str], infos: Iterable[AgentInfo], own: SessionSummar
         if (is_anybody and info.id != own.agent_id) or any(_is_said(word, text) for word in names | others):
             found[info.id] = info.name
     if own.agent_id != LOCAL_AGENT and _LOCAL.search(text):
-        found[LOCAL_AGENT] = "a model on this Mac"
+        found[LOCAL_AGENT] = "a model on this computer"
     return found
 
 
@@ -495,7 +495,7 @@ class Helping:
                     model = await self.default_model_of(LOCAL_AGENT)
             if not model:
                 raise _No(words.AGENT_NOT_AVAILABLE)
-            return "A model on this Mac", model, effort or "medium"
+            return "A model on this computer", model, effort or "medium"
         info = next((info for info in self._runner.agents.infos() if info.id == agent), None)
         if info is not None and info.state == "checking":
             info = next((info for info in await self._runner.agents.settled() if info.id == agent), None)

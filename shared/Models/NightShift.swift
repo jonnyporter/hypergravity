@@ -510,7 +510,7 @@ struct NightPlanItem: Codable, Equatable, Hashable, Identifiable, Sendable {
         self.sourceRef = nonEmptyTrimmed(sourceRef)
         let cleanAgent = nonEmptyTrimmed(assignedAgent) ?? Worker.local
         self.assignedAgent = cleanAgent
-        self.agentName = nonEmptyTrimmed(agentName) ?? (cleanAgent == Worker.local ? "This Mac" : cleanAgent)
+        self.agentName = nonEmptyTrimmed(agentName) ?? (cleanAgent == Worker.local ? "This computer" : cleanAgent)
         self.agentMode = agentMode
         self.sandboxPolicy = sandboxPolicy
         self.autoApprove = autoApprove
@@ -770,7 +770,7 @@ struct NightReportAgentCost: Codable, Equatable, Hashable, Identifiable, Sendabl
     init(agentID: String, agentName: String? = nil, tasks: Int = 0, estimatedUSD: Double = 0) {
         let cleanID = nonEmptyTrimmed(agentID) ?? agentID
         self.agentID = cleanID
-        self.agentName = nonEmptyTrimmed(agentName) ?? (cleanID == Worker.local ? "This Mac" : cleanID)
+        self.agentName = nonEmptyTrimmed(agentName) ?? (cleanID == Worker.local ? "This computer" : cleanID)
         self.tasks = max(0, tasks)
         self.estimatedUSD = finiteNonNegative(estimatedUSD) ?? 0
     }

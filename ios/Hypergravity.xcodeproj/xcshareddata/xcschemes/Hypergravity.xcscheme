@@ -21,6 +21,20 @@
                ReferencedContainer = "container:Hypergravity.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "ED36B12BF8B9BA8E95E36C66"
+               BuildableName = "PairingUITests.xctest"
+               BlueprintName = "PairingUITests"
+               ReferencedContainer = "container:Hypergravity.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -39,7 +53,20 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "ED36B12BF8B9BA8E95E36C66"
+               BuildableName = "PairingUITests.xctest"
+               BlueprintName = "PairingUITests"
+               ReferencedContainer = "container:Hypergravity.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
+      <CommandLineArguments>
+      </CommandLineArguments>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"

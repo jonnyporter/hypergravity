@@ -2365,7 +2365,7 @@ enum Copy {
             if device == .mac {
                 return tr("Models.placeAccessHelp.3", "macOS may be asking whether Hypergravity can read {1}. Allow it, or turn it on in Privacy & Security, Files & Folders.", "\(target)")
             }
-            return tr("Models.placeAccessHelp.4", "macOS may be asking on your computer’s screen whether Hypergravity can read {1}. Allow it there.", "\(target)")
+            return tr("Models.placeAccessHelp.4", "Check your computer’s screen for a request to let Hypergravity read {1}. Allow access there.", "\(target)")
         }
         // words: draft
         /// Where: in place of the list while the helper is still looking for the first time.
@@ -2572,7 +2572,7 @@ enum Copy {
         static var readyTight: String { tr("Models.readyTight", "Ready, fits if you close other apps") }
         // words: draft
         /// Where: fallback line on a gated offer if the helper sent no `gated_line`. Longest: 90.
-        static var gatedLine: String { tr("Models.gatedLine", "You need an account and must accept this model’s terms on huggingface.co.") }
+        static var gatedLine: String { tr("Models.gatedLine", "Sign in at huggingface.co and accept the model’s terms.") }
         // words: draft
         /// Where: fit description for a model or variant that fits comfortably in memory. Longest: 24.
         static var fitYes: String { tr("Models.fitYes", "Fits in memory") }
@@ -3176,14 +3176,15 @@ enum Copy {
         static var macLocalNetworkHint: String { tr("FirstStart.macLocalNetworkHint", "macOS may ask for local network access so your iPhone can connect on Wi-Fi.") }
         // words: draft
         /// Where: pre-prompt on PairScreen below Scan pairing code. Longest: 50.
-        static var iosCameraHint: String { tr("FirstStart.iosCameraHint", "Your camera is only used to scan the QR code.") }
+        static var iosCameraHint: String { tr("FirstStart.iosCameraHint", "Your camera scans the QR code.") }
         // words: draft
         /// Where: pre-prompt on PairScreen and ScanScreen before local network prompt. Longest: 74.
-        static var iosLocalNetworkHint: String { tr("FirstStart.iosLocalNetworkHint", "iOS may ask for local network access to reach your computer on Wi-Fi.") }
+        static var iosLocalNetworkHint: String { tr("FirstStart.iosLocalNetworkHint", "Local network access lets you connect over Wi-Fi.") }
 
         // words: draft
-        /// Where: PairScreen line describing what the Mac needs before scanning. Longest: 80.
-        static var pairMacRequirement: String { tr("FirstStart.pairMacRequirement", "Open Hypergravity on your computer and choose “Pair a device” to show a QR code.") }
+        static var pairHelp: String { tr("FirstStart.pairHelp", "Pairing help") }
+        /// Where: PairScreen instructions for showing a pairing code on the computer.
+        static var pairMacRequirement: String { tr("FirstStart.pairMacRequirement", "On your computer, choose “Pair a device” in Hypergravity to show the QR code.") }
         // words: draft
         /// Where: This Mac (MacView and MacScreen) agents section heading. Longest: 14.
         static var agentsHeading: String { tr("FirstStart.agentsHeading", "Agents") }
@@ -11089,7 +11090,7 @@ extension Copy {
         static var labelReviewTheChangesInThisFolderAnd: String { tr("Screen.labelReviewTheChangesInThisFolderAnd", "Review the changes in this folder and explain each one. Do not edit files.") }
         static var labelRightArrow: String { tr("Screen.labelRightArrow", "Right arrow") }
         static var labelRights: String { tr("Screen.labelRights", "Rights") }
-        static var labelRunAgentsAndModelsOnYourMac: String { tr("Screen.labelRunAgentsAndModelsOnYourMac", "Run agents and models on your computer, where your projects and conversations live.") }
+        static var labelRunAgentsAndModelsOnYourMac: String { tr("Screen.labelRunAgentsAndModelsOnYourMac", "Run agents and models on your computer. Follow their work here.") }
         static var labelRunHygFromAnyFolderToStart: String { tr("Screen.labelRunHygFromAnyFolderToStart", "Run `hyg` from any folder to start sessions, follow progress, and get answers.") }
         static func labelRunHygFromAnyFolderInstalledAt(_ value1: String) -> String { tr("Screen.labelRunHygFromAnyFolderInstalledAt", "Run `hyg` from any folder. Installed at {1}.", value1) }
         static var labelRunThisCommand: String { tr("Screen.labelRunThisCommand", "Run this command?") }

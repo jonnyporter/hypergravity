@@ -282,6 +282,7 @@
 		8D3B15212A825F3D6F394244 /* MultiRepo.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCED71A35EC8F978DB647FE7 /* MultiRepo.swift */; };
 		8DA23C3043E9AD781DF9E3CE /* LiveState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B2CBF184D6ACE84AD900F6A /* LiveState.swift */; };
 		8DA8C20E707A910858296F49 /* GitWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3921EF164E03536F80D3E11 /* GitWork.swift */; };
+		8DE0B6E6CE1FB0331599DC47 /* PairingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03B7764FDB049E4FEE2C007D /* PairingUITests.swift */; };
 		8DF68155AF75666EDEC6B45B /* ScreenCalls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EFCC50B34B3670D85A05759 /* ScreenCalls.swift */; };
 		8EE7D8EBA12DFC80B0E44356 /* MTColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 511C8946965B01DBF3525CC0 /* MTColor.swift */; };
 		8F0F5C481B6E8D86EB159448 /* TerminalWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A332C7E2B760A288A6CA006 /* TerminalWork.swift */; };
@@ -474,6 +475,13 @@
 			remoteGlobalIDString = BD2FE98385A458E034EE49AE;
 			remoteInfo = HypergravityWidgets;
 		};
+		79A6FC351458B6F2DFAC91C1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 24122A96995CA2182715E6E3 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A286E7593708E1A3FB9EEC37;
+			remoteInfo = Hypergravity;
+		};
 		AE47D456CB64B3C1B6EE8CA5 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 24122A96995CA2182715E6E3 /* Project object */;
@@ -507,6 +515,7 @@
 		03456E9065BE77416B6B58F1 /* PreviewBrowsing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewBrowsing.swift; sourceTree = "<group>"; };
 		03562E161BFD8002CCFBC4BE /* DecisionScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionScreens.swift; sourceTree = "<group>"; };
 		03A1483D9F9267CCBD5DB7F3 /* RWLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RWLock.swift; sourceTree = "<group>"; };
+		03B7764FDB049E4FEE2C007D /* PairingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingUITests.swift; sourceTree = "<group>"; };
 		03DEEA53F71D116E3E6F44F3 /* RulesCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesCalls.swift; sourceTree = "<group>"; };
 		0439B6ED8E9AFC0D0C1DB9AE /* WaitingMessages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaitingMessages.swift; sourceTree = "<group>"; };
 		0464D97F6CBC77AFEA8F3A7F /* ConnectionIssue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionIssue.swift; sourceTree = "<group>"; };
@@ -765,6 +774,7 @@
 		9B1B9BFD13D3EEB64BF62A22 /* ghostty.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ghostty.txt; sourceTree = "<group>"; };
 		9B6715309820BFF8410FC0AF /* ChangeRange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangeRange.swift; sourceTree = "<group>"; };
 		9B8889586667E0FA1C6F76E6 /* LimitsWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimitsWidget.swift; sourceTree = "<group>"; };
+		9BAF1AB2EFFCC87AB7A80216 /* PairingUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = PairingUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9C0147EDE95C553ABFA61B63 /* WhileVisible.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhileVisible.swift; sourceTree = "<group>"; };
 		9C022E7A1E3EFF86040CD6AD /* ModelDials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelDials.swift; sourceTree = "<group>"; };
 		9C27621947909BA87985087D /* VTGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VTGrid.swift; sourceTree = "<group>"; };
@@ -994,6 +1004,14 @@
 			path = Project;
 			sourceTree = "<group>";
 		};
+		4E98BA87099BAD3EBC68C753 /* PairingUITests */ = {
+			isa = PBXGroup;
+			children = (
+				03B7764FDB049E4FEE2C007D /* PairingUITests.swift */,
+			);
+			path = PairingUITests;
+			sourceTree = "<group>";
+		};
 		5D6EF851D772222B2A620452 /* HypergravityWidgets */ = {
 			isa = PBXGroup;
 			children = (
@@ -1128,6 +1146,7 @@
 				F83F0FE5B88E284F7B3E30B8 /* Hypergravity.app */,
 				4E4C7A911EAD0016B5887E84 /* HypergravityNotify.appex */,
 				B418B808AD37FC028189858C /* HypergravityWidgets.appex */,
+				9BAF1AB2EFFCC87AB7A80216 /* PairingUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -1363,6 +1382,7 @@
 				25BC850D43624C54E96819EC /* hypergravity */,
 				EB49D444551FDB8A69EEE745 /* HypergravityNotify */,
 				5D6EF851D772222B2A620452 /* HypergravityWidgets */,
+				4E98BA87099BAD3EBC68C753 /* PairingUITests */,
 				75392727DAFC9D10409C0F2D /* Products */,
 			);
 			sourceTree = "<group>";
@@ -1683,6 +1703,24 @@
 			productReference = B418B808AD37FC028189858C /* HypergravityWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		ED36B12BF8B9BA8E95E36C66 /* PairingUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BAB525033652952C838EEC8C /* Build configuration list for PBXNativeTarget "PairingUITests" */;
+			buildPhases = (
+				55ACEDF3FECB5D453E4815B4 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				557733C87894357F4A6D0BBB /* PBXTargetDependency */,
+			);
+			name = PairingUITests;
+			packageProductDependencies = (
+			);
+			productName = PairingUITests;
+			productReference = 9BAF1AB2EFFCC87AB7A80216 /* PairingUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -1700,6 +1738,10 @@
 					};
 					BD2FE98385A458E034EE49AE = {
 						ProvisioningStyle = Automatic;
+					};
+					ED36B12BF8B9BA8E95E36C66 = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = A286E7593708E1A3FB9EEC37;
 					};
 				};
 			};
@@ -1720,6 +1762,7 @@
 				A286E7593708E1A3FB9EEC37 /* Hypergravity */,
 				A7CA36D96D41B931F96DCB58 /* HypergravityNotify */,
 				BD2FE98385A458E034EE49AE /* HypergravityWidgets */,
+				ED36B12BF8B9BA8E95E36C66 /* PairingUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -1828,6 +1871,14 @@
 				B39A22910CBEAE88B103438B /* WidgetClient.swift in Sources */,
 				8777D9258D5080370BC522F1 /* WidgetConnectionStore.swift in Sources */,
 				5AD9EC4EAAFB3F8B04393BE4 /* WidgetIntents.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		55ACEDF3FECB5D453E4815B4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8DE0B6E6CE1FB0331599DC47 /* PairingUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2228,6 +2279,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		557733C87894357F4A6D0BBB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A286E7593708E1A3FB9EEC37 /* Hypergravity */;
+			targetProxy = 79A6FC351458B6F2DFAC91C1 /* PBXContainerItemProxy */;
+		};
 		88D341F33F598EE6BF88BEFE /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = A7CA36D96D41B931F96DCB58 /* HypergravityNotify */;
@@ -2356,6 +2412,40 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.9;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		2F21C4F9A31562640C504991 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = net.oovra.hypergravity.pairingtests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Hypergravity;
+			};
+			name = Release;
+		};
+		335E951A8A9BB8C26B5E61F9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = net.oovra.hypergravity.pairingtests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Hypergravity;
 			};
 			name = Debug;
 		};
@@ -2524,6 +2614,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		BAB525033652952C838EEC8C /* Build configuration list for PBXNativeTarget "PairingUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				335E951A8A9BB8C26B5E61F9 /* Debug */,
+				2F21C4F9A31562640C504991 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		DE3228E548FE6D8C8FF54A5C /* Build configuration list for PBXNativeTarget "HypergravityWidgets" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

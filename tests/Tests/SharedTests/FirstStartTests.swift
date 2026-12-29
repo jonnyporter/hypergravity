@@ -565,8 +565,8 @@ struct FirstStartTests {
         #expect(PermissionHint.macFolders.text == "macOS may ask for access so Hypergravity can read and edit files there.")
         #expect(PermissionHint.macDrives.text == "macOS may ask for drive access so Hypergravity can read projects or models there.")
         #expect(PermissionHint.macLocalNetwork.text == "macOS may ask for local network access so your iPhone can connect on Wi-Fi.")
-        #expect(PermissionHint.iosCamera.text == "Your camera is only used to scan the QR code.")
-        #expect(PermissionHint.iosLocalNetwork.text == "iOS may ask for local network access to reach your computer on Wi-Fi.")
+        #expect(PermissionHint.iosCamera.text == "Your camera scans the QR code.")
+        #expect(PermissionHint.iosLocalNetwork.text == "Local network access lets you connect over Wi-Fi.")
     }
 
     // MARK: - Folders, starters, decoding, and 404 fallbacks

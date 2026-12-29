@@ -48,9 +48,9 @@ DST_GAP_NOTE = "Clocks skip this time in spring, so it runs at the next valid ti
 # words: draft
 DST_FOLD_NOTE = "Clocks repeat this time in fall, so it runs once on the first occurrence."
 # words: draft
-MISSED_SKIPPED_NOTE = "Skipped while the Mac was asleep"
+MISSED_SKIPPED_NOTE = "Skipped while the computer was asleep"
 # words: draft
-MISSED_ONCE_NOTE = "Missed while Mac slept, ran once"
+MISSED_ONCE_NOTE = "Ran once after the computer woke up"
 # words: draft
 UNRECOGNIZED_SCHEDULE_NOTE = "Couldn’t recognize when to run this rule. Pick a schedule or event below."
 # words: draft

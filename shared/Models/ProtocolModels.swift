@@ -91,7 +91,9 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
         return token == other.token
     }
 
-    private static let placeholderNames: Set<String> = ["my mac", "mac", "my computer", "computer"]
+    private static let placeholderNames: Set<String> = [
+        "my mac", "mac", "this mac", "your mac", "my computer", "computer", "this computer", "your computer"
+    ]
 
     /// Display title for this computer, using its real name instead of hardcoding "Mac".
     var displayName: String {
@@ -102,14 +104,8 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
         return Copy.Screen.labelYourMac
     }
 
-    /// Friendly display title for lists and headers (e.g. "Your Windows PC", "Your Linux PC", or the host's real name).
-    var resolvedTitle: String {
-        let trimmed = macName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty, !Self.placeholderNames.contains(trimmed.lowercased()) {
-            return trimmed
-        }
-        return Copy.List.yourMac(MacWords.kind(macName, os: hostOS))
-    }
+    /// Device lists show the operating system separately from the name.
+    var resolvedTitle: String { displayName }
 
     var isConfigured: Bool {
         isThisMac || keys != nil && ActiveRoute.allCases.contains(where: isSetUp)

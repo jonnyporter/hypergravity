@@ -234,7 +234,7 @@ def _is_older(info: AgentInfo, than: _Version) -> bool:
 
 
 def _no_longer_has(info: AgentInfo, part: str) -> str:
-    return words.no_longer_has(info.name, info.version or "on your Mac", part)
+    return words.no_longer_has(info.name, info.version or "on your computer", part)
 
 
 async def _run_in_dir(
@@ -402,7 +402,7 @@ async def check(
             info.detail = words.has_a_problem(info.name, reason)
     except (AttributeError, LookupError, TypeError, ValueError):
         info.state = "problem"
-        info.detail = words.answers_differently(info.name, info.version or "on your Mac")
+        info.detail = words.answers_differently(info.name, info.version or "on your computer")
     if info.state == "ready" and spec and spec.driver_kind == "acp" and spec.id != "fx":
         info.notes.append(words.ACP_SETTINGS)
     if info.state == "ready" and words.EXTERNAL_TAINT_BOUNDARY not in info.notes:

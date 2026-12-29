@@ -1,17 +1,17 @@
 extension Copy {
     enum Cloud {
-        static var mac: String { tr("Cloud.mac", "This Mac") } // words: draft
+        static var mac: String { tr("Cloud.mac", "This computer") } // words: draft
         static var cloud: String { tr("Cloud.cloud", "Claude’s cloud") } // words: draft
         static var title: String { tr("Cloud.title", "Use Claude’s cloud for this project?") } // words: draft
         static var action: String { tr("Cloud.action", "Start in cloud") } // words: draft
         static var privacy: String { tr("Cloud.privacy", "Anthropic receives your messages and repository and branch names. Claude can read pushed code and uses your plan and cloud permissions.") } // words: draft
-        static var stay: String { tr("Cloud.stay", "Local edits and unpushed commits stay on this Mac.") } // words: draft
+        static var stay: String { tr("Cloud.stay", "Local edits and unpushed commits stay on this computer.") } // words: draft
         static var history: String { tr("Cloud.history", "Its history holds a file that may contain keys.") } // words: draft
         static var missing: String { tr("Cloud.missing", "Push this branch to GitHub first.") } // words: draft
-        static var check: String { tr("Cloud.check", "Couldn’t check this branch. Check GitHub access on the Mac.") } // words: draft
+        static var check: String { tr("Cloud.check", "Couldn’t check this branch. Check GitHub access on the computer.") } // words: draft
         static var checking: String { tr("Cloud.checking", "Checking GitHub…") } // words: draft
         static var starting: String { tr("Cloud.starting", "Starting in Claude’s cloud…") } // words: draft
-        static var textOnly: String { tr("Cloud.textOnly", "Claude’s cloud takes text only. Remove attachments or choose This Mac.") } // words: draft
+        static var textOnly: String { tr("Cloud.textOnly", "Claude’s cloud takes text only. Remove attachments or choose This computer.") } // words: draft
         static var unavailable: String { tr("Cloud.unavailable", "Check the project and your Claude sign-in.") } // words: draft
         static var offline: String { tr("Cloud.offline", "Can’t refresh cloud sessions. Trying again.") } // words: draft
         static var uncertain: String { tr("Cloud.uncertain", "Claude may have started. Check its page before sending again.") } // words: draft
@@ -46,10 +46,10 @@ extension Copy {
             let history = trPlural("Cloud.commits", commits, "{1} commit", "{1} commits", CountWords.number(commits)) // words: draft
             let changes = trPlural("Cloud.files", files, "{1} file", "{1} files", CountWords.number(files)) // words: draft
             if commits > 0 && files > 0 {
-                return tr("Cloud.both", "{1} and {2} stay on this Mac", history, changes) // words: draft
+                return tr("Cloud.both", "{1} and {2} stay on this computer", history, changes) // words: draft
             }
             if commits == 0 && files == 0 { return "" }
-            return trPlural("Cloud.stays", commits + files, "{1} stays on this Mac", "{1} stay on this Mac", commits > 0 ? history : changes) // words: draft
+            return trPlural("Cloud.stays", commits + files, "{1} stays on this computer", "{1} stay on this computer", commits > 0 ? history : changes) // words: draft
         }
     }
 }

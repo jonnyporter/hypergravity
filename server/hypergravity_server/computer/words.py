@@ -243,7 +243,7 @@ PASSWORD_IS_TYPED: Sentence = "A password field is in use, so macOS lets nobody 
 # macOS has not allowed it to work in other apps yet. macOS shows its own question on the Mac at the same moment, and a
 # button beside this one leads to the switch in the settings. The work goes on by itself as soon as it is switched on. This
 # happens once, the first time an agent uses an app.
-NEEDS_PERMISSION: Sentence = "To work in your apps, Hypergravity Hands needs a yes from macOS once. Switch it on in the settings of your Mac."
+NEEDS_PERMISSION: Sentence = "Allow Hypergravity Hands in your computer’s settings so it can work in your apps."
 
 # ---------------------------------------------------------------- what it does right now, beside the session
 
@@ -257,7 +257,7 @@ def looks_at(app: str) -> Line:
 
 
 # The Mac is locked. Work goes on by itself as soon as somebody unlocks it.
-WAITS_FOR_UNLOCK: Line = "Waits until the Mac is unlocked"
+WAITS_FOR_UNLOCK: Line = "Waits until the computer is unlocked"
 
 # A password is being typed somewhere. It goes on by itself when the field is left.
 WAITS_FOR_PASSWORD: Line = "Waits while a password is typed"
@@ -337,7 +337,7 @@ WITHOUT_PROJECT: Line = "Work without a project"  # words: draft
 NO_WINDOW: Sentence = "It works in no window right now."
 
 # When somebody wants to allow an app that is not on this Mac, or one of those that are never offered.
-NO_SUCH_APP: Sentence = "This app is not on this Mac, or it is never offered."
+NO_SUCH_APP: Sentence = "This app is missing or unavailable on this computer."
 
 # ---------------------------------------------------------------- the work list
 

@@ -61,7 +61,7 @@ struct WidgetConnectionCredentials: Codable, Equatable, Sendable, CustomStringCo
 
     /// Convenience for macOS loopback credentials written by `GlanceWriter`.
     init(
-        macName: String = "This Mac",
+        macName: String = "This computer",
         loopbackPort: Int,
         token: String,
         serverID: String? = nil

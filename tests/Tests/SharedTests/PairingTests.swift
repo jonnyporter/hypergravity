@@ -71,6 +71,30 @@ struct PairingTests {
         #expect(MacWords.kind("Studio", os: "darwin") == "Mac")
     }
 
+    @Test func phoneUsesTheComputerNameOrANeutralFallback() {
+        for platform: String? in ["darwin", "windows", "linux", nil] {
+            var config = ConnectionConfig(macName: "Mac", lanURL: "", token: "")
+            config.hostOS = platform
+            for placeholder in ["", "Mac", "My Mac", "This Mac", "Computer"] {
+                config.macName = placeholder
+                #expect(config.resolvedTitle == "Your computer")
+            }
+            config.macName = "  Sam’s Mac mini  "
+            #expect(config.resolvedTitle == "Sam’s Mac mini")
+            #expect(ConnectionIssue.needsLocalNetwork(macName: config.macName, hostOS: platform).title == "Can’t reach your computer from here")
+            #expect(ConnectionIssue.identityMismatch(macName: config.macName, hostOS: platform).title == "Can’t verify your computer")
+        }
+    }
+
+    @Test func pairingAndControlExplainTheComputer() {
+        for line in [Copy.Screen.labelRunAgentsAndModelsOnYourMac, Copy.FirstStart.pairMacRequirement,
+                     ScreenWords.controlReady, ScreenWords.viewOnly, Copy.Cloud.mac,
+                     Copy.Models.placeAccessHelp(forDrive: false, on: .phone)] {
+            #expect(line.contains("computer"))
+            #expect(!line.contains("Mac"))
+        }
+    }
+
     @Test func plainHTTPStaysOnThisMac() {
         #expect(ConnectionConfig(macName: "Mac", lanURL: "http://127.0.0.1:8765", token: "abc").isThisMac)
         for address in ["http://192.168.1.24:8765", "http://127.0.0.1.example.com:8765", "http://localhost.example:1", ""] {

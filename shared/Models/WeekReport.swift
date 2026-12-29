@@ -276,7 +276,7 @@ struct WeekReworkItem: Codable, Equatable, Hashable, Identifiable, Sendable {
     ) {
         let cleanID = nonEmptyTrimmed(agentID) ?? agentID
         self.agentID = cleanID
-        self.agentName = nonEmptyTrimmed(agentName) ?? (cleanID == Worker.local ? "This Mac" : cleanID)
+        self.agentName = nonEmptyTrimmed(agentName) ?? (cleanID == Worker.local ? "This computer" : cleanID)
         self.inMain = max(0, inMain)
         self.followUpFixes = max(0, followUpFixes)
         self.undone = max(0, undone)
@@ -344,7 +344,7 @@ struct WeekSpentItem: Codable, Equatable, Hashable, Identifiable, Sendable {
         self.agentID = cleanID
         let local = isLocal ?? (cleanID == Worker.local)
         self.isLocal = local
-        self.agentName = nonEmptyTrimmed(agentName) ?? (local ? "This Mac" : cleanID)
+        self.agentName = nonEmptyTrimmed(agentName) ?? (local ? "This computer" : cleanID)
         self.tokensIn = max(0, tokensIn)
         self.tokensCached = max(0, tokensCached)
         self.estimatedUSD = finiteNonNegative(estimatedUSD)

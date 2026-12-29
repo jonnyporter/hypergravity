@@ -478,7 +478,7 @@ async def test_check_catches_embedded_null_byte_in_version_probe(
     ):
         info = await checks_mod.check(agent_id, Place(binary), {})
         assert info.state == "problem"
-        assert info.detail == words.answers_differently(name, "on your Mac")
+        assert info.detail == words.answers_differently(name, "on your computer")
 
     async def fake_path() -> str:
         return str(tmp_path)
@@ -494,7 +494,7 @@ async def test_check_catches_embedded_null_byte_in_version_probe(
     await catalog._check("claude")
     known = catalog._known["claude"]
     assert known.info.state == "problem"
-    assert known.info.detail == words.answers_differently("Claude Code", "on your Mac")
+    assert known.info.detail == words.answers_differently("Claude Code", "on your computer")
     assert known.checked_at is not None
 
 

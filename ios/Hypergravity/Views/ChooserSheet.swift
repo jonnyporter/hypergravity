@@ -41,11 +41,7 @@ struct ChooserSheet: View {
             }
         }
         .sheet(item: $asked) { model in
-            TooLargeSheet(
-                model: model,
-                macName: appState.connectionConfig?.macName ?? "",
-                hostOS: appState.activeComputerOS
-            ) { onTake(Worker(modelID: model.id)) }
+            TooLargeSheet(model: model) { onTake(Worker(modelID: model.id)) }
         }
     }
 
@@ -89,17 +85,15 @@ struct ChooserSheet: View {
 /// A model that does not fit in memory can still be tried, after a clear yes.
 private struct TooLargeSheet: View {
     let model: ModelInfo
-    let macName: String
-    let hostOS: String?
     let onUse: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let mac = MacWords.kind(macName, os: hostOS)
+        let computer = Copy.Pairing.computerKind
         BottomSheet(title: Copy.Screen.labelWonTFit("\(model.displayName)")) {
             // Not all of the memory is there for a model, so the Mac's own size would only confuse.
-            SheetText(Copy.Screen.labelThisModelNeedsOfMemoryMoreThan("\(model.sizeText)", "\(mac)", "\(mac)"))
+            SheetText(Copy.Screen.labelThisModelNeedsOfMemoryMoreThan(model.sizeText, computer, computer))
             if !details.isEmpty {
                 Text(details).type(.mono).foregroundStyle(HG.muted).padding(.top, 14)
             }

@@ -193,11 +193,25 @@ targets:
         NSLocalNetworkUsageDescription: "Hypergravity talks to your computer over your Wi-Fi."
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  PairingUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [PairingUITests]
+    dependencies:
+      - target: Hypergravity
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.oovra.hypergravity.pairingtests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Hypergravity
 schemes:
   Hypergravity:
     build:
       targets:
         Hypergravity: all
+        PairingUITests: [test]
+    test:
+      targets: [PairingUITests]
     run:
       config: Debug
       storeKitConfiguration: Hypergravity/Hypergravity.storekit

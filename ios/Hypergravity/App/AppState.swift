@@ -483,12 +483,7 @@ final class AppState: ObservableObject {
 
     /// Display name for the active paired computer.
     var activeComputerTitle: String {
-        guard let config = connectionConfig else { return Copy.Screen.labelYourMac }
-        let name = config.displayName
-        if name != Copy.Screen.labelYourMac {
-            return name
-        }
-        return Copy.List.yourMac(MacWords.kind(config.macName, os: activeComputerOS))
+        connectionConfig?.displayName ?? Copy.Screen.labelYourMac
     }
 
     private func requestFailed(_ error: Error) {

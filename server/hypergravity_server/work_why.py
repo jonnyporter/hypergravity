@@ -168,7 +168,7 @@ def _short_day(stamp: str | None) -> str | None:
 
 def _worker_label(worker: str) -> str:
     if worker == "local":
-        return "Model on this Mac"  # words: draft
+        return "Model on this computer"  # words: draft
     return AGENT_NAMES.get(worker, worker)
 
 

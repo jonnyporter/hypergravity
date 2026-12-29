@@ -78,9 +78,9 @@ enum ConnectionIssue: Equatable, Sendable {
     var title: String {
         switch self {
         case .offline: return Copy.ConnectionNotice.connectionThisDeviceIsOffline
-        case let .needsLocalNetwork(macName, hostOS): return Copy.ConnectionNotice.connectionCanTReachYourFromHere(MacWords.kind(macName, os: hostOS))
-        case let .macUnreachable(macName, _, _, _, hostOS), let .relay(_, macName, hostOS): return Copy.ConnectionNotice.connectionCanTReachYourRemote(MacWords.kind(macName, os: hostOS))
-        case let .identityMismatch(macName, hostOS): return Copy.ConnectionNotice.connectionCanTVerifyYour(MacWords.kind(macName, os: hostOS))
+        case .needsLocalNetwork: return Copy.ConnectionNotice.connectionCanTReachYourFromHere(Copy.Pairing.computerKind)
+        case .macUnreachable, .relay: return Copy.ConnectionNotice.connectionCanTReachYourRemote(Copy.Pairing.computerKind)
+        case .identityMismatch: return Copy.ConnectionNotice.connectionCanTVerifyYour(Copy.Pairing.computerKind)
         case .unauthorized: return Copy.ConnectionNotice.connectionPairingNoLongerValid
         }
     }

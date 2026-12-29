@@ -1432,7 +1432,7 @@ struct LoadingScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: Copy.Screen.labelYour("\(MacWords.kind(appState.connectionConfig?.macName ?? "", os: appState.activeComputerOS))")) {
+            ScreenHead(title: appState.activeComputerTitle) {
                 Text((appState.connectionConfig?.activeRoute ?? .lan).place)
             }
             if let load = appState.load { page(load) }

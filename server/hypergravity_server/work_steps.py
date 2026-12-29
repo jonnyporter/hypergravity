@@ -365,7 +365,7 @@ class WorkSteps:
         if agent_id == LOCAL_AGENT:
             if best := self._keeper.best_local_model():
                 return best.display_name
-            return "this Mac"
+            return "this computer"
         for info in self._agent.agents.infos():
             if info.id == agent_id and info.name:
                 return info.name

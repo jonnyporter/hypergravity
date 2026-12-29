@@ -248,7 +248,7 @@ def _agent_label(
     if agent_id is None:
         return ""
     if agent_id in local_set or agent_id in _LOCAL_IDS:
-        return local_names.get(agent_id) or agent_names.get(agent_id) or "This Mac"
+        return local_names.get(agent_id) or agent_names.get(agent_id) or "This computer"
     return agent_names.get(agent_id) or AGENT_NAMES.get(agent_id) or agent_id
 
 

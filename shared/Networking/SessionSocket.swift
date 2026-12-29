@@ -1186,7 +1186,7 @@ final class SessionSocket: ObservableObject {
 
         guard !Task.isCancelled, generation == connectionGeneration, shouldStayConnected else { return }
         failures.removeAll(where: \.isCancellation)
-        connectionError = failures.isEmpty ? APIError.networkError("Couldn’t connect to your Mac.") : APIClient.worst(failures)
+        connectionError = failures.isEmpty ? APIError.networkError("Couldn’t connect to your computer.") : APIClient.worst(failures)
         scheduleReconnect(generation: generation)
     }
 
@@ -1346,7 +1346,7 @@ final class SessionSocket: ObservableObject {
                 if let sentAt = self.awaitingPongSince,
                    Date().timeIntervalSince(sentAt) >= Self.pongTimeoutSeconds {
                     self.handleSocketFailure(
-                        APIError.networkError("Connection to your Mac timed out."),
+                        APIError.networkError("Connection to your computer timed out."),
                         generation: generation,
                         task: self.webSocketTask
                     )
@@ -1934,7 +1934,7 @@ final class SessionSocket: ObservableObject {
             try await sendEncodedEvent(data, via: client, channelID: channelID)
             return
         }
-        throw APIError.networkError("Not connected to your Mac.")
+        throw APIError.networkError("Not connected to your computer.")
     }
 
     private func sendEncodedEvent(_ data: Data, via client: MacChannel, channelID: String) async throws {
