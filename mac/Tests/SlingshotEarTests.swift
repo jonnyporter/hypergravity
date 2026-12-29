@@ -12,6 +12,7 @@ final class TestMicrophone: SlingshotInput {
     var onConfigurationChange: (() -> Void)?
     var starts = 0
     var finishes = 0
+    var canFinalizeSegment = false
     var time = 0.0
     var lastDictionary: DictationDictionary = .empty
 
@@ -43,6 +44,78 @@ final class TestMicrophone: SlingshotInput {
 
 @MainActor
 final class SlingshotEarTests: XCTestCase {
+    func testARevisedAppNameWinsBeforeSubmissionAndDoesNotRepeat() async {
+        let mic = TestMicrophone()
+        mic.canFinalizeSegment = true
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var sent: [String] = []
+        ear.sent = { sent.append($0) }
+        await mic.ready(ear)
+        mic.pause(0.2, rms: 0.2)
+        mic.onSegment?("Open claw", false)
+        mic.pause(0.66)
+        XCTAssertTrue(sent.isEmpty)
+        await Task.yield()
+        mic.onSegment?("Open Claude Duet", true)
+        mic.pause(1)
+        XCTAssertEqual(sent, ["Open Claude Duet"])
+        mic.onSegment?("Close it", false)
+        mic.pause(0.68)
+        XCTAssertEqual(sent.count, 1)
+        mic.pause(0.2)
+        mic.onSegment?("Close it.", true)
+        mic.pause(1)
+        XCTAssertEqual(sent, ["Open Claude Duet", "Close it"])
+        ear.stop()
+    }
+
+    func testResumedSpeechAndStopDuringFinalization() async {
+        let mic = TestMicrophone()
+        mic.canFinalizeSegment = true
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var sent: [String] = []
+        ear.sent = { sent.append($0) }
+        await mic.ready(ear)
+        mic.onSegment?("Write a note", false)
+        mic.pause(0.68)
+        mic.pause(0.05, rms: 0.1)
+        mic.onSegment?("Write a note to Sam", true)
+        mic.pause(0.1)
+        XCTAssertTrue(sent.isEmpty)
+        mic.pause(0.6)
+        XCTAssertEqual(sent, ["Write a note to Sam"])
+        mic.onSegment?("Open Chrome", false)
+        mic.pause(0.68)
+        let late = mic.onSegment
+        ear.stop()
+        late?("Open Chrome", true)
+        mic.pause(1)
+        XCTAssertEqual(sent, ["Write a note to Sam"])
+    }
+
+    func testFinalTimeoutDoesNotDispatchTheTailOrEatTheNextCommand() async {
+        let mic = TestMicrophone()
+        mic.canFinalizeSegment = true
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var sent: [String] = []
+        ear.sent = { sent.append($0) }
+        await mic.ready(ear)
+        mic.onSegment?("Open Duet", false)
+        mic.pause(0.66)
+        mic.pause(0.2)
+        mic.onSegment?("Open Claude Duet.", true)
+        mic.pause(1)
+        XCTAssertEqual(sent, ["Open Duet"])
+        mic.onSegment?("Open Google Chrome", false)
+        mic.pause(0.66)
+        mic.pause(0.2)
+        mic.pause(0.2, rms: 0.2)
+        mic.onSegment?("Close it", true)
+        mic.pause(0.65)
+        XCTAssertEqual(sent, ["Open Duet", "Open Google Chrome", "Close it"])
+        ear.stop()
+    }
+
     func testOnlyFinishedViewportCorrectionsAndPairsTakeTheShortPause() {
         for phrase in [
             "Scroll down 2 pages.", "Scroll half a page down", "Scroll down two pages, no, up a little.",

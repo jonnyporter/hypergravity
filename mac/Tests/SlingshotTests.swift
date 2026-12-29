@@ -346,6 +346,10 @@ final class SlingshotTests: XCTestCase {
     }
 
     func testInstalledVocabularyStaysWithinTheApplicationFolders() throws {
+        XCTAssertEqual(Slingshot.spokenNames(for: "Claude Duet"), ["Claude Duet", "Duet"])
+        XCTAssertEqual(Slingshot.spokenNames(for: "Google Chrome"), ["Google Chrome", "Chrome"])
+        XCTAssertEqual(Slingshot.spokenNames(for: "Google Chrome Canary"), ["Google Chrome Canary"])
+        XCTAssertEqual(Slingshot.spokenNames(for: "Duet"), ["Duet"])
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: folder) }

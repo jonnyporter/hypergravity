@@ -1,5 +1,22 @@
 import SwiftUI
 
+#if os(macOS)
+/// Inline pickers can change the width of their own labels. Keep the anchor
+/// steady but let a multi-selection field add its rows as usual.
+struct PickerAnchor: ViewModifier {
+    let isOpen: Bool
+    @State private var width: CGFloat?
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: isOpen ? width : nil, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { value in
+                if !isOpen, value > 0 { width = value }
+            }
+    }
+}
+#endif
+
 /// What an app knows about who could do the work, and what it can do about it.
 struct ChooserSource {
     var known = ModelChoices.Known()
@@ -28,6 +45,8 @@ struct ChooserButton<Label: View>: View {
     var body: some View {
         Button { isOpen.toggle() } label: { label() }
             #if os(macOS)
+            .lineLimit(1)
+            .modifier(PickerAnchor(isOpen: isOpen))
             .popover(isPresented: $isOpen, arrowEdge: .bottom) { page }
             #else
             .sheet(isPresented: $isOpen) { page }

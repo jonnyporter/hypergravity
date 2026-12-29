@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -200,6 +201,35 @@ def _strip_polite(text: str) -> str:
     cleaned = _POLITE_PREFIX.sub("", cleaned).strip()
     cleaned = _POLITE_SUFFIX.sub("", cleaned).strip()
     return cleaned.rstrip(".!?").strip()
+
+
+def refers_to_opened_app(text: str) -> bool:
+    """Resolve a follow-up only. Never turn closing into an instant action."""
+    if not text or len(text) > 120 or text.splitlines() != [text]:
+        return False
+    return bool(re.fullmatch(
+        r"(?:close|quit|exit)(?: (?:it|that|that one|that app|the app|the last (?:one|app)"
+        r"(?: (?:i|you|we) (?:just )?opened)?|the (?:one|app) (?:i|you|we) (?:just )?opened))?",
+        _strip_polite(text).casefold(),
+    ))
+
+
+@dataclass(frozen=True, slots=True)
+class OpenedApp:
+    """One live reference, never a permission. An unverified launch replaces any older target."""
+    id: str = ""
+    pid: int | None = None
+    expires: float = 0
+
+    @classmethod
+    def from_launch(cls, expected: str, app: dict[str, Any]) -> OpenedApp:
+        pid = app.get("pid")
+        if app.get("id") != expected or not isinstance(pid, int) or pid <= 0:
+            return cls()
+        return cls(expected, pid, time.monotonic() + 90)
+
+    def matches(self, app: dict[str, Any]) -> bool:
+        return bool(self.id and self.id == app["id"] and self.pid == app.get("pid") and app.get("is_running"))
 
 
 def _clean_app_candidate(raw: str) -> str | None:
@@ -475,6 +505,8 @@ async def try_instant(computer: Computer, session_id: str, text: str) -> ReflexR
             if _ABORT.match(_strip_polite(parts[1])) or not (actions := _viewport_moves(parts[1])):
                 return None
     try:
+        desk = computer.desk(session_id)
+        desk.last_opened = OpenedApp() if query else None
         relaxed = computer.is_relaxed(session_id)
         app = await resolve_app(computer, query, session_id=session_id) if query else await _front(computer, session_id)
         if app is None or relaxed != computer.is_relaxed(session_id):
@@ -503,6 +535,7 @@ async def try_instant(computer: Computer, session_id: str, text: str) -> ReflexR
                 if not _live(computer, session_id):
                     return ReflexResult("Stopped.", target, name, "open")
                 computer.in_front[session_id] = target
+                desk.last_opened = OpenedApp.from_launch(target, launch.get("app", {}))
                 if not actions:
                     return ReflexResult(f"{name} is in front.", target, name, "open")
                 if not app["is_running"]:
@@ -566,24 +599,28 @@ async def speculative_focus(computer: Computer, session_id: str, text: str) -> d
     if not query:
         return None
     try:
+        desk = computer.desk(session_id)
+        desk.last_opened = OpenedApp()
         app = await resolve_app(computer, query, session_id=session_id)
         if app is None or not _live(computer, session_id):
             return None
         if app["is_running"] and app.get("is_front"):
             computer.in_front[session_id] = app["id"]
+            desk.last_opened = OpenedApp.from_launch(app["id"], app)
             return app
         if not await _prepare_live_hands(computer, session_id, app["id"]):
             return None
         focused = False
         try:
             pid_opt = {"pid": app["pid"]} if app.get("pid") is not None else {}
-            await computer.hands.ask("open", limit=15, session=session_id, app=app["id"], **pid_opt)
+            launched = await computer.hands.ask("open", limit=15, session=session_id, app=app["id"], **pid_opt)
             focused = True
         finally:
             await _release(computer, session_id, keep_watch=focused)
         if not _live(computer, session_id):
             return None
         computer.in_front[session_id] = app["id"]
-        return {**app, "is_running": True, "is_front": True}
+        desk.last_opened = OpenedApp.from_launch(app["id"], launched.get("app", {}))
+        return {**app, "pid": desk.last_opened.pid, "is_running": True, "is_front": True}
     except HandsProblem:
         return None

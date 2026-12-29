@@ -661,3 +661,123 @@ async def test_second_step_problem_reports_completed_step_without_replay(
     assert "Zoomed in" not in result.reply
     assert ("confirm" in result.reply) == (fault == "lost reply")
     assert len(work.stage.asked("scroll")) == 1 and work.stage.asked("forbid")
+
+
+@pytest.mark.parametrize("request_text", ["Close.", "Close it", "Please quit that app.", "Close the last app I opened"])
+@pytest.mark.parametrize("still_running", [True, False])
+async def test_close_after_two_opens_never_uses_the_old_front_app(
+    begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch, request_text: str, still_running: bool,
+) -> None:
+    # Use the stand-in apps so even a model that explicitly picks Chrome cannot touch a real window.
+    model = ScriptedModel(("app_look", {"app": "Google Chrome"}), "Which app?")
+    session = await begin(model)
+    computer, sid = session.computer, session.id
+    computer.take_over(sid, "", live=True)
+    chrome = dict(id=TEST_APP, name="Google Chrome", is_running=True, pid=1, is_front=True, is_hovered=True)
+    duet = dict(id=MAIL, name="Claude Duet", is_running=True, pid=1, is_front=False)
+
+    async def apps(search: str | None = None) -> list[dict[str, Any]]:
+        term = (search or "").lower()
+        return [a for a in (chrome, duet) if term in a["name"].lower() or term == a["id"].lower()]
+
+    monkeypatch.setattr(computer, "apps", apps)
+    for command in ("Open Chrome", "Open Duet"):
+        await session.says(command)
+        assert await session.done() == "completed"
+    assert [a["app"] for a in stage.asked("open")] == [TEST_APP, MAIL]
+    assert not model.requests
+    if not still_running:
+        duet["pid"] = 42  # A new instance with the same name and bundle identifier.
+    await session.says(request_text)
+    assert await session.done() == "completed"
+    assert not any(row["app"] == TEST_APP for row in stage.asked("look", "press", "keys"))
+    assert len(stage.asked("open")) == 2
+    if still_running:
+        assert "Claude Duet" in model.requests[0]["messages"][-1]["content"]
+        assert "BLOCKED" in str(model.requests[-1])
+    else:
+        assert not stage.asked("look")
+        assert "Which app" in str(model.requests[0]["messages"][-1]["content"])
+
+
+@pytest.mark.parametrize("launch", ["fast", "compound", "tool"])
+async def test_close_reference_checks_the_process_and_still_asks_before_a_background_look(
+    work: Work, monkeypatch: pytest.MonkeyPatch, launch: str,
+) -> None:
+    computer, sid = work.computer, work.session
+    computer.take_over(sid, "", live=True)
+    desk = computer.desk(sid)
+    apps = computer.apps
+
+    async def with_pid(search: str | None = None) -> list[dict[str, Any]]:
+        return [{**app, "pid": 1} for app in await apps(search)]
+
+    monkeypatch.setattr(computer, "apps", with_pid)
+    work.stage.play("apps", front=TEST_APP)
+    if launch == "fast":
+        assert await try_instant(computer, sid, "Open Mail")
+    elif launch == "compound":
+        assert await speculative_focus(computer, sid, "Open Mail and check messages")
+    else:
+        assert (await work.do("app_open", app="Mail")).status == "OK"
+    computer.end_run(sid, completed=True)
+    assert not computer.in_front[sid]
+    assert desk.last_opened is not None
+    assert "Mail" in await desk.close_reference(desk.last_opened)
+    work.person.questions.clear()
+    before = len(work.stage.asked("open"))
+    assert (await work.do("app_look")).status == "OK"
+    assert work.person.kinds() == ["app"]
+    look = work.stage.asked("look")[-1]
+    assert (look["app"], look["pid"]) == (MAIL, 1)
+    assert (await work.do("app_open", app="Hands Test")).status == "BLOCKED"
+    assert len(work.stage.asked("open")) == before
+    computer.take_over(sid, None)
+    assert desk.last_opened is None
+
+
+@pytest.mark.parametrize("phrase", [
+    "close Chrome", "quit Mail", "close this tab", "close the window", "close it and quit", "don't close it",
+    "close this", "explain how to close it", "open it", "close that file", "close it\nopen mail",
+])
+def test_close_reference_does_not_override_specific_requests(phrase: str) -> None:
+    from hypergravity_server.computer.reflex import refers_to_opened_app
+
+    assert not refers_to_opened_app(phrase)
+
+
+@pytest.mark.parametrize("no_front", [True, False])
+async def test_manual_close_prefers_active_process_and_never_uses_hover(
+    work: Work, monkeypatch: pytest.MonkeyPatch, no_front: bool,
+) -> None:
+    computer, sid = work.computer, work.session
+    computer.take_over(sid, "", live=True)
+    desk = computer.desk(sid)
+
+    async def apps() -> list[dict[str, Any]]:
+        return [
+            dict(id=MAIL, name="Mail", is_running=True, pid=10, is_front=not no_front),
+            dict(id=TEST_APP, name="Hands Test", is_running=True, pid=11, is_hovered=True),
+        ]
+
+    monkeypatch.setattr(computer, "apps", apps)
+    reply = await desk.close_reference(None)
+    if no_front:
+        assert "Which app" in reply
+        assert desk.app is None
+    else:
+        assert "Mail" in reply
+        assert desk.app is not None and desk.app.id == MAIL
+    assert not work.stage.asked("allow", "look", "open", "keys")
+
+
+async def test_failed_open_clears_the_previous_app_reference(work: Work) -> None:
+    computer, sid = work.computer, work.session
+    computer.take_over(sid, "", live=True)
+    desk = computer.desk(sid)
+    assert await try_instant(computer, sid, "Open Mail")
+    assert await try_instant(computer, sid, "Open Absent") is None
+    assert desk.last_opened is not None
+    assert "Which app" in await desk.close_reference(desk.last_opened)
+    assert (await work.do("app_look", app="Mail")).status == "BLOCKED"
+    assert not work.stage.asked("look", "keys")

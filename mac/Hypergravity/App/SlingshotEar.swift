@@ -89,6 +89,7 @@ enum SlingshotPause: Equatable {
 @MainActor
 protocol SlingshotInput: AnyObject {
     var isListening: Bool { get }
+    var canFinalizeSegment: Bool { get }
     var error: VoiceControlError? { get }
     var onFinal: ((String) -> Void)? { get set }
     var onSegment: ((String, Bool) -> Void)? { get set }
@@ -207,6 +208,8 @@ final class SlingshotEar {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var listening: Task<Void, Never>?
     @ObservationIgnored private var finishing: Task<Void, Never>?
+    @ObservationIgnored private var requestedFinalAt: TimeInterval?
+    @ObservationIgnored private var submittedDraft: (firstWord: String, time: TimeInterval)?
 
     init(input: SlingshotInput, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.input = input
@@ -256,6 +259,8 @@ final class SlingshotEar {
         listening = nil
         finishing?.cancel()
         finishing = nil
+        requestedFinalAt = nil
+        submittedDraft = nil
         isListening = false
         phrase = LivePhrase()
         partial = ""
@@ -359,6 +364,16 @@ final class SlingshotEar {
     }
 
     private func heard(_ segment: String, final: Bool) {
+        if final { requestedFinalAt = nil }
+        // A forced boundary may produce a longer final after the timeout, or
+        // no final at all. Never drop a word count from a fresh utterance.
+        if let submittedDraft {
+            let next = SlingshotPause.words(segment)
+            let revision = !hasVoice && now() - submittedDraft.time < 1
+                && next.split(separator: " ").first.map(String.init) == submittedDraft.firstWord
+            if final || !revision { self.submittedDraft = nil }
+            if revision { return }
+        }
         phrase.update(segment, final: final, language: language)
         let words = phrase.text
         if phrase.overflow {
@@ -406,12 +421,14 @@ final class SlingshotEar {
 
     private func level(_ rms: Float) {
         lastBuffer = now()
-        lastRms = rms
         // A sound alone never silences the reading: it can be the reading itself, a fan or the keyboard.
         if rms >= SlingshotPause.voice {
             lastVoice = lastBuffer
             hasVoice = true
+            // A new syllable after a quiet pause belongs to the same request.
+            if lastRms < SlingshotPause.voice { requestedFinalAt = nil }
         }
+        lastRms = rms
         let activity = hasVoice ? max(lastVoice, lastWords) : lastWords
         if phrase.overflow, max(lastBuffer - activity, lastBuffer - lastWords - 1.1) >= 1.5 { return restart() }
         guard !partial.isEmpty else { return }
@@ -421,7 +438,18 @@ final class SlingshotEar {
             partial, pause: voicePause, rms: rms, language: language,
             still: wordsPause, final: isFinal, wordsPause: wordsPause
         )
-        if decision == .send || decision == .stop { finish(decision) }
+        if decision == .stop { return finish(.stop) }
+        guard decision == .send else { return }
+        if !isFinal, input.canFinalizeSegment {
+            // Let the recognizer correct the last words before dispatch. Never
+            // force a segment boundary during a pause in an unfinished clause.
+            if requestedFinalAt == nil {
+                requestedFinalAt = lastBuffer
+                requestFinal()
+            }
+            if let requestedFinalAt, lastBuffer - requestedFinalAt < 0.18 { return }
+        }
+        finish(.send)
     }
 
     /// Last detected activity, before the pause that triggered Send.
@@ -430,17 +458,31 @@ final class SlingshotEar {
         return Date().timeIntervalSince1970 - max(0, now() - last)
     }
 
-    private func finish(_ decision: SlingshotPause) {
-        let raw = partial
-        let cleaned = decision == .send ? DictationCleaner.clean(raw, dictionary: .empty).cleaned : raw
-        let words = cleaned.isEmpty ? raw : cleaned
-        phrase.take(language: language)
-        partial = ""
-        isFinal = false
+    private func requestFinal() {
         finishing?.cancel()
         finishing = Task { [input] in
             if !Task.isCancelled { await input.finishSegment() }
         }
+    }
+
+    private func finish(_ decision: SlingshotPause) {
+        let raw = partial
+        // App names are recognition hints. Formatting them as project symbols
+        // would wrap names like Google Chrome in backticks and break app lookup.
+        let cleaned = decision == .send ? DictationCleaner.clean(raw).cleaned : raw
+        let words = cleaned.isEmpty ? raw : cleaned
+        if requestedFinalAt != nil {
+            if let first = SlingshotPause.words(raw).split(separator: " ").first {
+                submittedDraft = (String(first), now())
+            }
+            phrase = LivePhrase()
+        } else {
+            if !isFinal { requestFinal() }
+            phrase.take(language: language)
+        }
+        requestedFinalAt = nil
+        partial = ""
+        isFinal = false
         if decision == .stop { stopped() }
         else { sent(words) }
         hasVoice = false

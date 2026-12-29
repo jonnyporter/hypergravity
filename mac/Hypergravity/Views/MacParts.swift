@@ -53,12 +53,23 @@ struct ChoiceButton<Content: View>: View {
     var request = 0
     @ViewBuilder let content: (_ close: @escaping () -> Void) -> Content
 
-    @State private var isOpen = false
+    // The popover follows the center of its button. Keep the opening caption
+    // until dismissal so a live choice can't shift the arrow or reflow the footer.
+    private struct Caption: Identifiable {
+        let id: BoxChoice
+        let title: String
+        let short: String?
+        let words: ChosenWords?
+    }
+
+    @State private var presented: Caption?
 
     var body: some View {
-        Button { isOpen.toggle() } label: {
+        let current = Caption(id: choice, title: title, short: short, words: words)
+        let shown = presented ?? current
+        Button { presented = presented == nil ? current : nil } label: {
             HStack(spacing: 6) {
-                if let words {
+                if let words = shown.words {
                     HStack(spacing: 0) {
                         Text(words.short).truncationMode(.middle)
                         if let rest = words.rest { Text(verbatim: ", " + rest).fixedSize() }
@@ -66,8 +77,8 @@ struct ChoiceButton<Content: View>: View {
                     .lineLimit(1)
                 } else {
                     ViewThatFits(in: .horizontal) {
-                        Text(title).lineLimit(1)
-                        Text(short ?? title).lineLimit(1).truncationMode(.tail)
+                        Text(shown.title).lineLimit(1)
+                        Text(shown.short ?? shown.title).lineLimit(1).truncationMode(.tail)
                     }
                 }
                 Chevron(direction: .down, width: 7, lineWidth: 1.4)
@@ -76,8 +87,10 @@ struct ChoiceButton<Content: View>: View {
         .buttonStyle(.macQuiet(color))
         .accessibilityLabel(label)
         .accessibilityValue(words?.text ?? title)
-        .popover(isPresented: $isOpen, arrowEdge: .bottom) { page }
-        .onChange(of: request) { _, _ in isOpen = true }
+        .popover(item: $presented, arrowEdge: .bottom) { _ in page }
+        .onChange(of: request) { _, _ in
+            if presented == nil { presented = current }
+        }
         #if HG_TESTING
         .onReceive(NotificationCenter.default.publisher(for: Driver.openChoice)) { note in
             if note.object as? String == choice.rawValue { Driver.shared.present(page) }
@@ -86,7 +99,7 @@ struct ChoiceButton<Content: View>: View {
     }
 
     private var page: some View {
-        content { isOpen = false }
+        content { presented = nil }
             .padding(isBare ? 0 : 20)
             .frame(width: isBare ? nil : width)
             .macLook()

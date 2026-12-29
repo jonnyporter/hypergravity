@@ -15,7 +15,7 @@ from . import words
 from .asking import Question, is_free, only_now
 from .desk import Project, Refusal, Said
 from .looks import cut, framed, on_screen
-from .reflex import speculative_focus
+from .reflex import refers_to_opened_app, speculative_focus
 from .tools import checked
 
 if TYPE_CHECKING:
@@ -75,6 +75,8 @@ class FirstLook:
         if not computer or not computer.is_in_front(sid) or not runner.nets.knows(sid):
             return ""
         live = sid in computer.live
+        desk = computer.desk(sid)
+        previous, desk.last_opened = desk.last_opened, None
         if live and message.role in ("user", "steer") and not _needs_window(message.content):
             return ""
         front, name, hovered_name = "", "", ""
@@ -104,6 +106,8 @@ class FirstLook:
                         message.role in ("user", "steer") and not message.asked and not message.pins
                         and not message.attachments and not message.image_data_urls and not message.audio_clips
                     ) else ""
+                    if refers_to_opened_app(task):
+                        return await desk.close_reference(previous)
                     focused = await speculative_focus(computer, sid, task) if task else None
                     if sid not in computer.live:
                         return ""
@@ -136,7 +140,6 @@ class FirstLook:
                     front = computer.in_front[sid]
                 if not front:
                     return ""
-                desk = computer.desk(sid)
                 text = await desk.first_look(
                     front, Project.of(session), message.id, message.content if message.role in ("user", "steer") else "",
                     wait, running, local_live=live and runner.lmstudio.is_ours(session.model_id),

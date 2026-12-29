@@ -68,6 +68,10 @@ final class Slingshot {
         self.playback = playback ?? .shared
         ear = SlingshotEar(input: input ?? SpeechInput(), now: now)
         session = SlingshotSession(service: service ?? app)
+        #if !HG_TESTING
+        // Warm the vocabulary before the first shortcut, off the input path.
+        if app.preferences.hasSlingshot && app.preferences.listensSlingshot { Self.refreshApplicationNames() }
+        #endif
         reader.connect(ear)
         ear.dictionaryProvider = { [weak self] in self?.buildLiveDictionary() ?? .empty }
         ear.voiceProcessingProvider = { [weak self] in self?.app.preferences.readsSlingshot ?? true }
@@ -345,6 +349,15 @@ final class Slingshot {
         return names.sorted()
     }
 
+    /// Include familiar short names only for matching apps on this Mac.
+    nonisolated static func spokenNames(for name: String) -> [String] {
+        for prefix in ["Google ", "Claude ", "Apple ", "Microsoft ", "Adobe "] where name.hasPrefix(prefix) {
+            let short = String(name.dropFirst(prefix.count))
+            if !short.isEmpty, !short.contains(" ") { return [name, short] }
+        }
+        return [name]
+    }
+
     /// Contextual vocabulary of running/installed apps and recent workspaces for on-device recognition.
     func buildLiveDictionary() -> DictationDictionary {
         var terms: [String] = ["Hypergravity", "Slingshot"]
@@ -358,6 +371,9 @@ final class Slingshot {
         #if !HG_TESTING
         for running in NSWorkspace.shared.runningApplications where running.activationPolicy == .regular {
             add(running.localizedName)
+            if let name = running.bundleURL?.deletingPathExtension().lastPathComponent {
+                for word in Self.spokenNames(for: name) { add(word) }
+            }
         }
         #endif
         for item in app.sessions.prefix(24) {
@@ -365,7 +381,7 @@ final class Slingshot {
         }
         for name in Self.installedNames {
             if terms.count >= DictationDictionary.speechAnalyzerLimit { break }
-            add(name)
+            for word in Self.spokenNames(for: name) { add(word) }
         }
         return DictationDictionary(terms: Array(terms.prefix(DictationDictionary.speechAnalyzerLimit)))
     }

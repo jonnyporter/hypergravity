@@ -462,6 +462,7 @@
 		7412358A11F036D3E7D9EE15 /* CloudStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 682144580FDA4649B290AB09 /* CloudStart.swift */; };
 		74263AA8FF75E039914DBDA3 /* PhoneLocalModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 083259EB8FCA317E021E66F7 /* PhoneLocalModels.swift */; };
 		743B7622339FAECF678B5B2F /* Workers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C52690EDC22143367FC56DF /* Workers.swift */; };
+		7443BC3F9A0DC9D43A7EAF23 /* PopoverStabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A0F47BEDCE43D2236147D9E /* PopoverStabilityTests.swift */; };
 		74521760C3826704F7B3B860 /* GuestShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7DB33CAFCACDA88AF527457 /* GuestShareSheet.swift */; };
 		74FEB8F339D9188FEF47F4E2 /* PictureBookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49A2C0F13D813ECD00854B5F /* PictureBookTests.swift */; };
 		757CAA06E496ACA89C1971EB /* RaceDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06AF2E1E82B79002B25AE8C3 /* RaceDraft.swift */; };
@@ -1060,6 +1061,7 @@
 		089571AD147CD667805968D3 /* VoiceMicControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceMicControls.swift; sourceTree = "<group>"; };
 		09029EA7F50B719342CD8B11 /* Pictures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pictures.swift; sourceTree = "<group>"; };
 		09D7E0C6C62A558EF2FABDF5 /* Commands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands.swift; sourceTree = "<group>"; };
+		0A0F47BEDCE43D2236147D9E /* PopoverStabilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverStabilityTests.swift; sourceTree = "<group>"; };
 		0AFB250583A51BA50D5223F7 /* PushModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushModels.swift; sourceTree = "<group>"; };
 		0B3494EB123319BDE82699A1 /* SettingsLinksTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsLinksTests.swift; sourceTree = "<group>"; };
 		0C2D2C66FD8D02421A26742D /* OpeningPictures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpeningPictures.swift; sourceTree = "<group>"; };
@@ -2139,6 +2141,7 @@
 				7B98D5FC588CFA24A0954EE5 /* picture-book.sh */,
 				49A2C0F13D813ECD00854B5F /* PictureBookTests.swift */,
 				6E6E3F0FCCE0E7D678D8052A /* Pictures.md */,
+				0A0F47BEDCE43D2236147D9E /* PopoverStabilityTests.swift */,
 				599DC4965509A3F1681726D3 /* PreviewTests.swift */,
 				62D9D445F1E7C0CA8569AA64 /* RealHelperTests.swift */,
 				D07796B76FAA8B57C25AFD40 /* RequestPageWindowTests.swift */,
@@ -2967,6 +2970,7 @@
 				CFE59449C8D7B4E826145743 /* PlacesCalls.swift in Sources */,
 				A8950B82726C537EEE54121D /* PlacesView.swift in Sources */,
 				987E540639D0A1AC91C7C656 /* Plan.swift in Sources */,
+				7443BC3F9A0DC9D43A7EAF23 /* PopoverStabilityTests.swift in Sources */,
 				9438BBA59C84C2734268B9B6 /* Preferences.swift in Sources */,
 				6F137FC83C761EBCFDC4FBB5 /* PreparedPrompt.swift in Sources */,
 				47C01349C6417C957F092CFB /* Presence.swift in Sources */,

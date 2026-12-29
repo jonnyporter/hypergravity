@@ -56,6 +56,7 @@ final class SpeechInput: ObservableObject {
     #endif
     private var levels: Task<Void, Never>?
     private var flush: (() async -> Void)?
+    var canFinalizeSegment: Bool { flush != nil }
 
     private var bargeInGate = BargeInGate()
     private var audioEngine: AVAudioEngine?
@@ -479,7 +480,14 @@ final class SpeechInput: ObservableObject {
         let transcriber = DictationTranscriber(locale: equivalent, preset: .progressiveLongDictation)
         let assetStatus = await AssetInventory.status(forModules: [transcriber])
         guard generation == sessionGeneration, !Task.isCancelled else { return false }
-        guard assetStatus == .installed else {
+        // A system dictation pack can be installed for this locale even when
+        // the inventory reports the requested preset as merely supported.
+        var available = assetStatus == .installed
+        if !available, assetStatus == .supported, origin == .userSlingshot {
+            available = await DictationTranscriber.installedLocales.contains { $0.identifier == equivalent.identifier }
+        }
+        guard generation == sessionGeneration, !Task.isCancelled else { return false }
+        guard available else {
             error = .missingLanguage(
                 name: Self.localizedLanguageName(for: equivalent),
                 identifier: equivalent.identifier

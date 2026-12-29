@@ -296,6 +296,47 @@ private struct HelperMenu: View {
     }
 }
 
+/// Keep one instance of each choice. Two copies in ViewThatFits could disagree
+/// about the open picker, replacing its button when the shorter label fit again.
+private struct MessageFooter: Layout {
+    static var layoutProperties: LayoutProperties { HStackLayout.layoutProperties }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, width: proposal.width)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        _ = arrange(subviews, width: bounds.width, origin: bounds.origin)
+    }
+
+    private func arrange(_ views: Subviews, width: CGFloat?, origin: CGPoint? = nil) -> CGSize {
+        guard let actions = views.last else { return .zero }
+        let row = AnyLayout(HStackLayout(spacing: 18))
+        var cache = row.makeCache(subviews: views)
+        let ideal = row.sizeThatFits(proposal: .unspecified, subviews: views, cache: &cache)
+        guard let width, width.isFinite else { return ideal }
+        let proposal = ProposedViewSize(width: width, height: nil)
+        if ideal.width <= width {
+            let size = row.sizeThatFits(proposal: proposal, subviews: views, cache: &cache)
+            if let origin {
+                row.placeSubviews(in: CGRect(origin: origin, size: size), proposal: proposal, subviews: views, cache: &cache)
+            }
+            return size
+        }
+
+        let choices = views.dropLast()
+        let top = AnyLayout(HStackLayout(spacing: 14))
+        var topCache = top.makeCache(subviews: choices)
+        let size = top.sizeThatFits(proposal: proposal, subviews: choices, cache: &topCache)
+        let bottom = actions.sizeThatFits(.unspecified)
+        if let origin {
+            top.placeSubviews(in: CGRect(origin: origin, size: size), proposal: proposal, subviews: choices, cache: &topCache)
+            actions.place(at: CGPoint(x: origin.x + width, y: origin.y + size.height + 10), anchor: .topTrailing, proposal: .unspecified)
+        }
+        return CGSize(width: max(size.width, bottom.width), height: size.height + 10 + bottom.height)
+    }
+}
+
 /// The box at the bottom of a conversation and on the first screen: text, pictures, a line of
 /// quiet choices and what can be done.
 struct MessageBox<Choices: View, Actions: View>: View {
@@ -452,23 +493,10 @@ struct MessageBox<Choices: View, Actions: View>: View {
             if let note {
                 Text(note).type(.macNote).foregroundStyle(HG.muted).padding(.top, 8)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 18) {
-                    choices
-                    Spacer(minLength: 0)
-                    footerActions
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    // Who works, how and where stay on one line of their own.
-                    HStack(spacing: 14) {
-                        choices
-                        Spacer(minLength: 0)
-                    }
-                    HStack(spacing: 10) {
-                        Spacer(minLength: 0)
-                        footerActions
-                    }
-                }
+            MessageFooter {
+                choices
+                Spacer(minLength: 0)
+                footerActions
             }
             .padding(.top, 12)
         }
