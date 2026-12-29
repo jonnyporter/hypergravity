@@ -24,13 +24,17 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
     var tailscaleURL: String?
     var wormholeURL: String?
     var wormholeRoomID: String?
-    /// Opens the room at the relay and nothing on the Mac.
+    /// Opens the room at the relay and nothing on the host computer.
     var wormholeKey: String?
-    /// On a phone all of its keys in one text, see `PhoneKeys`. In the app on the Mac the key of
-    /// the helper on the same Mac.
+    /// On a phone all of its keys in one text, see `PhoneKeys`. In the desktop app the key of
+    /// the local helper.
     var token: String
     var activeRoute: ActiveRoute
     var serverID: String?
+    /// Operating system reported by the paired computer ("darwin", "windows", "linux"), when known.
+    var hostOS: String?
+    /// Short saved hardware summary (for example "RTX 4090, 24 GB VRAM" or "Apple M3 Max, 36 GB"), when known.
+    var hardwareSummary: String?
 
     init(
         macName: String,
@@ -41,7 +45,9 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
         wormholeKey: String? = nil,
         token: String,
         activeRoute: ActiveRoute = .lan,
-        serverID: String? = nil
+        serverID: String? = nil,
+        hostOS: String? = nil,
+        hardwareSummary: String? = nil
     ) {
         self.macName = macName
         self.lanURL = lanURL
@@ -56,6 +62,53 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
         self.activeRoute = activeRoute
         let trimmedID = serverID?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.serverID = (trimmedID?.isEmpty == false) ? trimmedID : nil
+        let trimmedOS = hostOS?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.hostOS = (trimmedOS?.isEmpty == false) ? trimmedOS : nil
+        let trimmedHW = hardwareSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.hardwareSummary = (trimmedHW?.isEmpty == false) ? trimmedHW : nil
+    }
+
+    /// Stable identifier for this paired computer across route and address updates.
+    var computerKey: String {
+        if let id = serverID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+            return "server:\(id)"
+        }
+        if let keys {
+            return "host:\(Base64URL.encodeNoPad(keys.mac))"
+        }
+        return "token:\(token)"
+    }
+
+    /// True when two configs refer to the same paired computer.
+    func matchesComputer(_ other: ConnectionConfig) -> Bool {
+        if let lhs = serverID?.trimmingCharacters(in: .whitespacesAndNewlines), !lhs.isEmpty,
+           let rhs = other.serverID?.trimmingCharacters(in: .whitespacesAndNewlines), !rhs.isEmpty {
+            return lhs == rhs
+        }
+        if let lhs = keys?.mac, let rhs = other.keys?.mac {
+            return lhs == rhs
+        }
+        return token == other.token
+    }
+
+    private static let placeholderNames: Set<String> = ["my mac", "mac", "my computer", "computer"]
+
+    /// Display title for this computer, using its real name instead of hardcoding "Mac".
+    var displayName: String {
+        let trimmed = macName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, !Self.placeholderNames.contains(trimmed.lowercased()) {
+            return trimmed
+        }
+        return Copy.Screen.labelYourMac
+    }
+
+    /// Friendly display title for lists and headers (e.g. "Your Windows PC", "Your Linux PC", or the host's real name).
+    var resolvedTitle: String {
+        let trimmed = macName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, !Self.placeholderNames.contains(trimmed.lowercased()) {
+            return trimmed
+        }
+        return Copy.List.yourMac(MacWords.kind(macName, os: hostOS))
     }
 
     var isConfigured: Bool {
@@ -320,6 +373,25 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
         return normalizedURL
     }
 
+    static func isUnspecifiedHost(_ host: String) -> Bool {
+        let lowered = host
+            .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            .lowercased()
+        return lowered == "0.0.0.0" || lowered == "::"
+    }
+
+    /// Validates a remote host URL. On iOS, rejects loopback (`127.0.0.1`, `localhost`, `::1`)
+    /// and unspecified (`0.0.0.0`, `::`) addresses because those always point back to the phone itself.
+    static func validatedRemoteBaseURL(_ raw: String) -> String? {
+        guard let valid = validatedBaseURL(raw) else { return nil }
+        #if os(iOS)
+        if let host = URL(string: valid)?.host, isLoopbackHost(host) || isUnspecifiedHost(host) {
+            return nil
+        }
+        #endif
+        return valid
+    }
+
     static func normalizeBaseURL(_ raw: String) -> String {
         validatedBaseURL(raw) ?? ""
     }
@@ -338,7 +410,7 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
         guard !trimmed.isEmpty,
               let components = URLComponents(string: trimmed),
               let scheme = components.scheme?.lowercased(),
-              (scheme == "hypergravity" || scheme == "museremote"),
+              scheme == "hypergravity",
               components.host?.lowercased() == "pair",
               components.user == nil,
               components.password == nil,
@@ -369,22 +441,6 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
         let roomRaw = (map["place"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let proofRaw = (map["proof"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let lan: String
-        if !lanRaw.isEmpty {
-            guard let validLAN = validatedBaseURL(lanRaw) else { return nil }
-            lan = validLAN
-        } else {
-            lan = ""
-        }
-
-        let tailscale: String?
-        if !tailscaleRaw.isEmpty {
-            guard let validTS = validatedBaseURL(tailscaleRaw) else { return nil }
-            tailscale = validTS
-        } else {
-            tailscale = nil
-        }
-
         let wormholeURL: String?
         let wormholeRoomID: String?
         let wormholeKey: String?
@@ -404,9 +460,33 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
             wormholeKey = nil
         }
 
+        let tailscale: String?
+        if !tailscaleRaw.isEmpty {
+            guard let validTS = validatedRemoteBaseURL(tailscaleRaw) else { return nil }
+            tailscale = validTS
+        } else {
+            tailscale = nil
+        }
+
+        let lan: String
+        if !lanRaw.isEmpty {
+            if let validLAN = validatedRemoteBaseURL(lanRaw) {
+                lan = validLAN
+            } else if validatedBaseURL(lanRaw) != nil, (tailscale != nil || wormholeURL != nil) {
+                // Drop loopback fallback (e.g. 127.0.0.1 from an offline PC) when another route is available.
+                lan = ""
+            } else {
+                return nil
+            }
+        } else {
+            lan = ""
+        }
+
         let name = (map["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let serverIDRaw = (map["server_id"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let serverID = serverIDRaw.isEmpty ? nil : serverIDRaw
+        let osRaw = (map["os"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let hostOS = osRaw.isEmpty ? nil : osRaw
 
         let hasAnyEndpoint = !lan.isEmpty || tailscale != nil || wormholeURL != nil
         guard hasAnyEndpoint, let mac = map["mac"], let invite = map["invite"],
@@ -424,7 +504,7 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
         }
 
         return ConnectionConfig(
-            macName: name.isEmpty ? "My Mac" : name,
+            macName: name.isEmpty ? "My computer" : name,
             lanURL: lan,
             tailscaleURL: tailscale,
             wormholeURL: wormholeURL,
@@ -432,7 +512,8 @@ struct ConnectionConfig: Codable, Equatable, Sendable {
             wormholeKey: wormholeKey,
             token: keys.token,
             activeRoute: initialRoute,
-            serverID: serverID
+            serverID: serverID,
+            hostOS: hostOS
         )
     }
 }
@@ -452,7 +533,8 @@ enum ConnectionStoreError: LocalizedError, Sendable {
 }
 
 enum ConnectionConfigStore {
-    private static let currentSchemaVersion = 2
+    static let maxPairedComputers = 3
+    private static let currentSchemaVersion = 3
     private static let keychainService = "net.oovra.hypergravity"
     private static let keychainConfigAccount = "connection_config"
     /// Not in a backup and not on the next phone, which gets keys of its own.
@@ -476,48 +558,154 @@ enum ConnectionConfigStore {
         var token: String
         var activeRoute: ActiveRoute
         var serverID: String?
+        var hostOS: String?
+        var hardwareSummary: String?
+
+        func toConfig() -> ConnectionConfig {
+            ConnectionConfig(
+                macName: macName,
+                lanURL: lanURL,
+                tailscaleURL: tailscaleURL,
+                wormholeURL: wormholeURL,
+                wormholeRoomID: wormholeRoomID,
+                wormholeKey: wormholeKey,
+                token: token,
+                activeRoute: activeRoute,
+                serverID: serverID,
+                hostOS: hostOS,
+                hardwareSummary: hardwareSummary
+            )
+        }
+
+        init(config: ConnectionConfig) {
+            self.version = ConnectionConfigStore.currentSchemaVersion
+            self.macName = config.macName
+            self.lanURL = config.normalizedLANURL
+            self.tailscaleURL = config.normalizedTailscaleURL
+            self.wormholeURL = config.normalizedWormholeURL
+            self.wormholeRoomID = config.wormholeRoomID
+            self.wormholeKey = config.wormholeKey
+            self.token = config.token
+            self.activeRoute = config.activeRoute
+            self.serverID = config.serverID
+            self.hostOS = config.hostOS
+            self.hardwareSummary = config.hardwareSummary
+        }
+    }
+
+    private struct StoredComputersEnvelope: Codable {
+        var version: Int
+        var activeKey: String?
+        var computers: [StoredConnectionRecord]
+    }
+
+    struct StoredState: Equatable, Sendable {
+        var computers: [ConnectionConfig]
+        var activeKey: String?
+
+        var active: ConnectionConfig? {
+            if let activeKey, let match = computers.first(where: { $0.computerKey == activeKey }) {
+                return match
+            }
+            return computers.first
+        }
+    }
+
+    static func loadState() -> StoredState {
+        removeOldKeys()
+        guard let data = readRawKeychainData() else {
+            return StoredState(computers: [], activeKey: nil)
+        }
+        if let envelope = try? JSONDecoder().decode(StoredComputersEnvelope.self, from: data),
+           envelope.version >= 3 {
+            let valid = deduplicated(envelope.computers.filter { !$0.token.isEmpty }.map { $0.toConfig() })
+            let active = envelope.activeKey.flatMap { key in valid.contains(where: { $0.computerKey == key }) ? key : nil }
+                ?? valid.first?.computerKey
+            return StoredState(computers: valid, activeKey: active)
+        }
+        if let legacy = try? JSONDecoder().decode(StoredConnectionRecord.self, from: data),
+           !legacy.token.isEmpty {
+            let config = legacy.toConfig()
+            return StoredState(computers: [config], activeKey: config.computerKey)
+        }
+        return StoredState(computers: [], activeKey: nil)
+    }
+
+    static func loadAll() -> [ConnectionConfig] {
+        loadState().computers
     }
 
     static func load() -> ConnectionConfig? {
-        removeOldKeys()
-        guard let record = readAtomicKeychainRecord(), !record.token.isEmpty else { return nil }
-        return ConnectionConfig(
-            macName: record.macName,
-            lanURL: record.lanURL,
-            tailscaleURL: record.tailscaleURL,
-            wormholeURL: record.wormholeURL,
-            wormholeRoomID: record.wormholeRoomID,
-            wormholeKey: record.wormholeKey,
-            token: record.token,
-            activeRoute: record.activeRoute,
-            serverID: record.serverID
+        loadState().active
+    }
+
+    static func saveAll(_ computers: [ConnectionConfig], activeKey: String?) throws {
+        let valid = deduplicated(computers.filter { !$0.token.isEmpty })
+        guard !valid.isEmpty else {
+            clear()
+            return
+        }
+        let resolvedActive = activeKey.flatMap { key in valid.contains(where: { $0.computerKey == key }) ? key : nil }
+            ?? valid.first?.computerKey
+        let envelope = StoredComputersEnvelope(
+            version: currentSchemaVersion,
+            activeKey: resolvedActive,
+            computers: valid.map(StoredConnectionRecord.init)
         )
+        guard let data = try? JSONEncoder().encode(envelope) else {
+            throw ConnectionStoreError.encodingFailed
+        }
+        // Persist all paired computers, active selection, routes, and secrets in ONE atomic Keychain write.
+        try saveKeychainData(data, service: keychainService, account: keychainConfigAccount)
     }
 
     static func save(_ config: ConnectionConfig) throws {
-        let record = StoredConnectionRecord(
-            version: currentSchemaVersion,
-            macName: config.macName,
-            lanURL: config.normalizedLANURL,
-            tailscaleURL: config.normalizedTailscaleURL,
-            wormholeURL: config.normalizedWormholeURL,
-            wormholeRoomID: config.wormholeRoomID,
-            wormholeKey: config.wormholeKey,
-            token: config.token,
-            activeRoute: config.activeRoute,
-            serverID: config.serverID
-        )
-        guard let data = try? JSONEncoder().encode(record) else {
-            throw ConnectionStoreError.encodingFailed
+        let state = loadState()
+        if !config.isConfigured {
+            try saveAll([config], activeKey: config.computerKey)
+            return
         }
+        var computers = state.computers.filter(\.isConfigured)
+        if let idx = computers.firstIndex(where: { $0.matchesComputer(config) }) {
+            computers[idx] = config
+        } else if computers.count < maxPairedComputers {
+            computers.append(config)
+        } else if let activeIdx = state.activeKey.flatMap({ key in computers.firstIndex(where: { $0.computerKey == key }) }) {
+            computers[activeIdx] = config
+        } else {
+            computers[0] = config
+        }
+        try saveAll(computers, activeKey: config.computerKey)
+    }
 
-        // Persist complete host identity, routes, and secrets in ONE atomic Keychain write.
-        try saveKeychainData(data, service: keychainService, account: keychainConfigAccount)
+    @discardableResult
+    static func remove(computerKey: String) throws -> StoredState {
+        var state = loadState()
+        state.computers.removeAll { $0.computerKey == computerKey }
+        if state.computers.isEmpty {
+            clear()
+            return StoredState(computers: [], activeKey: nil)
+        }
+        let nextActive = state.activeKey == computerKey ? state.computers.first?.computerKey : state.activeKey
+        try saveAll(state.computers, activeKey: nextActive)
+        return StoredState(computers: state.computers, activeKey: nextActive)
     }
 
     static func clear() {
         deleteKeychainItem(service: keychainService, account: keychainConfigAccount)
         removeOldKeys()
+    }
+
+    private static func deduplicated(_ items: [ConnectionConfig]) -> [ConnectionConfig] {
+        var result: [ConnectionConfig] = []
+        for item in items {
+            if let existing = result.firstIndex(where: { $0.matchesComputer(item) }) {
+                result[existing] = item
+            } else if result.count < maxPairedComputers {
+                result.append(item)
+            }
+        }
+        return result
     }
 
     private static func removeOldKeys() {
@@ -555,7 +743,7 @@ enum ConnectionConfigStore {
         }
     }
 
-    private static func readAtomicKeychainRecord() -> StoredConnectionRecord? {
+    private static func readRawKeychainData() -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -566,7 +754,7 @@ enum ConnectionConfigStore {
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess, let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(StoredConnectionRecord.self, from: data)
+        return data
     }
 
     private static func deleteKeychainItem(service: String, account: String) {
@@ -1007,6 +1195,9 @@ struct HealthResponse: Codable, Sendable {
     let serverID: String?
     let hostname: String
     let version: String
+    let os: String?
+    let arch: String?
+    let modelStream: Int?
 
     enum CodingKeys: String, CodingKey {
         case status
@@ -1014,41 +1205,82 @@ struct HealthResponse: Codable, Sendable {
         case serverID = "server_id"
         case hostname
         case version
+        case os
+        case arch
+        case modelStream = "model_stream"
     }
 
     init(
-        status: String,
+        status: String = "ok",
         app: String = "Hypergravity",
         serverID: String? = nil,
         hostname: String,
-        version: String
+        version: String,
+        os: String? = nil,
+        arch: String? = nil,
+        modelStream: Int? = nil
     ) {
         self.status = status
         self.app = app
         self.serverID = serverID
         self.hostname = hostname
         self.version = version
+        self.os = os
+        self.arch = arch
+        self.modelStream = modelStream
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let decodedStatus = try c.decode(String.self, forKey: .status)
+        let rawServerID = try c.decodeIfPresent(String.self, forKey: .serverID)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard decodedStatus == "ok" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .status,
-                in: c,
-                debugDescription: "Expected health status 'ok', got '\(decodedStatus)'."
+        let serverID = (rawServerID?.isEmpty == false) ? rawServerID : nil
+        let rawOS = try c.decodeIfPresent(String.self, forKey: .os)?
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let decodedOS = (rawOS?.isEmpty == false) ? rawOS : nil
+        let rawArch = try c.decodeIfPresent(String.self, forKey: .arch)?
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let decodedArch = (rawArch?.isEmpty == false) ? rawArch : nil
+        let decodedModelStream = try c.decodeIfPresent(Int.self, forKey: .modelStream)
+        let isMinimalComputerProfile = serverID != nil && (decodedModelStream != nil || decodedOS != nil)
+
+        let decodedStatus: String
+        if let rawStatus = try c.decodeIfPresent(String.self, forKey: .status)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) {
+            guard rawStatus == "ok" else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .status,
+                    in: c,
+                    debugDescription: "Expected health status 'ok', got '\(rawStatus)'."
+                )
+            }
+            decodedStatus = rawStatus
+        } else if isMinimalComputerProfile {
+            decodedStatus = "ok"
+        } else {
+            throw DecodingError.keyNotFound(
+                CodingKeys.status,
+                .init(codingPath: c.codingPath, debugDescription: "Missing health status.")
             )
         }
 
-        let decodedApp = try c.decode(String.self, forKey: .app)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard decodedApp == "Hypergravity" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .app,
-                in: c,
-                debugDescription: "Expected app 'Hypergravity', got '\(decodedApp)'."
+        let decodedApp: String
+        if let rawApp = try c.decodeIfPresent(String.self, forKey: .app)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) {
+            guard rawApp == "Hypergravity" else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .app,
+                    in: c,
+                    debugDescription: "Expected app 'Hypergravity', got '\(rawApp)'."
+                )
+            }
+            decodedApp = rawApp
+        } else if isMinimalComputerProfile {
+            decodedApp = "Hypergravity"
+        } else {
+            throw DecodingError.keyNotFound(
+                CodingKeys.app,
+                .init(codingPath: c.codingPath, debugDescription: "Missing app identifier.")
             )
         }
 
@@ -1072,14 +1304,178 @@ struct HealthResponse: Codable, Sendable {
             )
         }
 
-        let rawServerID = try c.decodeIfPresent(String.self, forKey: .serverID)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-
         self.status = decodedStatus
         self.app = decodedApp
-        self.serverID = (rawServerID?.isEmpty == false) ? rawServerID : nil
+        self.serverID = serverID
         self.hostname = decodedHostname
         self.version = decodedVersion
+        self.os = decodedOS
+        self.arch = decodedArch
+        self.modelStream = decodedModelStream
+    }
+}
+
+struct GPUInfo: Codable, Equatable, Sendable, Identifiable {
+    let name: String
+    let vendor: String?
+    let backend: String?
+    let memoryTotalGB: Double?
+    let memoryUsedGB: Double?
+    let memoryAvailableGB: Double?
+    let unified: Bool
+
+    var id: String { "\(vendor ?? "")|\(name)|\(memoryTotalGB ?? 0)" }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case vendor
+        case backend
+        case memoryTotalGB = "memory_total_gb"
+        case memoryUsedGB = "memory_used_gb"
+        case memoryAvailableGB = "memory_available_gb"
+        case unified
+    }
+
+    init(
+        name: String,
+        vendor: String? = nil,
+        backend: String? = nil,
+        memoryTotalGB: Double? = nil,
+        memoryUsedGB: Double? = nil,
+        memoryAvailableGB: Double? = nil,
+        unified: Bool = false
+    ) {
+        self.name = name
+        self.vendor = vendor
+        self.backend = backend
+        self.memoryTotalGB = memoryTotalGB
+        self.memoryUsedGB = memoryUsedGB
+        self.memoryAvailableGB = memoryAvailableGB
+        self.unified = unified
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        vendor = try c.decodeIfPresent(String.self, forKey: .vendor)
+        backend = try c.decodeIfPresent(String.self, forKey: .backend)
+        memoryTotalGB = try c.decodeIfPresent(Double.self, forKey: .memoryTotalGB)
+        memoryUsedGB = try c.decodeIfPresent(Double.self, forKey: .memoryUsedGB)
+        memoryAvailableGB = try c.decodeIfPresent(Double.self, forKey: .memoryAvailableGB)
+        unified = try c.decodeIfPresent(Bool.self, forKey: .unified) ?? false
+    }
+}
+
+struct HardwareInfo: Codable, Equatable, Sendable {
+    let os: String?
+    let osName: String?
+    let arch: String?
+    let cpu: String?
+    let memoryUnified: Bool
+    let memoryTotalGB: Double?
+    let memoryUsedGB: Double?
+    let memoryAvailableGB: Double?
+    let gpuName: String?
+    let gpuVendor: String?
+    let gpuBackend: String?
+    let gpuCount: Int
+    let gpuMemoryTotalGB: Double?
+    let gpuMemoryUsedGB: Double?
+    let gpuMemoryAvailableGB: Double?
+    let gpus: [GPUInfo]
+
+    enum CodingKeys: String, CodingKey {
+        case os
+        case osName = "os_name"
+        case arch
+        case cpu
+        case memoryUnified = "memory_unified"
+        case memoryTotalGB = "memory_total_gb"
+        case memoryUsedGB = "memory_used_gb"
+        case memoryAvailableGB = "memory_available_gb"
+        case gpuName = "gpu_name"
+        case gpuVendor = "gpu_vendor"
+        case gpuBackend = "gpu_backend"
+        case gpuCount = "gpu_count"
+        case gpuMemoryTotalGB = "gpu_memory_total_gb"
+        case gpuMemoryUsedGB = "gpu_memory_used_gb"
+        case gpuMemoryAvailableGB = "gpu_memory_available_gb"
+        case gpus
+    }
+
+    init(
+        os: String? = nil,
+        osName: String? = nil,
+        arch: String? = nil,
+        cpu: String? = nil,
+        memoryUnified: Bool = false,
+        memoryTotalGB: Double? = nil,
+        memoryUsedGB: Double? = nil,
+        memoryAvailableGB: Double? = nil,
+        gpuName: String? = nil,
+        gpuVendor: String? = nil,
+        gpuBackend: String? = nil,
+        gpuCount: Int = 0,
+        gpuMemoryTotalGB: Double? = nil,
+        gpuMemoryUsedGB: Double? = nil,
+        gpuMemoryAvailableGB: Double? = nil,
+        gpus: [GPUInfo] = []
+    ) {
+        self.os = os
+        self.osName = osName
+        self.arch = arch
+        self.cpu = cpu
+        self.memoryUnified = memoryUnified
+        self.memoryTotalGB = memoryTotalGB
+        self.memoryUsedGB = memoryUsedGB
+        self.memoryAvailableGB = memoryAvailableGB
+        self.gpuName = gpuName
+        self.gpuVendor = gpuVendor
+        self.gpuBackend = gpuBackend
+        self.gpuCount = gpuCount
+        self.gpuMemoryTotalGB = gpuMemoryTotalGB
+        self.gpuMemoryUsedGB = gpuMemoryUsedGB
+        self.gpuMemoryAvailableGB = gpuMemoryAvailableGB
+        self.gpus = gpus
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        os = try c.decodeIfPresent(String.self, forKey: .os)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        osName = try c.decodeIfPresent(String.self, forKey: .osName)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        arch = try c.decodeIfPresent(String.self, forKey: .arch)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        cpu = try c.decodeIfPresent(String.self, forKey: .cpu)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        memoryUnified = try c.decodeIfPresent(Bool.self, forKey: .memoryUnified) ?? false
+        memoryTotalGB = try c.decodeIfPresent(Double.self, forKey: .memoryTotalGB)
+        memoryUsedGB = try c.decodeIfPresent(Double.self, forKey: .memoryUsedGB)
+        memoryAvailableGB = try c.decodeIfPresent(Double.self, forKey: .memoryAvailableGB)
+        gpuName = try c.decodeIfPresent(String.self, forKey: .gpuName)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        gpuVendor = try c.decodeIfPresent(String.self, forKey: .gpuVendor)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        gpuBackend = try c.decodeIfPresent(String.self, forKey: .gpuBackend)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        gpuCount = max(0, try c.decodeIfPresent(Int.self, forKey: .gpuCount) ?? 0)
+        gpuMemoryTotalGB = try c.decodeIfPresent(Double.self, forKey: .gpuMemoryTotalGB)
+        gpuMemoryUsedGB = try c.decodeIfPresent(Double.self, forKey: .gpuMemoryUsedGB)
+        gpuMemoryAvailableGB = try c.decodeIfPresent(Double.self, forKey: .gpuMemoryAvailableGB)
+        gpus = try c.decodeIfPresent([GPUInfo].self, forKey: .gpus) ?? []
+    }
+
+    var hasDiscreteGPU: Bool {
+        !memoryUnified && (gpuName?.isEmpty == false) && (gpuMemoryTotalGB == nil || (gpuMemoryTotalGB ?? 0) >= 2.0)
+    }
+
+    var hasDiscreteVRAM: Bool {
+        !memoryUnified && (gpuMemoryTotalGB ?? 0) >= 2.0
+    }
+
+    var vramUsageRatio: Double? {
+        guard hasDiscreteVRAM, let total = gpuMemoryTotalGB, total > 0 else { return nil }
+        if let used = gpuMemoryUsedGB {
+            return min(max(used / total, 0), 1)
+        }
+        if let avail = gpuMemoryAvailableGB {
+            return min(max((total - avail) / total, 0), 1)
+        }
+        return nil
     }
 }
 
@@ -1093,6 +1489,9 @@ struct ServerStatus: Codable, Equatable, Sendable {
     let takesFiles: Bool
     let serverID: String?
     let hostname: String
+    let os: String?
+    let arch: String?
+    let hardware: HardwareInfo?
     let lanURL: String?
     let tailscaleURL: String?
     let wormholeURL: String?
@@ -1104,9 +1503,9 @@ struct ServerStatus: Codable, Equatable, Sendable {
     let memoryUsedGB: Double
     let memoryAvailableGB: Double
     let swapUsedGB: Double
-    /// What the loaded model takes in all, as the Mac measures it. `nil` where it can't tell.
+    /// What the loaded model takes in all, as the host measures it. `nil` where it can't tell.
     let modelMemoryGB: Double?
-    /// The part of that which the Mac has moved out of memory because nobody used it.
+    /// The part of that which the host has moved out of memory because nobody used it.
     let modelMovedOutGB: Double?
     /// What the loaded or loading model does at this moment. `nil` when none or from an older helper.
     let model: ModelNow?
@@ -1120,6 +1519,9 @@ struct ServerStatus: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case serverID = "server_id"
         case hostname
+        case os
+        case arch
+        case hardware
         case lanURL = "lan_url"
         case tailscaleURL = "tailscale_url"
         case wormholeURL = "wormhole_url"
@@ -1149,7 +1551,14 @@ struct ServerStatus: Codable, Equatable, Sendable {
         let rawServerID = try c.decodeIfPresent(String.self, forKey: .serverID)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         serverID = (rawServerID?.isEmpty == false) ? rawServerID : nil
-        hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? "Mac"
+        hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? "Computer"
+        let rawOS = try c.decodeIfPresent(String.self, forKey: .os)?
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        os = (rawOS?.isEmpty == false) ? rawOS : nil
+        let rawArch = try c.decodeIfPresent(String.self, forKey: .arch)?
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        arch = (rawArch?.isEmpty == false) ? rawArch : nil
+        hardware = c.kindly(.hardware)
         lanURL = try c.decodeIfPresent(String.self, forKey: .lanURL)
         tailscaleURL = try c.decodeIfPresent(String.self, forKey: .tailscaleURL)
         wormholeURL = try c.decodeIfPresent(String.self, forKey: .wormholeURL)
@@ -2385,10 +2794,27 @@ struct ToolCallItem: Codable, Identifiable, Equatable, Sendable {
         kept = c.kindly(.kept)
     }
 
+    private static let maxCachedArgumentsBytes = 64 * 1024
+    private static let argumentsCache: NSCache<NSString, NSDictionary> = {
+        let cache = NSCache<NSString, NSDictionary>()
+        cache.countLimit = 512
+        cache.totalCostLimit = 4 * 1024 * 1024
+        return cache
+    }()
+
     var parsedArguments: [String: Any] {
+        let byteCount = argumentsJSON.utf8.count
+        let cacheKey = argumentsJSON as NSString
+        if byteCount <= Self.maxCachedArgumentsBytes,
+           let cached = Self.argumentsCache.object(forKey: cacheKey) as? [String: Any] {
+            return cached
+        }
         guard let data = argumentsJSON.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return [:]
+        }
+        if byteCount <= Self.maxCachedArgumentsBytes {
+            Self.argumentsCache.setObject(object as NSDictionary, forKey: cacheKey, cost: byteCount)
         }
         return object
     }

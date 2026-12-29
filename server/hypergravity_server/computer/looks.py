@@ -180,6 +180,8 @@ def _line(thing: Thing, look: Look, stakes: str | None, *, local_live: bool = Fa
             marks.append(f"{length} characters")
     if look.get("focused") == thing["n"]:
         marks.append("focused")
+    if look.get("hovered") == thing["n"]:
+        marks.append("under pointer")
     if not thing["name"].strip() and thing["role"] in ("button", "link", "menu", "image"):
         marks.append("no name")
     if stakes:
@@ -202,6 +204,8 @@ def head(look: Look) -> str:
         parts.append(f'file "{cut(file, 300)}"')
     if (scroll := look.get("scroll")) is not None:
         parts.append(f"scrolled {scroll}%")
+    if look.get("hovered") is None and isinstance(pointer := look.get("pointer"), list) and len(pointer) == 2:
+        parts.append(f"pointer ({pointer[0]}, {pointer[1]})")
     for key, what in (("Return", "default"), ("Escape", "cancel")):
         if button := find(look, look.get(what)):
             parts.append(f'{key}: e{button["n"]} "{cut(button["name"], _LONGEST_VALUE)}"')
@@ -246,7 +250,7 @@ def _first_sections(look: Look, task: str, stakes: Mapping[int, str]) -> list[Th
     request = " ".join(task.casefold().split())
     matched: set[str | None] = set()
     keep: set[str | None] = set()
-    controls = {look.get("focused"), look.get("default"), look.get("cancel")}
+    controls = {look.get("focused"), look.get("default"), look.get("cancel"), look.get("hovered")}
     for thing in things:
         section = thing.get("section")
         if section == "Popover" or thing.get("row") is not None:

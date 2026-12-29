@@ -108,9 +108,10 @@ extension APIClient {
 
 
     /// `nil` from a helper that does not know the work in other apps yet.
-    func fetchComputerAbout() async throws -> ComputerAbout? {
-        try await unlessOlder {
-            try await send(method: "GET", path: "/api/computer", timeout: 30)
+    func fetchComputerAbout(need: String? = nil) async throws -> ComputerAbout? {
+        let queryItems = need.map { [URLQueryItem(name: "need", value: $0)] } ?? []
+        return try await unlessOlder {
+            try await send(method: "GET", path: "/api/computer", queryItems: queryItems, timeout: 30)
         }
     }
 

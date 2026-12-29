@@ -23,9 +23,9 @@ enum NotificationCopy {
     static var closedHeading: String { tr("NotificationCopy.closedHeading", "While the app is closed") } // words: draft
     static var readyRelay: String { tr("NotificationCopy.readyRelay", "Ready through the relay, encrypted end to end.") } // words: draft
     static var checking: String { tr("NotificationCopy.checking", "Checking notification status") } // words: draft
-    static var relayOff: String { tr("NotificationCopy.relayOff", "Turn on “Reach this Mac from anywhere” on your Mac for alerts while the app is closed.") } // words: draft
+    static var relayOff: String { tr("NotificationCopy.relayOff", "Turn on “Reach this computer from anywhere” on your computer for alerts while the app is closed.") } // words: draft
     static var relayNoKey: String { tr("NotificationCopy.relayNoKey", "Push notifications aren’t set up on the relay yet.") } // words: draft
-    static var oldMac: String { tr("NotificationCopy.oldMac", "Update Hypergravity on your Mac to get notifications while the app is closed.") } // words: draft
+    static var oldMac: String { tr("NotificationCopy.oldMac", "Update Hypergravity on your computer to get notifications while the app is closed.") } // words: draft
 
     // System permission
     static var osOff: String { tr("NotificationCopy.osOff", "Notifications are off in Settings.") } // words: draft
@@ -35,7 +35,7 @@ enum NotificationCopy {
     // Lock Screen
     static var lockHeading: String { tr("NotificationCopy.lockHeading", "Lock Screen") } // words: draft
     static var lockNote: String { tr("NotificationCopy.lockNote", "Live Activity shows your sessions while they’re working or waiting for you.") } // words: draft
-    static var liveStale: String { tr("NotificationCopy.liveStale", "Can’t reach your Mac") } // words: draft
+    static var liveStale: String { tr("NotificationCopy.liveStale", "Can’t reach your computer") } // words: draft
 
     // Banner actions
     static var allow: String { tr("NotificationCopy.allow", "Allow") } // words: draft
@@ -46,7 +46,7 @@ enum NotificationCopy {
 
     // Errors and prompts
     static var fallbackBody: String { tr("NotificationCopy.fallbackBody", "Open Hypergravity to view the update.") } // words: draft
-    static var actionFailed: String { tr("NotificationCopy.actionFailed", "Couldn’t reach your Mac. Open Hypergravity to try again.") } // words: draft
+    static var actionFailed: String { tr("NotificationCopy.actionFailed", "Couldn’t reach your computer. Open Hypergravity to try again.") } // words: draft
     static var faceReason: String { tr("NotificationCopy.faceReason", "Confirm this approval") } // words: draft
     static var noPasscode: String { tr("NotificationCopy.noPasscode", "Set a passcode on this iPhone to approve this action.") } // words: draft
 

@@ -56,6 +56,8 @@ struct DecryptedNotification: Equatable, Sendable {
     let fitsBanner: Bool?
     let dismissIDs: [String]
     let payload: PushPayload?
+    var serverID: String? = nil
+    var computerKey: String? = nil
 }
 
 /// Decrypts `PushBox` envelopes and matches `dismiss_ids` against delivered `event_id` tags.
@@ -68,6 +70,8 @@ enum NotificationDecrypter {
     static let stateKey = "state"
     static let atStakeKey = "at_stake"
     static let fitsBannerKey = "fits_banner"
+    static let serverIDKey = "server_id"
+    static let computerKeyKey = "computer_key"
 
     private static let snapshotLock = NSLock()
     private static let snapshotLockURL: URL = {
@@ -109,8 +113,29 @@ enum NotificationDecrypter {
         return makeResult(from: payload)
     }
 
+    static func decrypt(userInfo: [AnyHashable: Any], entries: [PushKeyEntry]) -> DecryptedNotification {
+        guard let box = userInfo[boxKey] as? String, !box.isEmpty, !entries.isEmpty else {
+            return fallback
+        }
+        for entry in entries {
+            guard let keys = entry.keys,
+                  let payload = try? PushBox.open(PushPayload.self, from: box, keys: keys) else {
+                continue
+            }
+            var result = makeResult(from: payload)
+            result.serverID = entry.serverID
+            result.computerKey = entry.computerKey
+            return result
+        }
+        return fallback
+    }
+
     static func decrypt(userInfo: [AnyHashable: Any], keyStore: any PushKeyReading = PushKeyStore.shared) -> DecryptedNotification {
-        decrypt(userInfo: userInfo, keys: keyStore.load())
+        let entries = keyStore.loadAll()
+        if !entries.isEmpty {
+            return decrypt(userInfo: userInfo, entries: entries)
+        }
+        return decrypt(userInfo: userInfo, keys: keyStore.load())
     }
 
     static func makeResult(from payload: PushPayload) -> DecryptedNotification {
@@ -187,6 +212,8 @@ enum NotificationDecrypter {
         set(stateKey, to: result.state, in: &userInfo)
         set(atStakeKey, to: result.atStake, in: &userInfo)
         set(fitsBannerKey, to: result.fitsBanner, in: &userInfo)
+        set(serverIDKey, to: result.serverID, in: &userInfo)
+        set(computerKeyKey, to: result.computerKey, in: &userInfo)
         content.userInfo = userInfo
     }
 

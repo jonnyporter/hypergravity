@@ -152,16 +152,20 @@ public actor ProcessDeckService {
         let psByPID = Dictionary(parsedPS.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
 
         var tools: [Int32: ToolClass] = [:]
+        var executablePaths: [Int32: String] = [:]
         for row in parsedPS {
             let hasListeners = (listenersByPID[row.pid]?.isEmpty == false)
+            guard hasListeners || row.uid == myUID else { continue }
+            let exePath = Self.readExecutablePath(pid: row.pid) ?? row.executablePath
+            executablePaths[row.pid] = exePath
             let tool = Self.classifyTool(
-                executablePath: Self.readExecutablePath(pid: row.pid) ?? row.executablePath,
+                executablePath: exePath,
                 arguments: Self.readArguments(pid: row.pid) ?? row.commandLine.split(separator: " ").map(String.init)
             )
             tools[row.pid] = tool
             let isKnownDev = tool.isDevTool || tool.isAgent
             let isHot = row.cpuPercent >= 150.0 || row.rssBytes >= 2 * 1024 * 1024 * 1024
-            if hasListeners || (row.uid == myUID && (isKnownDev || isHot)) {
+            if hasListeners || isKnownDev || isHot {
                 candidates.append(row)
             }
         }
@@ -181,7 +185,7 @@ public actor ProcessDeckService {
                 startSec: 0,
                 startUsec: 0
             )
-            let resolvedExePath = Self.readExecutablePath(pid: item.pid) ?? item.executablePath
+            let resolvedExePath = executablePaths[item.pid] ?? Self.readExecutablePath(pid: item.pid) ?? item.executablePath
             let resolvedName = (resolvedExePath as NSString).lastPathComponent
             let rawPorts = listenersByPID[item.pid] ?? []
             // Deduplicate dual-stack IPv4+IPv6 listeners on the same port number for crisp UI pills

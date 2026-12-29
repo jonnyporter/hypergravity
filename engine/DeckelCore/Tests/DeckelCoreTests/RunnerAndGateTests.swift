@@ -1,5 +1,7 @@
+@testable import CommandRunner
 import Foundation
 import DeckelCore
+import os
 import Testing
 
 @Suite("Command runner and gates")
@@ -142,5 +144,51 @@ struct RunnerAndGateTests {
             }
             try await group.waitForAll()
         }
+    }
+
+    @Test("UTF-8 stream decoder preserves multi-byte scalars across arbitrary chunk boundaries")
+    func utf8StreamDecoderPreservesMultibyte() {
+        let sample = "ASCII café € 日本語 😀🚀 tail"
+        let bytes = Array(sample.utf8)
+        for chunkSize in 1...5 {
+            var decoder = UTF8StreamDecoder()
+            var decoded = ""
+            var offset = 0
+            while offset < bytes.count {
+                let end = min(offset + chunkSize, bytes.count)
+                decoded += decoder.decode(bytes[offset..<end])
+                offset = end
+            }
+            decoded += decoder.flush()
+            #expect(decoded == sample, "Failed with chunkSize \(chunkSize)")
+        }
+        // Truncated trailing sequence flushes as replacement character at EOF.
+        var truncated = UTF8StreamDecoder()
+        #expect(truncated.decode(ArraySlice([0x61, 0xF0, 0x9F])) == "a")
+        #expect(truncated.flush() == "\u{FFFD}")
+    }
+
+    @Test("Streaming command output preserves UTF-8 across the 64 KiB read boundary", .timeLimit(.minutes(1)))
+    func streamingOutputPreservesUTF8Across64KiB() async throws {
+        let collected = OSAllocatedUnfairLock(initialState: "")
+        let script = "import sys; data = (b'a' * 65534) + '😀é中'.encode('utf-8') + (b'b' * 64); sys.stdout.buffer.write(data); sys.stdout.buffer.flush()"
+        let result = try await CommandRunner.shared.run(
+            executable: "/usr/bin/python3",
+            arguments: ["-c", script],
+            onOutput: { chunk in
+                collected.withLock { $0 += chunk }
+            }
+        )
+        #expect(result.succeeded)
+        let streamed = collected.withLock { $0 }
+        #expect(!streamed.contains("\u{FFFD}"))
+        #expect(streamed == result.stdoutString)
+    }
+
+    @Test("DiffParser decodes valid UTF-8 and falls back cleanly for invalid bytes")
+    func diffParserTextHandlesUTF8AndLegacyBytes() {
+        #expect(DiffParser.text(Array("café 😀".utf8)) == "café 😀")
+        let legacy: [UInt8] = [0x63, 0x61, 0x66, 0xE9] // Latin-1 "café"
+        #expect(DiffParser.text(legacy) == "caf\u{00E9}")
     }
 }

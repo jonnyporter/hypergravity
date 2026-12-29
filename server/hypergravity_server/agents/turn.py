@@ -928,6 +928,7 @@ class AgentTurn:
             worker=self.session.worker,
         )
         self._message = message
+        self._saved_at = time.monotonic()
         await self._runner.db.add_message(message)
         await self._tell({"type": "message_created", "message": message.model_dump()})
         return message
@@ -959,7 +960,7 @@ class AgentTurn:
     async def _save_now_and_then(self, message: ChatMessage) -> None:
         if time.monotonic() - self._saved_at > _SAVE_EVERY_SECONDS:
             self._saved_at = time.monotonic()
-            await self._runner.db.update_message(message)
+            await self._runner.db.update_message(message, index_search=False)
 
     # What it does
 
@@ -1058,7 +1059,7 @@ class AgentTurn:
         )
         message.tool_calls.append(tool)
         self._steps[id] = (message, tool)
-        await self._runner.db.update_message(message)
+        await self._runner.db.update_message(message, index_search=False)
         await self._tell(
             {
                 "type": "tool_call_started",
@@ -1176,7 +1177,7 @@ class AgentTurn:
         await self._changed(message, tool)
 
     async def _changed(self, message: ChatMessage, tool: ToolCallItem) -> None:
-        await self._runner.db.update_message(message)
+        await self._runner.db.update_message(message, index_search=False)
         await self._tell(
             {
                 "type": "tool_call_updated",
@@ -1195,6 +1196,11 @@ class AgentTurn:
         """With what was changed in it since the turn began."""
         session = await self._runner.db.get_session(self.session.id)
         return session.for_turn(self.session.worker) if session else self.session
+
+    def settings_event(self) -> asyncio.Event | None:
+        """Event signalled when session settings such as mode or sandbox change."""
+        getter = getattr(self._runner, "settings_event", None)
+        return getter(self.session.id) if callable(getter) else None
 
     async def _kept_removal(self, session: SessionSummary, command: str, folder: str) -> bool:
         from ..git_work import keep_ignored

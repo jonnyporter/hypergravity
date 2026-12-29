@@ -675,10 +675,13 @@ export async function checkHookQueueSpace(
   if (active.length < MAX_HOOK_QUEUE_ITEMS) {
     return null;
   }
-  return oldestRetryAfterSeconds(
-    active.map((item) => item.received_at_ms),
-    HOOK_QUEUE_TTL_MS,
-    nowMs
+  return Math.min(
+    300,
+    oldestRetryAfterSeconds(
+      active.map((item) => item.received_at_ms),
+      HOOK_QUEUE_TTL_MS,
+      nowMs
+    )
   );
 }
 
@@ -706,10 +709,13 @@ export async function enqueueHookEnvelope(
       ok: false,
       status: 429,
       error: "queue_full",
-      retryAfter: oldestRetryAfterSeconds(
-        active.map((item) => item.received_at_ms),
-        HOOK_QUEUE_TTL_MS,
-        nowMs
+      retryAfter: Math.min(
+        300,
+        oldestRetryAfterSeconds(
+          active.map((item) => item.received_at_ms),
+          HOOK_QUEUE_TTL_MS,
+          nowMs
+        )
       ),
     };
   }

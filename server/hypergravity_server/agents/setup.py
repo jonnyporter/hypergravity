@@ -23,15 +23,21 @@ How that goes is one `Way` for each maker. It stands only here, so that it can b
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import os
-import pty
 import re
 import select
 import signal
 import struct
-import termios
 import textwrap
+
+try:
+    import fcntl
+    import pty
+    import termios
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+    pty = None  # type: ignore[assignment]
+    termios = None  # type: ignore[assignment]
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass

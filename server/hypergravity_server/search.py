@@ -7,6 +7,7 @@ import json
 import os
 import re
 import stat
+import time
 import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable
@@ -34,7 +35,8 @@ if TYPE_CHECKING:
 _BATCH_SIZE = 100
 _MAX_TERMS = 16
 _MAX_QUERY_LEN = 500
-_MOST_DIR_MARKS = 512
+_MOST_DIR_MARKS = 2048
+_INCOMPLETE_TTL_SECONDS = 10.0
 _MOST_SESSION_CACHE = 8192
 _SNIPPET_MAX = 180
 _SNIPPET_BEFORE = 60
@@ -52,6 +54,7 @@ class _ProjectEntry:
     file_marks: dict[str, tuple[int, int, int]] = field(default_factory=dict)
     dir_marks: dict[str, tuple[int, int]] = field(default_factory=dict)
     dirs_complete: bool = False
+    refreshed_at: float = 0.0
 
 
 def _snapshot_values(values: Values) -> Values:
@@ -68,9 +71,11 @@ def _is_under(path: str, root: str) -> bool:
     return path.startswith(prefix)
 
 
-def _is_stale(entry: _ProjectEntry) -> bool:
+def _is_stale(entry: _ProjectEntry, now: float | None = None) -> bool:
     if not entry.dirs_complete:
-        return True
+        current = time.monotonic() if now is None else now
+        if current - entry.refreshed_at >= _INCOMPLETE_TTL_SECONDS:
+            return True
     for path, mark in entry.file_marks.items():
         try:
             info = os.stat(path)
@@ -435,7 +440,7 @@ class SearchIndex:
         async with self._lock_for(root):
             entry = self._projects.get(root)
             is_new_entry = entry is None
-            if entry is not None and not force and not _is_stale(entry):
+            if entry is not None and not force and not await asyncio.to_thread(_is_stale, entry):
                 return root, False
             if entry is None:
                 entry = self._projects[root] = _ProjectEntry(root=root)
@@ -451,6 +456,7 @@ class SearchIndex:
             entry.file_marks = new_marks
             entry.dir_marks = dir_marks
             entry.dirs_complete = complete
+            entry.refreshed_at = time.monotonic()
             return root, learned
 
     async def prepare_session(

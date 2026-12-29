@@ -76,7 +76,7 @@ enum GlanceCopy {
     #if os(macOS)
     static var pairFirst: String { starting }
     #else
-    static var pairFirst: String { tr("GlanceCopy.pairFirst", "Pair your Mac in Hypergravity") } // words: draft
+    static var pairFirst: String { tr("GlanceCopy.pairFirst", "Pair your computer in Hypergravity") } // words: draft
     #endif
     static var starting: String { tr("GlanceCopy.starting", "Starting Hypergravity") } // words: draft
 
@@ -133,14 +133,14 @@ enum GlanceCopy {
     static var linkSessionGone: String { tr("GlanceCopy.linkSessionGone", "That session is no longer available.") } // words: draft
     static var linkInvalid: String { tr("GlanceCopy.linkInvalid", "Couldn’t open that link.") } // words: draft
     static var linkClear: String { tr("GlanceCopy.linkClear", "Clear") } // words: draft
-    static var linkMacUnreachable: String { tr("GlanceCopy.linkMacUnreachable", "Can’t reach your Mac right now. Open this link again once connected.") } // words: draft
+    static var linkMacUnreachable: String { tr("GlanceCopy.linkMacUnreachable", "Can’t reach your computer right now. Open this link again once connected.") } // words: draft
 
     // Shortcuts and Siri
     static var intentAlreadyAnswered: String { tr("GlanceCopy.intentAlreadyAnswered", "Already answered. Nothing changed.") } // words: draft
-    static var intentNoAgent: String { tr("GlanceCopy.intentNoAgent", "No ready agent on your Mac.") } // words: draft
-    static var intentNotPaired: String { tr("GlanceCopy.intentNotPaired", "Not paired with a Mac yet. Pair your Mac in Hypergravity.") } // words: draft
+    static var intentNoAgent: String { tr("GlanceCopy.intentNoAgent", "No ready agent on your computer.") } // words: draft
+    static var intentNotPaired: String { tr("GlanceCopy.intentNotPaired", "Not paired with a computer yet. Pair your computer in Hypergravity.") } // words: draft
     static var intentNeedsScreen: String { tr("GlanceCopy.intentNeedsScreen", "Review this action in Hypergravity before allowing it.") } // words: draft
-    static var intentRequestFailed: String { tr("GlanceCopy.intentRequestFailed", "Couldn’t reach your Mac.") } // words: draft
+    static var intentRequestFailed: String { tr("GlanceCopy.intentRequestFailed", "Couldn’t reach your computer.") } // words: draft
 
     static func intentCreateOnly(_ id: String) -> String {
         tr("GlanceCopy.intentCreateOnly", "Created the session, but couldn’t send your message.") // words: draft
@@ -210,7 +210,7 @@ extension GlanceCopy {
     static var unexpectedFrameKind: String { tr("GlanceCopy.unexpectedFrameKind", "Unexpected frame kind.") }
     static var connectionClosed: String { tr("GlanceCopy.connectionClosed", "Connection closed.") }
     static var tooManyDevicesAreConnectedTo: String { tr("GlanceCopy.tooManyDevicesAreConnectedTo", "Too many devices are connected to the relay.") }
-    static var yourMacIsntConnectedToThe: String { tr("GlanceCopy.yourMacIsntConnectedToThe", "Your Mac isn’t connected to the relay.") }
+    static var yourMacIsntConnectedToThe: String { tr("GlanceCopy.yourMacIsntConnectedToThe", "Your computer isn’t connected to the relay.") }
     static var fixRouterClash: String { tr("GlanceCopy.fixRouterClash", "Fix router clash") }
     static var waitingToRunNpmTest: String { tr("GlanceCopy.waitingToRunNpmTest", "Waiting to run `npm test`") }
     static var routeMigration: String { tr("GlanceCopy.routeMigration", "Route migration") }

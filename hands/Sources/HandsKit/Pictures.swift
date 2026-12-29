@@ -94,16 +94,23 @@ extension Desk {
     }
 
     /// What nobody may see in a picture, by its place in the window: in the window itself and in every sheet over it.
-    private func hidden(in view: View) throws -> [CGRect] {
-        var part: Element? = view.window.element, hidden: [CGRect] = []
-        while let here = part {
-            let frame = here == view.window.element ? view.window.frame : here.read([kAXPositionAttribute, kAXSizeAttribute]).frame ?? view.topFrame
-            let reader = Reader(here, frame: frame, isWhole: true)
-            guard reader.isComplete else { throw Trouble(.busy, "\(app.name) answers too slowly to find the passwords in its window.") }
-            hidden += reader.secrets + reader.silent.filter(isPage).map(\.frame)
-            part = here.children.first { $0.role == kAXSheetRole }
+    func hidden(in view: View) throws -> [CGRect] {
+        let found: [CGRect]
+        if view.top == view.window.element, !view.state.states.contains("incomplete"), view.state.more == 0 {
+            let pages = (view.allSilent.isEmpty ? view.silent : view.allSilent).filter(isPage).map(\.frame)
+            found = view.secrets + pages
+        } else {
+            var part: Element? = view.window.element, collected: [CGRect] = []
+            while let here = part {
+                let frame = here == view.window.element ? view.window.frame : here.read([kAXPositionAttribute, kAXSizeAttribute]).frame ?? view.topFrame
+                let reader = Reader(here, frame: frame, isWhole: true)
+                guard reader.isComplete else { throw Trouble(.busy, "\(app.name) answers too slowly to find the passwords in its window.") }
+                collected += reader.secrets + reader.silent.filter(isPage).map(\.frame)
+                part = here.children.first { $0.role == kAXSheetRole }
+            }
+            found = collected
         }
-        return hidden.filter { !$0.isNull }.map { $0.offsetBy(dx: -view.window.frame.minX, dy: -view.window.frame.minY) }
+        return found.filter { !$0.isNull }.map { $0.offsetBy(dx: -view.window.frame.minX, dy: -view.window.frame.minY) }
     }
 
     static func jpeg(_ image: CGImage, hiding boxes: [CGRect], scale: CGFloat) throws -> Data {
@@ -115,10 +122,11 @@ extension Desk {
             ) else { throw Trouble(.notPossible, "The passwords could not be blacked out.") }
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
             context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+            let pad = -4 * scale
             for box in boxes {
                 // Drawing counts from the bottom.
                 let box = CGRect(x: box.minX * scale, y: CGFloat(image.height) - box.maxY * scale, width: box.width * scale, height: box.height * scale)
-                context.fill(box.insetBy(dx: -2, dy: -2))
+                context.fill(box.insetBy(dx: pad, dy: pad))
             }
             guard let hidden = context.makeImage() else { throw Trouble(.notPossible, "The passwords could not be blacked out.") }
             image = hidden

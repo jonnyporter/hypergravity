@@ -28,7 +28,7 @@ from .readers import (
     parse_timestamp,
 )
 
-T3CODE_UNREADABLE_ERROR = "Couldn’t read T3 Code data on this Mac."  # words: draft
+T3CODE_UNREADABLE_ERROR = "Couldn’t read T3 Code data on this computer."  # words: draft
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 _IS_ELSEWHERE = 0x40000000
 _SQLITE_TIMEOUT_S = 0.5

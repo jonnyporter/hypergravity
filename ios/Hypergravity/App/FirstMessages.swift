@@ -10,6 +10,8 @@ final class FirstMessages: ObservableObject {
     /// What waits because nobody could work yet, and where it was written.
     @Published private(set) var waiting: QueuedStart?
     private var waitsFrom: NewSessionDraft?
+    private var startTask: Task<Void, Never>?
+    private var backgroundChat: ChatModel?
     @Published private(set) var isStarting = false
     @Published var problem: String?
 
@@ -29,8 +31,13 @@ final class FirstMessages: ObservableObject {
     /// From a link: its words take the place of what was begun in that folder.
     func take(_ draft: NewSessionDraft) { open = draft }
 
-    /// Meant for the Mac it was written on.
+    /// Meant for the computer it was written on.
     func leave() {
+        startTask?.cancel()
+        startTask = nil
+        backgroundChat?.close()
+        backgroundChat = nil
+        isStarting = false
         letGo()
         open = NewSessionDraft()
     }
@@ -67,7 +74,8 @@ final class FirstMessages: ObservableObject {
         let acceptsAudio = VoiceComposerPolicy.canRecordAudio(
             worker: worker, agents: app.agents, models: app.modelsWork?.rows ?? app.models, isImportedPhoneSession: false
         )
-        Task {
+        startTask?.cancel()
+        startTask = Task {
             defer { isStarting = false }
             do {
                 let session = try await app.createSession(
@@ -75,7 +83,7 @@ final class FirstMessages: ObservableObject {
                     reasoningEffort: message.effort, isFast: message.isFast, agentMode: message.mode, sandboxPolicy: message.sandbox,
                     contextLength: message.contextLength, autoApprove: message.approvesAll, firstWords: message.text, readyID: draft.readyID
                 )
-                guard generation == app.pairingGeneration, let chat = ChatModel(session: session, appState: app, tipJar: tipJar) else { return }
+                guard !Task.isCancelled, generation == app.pairingGeneration, let chat = ChatModel(session: session, appState: app, tipJar: tipJar) else { return }
                 // Until they have arrived they stand in the box of the conversation, so nothing is lost on the way.
                 (chat.draft, chat.pictures, chat.linkSource) = (message.text, message.pictures, draft.source)
                 if let clip = draft.voice.state.attachedClip {
@@ -98,10 +106,19 @@ final class FirstMessages: ObservableObject {
                 chat.open()
                 chat.send()
                 guard !isHere else { return }
+                backgroundChat = chat
+                defer {
+                    if backgroundChat === chat { backgroundChat = nil }
+                }
                 // Its person is elsewhere, so nobody else closes it.
-                while chat.sendingDraft { try? await Task.sleep(for: .milliseconds(200)) }
-                if navigator.path.allSatisfy({ $0.chat !== chat }) { chat.close() }
+                while !Task.isCancelled, generation == app.pairingGeneration, chat.sendingDraft {
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                if Task.isCancelled || generation != app.pairingGeneration || navigator.path.allSatisfy({ $0.chat !== chat }) {
+                    chat.close()
+                }
             } catch {
+                guard !Task.isCancelled, generation == app.pairingGeneration else { return }
                 problem = app.message(for: error)
             }
         }

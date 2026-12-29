@@ -7,8 +7,8 @@ enum AppCommand: String, CaseIterable, Identifiable {
     case send, steerNow, stop, approve, reject
     case rename, delete, pin, later, archive, copyDiff, showInFinder, openTerminal
     case findFile, findWords, goToLine, save
-    case dictate, readAloud, decisions, rules, search, nextWaiting, previousSession, nextSession, project, thisMac
-    case sidebar, listOrder, changes, checks, preview, files, env, plan, terminal
+    case dictate, readAloud, copyLastAnswer, decisions, rules, search, nextWaiting, previousSession, nextSession, project, thisMac
+    case sidebar, listOrder, changes, checks, preview, files, env, plan, agreed, request, agents, terminal
     case pair, keyboard
 
     var id: String { rawValue }
@@ -35,9 +35,9 @@ enum AppCommand: String, CaseIterable, Identifiable {
         var commands: [AppCommand] {
             switch self {
             case .sessions: return [.newSession, .openFolder, .ownWindow, .search, .decisions, .nextWaiting, .previousSession, .nextSession, .pin, .later, .archive, .rename, .delete]
-            case .message: return [.dictate, .readAloud, .send, .steerNow, .stop, .approve, .reject]
+            case .message: return [.dictate, .readAloud, .copyLastAnswer, .send, .steerNow, .stop, .approve, .reject]
             case .files: return [.findFile, .findWords, .goToLine, .save]
-            case .window: return [.sidebar, .listOrder, .changes, .checks, .preview, .files, .env, .plan, .terminal, .copyDiff]
+            case .window: return [.sidebar, .listOrder, .changes, .checks, .preview, .files, .env, .plan, .agreed, .request, .agents, .terminal, .copyDiff]
             case .more: return [.showInFinder, .openTerminal, .project, .rules, .thisMac, .pair, .keyboard]
             }
         }
@@ -70,6 +70,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .search: return Copy.Screen.labelGoToSession
         case .dictate: return Copy.Speaking.dictate
         case .readAloud: return Copy.Speaking.readAloud
+        case .copyLastAnswer: return Copy.Helpers.copyLastAnswer
         case .decisions: return Copy.Decisions.title
         case .rules: return Copy.Rules.title
         case .nextWaiting: return Copy.Screen.labelNextWaitingSession
@@ -82,6 +83,9 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .changes: return Copy.Screen.labelChanges
         case .checks: return Copy.Checks.name
         case .plan: return Copy.Screen.labelPlan
+        case .agreed: return Copy.Agreed.label
+        case .request: return Copy.PullRequest.fallbackTab
+        case .agents: return Copy.Agents.name
         case .files: return Copy.Screen.labelFiles
         case .env: return Copy.Env.title
         case .pair: return Copy.Screen.labelPairAPhone2
@@ -126,6 +130,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .search: return Copy.Screen.labelSearchAndOpenASession
         case .dictate: return Copy.Speaking.dictate
         case .readAloud: return Copy.Speaking.readAloud
+        case .copyLastAnswer: return Copy.Helpers.copyLastAnswer
         case .decisions: return Copy.Decisions.title
         case .rules: return Copy.Rules.title
         case .nextWaiting: return Copy.Screen.labelNextSessionWaitingForYou
@@ -138,6 +143,9 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .changes: return Copy.Screen.labelShowOrHideChanges
         case .checks: return Copy.Checks.key
         case .plan: return Copy.Screen.labelShowOrHidePlan
+        case .agreed: return Copy.Agreed.opensDetails
+        case .request: return Copy.PullRequest.fallbackTab
+        case .agents: return Copy.Agents.name
         case .files: return Copy.Screen.labelShowOrHideFiles
         case .env: return Copy.Env.command
         case .pair: return Copy.Screen.labelPairAPhone
@@ -171,6 +179,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .search: return .init("k")
         case .dictate: return .init("m", modifiers: [.command, .option])
         case .readAloud: return .init("l", modifiers: [.command, .control])
+        case .copyLastAnswer: return .init("c", modifiers: [.command, .control])
         case .rules: return .init("r", modifiers: [.command, .control])
         case .decisions: return .init("j", modifiers: [.command, .option])
         case .nextWaiting: return .init("j")
@@ -184,7 +193,10 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .plan: return .init("2", modifiers: [.command, .option])
         case .files: return .init("3", modifiers: [.command, .option])
         case .env: return .init("5", modifiers: [.command, .option])
+        case .agreed: return .init("6", modifiers: [.command, .option])
         case .preview: return .init("7", modifiers: [.command, .option])
+        case .agents: return .init("a", modifiers: [.command, .control])
+        case .request: return .init("b", modifiers: [.command, .control])
         case .checks: return .init("4", modifiers: [.command, .option])
         case .pair: return .init("p", modifiers: [.command, .shift])
         case .keyboard: return .init("/")
@@ -230,17 +242,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         )
     }
 
-    /// Wired in `ConversationView` until `s3-7b` connects the `MainMenu` View entry and `Desk` handler.
-    static let agreedShortcut = KeyboardShortcut("6", modifiers: [.command, .option])
-    static let agreedKeys = text(agreedShortcut)
-    static var agreed: UnboundAction {
-        UnboundAction(
-            id: "agreed",
-            title: Copy.Agreed.label,
-            explanation: Copy.Agreed.opensDetails,
-            keys: agreedKeys
-        )
-    }
+    static let agreedKeys = AppCommand.agreed.keys
 
     static func normalizedKey(for key: KeyEquivalent) -> String {
         switch key {

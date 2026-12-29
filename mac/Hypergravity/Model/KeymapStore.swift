@@ -24,7 +24,6 @@ final class KeymapStore {
 
     /// Manifest defaults not yet represented in `AppCommand`, kept in sync with `default-keybindings.json`.
     nonisolated static let reservedManifestDefaults: [KeyBinding] = [
-        KeyBinding(command: "agreed", key: "6", modifiers: [.command, .option], when: .everywhere),
         KeyBinding(command: "whyLine", key: "y", modifiers: [.command, .option], when: .everywhere),
     ]
 
@@ -105,7 +104,6 @@ final class KeymapStore {
             return command.title
         }
         switch id {
-        case "agreed": return Copy.Agreed.label
         case "whyLine": return Copy.WhyLine.menuItem
         default: return id
         }

@@ -308,3 +308,59 @@ async def test_they_get_nothing_they_do_not_need(stage: Stage, tmp_path: Path, m
         "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "PATH", "PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING",
     }  # fmt: skip
     assert said[-1] == "/" and os.getcwd() != "/"
+
+
+def test_find_hands_uses_only_sibling_bundle_or_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HYPERGRAVITY_HANDS", raising=False)
+    fake_file = tmp_path / "server" / "hypergravity_server" / "computer" / "hands.py"
+    fake_file.parent.mkdir(parents=True)
+    fake_file.write_text("")
+    monkeypatch.setattr(hands_module, "__file__", str(fake_file))
+    monkeypatch.setattr(hands_module.sys, "executable", str(tmp_path / "python"))
+
+    for place in ("release", "debug"):
+        bare = tmp_path / "hands" / ".build" / place / hands_module.NAME
+        bare.parent.mkdir(parents=True)
+        bare.write_text("#!/bin/sh\n")
+    assert find_hands() is None
+
+    # An unbundled Python process must not pick up a separate built app bundle, which Own.allows rejects.
+    bundled = (
+        tmp_path / "mac" / "build" / "Hypergravity.app" / "Contents" / "Helpers"
+        / hands_module.APP / "Contents" / "MacOS" / hands_module.NAME
+    )
+    bundled.parent.mkdir(parents=True)
+    bundled.write_text("#!/bin/sh\n")
+    assert find_hands() is None
+
+    inside_exe = tmp_path / "App.app" / "Contents" / "Resources" / "helper" / "bin" / "python"
+    inside_exe.parent.mkdir(parents=True)
+    inside_exe.write_text("")
+    packed = tmp_path / "App.app" / "Contents" / "Helpers" / hands_module.APP / "Contents" / "MacOS" / hands_module.NAME
+    packed.parent.mkdir(parents=True)
+    packed.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(hands_module.sys, "executable", str(inside_exe))
+    assert find_hands() == packed
+
+
+async def test_rest_if_idle_keeps_busy_hands_and_rest_does_not_hang(hands: Hands, stage: Stage) -> None:
+    await ready(hands)
+    assert not hands.is_busy
+    stage.play("press", slow=0.4)
+    in_flight = asyncio.create_task(hands.ask("press", session="a", app=TEST_APP, thing=24))
+    await until(lambda: stage.asked("press"))
+    assert hands.is_busy
+    assert await hands.rest_if_idle() is False
+    assert hands.is_running
+    assert (await in_flight)["changed"] is False
+    assert not hands.is_busy
+    assert await hands.rest_if_idle() is True
+    assert not hands.is_running
+
+    # Starting again concurrently with rest() must never hang waiting on the new reader.
+    await hands.started()
+    old_reader = hands._reader
+    assert old_reader is not None
+    await asyncio.wait_for(hands.rest(), timeout=3)
+    assert old_reader.done()
+    assert await hands.started() == 3

@@ -30,6 +30,7 @@ public struct Question: Decodable, Sendable {
     public var seconds: Double?
     public var gone: Bool?
     public var file: String?
+    public var url: String?
     public var search: String?
     public var ask: String?
     public var on: Bool?

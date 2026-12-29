@@ -7,13 +7,14 @@ import errno
 import json
 import logging
 import os
+import platform
 import shutil
 import socket
 import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -85,6 +86,7 @@ from .files.keys import Keys
 from .files.losses import Losses
 from .files.pages import Files
 from .glance import WidgetScrubber
+from .hardware import get_hardware_telemetry, normalize_arch, normalize_os
 from .imports.store import ImportStore
 from .guests import Guests, register_guest_routes
 from .git_work import (
@@ -126,6 +128,7 @@ from .pairing import identity, new_pairing_code, pairing_places
 from .preview import proof as preview_proof
 from .preview.api import register_preview_routes
 from .preview.browser_tools import browser_commands
+from .preview.proxy import create_proxy_client
 from .preview.simulators import SimulatorConflictError, SimulatorInputError, SimulatorService
 from .places.move import MoveManager
 from .places.registry import PlaceRegistry
@@ -300,12 +303,14 @@ async def _purge_session(
     pre_note: str | None = None,
     broadcast: bool = True,
     files_started: list[bool] | None = None,
+    row_deleted: list[bool] | None = None,
     defer_guest_revokes: list[str] | None = None,
+    only_deleted: bool = True,
 ) -> tuple[str | None, str | None]:
     database: Database = app.state.db
     agent: AgentRunner = app.state.agent
     work: WorkKeeper = app.state.work
-    if not await database.is_soft_deleted(session_id):
+    if only_deleted and not await database.is_soft_deleted(session_id):
         return None, None
     session = await database.get_session(session_id, include_deleted=True)
     if session is None:
@@ -328,9 +333,13 @@ async def _purge_session(
     guest_proof_hashes = (
         await guests.collect_session_proof_hashes(session_id) if guests is not None else []
     )
-    deleted = await database.delete_session(session_id, only_deleted=True)
+    deleted = await database.delete_session(session_id, only_deleted=only_deleted)
     if not deleted:
         return None, None
+    if row_deleted is not None:
+        row_deleted.append(True)
+    if isinstance(tokens := getattr(app.state, "delete_tokens", None), dict):
+        tokens.pop(session_id, None)
     note = await _let_folder_go(agent, session) or note
     await app.state.computer.forget(session_id)
     work.forget(session_id)
@@ -482,6 +491,7 @@ class EventHub:
     def __init__(self) -> None:
         self._subscribers: dict[WebSocket, _EventSubscriber] = {}
         self._notice: asyncio.TimerHandle | None = None
+        self._closing: set[asyncio.Task[None]] = set()
         self.known_projects: Callable[[], Awaitable[set[str]]] | None = None
 
     def connect(self, ws: WebSocket, *, is_remote: bool = False) -> None:
@@ -511,7 +521,14 @@ class EventHub:
         for sub in tuple(self._subscribers.values()):
             if sub.watches_sessions and not sub.enqueue({"type": "sessions_changed"}):
                 self.disconnect(sub.ws)
-                asyncio.create_task(sub.ws.close(code=1013))
+                task = asyncio.create_task(self._close_ws(sub.ws))
+                self._closing.add(task)
+                task.add_done_callback(self._closing.discard)
+
+    @staticmethod
+    async def _close_ws(ws: WebSocket) -> None:
+        with suppress(Exception):
+            await ws.close(code=1013)
 
     async def send_pong(self, ws: WebSocket) -> None:
         sub = self._subscribers.get(ws)
@@ -582,6 +599,9 @@ class EventHub:
         if self._notice:
             self._notice.cancel()
             self._notice = None
+        for task in list(self._closing):
+            task.cancel()
+        self._closing.clear()
         for sub in list(self._subscribers.values()):
             sub.stop()
         self._subscribers.clear()
@@ -623,7 +643,7 @@ class WaitForRoutes:
         if scope["type"] in ("http", "websocket"):
             task = self.ready()
             early = scope.get("method") == "GET" and scope["path"] in {
-                "/health", "/api/sessions", "/api/projects", "/api/pending",
+                "/health", "/api/sessions", "/api/projects", "/api/pending", "/api/status",
             }
             if not early or task.done():
                 await asyncio.shield(task)
@@ -1101,7 +1121,7 @@ def create_app(
     lmstudio: LMStudioClient | None = None,
     enable_mdns: bool | None = None,
     enable_wormhole: bool | None = None,
-    network: socket.socket | None = None,
+    network: socket.socket | Sequence[socket.socket] | None = None,
     callers: Callers | None = None,
     mac_app_secret: str | None = None,
     update_committed: threading.Event | None = None,
@@ -1117,8 +1137,10 @@ def create_app(
     async def lifespan(app: FastAPI):
         cfg = config
         database = db or Database()
-        await asyncio.to_thread(host_keys.load)
-        await database.init()
+        await asyncio.gather(
+            asyncio.to_thread(host_keys.load),
+            database.init(),
+        )
         lm_client = lmstudio or models_for(cfg)
         await lm_client.start()
         broadcaster = SessionBroadcaster()
@@ -1133,14 +1155,34 @@ def create_app(
         )
         # Reconcile stale pending approvals/questions from any prior crashed process (H03).
         await agent.reconcile_startup()
-        sweep = asyncio.create_task(asyncio.to_thread(drop_old_kept_before, database.db_path.parent))
-        await agent.given.sweep()
-        await agent.own_folders.start()
-        await agent.agents.load(database)
-        agent.guard_settings_provider = lambda: cfg.workers.get("guards")
-        remove_leftovers()
+
+        async def _startup_housekeeping() -> None:
+            from .screen_stream import recover_screen_record
+
+            await asyncio.to_thread(drop_old_kept_before, database.db_path.parent)
+            await agent.given.sweep()
+            await asyncio.to_thread(remove_leftovers)
+            await asyncio.to_thread(clear_workshop)
+            await asyncio.to_thread(recover_screen_record, database.db_path)
+
+        sweep = asyncio.create_task(
+            _startup_housekeeping(),
+            name="hg-startup-housekeeping",
+        )
+
+        def _on_sweep_done(task: asyncio.Task[Any]) -> None:
+            if not task.cancelled() and (exc := task.exception()) is not None:
+                logger.warning("Startup housekeeping failed: %s", type(exc).__name__)
+
+        sweep.add_done_callback(_on_sweep_done)
+        app.state.preview_proxy_client = create_proxy_client()
         projects = Projects(database)
-        await projects.start()
+        await asyncio.gather(
+            agent.own_folders.start(),
+            agent.agents.load(database),
+            projects.start(),
+        )
+        agent.guard_settings_provider = lambda: cfg.workers.get("guards")
         work = WorkKeeper(agent, Engine(), projects)
         work.worker_settings_provider = lambda: cfg.workers
         await work.start()
@@ -1160,7 +1202,6 @@ def create_app(
             session_lock=steps.lock_for,
             on_work_changed=prior_tell,
         )
-        await races.start()
         work.is_racing = races.is_racing
 
         def _work_for_with_race(session: SessionSummary) -> Work:
@@ -1180,17 +1221,12 @@ def create_app(
             races.hear(session_id, event)
 
         agent.broadcaster.on_event = _on_session_event
-        await asyncio.to_thread(clear_workshop)
         files = Files(agent, work)
-        await files.start()
 
         app.state.config = cfg
         app.state.db = database
-        from .screen_stream import recover_screen_record
-        await asyncio.to_thread(recover_screen_record, database.db_path)
         app.state.lmstudio = lm_client
         app.state.voices = voices = Voices(database.db_path.parent / "voices", installed())
-        await voices.start()
         app.state.broadcaster = broadcaster
         app.state.approvals = approvals
         app.state.questions = questions
@@ -1222,7 +1258,6 @@ def create_app(
         app.state.keys = keys = Keys(files, database)
         app.state.losses = losses = Losses(database, keys, files)
         agent.losses = losses
-        await losses.start()
         app.state.asked = asked = Asked(agent, keys)
         agent.asked = asked
         app.state.search = search = SearchIndex(database, work=work, agent=agent)
@@ -1239,7 +1274,6 @@ def create_app(
                     await glance_scrubber.on_keys_change(full, before, now)
 
         keys.on_change = on_keys_change
-        await search.start()
         app.state.imports = ImportStore(database)
         app.state.live_sockets = set()
         app.state.model_memory = ModelMemory()
@@ -1247,11 +1281,7 @@ def create_app(
         computer.broadcast, computer.stop_session = broadcaster.broadcast, agent.stop
         computer.end_live = agent.early.discard
         computer.scrub = agent.nets.out_of
-        # Also those from before work in apps was on for everybody.
-        computer.keep_out(*await database.unattended())
-        computer.start()
         places = PlaceRegistry(config=cfg, lmstudio=lm_client, database=database)
-        await places.start()
         agent.places = places
         tunnels = TunnelManager(places, own_port=cfg.port)
         moves = MoveManager(
@@ -1263,19 +1293,12 @@ def create_app(
             config=cfg,
         )
         work.moves = moves
-        await moves.start()
-        abort_retry_task: asyncio.Task[int] | None = (
-            asyncio.create_task(moves.retry_pending_aborts())
-            if any(rec.pending_abort_move_id for rec in moves._cache.values())
-            else None
-        )
         app.state.places = places
         app.state.tunnels = tunnels
         app.state.moves = moves
         tools_store = ToolsStore(
             on_prune_tools=lambda server_id, names: prune_allowed_tools(database, projects, server_id, names)
         )
-        await tools_store.start()
         agent.tools = tools_store
         app.state.tools = tools_store
         lm_client.tell_everyone(broadcaster.broadcast_all)
@@ -1296,9 +1319,42 @@ def create_app(
             relay=relay,
             scrubber=glance_scrubber,
         )
-        await notifications.start()
+        guests = Guests(
+            db=database,
+            config=cfg,
+            devices=devices,
+            relay=relay,
+            agent=agent,
+            work=work,
+        )
+        rules_store = RulesStore(database)
+        rules_store.on_rule_run = work.note_rule_run
+
+        _, _, _, _, _, _, _, _, _, _, _, unattended_ids, push_rows = await asyncio.gather(
+            races.start(),
+            files.start(),
+            voices.start(),
+            losses.start(),
+            search.start(),
+            places.start(),
+            moves.start(),
+            tools_store.start(),
+            notifications.start(),
+            guests.start(),
+            rules_store.start(),
+            database.unattended(),
+            database.list_device_pushes(),
+        )
+        # Also those from before work in apps was on for everybody.
+        computer.keep_out(*unattended_ids)
+        computer.start()
+        abort_retry_task: asyncio.Task[int] | None = (
+            asyncio.create_task(moves.retry_pending_aborts())
+            if any(rec.pending_abort_move_id for rec in moves._cache.values())
+            else None
+        )
         devices.on_rights_downgraded = notifications._handle_device_removed
-        for row in await database.list_device_pushes():
+        for row in push_rows:
             dev_id = str(row["device_id"])
             if devices.rights_of(dev_id) not in ("answer", "all"):
                 await notifications.clear_device(dev_id)
@@ -1332,15 +1388,6 @@ def create_app(
                 app.state.night_recovery_task = None
 
         recovery_task.add_done_callback(_clear_recovery)
-        guests = Guests(
-            db=database,
-            config=cfg,
-            devices=devices,
-            relay=relay,
-            agent=agent,
-            work=work,
-        )
-        await guests.start()
         app.state.guests = guests
         prior_on_guest_event = agent.broadcaster.on_event
 
@@ -1349,9 +1396,6 @@ def create_app(
             guests.hear(session_id, event)
 
         agent.broadcaster.on_event = _on_session_event_with_guests
-        rules_store = RulesStore(database)
-        rules_store.on_rule_run = work.note_rule_run
-        await rules_store.start()
 
         async def propose_rule(project: str, arguments: dict[str, Any]) -> str:
             offer = await record_agent_suggestion(rules_store, project, arguments, emit=events.broadcast)
@@ -1458,18 +1502,26 @@ def create_app(
         mdns = MdnsController(cfg.port, enabled=should_mdns and network is not None)
         app.state.mdns = mdns
         # Only advertise when a phone is paired, expected from before, or holding a live code.
-        if devices.summary() or before.kept or devices.has_invitations:
-            await mdns.ensure_started()
+        mdns_start_task: asyncio.Task[bool] | None = (
+            asyncio.create_task(mdns.ensure_started(), name="hg-mdns-start")
+            if (devices.summary() or before.kept or devices.has_invitations)
+            else None
+        )
 
         diagnostics = Diagnostics(database.db_path)
         app.state.diagnostics = diagnostics
         logging.getLogger(__package__).addHandler(diagnostics)
         sampling = asyncio.create_task(diagnostics.collect())
+        if warm_routes:
+            warm()
         try:
             yield
         finally:
             if warming:
                 await asyncio.gather(warming, return_exceptions=True)
+            if not sweep.done():
+                sweep.cancel()
+            await asyncio.gather(sweep, return_exceptions=True)
             logging.getLogger(__package__).removeHandler(diagnostics)
             sampling.cancel()
             await asyncio.gather(sampling, return_exceptions=True)
@@ -1534,7 +1586,12 @@ def create_app(
             await work.close()
             await voices.close()
             await lm_client.close()
+            await app.state.preview_proxy_client.aclose()
             await app.state.model_memory.close()
+            if mdns_start_task is not None:
+                if not mdns_start_task.done():
+                    mdns_start_task.cancel()
+                await asyncio.gather(mdns_start_task, return_exceptions=True)
             await mdns.close()
 
     app = FastAPI(title="Hypergravity", version=__version__, lifespan=lifespan, openapi_url=None)
@@ -1792,7 +1849,7 @@ def create_app(
         try:
             await storage.make_room(body, state.db, state.work.projects, state.lmstudio)
         except (sqlite3.Error, OSError, git_run.GitProblem):
-            raise HTTPException(409, "Couldn’t finish making space. Try again when the Mac is quiet.") from None  # words: draft
+            raise HTTPException(409, "Couldn’t finish making space. Try again when the computer is quiet.") from None  # words: draft
         return {"done": True}
 
     @app.get("/api/diagnostics", dependencies=all_guards)
@@ -1813,20 +1870,23 @@ def create_app(
             online,
             loaded_models,
             mem,
-            model_mem,
             (lan_url, tailscale_url),
             in_use,
         ) = await asyncio.gather(
             lm.is_online(),
             lm.get_loaded_models(),
             asyncio.to_thread(get_memory_telemetry),
-            model_memory.read(cfg.lm_studio_url),
             async_get_network_urls(cfg.port),
             lm.about_loaded(),
         )
+        hw = await asyncio.to_thread(get_hardware_telemetry, mem=mem)
+        model_mem = await model_memory.read(cfg.lm_studio_url) if loaded_models else {}
         night_runner: NightRunner | None = getattr(request.app.state, "night_runner", None)
         return {
             "hostname": get_hostname(),
+            "os": normalize_os(),
+            "arch": normalize_arch(),
+            "hardware": hw,
             "bypass_modes": True,
             "work_without_project": True,
             "starts_agents_early": True,
@@ -2110,9 +2170,10 @@ def create_app(
             if (await request.is_disconnected() or launches.get(ticket) is None
                     or stops != computer.stops or not computer.is_on(sid)):
                 await agent.early.discard(sid)
+                await _purge_session(request.app, sid, broadcast=False, only_deleted=False)
                 raise HTTPException(409, words.NOT_OFFERED)
             launches[ticket] = sid
-            computer.take_over(sid, "", live=True)
+            computer.take_over(sid, "", live=True, idle=False)
             try:
                 await agent._handle_user_message_validated(sid, body.content, arrived=arrived)
                 if await request.is_disconnected() or sid not in computer.live:
@@ -2318,9 +2379,23 @@ def create_app(
                 )
 
             if (existing.agent_mode, existing.bypass) != (updated.agent_mode, updated.bypass):
+                if agent.early.pending(session_id):
+                    await agent.early.discard(session_id)
                 if not existing.bypass:
                     await agent.mode_changed(updated)
+                else:
+                    agent.notify_settings_changed(session_id)
                 work.tell(session_id)
+            elif (
+                existing.sandbox_policy != updated.sandbox_policy
+                or existing.reasoning_effort != updated.reasoning_effort
+                or existing.fast != updated.fast
+                or existing.context_length != updated.context_length
+                or existing.auto_approve != updated.auto_approve
+            ):
+                if agent.early.pending(session_id):
+                    await agent.early.discard(session_id)
+                agent.notify_settings_changed(session_id)
             shown = _as_it_is_now(updated, request)
             if later_primed:
                 if updated.later_until is not None:
@@ -2462,6 +2537,7 @@ def create_app(
                         if current is not None:
                             active_purges.add(current)
                         files_started: list[bool] = []
+                        row_deleted: list[bool] = []
                         try:
                             await _purge_session(
                                 request.app,
@@ -2470,12 +2546,15 @@ def create_app(
                                 pre_note=precheck["note"],
                                 broadcast=True,
                                 files_started=files_started,
+                                row_deleted=row_deleted,
                             )
                         except asyncio.CancelledError:
-                            if not files_started:
+                            if not files_started or row_deleted:
                                 purging.discard(session_id)
                             if pending_purges.get(session_id) is current:
                                 pending_purges.pop(session_id, None)
+                            if delete_tokens.get(session_id) == delete_token:
+                                delete_tokens.pop(session_id, None)
                             raise
                         except Exception:
                             if not files_started:
@@ -2490,11 +2569,15 @@ def create_app(
                                     wait = UNDO_PURGE_RETRY_SECONDS
                                     continue
                             else:
+                                if row_deleted:
+                                    purging.discard(session_id)
                                 logger.exception(
                                     "Could not purge deleted session %s", session_id
                                 )
                             if pending_purges.get(session_id) is current:
                                 pending_purges.pop(session_id, None)
+                            if delete_tokens.get(session_id) == delete_token:
+                                delete_tokens.pop(session_id, None)
                             return
                         else:
                             if pending_purges.get(session_id) is current:
@@ -2752,6 +2835,9 @@ def create_app(
             await app.state.sure.guard(request)
             await update_session(session_id, change, request)
 
+        async def send_ws_json(event: dict[str, Any]) -> None:
+            await broadcaster.send_to(session_id, websocket, event)
+
         try:
             shown = i18n.CURRENT_LOCALE.get() if "accept-language" in websocket.headers else None
             if shown:
@@ -2761,19 +2847,19 @@ def create_app(
                 try:
                     raw_size = len(raw_text.encode("utf-8"))
                 except UnicodeEncodeError:
-                    await websocket.send_json(
+                    await send_ws_json(
                         {"type": "error", "message": words.MESSAGE_INVALID}
                     )
                     continue
                 if raw_size > MAX_WS_FRAME_BYTES:
-                    await websocket.send_json(
+                    await send_ws_json(
                         {"type": "error", "message": words.MESSAGE_TOO_LARGE}
                     )
                     continue
                 try:
                     payload = json.loads(raw_text)
                 except ValueError:
-                    await websocket.send_json(
+                    await send_ws_json(
                         {"type": "error", "message": words.MESSAGE_INVALID}
                     )
                     continue
@@ -2792,7 +2878,7 @@ def create_app(
                     session_id=session_id,
                     payload=payload,
                     agent=agent,
-                    send_json=websocket.send_json,
+                    send_json=send_ws_json,
                     rights=caller_rights(websocket),
                     websocket=websocket,
                     change_mode=change_mode,

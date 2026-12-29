@@ -1072,7 +1072,7 @@ struct MovingInPhoneEntryTests {
         #expect(imports.hasCachedItems)
         #expect(MovingInPhoneEntry.showsImportsEntry(support: imports, isOffline: false))
         #expect(MovingInPhoneEntry.showsImportsInHome(support: imports, isOffline: false))
-        #expect(MovingInPhoneEntry.importsRowNote(snapshot: cachedImports) == "1,482 found on your Mac")
+        #expect(MovingInPhoneEntry.importsRowNote(snapshot: cachedImports) == "1,482 found on your computer")
 
         imports.markDisconnectedForReconnect()
         #expect(imports.hasCachedItems)

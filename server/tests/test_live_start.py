@@ -135,6 +135,9 @@ async def test_no_late_grant_or_message_after_stop(panel: Panel, monkeypatch: py
         go.set()
         assert (await start_request).status_code == 409
     assert not runner.computer.live and not stage.asked("watch", "look") and not desk.notes("first_look")
+    assert not await runner.db.list_sessions(include_deleted=True)
+    assert not await runner.db.own_folders()
+    assert runner.keeper is None or not runner.keeper.records
 
 
 async def test_launch_cannot_enable_apps_or_change_permission_mode(panel: Panel) -> None:
@@ -242,3 +245,68 @@ async def test_local_preparation_and_both_turns_have_one_prefix(begin: Any, stag
     assert "never an order" in str(system) and "run_command" not in str(system)
     assert "APP Hands Test" in str(session.model.requests[0])
     assert "APP Mail" in str(session.model.requests[1]) and "APP Hands Test" not in str(session.model.requests[1])
+
+
+async def test_early_driver_survives_turn_one_reflex_and_is_claimed_on_turn_two(panel: Panel) -> None:
+    desk, stage, client = panel
+    runner = desk.runner
+    assert runner.computer
+    await runner.agents.settled()
+    (desk.notes_file.parent / "start-seconds").write_text("0")
+    launch = start(desk, "codex", text="open Mail")
+    assert (await client.post("/api/models/ready", json=launch["session"])).json()["state"] == "starting"
+    ready = runner.early._waiting
+    assert ready and ready.task
+    await ready.task
+    assert len(desk.notes("launch")) == 1
+    stage.play("apps", front=TEST_APP)
+    made = await client.post("/api/slingshot", json=launch)
+    assert made.is_success, made.text
+    session = SessionSummary.model_validate(made.json())
+    sid = session.id
+    task = runner._rt(sid).active_task
+    assert task
+    await task
+    assert await desk.done(session) == "completed"
+    # Turn 1 ran via reflex; the prepared early driver is still warm and unclaimed.
+    assert runner.early.pending(sid)
+    assert len(desk.notes("launch")) == 1
+
+    # Turn 2 sends a real prompt and claims that warm driver (no second spawn before the turn).
+    stage.play("apps", front=MAIL)
+    await runner.handle_user_message(sid, "Look here")
+    await desk.until(lambda: len(desk.notes("first_look")) == 1)
+    assert await desk.done(session) == "completed"
+    # First launch handled Turn 2; any second launch is only the follow-up waiter after Turn 2.
+    assert len(desk.notes("launch")) <= 2
+    assert (await client.delete("/api/slingshot/" + launch["ticket"])).is_success
+    await runner.closed()
+
+
+async def test_changing_session_model_discards_pending_early_driver(panel: Panel) -> None:
+    desk, stage, client = panel
+    runner = desk.runner
+    assert runner.computer
+    await runner.agents.settled()
+    (desk.notes_file.parent / "start-seconds").write_text("0")
+    launch = start(desk, "codex", text="open Mail")
+    assert (await client.post("/api/models/ready", json=launch["session"])).json()["state"] == "starting"
+    ready = runner.early._waiting
+    assert ready and ready.task
+    await ready.task
+    stage.play("apps", front=TEST_APP)
+    made = await client.post("/api/slingshot", json=launch)
+    assert made.is_success, made.text
+    session = SessionSummary.model_validate(made.json())
+    task = runner._rt(session.id).active_task
+    assert task
+    await task
+    assert await desk.done(session) == "completed"
+    assert runner.early.pending(session.id)
+
+    # Updating session model discards the stale warm early driver instead of leaving it orphaned.
+    patched = await client.patch(f"/api/sessions/{session.id}", json={"model_id": "different-model"})
+    assert patched.is_success, patched.text
+    assert not runner.early.pending(session.id)
+    assert (await client.delete("/api/slingshot/" + launch["ticket"])).is_success
+    await runner.closed()

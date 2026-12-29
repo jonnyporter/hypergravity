@@ -271,11 +271,11 @@ async def test_an_explicit_final_look_replaces_the_previous_result(begin: Any, s
     model = ScriptedModel((tool, plan), "The field changed again.")
     session = await begin(model)
     session.computer.take_over(session.id, TEST_APP)
-    stage.play("look")  # First look.
-    stage.play("look")  # Before writing.
+    stage.play("look")  # First look (reused before writing within _STILL_TRUE).
     stage.play("look", change={"Name": "Changed again"})
     await session.says("Fill it in and check it")
     assert await session.done() == "completed"
+    assert len(stage.asked("look")) == 2
     assert len(model.requests) == 2 and "Changed again" in model.told.last
     assert stage.things()["Name"] == "Changed again"
 
@@ -290,6 +290,7 @@ async def test_local_look_runs_while_the_model_gets_ready(begin: Any, stage: Sta
 
     async def loading(model_id: str) -> None:
         await session.until(lambda: stage.asked("look"))
+        await asyncio.sleep(0.36)
         await look_for(model_id)
 
     monkeypatch.setattr(model, "look_for", loading)
@@ -297,3 +298,91 @@ async def test_local_look_runs_while_the_model_gets_ready(begin: Any, stage: Sta
     assert await session.done() == "completed"
     assert "New name" in str(model.requests) and "First name" not in str(model.requests)
     assert len(session.computer.desk(session.id).record.steps()) == 1
+
+
+async def test_warm_first_look_skips_redundant_second_walk(begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    model = ScriptedModel("Done.")
+    session = await begin(model)
+    session.computer.take_over(session.id, TEST_APP)
+    stage.play("look", change={"Name": "First name"})
+    stage.play("look", change={"Name": "Second name"})
+    look_for = model.look_for
+
+    async def warm(model_id: str) -> None:
+        await session.until(lambda: stage.asked("look"))
+        await look_for(model_id)
+
+    monkeypatch.setattr(model, "look_for", warm)
+    await session.says("Look here")
+    assert await session.done() == "completed"
+    assert "First name" in str(model.requests) and "Second name" not in str(model.requests)
+    assert len(stage.asked("look")) == 1
+
+
+def test_looks_marks_hovered_thing_pointer_head_and_preserves_hovered_section() -> None:
+    from hypergravity_server.computer.looks import head, lines
+
+    base = dict(
+        app=dict(id="com.example.app", name="Studio"), window=1, title="Editor", states=[], others=[],
+        things=[
+            dict(n=1, role="button", name="Export", section="Toolbar", states=[], is_web=False, is_secret=False),
+            dict(n=2, role="slider", name="Exposure", section="Color", states=[], is_web=False, is_secret=False),
+            *(
+                dict(n=n, role="slider", name=f"Dial {n}", section="Other", states=[], is_web=False, is_secret=False)
+                for n in range(10, 50)
+            ),
+        ],
+    )
+    hovered_look = {**base, "hovered": 2, "pointer": [120, 45]}
+    assert "pointer (" not in head(hovered_look)
+    rendered = "\n".join(lines(hovered_look, local_live=True, task="Press Export"))
+    assert 'e2 slider "Exposure" (under pointer)' in rendered
+    assert 'e1 button "Export"' in rendered
+    assert "Dial 10" not in rendered
+
+    pointer_only = {**base, "hovered": None, "pointer": [120, 45]}
+    assert "pointer (120, 45)" in head(pointer_only)
+
+
+async def test_first_look_reports_hovered_app_and_reads_hovered_when_hypergravity_in_front(
+    begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = await begin(ScriptedModel("Done.", "Done."))
+    session.computer.take_over(session.id, "", live=True)
+
+    # Case 1: front app is Hands Test, pointer is over Mail.
+    async def apps_diff(_: str | None = None) -> list[dict[str, Any]]:
+        return [
+            {"id": TEST_APP, "name": "Hands Test", "is_running": True, "is_front": True, "is_on_screen": True, "is_hovered": False},
+            {"id": MAIL, "name": "Mail", "is_running": True, "is_front": False, "is_on_screen": True, "is_hovered": True},
+        ]
+
+    monkeypatch.setattr(session.computer, "apps", apps_diff)
+    await session.says("What is this?")
+    assert await session.done() == "completed"
+    first_prompt = session.model.requests[0]["messages"][-1]["content"]
+    assert "APP Hands Test" in first_prompt and "Pointer is over Mail." in first_prompt
+
+    # Case 2: Hypergravity is frontmost (no offered front app), pointer is over Mail.
+    async def apps_hg_front(_: str | None = None) -> list[dict[str, Any]]:
+        return [
+            {"id": TEST_APP, "name": "Hands Test", "is_running": True, "is_front": False, "is_on_screen": True, "is_hovered": False},
+            {"id": MAIL, "name": "Mail", "is_running": True, "is_front": False, "is_on_screen": True, "is_hovered": True},
+        ]
+
+    monkeypatch.setattr(session.computer, "apps", apps_hg_front)
+    await session.says("What is under my cursor?")
+    assert await session.done() == "completed"
+    second_prompt = session.model.requests[1]["messages"][-1]["content"]
+    assert "APP Mail" in second_prompt and "Pointer is over" not in second_prompt
+
+
+async def test_take_over_live_not_idle_skips_extra_go_on(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel("Done."))
+    session.computer.take_over(session.id, "", live=True, idle=False)
+    stage.play("apps", front=TEST_APP)
+    await session.says("Look here")
+    assert await session.done() == "completed"
+    watches = stage.asked("watch")
+    assert watches[0]["live"] is True and watches[0]["idle"] is False
+    assert len(stage.asked("go_on")) == 1

@@ -673,4 +673,115 @@ struct NotificationDecrypterTests {
         #expect(center.fetchCount == 2)
         #expect(center.removedIdentifierBatches.count == 1)
     }
+
+    @Test func multiComputerPushKeyStoreDecryptsInactiveComputerAndTagsServerID() throws {
+        let (macPrivA, keysA) = try makePair()
+        let (_, keysB) = try makePair()
+        let client = FakeKeychainClient()
+        let store = KeychainPushKeyStore(
+            accessGroup: "TEAM123456.net.oovra.hypergravity.shared",
+            requireAccessGroup: true,
+            client: client
+        )
+
+        try store.saveAll(
+            [
+                PushKeyEntry(computerKey: "server:pc-a", serverID: "pc-a", token: keysA.token),
+                PushKeyEntry(computerKey: "server:pc-b", serverID: "pc-b", token: keysB.token),
+            ],
+            activeToken: keysB.token
+        )
+        #expect(store.load() == keysB)
+        #expect(store.loadAll().count == 2)
+
+        let phonePubA = try Noise.PrivateKey(rawRepresentation: keysA.own).publicKey.rawRepresentation
+        let payload = PushPayload(
+            kind: .alert,
+            eventID: "ans:pc-a",
+            sessionID: "sess-a",
+            title: "Build finished",
+            body: "All tests passed on PC A",
+            why: "checked",
+            badge: 1,
+            state: "ready"
+        )
+        let box = try PushBox.seal(
+            payload,
+            macPrivateKey: macPrivA.rawRepresentation,
+            phonePublicKey: phonePubA,
+            secret: keysA.secret
+        )
+        let result = NotificationDecrypter.decrypt(userInfo: ["box": box], keyStore: store)
+        #expect(result.didDecrypt)
+        #expect(result.serverID == "pc-a")
+        #expect(result.computerKey == "server:pc-a")
+
+        let content = UNMutableNotificationContent()
+        content.userInfo = ["box": box]
+        NotificationDecrypter.apply(result, to: content)
+        #expect(content.userInfo[NotificationDecrypter.serverIDKey] as? String == "pc-a")
+        #expect(content.userInfo[NotificationDecrypter.computerKeyKey] as? String == "server:pc-a")
+    }
+
+    @Test func memoryShareDoesNotChargeDiscreteGPUModelToSystemRAM() throws {
+        let statusJSON = """
+        {
+          "server_id": "pc-1",
+          "hostname": "workstation",
+          "os": "windows",
+          "arch": "x86_64",
+          "lan_url": "http://192.0.2.50:8765",
+          "wormhole_connected": false,
+          "lm_studio_online": true,
+          "loaded_models": ["qwen-32b"],
+          "default_workspace": "C:\\\\src",
+          "memory_total_gb": 64,
+          "memory_used_gb": 16,
+          "memory_available_gb": 48,
+          "swap_used_gb": 0,
+          "hardware": {
+            "os": "windows",
+            "os_name": "Windows 11",
+            "arch": "x86_64",
+            "cpu": "AMD Ryzen 9 7950X",
+            "memory_unified": false,
+            "memory_total_gb": 64,
+            "memory_used_gb": 16,
+            "memory_available_gb": 48,
+            "gpu_name": "2x NVIDIA GeForce RTX 4090",
+            "gpu_vendor": "nvidia",
+            "gpu_backend": "cuda",
+            "gpu_count": 2,
+            "gpu_memory_total_gb": 48,
+            "gpu_memory_used_gb": 24,
+            "gpu_memory_available_gb": 24,
+            "gpus": []
+          }
+        }
+        """
+        let status = try JSONDecoder().decode(ServerStatus.self, from: Data(statusJSON.utf8))
+        let modelJSON = """
+        {
+          "id": "qwen-32b",
+          "display_name": "Qwen 32B",
+          "loaded": true,
+          "size_bytes": 21474836480,
+          "max_context_length": 32768
+        }
+        """
+        let model = try JSONDecoder().decode(ModelInfo.self, from: Data(modelJSON.utf8))
+        let share = MemoryShare(status: status, models: [model])
+        #expect(share != nil)
+        #expect(share?.model == 0)
+        #expect(share?.apps == 16)
+        #expect(share?.free == 48)
+        #expect(share?.isModelKnown == true)
+        #expect(HardwareWords.shortGPUName("2x NVIDIA GeForce RTX 4090") == "2x RTX 4090")
+        #expect(HardwareWords.shortGPUName("NVIDIA GeForce RTX 4070 + AMD Radeon 780M") == "RTX 4070 + 780M")
+        #expect(HomeLine.isAtHome("fd12:3456:789a::1") == true)
+        #expect(HomeLine.isAtHome("fe80::1") == true)
+        #expect(HomeLine.isAtHome("workstation") == true)
+        #expect(HomeLine.isAtHome("my-pc.lan") == true)
+        #expect(HomeLine.isAtHome("example.com") == false)
+    }
 }

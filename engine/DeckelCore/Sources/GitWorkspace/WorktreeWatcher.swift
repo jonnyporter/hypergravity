@@ -12,10 +12,17 @@ public final class WorktreeWatcher: @unchecked Sendable {
 
         init(worktrees: [Worktree], onChange: @escaping @Sendable (Set<String>) -> Void) {
             roots = worktrees.flatMap { worktree in
-                [
-                    (path: Self.realPath(worktree.rootPath), worktreeID: worktree.id, isGitDir: false),
-                    (path: Self.realPath(worktree.gitDir), worktreeID: worktree.id, isGitDir: true),
+                let worktreePath = Self.realPath(worktree.rootPath)
+                let gitDirPath = Self.realPath(worktree.gitDir)
+                let commonDirPath = Self.realPath(worktree.commonDir)
+                var entries: [(path: String, worktreeID: String, isGitDir: Bool)] = [
+                    (path: worktreePath, worktreeID: worktree.id, isGitDir: false),
+                    (path: gitDirPath, worktreeID: worktree.id, isGitDir: true),
                 ]
+                if commonDirPath != gitDirPath {
+                    entries.append((path: commonDirPath, worktreeID: worktree.id, isGitDir: true))
+                }
+                return entries
             }.sorted { $0.path.utf8.count > $1.path.utf8.count }
             self.onChange = onChange
         }
@@ -33,23 +40,28 @@ public final class WorktreeWatcher: @unchecked Sendable {
                 if flags[index] & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 {
                     // Too much happened at once to list it. Everything below or around that folder counts.
                     for root in roots where root.path.hasPrefix(path) || path.hasPrefix(root.path) { changed.insert(root.worktreeID) }
-                } else if let id = worktreeID(for: path) {
-                    changed.insert(id)
+                } else {
+                    for id in worktreeIDs(for: path) { changed.insert(id) }
                 }
             }
             if !changed.isEmpty { onChange(changed) }
         }
 
-        private func worktreeID(for path: String) -> String? {
-            guard let root = roots.first(where: { path == $0.path || path.hasPrefix($0.path + "/") }) else { return nil }
+        private func worktreeIDs(for path: String) -> [String] {
+            guard let root = roots.first(where: { path == $0.path || path.hasPrefix($0.path + "/") }) else { return [] }
             let relative = path.dropFirst(root.path.count).drop { $0 == "/" }
             let parts = relative.split(separator: "/")
             if root.isGitDir {
                 let isBranch = parts.starts(with: ["refs", "heads"]) && !relative.hasSuffix(".lock")
-                return isBranch || ["HEAD", "index", "MERGE_HEAD", "packed-refs"].contains(relative) ? root.worktreeID : nil
+                guard isBranch || ["HEAD", "index", "MERGE_HEAD", "packed-refs"].contains(relative) else { return [] }
+                return roots.filter { $0.isGitDir && $0.path == root.path }.map(\.worktreeID)
             }
-            let skipped: Set<Substring> = [".git", "node_modules", ".build", "DerivedData"]
-            return parts.contains(where: skipped.contains) ? nil : root.worktreeID
+            let skipped: Set<Substring> = [
+                ".git", "node_modules", ".build", "DerivedData",
+                "venv", ".venv", "__pycache__", "target", "dist", "build",
+                ".next", ".turbo", ".cache", "Pods",
+            ]
+            return parts.contains(where: skipped.contains) ? [] : [root.worktreeID]
         }
     }
 
@@ -99,9 +111,17 @@ public final class WorktreeWatcher: @unchecked Sendable {
         return last == FSEventStreamEventId(kFSEventStreamEventIdSinceNow) ? start : max(start, last)
     }
 
+    private struct UncheckedStream: @unchecked Sendable {
+        let ref: FSEventStreamRef
+    }
+
     deinit {
-        FSEventStreamStop(stream)
-        FSEventStreamInvalidate(stream)
-        FSEventStreamRelease(stream)
+        let wrapped = UncheckedStream(ref: self.stream)
+        let queue = self.queue
+        queue.async {
+            FSEventStreamStop(wrapped.ref)
+            FSEventStreamInvalidate(wrapped.ref)
+            FSEventStreamRelease(wrapped.ref)
+        }
     }
 }

@@ -155,7 +155,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             command(.copyDiff),
         ])
         add(to: bar, Copy.Screen.labelSession, [
-            command(.dictate), command(.readAloud),
+            command(.dictate), command(.readAloud), command(.copyLastAnswer),
             command(.send), command(.steerNow), command(.stop),
             .separator(),
             command(.approve), command(.reject),
@@ -167,7 +167,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(to: bar, Copy.Screen.labelView, [
             command(.sidebar), command(.listOrder),
             .separator(),
-            command(.changes), command(.checks), command(.preview), command(.files), command(.env), command(.plan), command(.terminal),
+            command(.changes), command(.checks), command(.preview), command(.files), command(.env), command(.plan), command(.agreed), command(.request), command(.agents), command(.terminal),
             .separator(),
             fullScreen,
         ])

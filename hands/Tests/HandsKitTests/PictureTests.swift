@@ -51,7 +51,25 @@ import Testing
         // At the top left of the window, 20 points wide, in a picture of double size.
         let data = try Desk.jpeg(picture(200, 200), hiding: [CGRect(x: 10, y: 10, width: 20, height: 10)], scale: 2)
         let image = try #require(NSBitmapImageRep(data: data))
-        for (x, y) in [(22, 22), (40, 30), (58, 38)] { #expect(try #require(image.colorAt(x: x, y: y)).brightnessComponent < 0.05) }
+        // Includes the -4 * scale (8 px) redaction margin around [20..60, 20..40].
+        for (x, y) in [(14, 14), (22, 22), (40, 30), (58, 38), (66, 46)] { #expect(try #require(image.colorAt(x: x, y: y)).brightnessComponent < 0.05) }
         for (x, y) in [(5, 5), (80, 30), (40, 60), (40, 170)] { #expect(try #require(image.colorAt(x: x, y: y)).brightnessComponent > 0.8) }
+    }
+
+    @Test func hiddenReusesCompleteViewWithoutRewalking() throws {
+        struct NoPics: Pictures {
+            func take(_ window: CGWindowID, part: CGRect?, most: Int) throws -> CGImage { throw Trouble(.noWindow, "") }
+        }
+        let watch = Watch(senses: FakeSenses(), tell: { _ in })
+        let room = Desk.Room(watch: watch, stage: Stage(watch: watch, mayLift: { _ in false }), pictures: NoPics(), things: Counter(), windows: Counter())
+        let desk = Desk(app: AppName(id: "com.example.app", name: "App"), pid: 1, room: room)
+        let windowFrame = CGRect(x: 100, y: 50, width: 400, height: 300)
+        let win = Windows.Window(number: 1, element: .app(1), title: "Win", frame: windowFrame, isModal: false, isMinimised: false, isMain: true)
+        let state = WindowState(app: desk.app, window: 1, title: "Win", size: [400, 300], states: [], things: [], more: 0, others: [])
+        let secret = CGRect(x: 120, y: 70, width: 80, height: 24)
+        let page = Reader.Silent(element: .app(2), isPage: true, frame: CGRect(x: 220, y: 100, width: 200, height: 150))
+        let view = Desk.View(window: win, top: win.element, topFrame: windowFrame, id: 1, state: state, found: [:], secrets: [secret], scroller: nil, silent: [], allSilent: [page])
+        let boxes = try desk.hidden(in: view)
+        #expect(boxes == [CGRect(x: 20, y: 20, width: 80, height: 24), CGRect(x: 120, y: 50, width: 200, height: 150)])
     }
 }

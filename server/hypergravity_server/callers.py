@@ -16,6 +16,7 @@ import logging
 import os
 import socket
 import struct
+import sys
 from contextlib import suppress
 
 logger = logging.getLogger("hypergravity.callers")
@@ -103,7 +104,8 @@ class Callers:
                     callers, me = cls(port, started_by_app=started_by_app), os.getpid()
                     if callers._mac.holds(me, here.getsockname()[1], there) and callers._mac.coalition(me):
                         return callers
-        logger.warning("macOS doesn't tell which program is calling")
+        if sys.platform == "darwin":
+            logger.warning("macOS doesn't tell which program is calling")
         return None
 
     def is_app(self, host: str, port: int) -> bool:

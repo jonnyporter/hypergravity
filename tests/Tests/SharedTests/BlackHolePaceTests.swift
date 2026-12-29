@@ -42,9 +42,10 @@ struct BlackHolePaceTests {
             #expect(frames(.init(isWorking: true), hz: hz) == 120)
             #expect(frames(.init(isInFront: false, isTouched: true), hz: hz) == 0)
             #expect(frames(.init(isSeen: false, isWorking: true), hz: hz) == 0)
-            #expect(frames(.init(isWorking: true, isTouched: true), hz: hz) == 10 * hz)
+            #expect(frames(.init(isWorking: true, isTouched: true), hz: hz) == 10 * 60)
             #expect(frames(.init(isHot: true), hz: hz) == 0)
         }
+        #expect(BlackHolePace.restsAfter == 30.0)
     }
 
     @Test func aSmallCopyNeverMoves() {

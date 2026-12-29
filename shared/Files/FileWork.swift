@@ -803,4 +803,17 @@ final class OpenFiles {
     func finishDrafts() {
         for key in drafts?.all() ?? [] where !works.contains(where: { $0.key == key }) { work(key).open() }
     }
+
+    /// Stops background listeners and drops in-memory state when switching or unpairing computers.
+    func close() {
+        listening?.cancel()
+        listening = nil
+        telling?.cancel()
+        telling = nil
+        shown.removeAll()
+        works.removeAll()
+        trees.removeAll()
+        dropped.removeAll()
+        envs.removeAll()
+    }
 }

@@ -130,8 +130,8 @@ struct ModelInfoWordsTests {
 
         #expect(fits.fitText == "Fits")
         #expect(fitsVision.fitText == "Fits, supports images")
-        #expect(tooLarge.fitText == "Too large for your Mac")
-        #expect(tooLargeVision.fitText == "Too large for your Mac")
+        #expect(tooLarge.fitText == "Too large for your computer")
+        #expect(tooLargeVision.fitText == "Too large for your computer")
         #expect(unknown.fitText == "Size unknown")
         #expect(unknownVision.fitText == "Size unknown, supports images")
     }

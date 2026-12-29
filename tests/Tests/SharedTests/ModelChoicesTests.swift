@@ -307,7 +307,7 @@ struct ModelChoicesTests {
             AgentInfo(id: "copilot", name: "Copilot", state: .tooOld), AgentInfo(id: "fx", name: "FX", state: .problem),
         ]), [Worker(agentID: "codex", modelID: "gpt-6-luna")])
         #expect(all.rows.map(\.name) == [
-            "Claude Code", "Codex", "Router", "This Mac", "Antigravity", "Copilot", "FX", "Grok",
+            "Claude Code", "Codex", "Router", "This computer", "Antigravity", "Copilot", "FX", "Grok",
         ])
         #expect(all.rows.map(\.need) == [nil, nil, nil, nil, .signIn, .update, .check, .install])
         #expect(all.rows.filter(\.holdsChosen).map(\.who) == [.agent("codex")])
@@ -336,7 +336,7 @@ struct ModelChoicesTests {
         #expect(all.rows.first?.who == .recent)
         let page = all.page(.recent)
         #expect(page.choices.map(\.name) == ["Opus 5.6", "GPT-6.3-Astra", "Qwen3 32B"])
-        #expect(page.choices.map(\.note) == ["Claude Code", "Codex", "This Mac"])
+        #expect(page.choices.map(\.note) == ["Claude Code", "Codex", "This computer"])
         #expect(page.choices.map(\.isChosen) == [false, false, true])
         #expect(page.choices.allSatisfy { !$0.isInMemory })
     }
@@ -376,7 +376,7 @@ struct ModelChoicesTests {
         #expect(!page.isLooking)
         #expect(page.choices.map(\.name) == ["opus"])
         #expect(page.choices.map(\.note) == ["No longer listed"])
-        #expect(choices(.init(), [Worker(agentID: "codex", modelID: "x")]).rows.map(\.name) == ["Codex", "This Mac"])
+        #expect(choices(.init(), [Worker(agentID: "codex", modelID: "x")]).rows.map(\.name) == ["Codex", "This computer"])
         #expect(choices(.init(), [Worker(agentID: "codex", modelID: "x")]).rows.map(\.isLooking) == [true, false])
     }
 
@@ -481,7 +481,7 @@ struct ModelChoicesTests {
         #expect(found("5.6") == ["Claude Code", "Default", "Opus 5.6", "Sonnet 5.6"])
         #expect(found("claude sonnet") == ["Claude Code", "Sonnet 5.6"])
         #expect(found("codex") == ["Codex", "GPT-6.3-Astra", "GPT-6-Luna"])
-        #expect(found("QWEN mlx") == ["This Mac", "Qwen3 32B"])
+        #expect(found("QWEN mlx") == ["This computer", "Qwen3 32B"])
         #expect(found("grok") == ["Grok"])
         #expect(found("nothing like it").isEmpty)
         #expect(found(" - ").isEmpty)
@@ -515,7 +515,7 @@ struct ModelChoicesTests {
         #expect(found("work") == ["Claude Code, Work"])
         #expect(found("router.example") == ["Router"])
         #expect(found("openai") == ["Router"])
-        #expect(found("this mac") == ["This Mac"])
+        #expect(found("this computer") == ["This computer"])
         #expect(found("   ").isEmpty)
         // What everybody has, and what nobody sees, finds nothing.
         #expect(found("https").isEmpty)
@@ -677,14 +677,14 @@ struct ModelChoicesTests {
         let away = AgentInfo(id: "claude", name: "Claude Code", state: .signedOut)
         var all = choices(.init(agents: [codex, away]), chosen)
         state.fill(all)
-        #expect(state.rows(all).able.map(\.name) == ["Codex", "This Mac"])
+        #expect(state.rows(all).able.map(\.name) == ["Codex", "This computer"])
         #expect(state.rows(all).others.map(\.name) == ["Claude Code"])
         #expect(state.spot == codexes("gpt-6-luna"))
 
         // Signed in, and one more is found: nobody moves.
         all = choices(.init(agents: [endpoint, claude, codex]), chosen)
         state.fill(all)
-        #expect(state.rows(all).able.map(\.name) == ["Codex", "This Mac", "Router"])
+        #expect(state.rows(all).able.map(\.name) == ["Codex", "This computer", "Router"])
         #expect(state.rows(all).others.map(\.name) == ["Claude Code"])
         #expect(state.rows(all).others.first?.need == nil)
     }

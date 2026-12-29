@@ -47,8 +47,12 @@ public actor DeckelCoordinator {
         processes: [ProcessRow]
     ) {
         let settings = try await store.loadSettings()
-        var workspaces = await git.discoverWorkspaces(watchedRoots: settings.watchedRoots)
-        let conflicts = await git.computeConflictRadar(workspaces: workspaces)
+        let discovered = await git.discoverWorkspaces(watchedRoots: settings.watchedRoots)
+        async let conflictsTask = git.computeConflictRadar(workspaces: discovered)
+        async let processesTask = processes.sample(workspaces: discovered)
+        let conflicts = await conflictsTask
+        let sampledProcesses = await processesTask
+        var workspaces = discovered
 
         // Stamp max conflict severity onto each affected worktree
         var severityByWT: [String: ConflictSeverity] = [:]
@@ -56,8 +60,6 @@ public actor DeckelCoordinator {
             severityByWT[conflict.worktreeAID] = max(severityByWT[conflict.worktreeAID] ?? .none, conflict.severity)
             severityByWT[conflict.worktreeBID] = max(severityByWT[conflict.worktreeBID] ?? .none, conflict.severity)
         }
-
-        let sampledProcesses = await processes.sample(workspaces: workspaces)
 
         // Annotate detected agents from live processes + conflict severity
         for wi in workspaces.indices {
@@ -69,6 +71,8 @@ public actor DeckelCoordinator {
                         switch agentProc.toolLabel {
                         case "claude": workspaces[wi].worktrees[wti].detectedAgent = .claudeCode
                         case "codex": workspaces[wi].worktrees[wti].detectedAgent = .codex
+                        case "antigravity": workspaces[wi].worktrees[wti].detectedAgent = .antigravity
+                        case "cursor": workspaces[wi].worktrees[wti].detectedAgent = .cursor
                         case "aider": workspaces[wi].worktrees[wti].detectedAgent = .aider
                         default: workspaces[wi].worktrees[wti].detectedAgent = .custom
                         }

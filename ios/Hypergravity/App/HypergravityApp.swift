@@ -63,6 +63,7 @@ struct HypergravityApp: App {
                 .onChange(of: appState.pairingGeneration) { _, _ in
                     deferred = nil
                     replacement = nil
+                    pairing.reset()
                 }
                 .sheet(isPresented: Binding(
                     get: { replacement != nil }, set: { if !$0 { replacement = nil } }
@@ -402,7 +403,8 @@ struct RouteScreen: View {
         case .connection: ConnectionScreen()
         case .notifications: NotificationsScreen()
         case .pairAgain: PairByCamera()
-        case .byHand: ManualScreen()
+        case .byHand: ManualScreen(editsCurrent: false)
+        case .editAddress: ManualScreen(editsCurrent: true)
         case .phoneLocal: PhoneLocalScreen()
         case .phoneEndpoints: PhoneEndpointsScreen()
         case .colors: ColorsScreen()

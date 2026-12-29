@@ -122,8 +122,8 @@ struct ConversationView: View {
         .task(id: "\(session.id) \(socket.connectionState.isConnected) \(scenePhase == .active)") {
             await socket.loadComputer()
         }
-        .task(id: isInFront && scenePhase == .active ? session.id + String(app.connectionGeneration) : nil) {
-            guard isInFront, scenePhase == .active, let client = app.client else { return }
+        .task(id: isInFront && scenePhase == .active && window.side == .preview ? session.id + String(app.connectionGeneration) : nil) {
+            guard isInFront, scenePhase == .active, window.side == .preview, let client = app.client else { return }
             while !Task.isCancelled {
                 do {
                     let status = try await client.fetchPreviewStatus(sessionID: session.id)
@@ -184,12 +184,6 @@ struct ConversationView: View {
                     window.open(.race)
                 }
             }
-        }
-        .onKeyPress(characters: CharacterSet(charactersIn: "6")) { press in
-            let mods = press.modifiers.intersection([.command, .control, .option, .shift])
-            guard mods == [.command, .option] else { return .ignored }
-            window.toggleAgreed()
-            return .handled
         }
     }
 

@@ -118,13 +118,42 @@ final class HomeLine: MacLine, @unchecked Sendable {
 
     /// Addresses that only mean something in the network the phone is in.
     static func isAtHome(_ host: String) -> Bool {
-        if host.lowercased().hasSuffix(".local") { return true }
-        guard let address = IPv4Address(host)?.rawValue else { return false }
-        return switch (address[0], address[1]) {
-        case (10, _), (192, 168), (169, 254): true
-        case (172, let second): (16...31).contains(second)
-        default: false
+        let clean = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        guard !clean.isEmpty else { return false }
+        if [".local", ".lan", ".home.arpa", ".internal", ".localdomain"].contains(where: clean.hasSuffix) {
+            return true
         }
+        if !clean.contains(".") && !clean.contains(":") {
+            return true
+        }
+        if let address = IPv4Address(clean)?.rawValue {
+            return switch (address[0], address[1]) {
+            case (10, _), (192, 168), (169, 254): true
+            case (172, let second): (16...31).contains(second)
+            default: false
+            }
+        }
+        if let address = IPv6Address(clean)?.rawValue {
+            // Unique Local Addresses (fc00::/7) and Link-Local (fe80::/10).
+            if (address[0] & 0xfe) == 0xfc { return true }
+            if address[0] == 0xfe && (address[1] & 0xc0) == 0x80 { return true }
+        }
+        return false
+    }
+
+    /// Only fail immediately on `.waiting` when the failure is definitive (refused port or no local interface).
+    /// Transient `.waiting` states on Wi-Fi (ARP resolution, path setup, Local Network check) are allowed to
+    /// settle until `.ready`, `.failed`, or the caller's timeout.
+    static func shouldFailImmediately(on error: NWError, path: NWPath?) -> Bool {
+        if case .posix(.ECONNREFUSED) = error { return true }
+        guard let path else { return false }
+        guard path.status == .unsatisfied else { return false }
+        if case .posix(.ENETUNREACH) = error { return true }
+        if case .posix(.ENETDOWN) = error { return true }
+        if #available(iOS 14.2, macOS 11.0, *), path.unsatisfiedReason == .localNetworkDenied {
+            return true
+        }
+        return path.unsatisfiedReason == .notAvailable
     }
 
     func open() async throws {
@@ -132,10 +161,15 @@ final class HomeLine: MacLine, @unchecked Sendable {
             switch state {
             case .ready:
                 self?.ready.end(with: .success(()))
-            case let .waiting(error), let .failed(error):
-                // It would wait for another network. Another way to the Mac may work right now.
+            case let .failed(error):
                 self?.ready.end(with: .failure(error))
                 self?.close()
+            case let .waiting(error):
+                if Self.shouldFailImmediately(on: error, path: self?.connection.currentPath) {
+                    // No local route is available (e.g. cellular only) or port refused; try the next route right away.
+                    self?.ready.end(with: .failure(error))
+                    self?.close()
+                }
             default:
                 break
             }

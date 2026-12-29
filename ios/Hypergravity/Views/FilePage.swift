@@ -1,16 +1,50 @@
 import SwiftUI
 
-/// The open files of the Mac this phone is paired with.
+/// The open files of the computer this phone is paired with.
 @MainActor
 enum PhoneFiles {
-    private static var open: (client: APIClient, files: OpenFiles)?
+    private static var open: (client: APIClient, computerKey: String, files: OpenFiles)?
+    private static var activeComputerKey: String = "default"
+
+    private static func safeKey(_ raw: String?) -> String {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return "default" }
+        let safe = raw.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" ? String($0) : "_" }.joined()
+        return safe.isEmpty ? "default" : safe
+    }
+
+    private static func draftsFolder(for key: String) -> URL? {
+        guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return support.appending(path: "Drafts").appending(path: "computer-\(safeKey(key))")
+    }
+
+    static func setActiveComputer(key: String?) {
+        let next = safeKey(key)
+        if let open, open.computerKey != next {
+            open.files.close()
+            self.open = nil
+        }
+        activeComputerKey = next
+    }
+
+    static func reset(erasing computerKey: String? = nil) {
+        open?.files.close()
+        open = nil
+        if let computerKey, let folder = draftsFolder(for: computerKey) {
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
 
     static func of(_ client: APIClient) -> OpenFiles {
-        if let open, open.client === client { return open.files }
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        if let open, open.client === client, open.computerKey == activeComputerKey { return open.files }
+        open?.files.close()
+        let key = activeComputerKey
         let calls = FilesCalls(client)
-        let files = OpenFiles(calls, calls, drafts: support.map { FileDrafts(folder: $0.appending(path: "Drafts")) }) { CodeLook.of($0.path, ColorStore.shared.palette) }
-        open = (client, files)
+        let files = OpenFiles(calls, calls, drafts: draftsFolder(for: key).map { FileDrafts(folder: $0) }) {
+            CodeLook.of($0.path, ColorStore.shared.palette)
+        }
+        open = (client, key, files)
         return files
     }
 }

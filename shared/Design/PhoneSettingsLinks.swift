@@ -19,10 +19,15 @@ struct PhoneSettingsLinks: View {
 
     let computer: String?
     let voice: String?
+    var showsComputerApps: Bool = true
     let open: (Page) -> Void
 
+    private var visiblePages: [Page] {
+        showsComputerApps ? Page.allCases : Page.allCases.filter { $0 != .computer }
+    }
+
     var body: some View {
-        ForEach(Page.allCases, id: \.self) { page in
+        ForEach(visiblePages, id: \.self) { page in
             Button { open(page) } label: {
                 LinkRowLabel(title: page.title, note: note(page), minHeight: 54)
             }

@@ -350,11 +350,11 @@ final class Watch: Sendable {
 
         let clicked = hasClicked ? clickedWindow() : nil
         // A key that lands in an app only because it took the front was meant for another one.
-        let front = state.withLock { $0.isTaken } ? nil : senses.front
+        let focusedApp = hasTyped && !isEscapeDown && !state.withLock({ $0.isTaken }) ? senses.focusedApp : nil
         for place in places where way(place.session) != .shortcut {
             let isClicked = clicked.map(place.ids.contains) ?? false
-            // A key goes to the window in use of the app in front. Escape is for stopping.
-            let isTyped = hasTyped && !isEscapeDown && front == place.pid && focused(place.pid).map(place.ids.contains) == true
+            // A key goes to the window in use of the app with keyboard focus. Escape is for stopping.
+            let isTyped = hasTyped && !isEscapeDown && focusedApp == place.pid && focused(place.pid).map(place.ids.contains) == true
             guard isClicked || isTyped else { continue }
             let first = state.withLock { state in
                 guard state.places[place.session] == place else { return false }
@@ -375,7 +375,7 @@ final class Watch: Sendable {
         let click = senses.sinceClick, idle = senses.idle
         guard idle < Self.rest else { return false }
         if click < Self.rest, clickedWindow().map(place.ids.contains) == true { return true }
-        return idle < click && !senses.isEscapeDown && senses.front == place.pid && focused(place.pid).map(place.ids.contains) == true
+        return idle < click && !senses.isEscapeDown && senses.focusedApp == place.pid && focused(place.pid).map(place.ids.contains) == true
     }
 
     /// Whoever took over the Mac gives it back as soon as the person moves the pointer, clicks or presses a key. With Escape

@@ -103,7 +103,7 @@ struct NightShiftDecodingTests {
         #expect(report.homeUnreadLine == "Last night: 1 ready, 1 needs you, Open report")
         #expect(report.cost.totalTimeLine == "Total time 1 h 48 min")
         #expect(report.cost.byAgent[0].line(displayName: "Codex") == "Codex, 1 task, about $0.42")
-        #expect(Copy.Night.localCost(tasks: report.cost.localTasks) == "Model on this Mac, 2 tasks, $0")
+        #expect(Copy.Night.localCost(tasks: report.cost.localTasks) == "Model on this computer, 2 tasks, $0")
 
         let allDecisions = DecisionsResponse(items: [
             DecisionItem(sessionID: "s-3", title: "Handle empty invoice", why: "question", questionID: "q-3", options: ["0", "null"], canDecide: true),

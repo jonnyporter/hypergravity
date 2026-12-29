@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 @testable import UpdateDelivery
 @testable import UpdateKit
@@ -107,5 +108,37 @@ final class FetchTests: XCTestCase {
         let both = trial.root.appending(path: "both.zip")
         try trial.command("zip", ["-qr", both.path, "Hypergravity.app", "Other.app"])
         XCTAssertThrowsError(try trial.stage(Data(contentsOf: both)))
+    }
+
+    func testProgressIsThrottledByTimeDeltaAndCompletion() throws {
+        let reported = OSAllocatedUnfairLock<[Int]>(initialState: [])
+        let total = 600_000
+        let transfer = try Transfer(archive: release(total), dir: folder(), progress: { value in
+            reported.withLock { $0.append(value) }
+        })
+        let start = SuspendingClock.now
+        try transfer.begin(response(), now: start)
+
+        // First chunk reports immediately.
+        try transfer.append(Data(count: 100), now: start)
+        XCTAssertEqual(reported.withLock { $0 }, [100])
+
+        // Rapid small chunks under 100 ms and under 256 KiB are suppressed.
+        try transfer.append(Data(count: 1_000), now: start.advanced(by: .milliseconds(20)))
+        try transfer.append(Data(count: 2_000), now: start.advanced(by: .milliseconds(99)))
+        XCTAssertEqual(reported.withLock { $0 }, [100])
+
+        // Reaching 100 ms emits.
+        try transfer.append(Data(count: 100), now: start.advanced(by: .milliseconds(100)))
+        XCTAssertEqual(reported.withLock { $0 }, [100, 3_200])
+
+        // Reaching 256 KiB delta before 100 ms emits.
+        try transfer.append(Data(count: 262_144), now: start.advanced(by: .milliseconds(120)))
+        XCTAssertEqual(reported.withLock { $0 }, [100, 3_200, 265_344])
+
+        // Completion always emits even right after a prior report.
+        try transfer.append(Data(count: total - 265_344), now: start.advanced(by: .milliseconds(121)))
+        _ = try transfer.finish()
+        XCTAssertEqual(reported.withLock { $0.last }, total)
     }
 }

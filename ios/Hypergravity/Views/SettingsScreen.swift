@@ -26,8 +26,12 @@ struct SettingsScreen: View {
             ScreenHead(title: Copy.Screen.labelSettings)
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
-                    link(appState.connectionConfig?.macName ?? Copy.Screen.labelYourMac, connectionNote, to: .connection)
-                    PhoneSettingsLinks(computer: computerNote, voice: voiceNote) { page in
+                    link(appState.activeComputerTitle, connectionNote, to: .connection)
+                    PhoneSettingsLinks(
+                        computer: computerNote,
+                        voice: voiceNote,
+                        showsComputerApps: appState.activeComputerIsMac
+                    ) { page in
                         switch page {
                         case .permissions: showsPermissions = true
                         case .computer: navigator.open(.appsHere)
@@ -77,6 +81,13 @@ struct SettingsScreen: View {
                     link(Copy.Screen.labelSupportHypergravity, Copy.Screen.labelOneTimeTip, to: .tip)
                     license("ghostty", Copy.Screen.labelGhosttyLicense) // words: draft
                     license("swiftmath", Copy.Screen.labelSwiftmathLicense) // words: draft
+                    if !AppVersion.display.isEmpty {
+                        Text(Copy.Screen.labelVersion(AppVersion.display))
+                            .type(.label)
+                            .foregroundStyle(HG.dim)
+                            .textSelection(.enabled)
+                            .padding(.top, 20)
+                    }
                 }
                 .padding(.horizontal, Space.side)
                 .padding(.bottom, 24)
@@ -84,8 +95,8 @@ struct SettingsScreen: View {
         }
         .screen()
         .task { await appState.loadPhoneLocalIfNeeded() }
-        .task(id: "\(appState.isConnected) \(appState.pairingGeneration) \(navigator.path.last == .settings)") {
-            guard appState.isConnected, let client = appState.apiClient else { apps = nil; return }
+        .task(id: "\(appState.isConnected) \(appState.pairingGeneration) \(appState.activeComputerIsMac) \(navigator.path.last == .settings)") {
+            guard appState.isConnected, appState.activeComputerIsMac, let client = appState.apiClient else { apps = nil; return }
             let found = try? await client.fetchComputerAbout()
             guard !Task.isCancelled, client === appState.apiClient else { return }
             apps = found
@@ -135,12 +146,18 @@ struct SettingsScreen: View {
     }
 
     private var connectionNote: String {
-        guard appState.isConnected else { return appState.connectionIssue == nil ? Copy.Screen.labelConnecting : Copy.Screen.labelNotConnected }
-        return switch appState.connectionConfig?.activeRoute ?? .lan {
-        case .lan: Copy.Screen.labelWiFi
-        case .tailscale: "Tailscale"
-        case .wormhole: Copy.Screen.labelRelay
+        let routeText: String
+        if !appState.isConnected {
+            routeText = appState.connectionIssue == nil ? Copy.Screen.labelConnecting : Copy.Screen.labelNotConnected
+        } else {
+            routeText = switch appState.connectionConfig?.activeRoute ?? .lan {
+            case .lan: Copy.Screen.labelWiFi
+            case .tailscale: "Tailscale"
+            case .wormhole: Copy.Screen.labelRelay
+            }
         }
+        guard appState.pairedComputers.count > 1 else { return routeText }
+        return "\(routeText), \(Copy.Pairing.computersCount(appState.pairedComputers.count, AppState.maxPairedComputers))"
     }
 
     private func link(_ title: String, _ note: String, to route: Route) -> some View {

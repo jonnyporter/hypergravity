@@ -12,7 +12,11 @@ struct AboutView: View {
                 BlackHoleView(state: .idle, size: 230, framing: .open, touch: .turnAndRipple)
                     .frame(height: 190)
                 Text(Copy.Screen.labelHypergravity).type(.serifTitle).foregroundStyle(HG.ink)
-                Text(Copy.Screen.labelVersion("\(Self.version)")).type(.macRow).foregroundStyle(HG.muted).padding(.top, 6)
+                Text(Copy.Screen.labelVersion("\(Self.version)"))
+                    .type(.macRow)
+                    .foregroundStyle(HG.muted)
+                    .textSelection(.enabled)
+                    .padding(.top, 6)
                 Text(Copy.Screen.labelRunsAgentsAndModelsOnYourMac)
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
@@ -56,7 +60,7 @@ struct AboutView: View {
         }
     }
 
-    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+    static var version: String { AppVersion.display }
 
     /// The finished app has one file with everything; a build from Xcode only knows the fonts.
     private static let licenseParts: [String] = {

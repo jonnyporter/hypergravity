@@ -13,6 +13,7 @@ import base64
 import logging
 import os
 import time
+import urllib.parse
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
@@ -33,6 +34,7 @@ from .looks import (
     outside_texts, proves, says_so, shown, shown_choices,
 )
 from .record import Record
+from .reflex import _APP_ALIASES, pick_best_app
 from .sites import site_of
 from .tools import STEPS, number_of
 from .work_list import WorkList
@@ -245,6 +247,7 @@ class Desk:
         self.record = Record(computer.folder / session)
         self.work_list = WorkList(computer.folder / session / "work_list.json")
         self.app: App | None = None
+        self._pid: int | None = None
         # What the person reads beside the session, and what it waits for: yes, person, hand_over, password, permission or unlock.
         self.now = ""
         self.waits_for: str | None = None
@@ -277,6 +280,7 @@ class Desk:
         self._generation = 0
         # Since the first step in an app until the work on the message is over.
         self._is_working = False
+        self._watch_active = False
         self.active_name = ""
         # Whether the hands know that the person lets this session go on.
         self._may_go_on = False
@@ -335,13 +339,15 @@ class Desk:
             self._goes_on, self._in_plan = bool(goes_on), goes_on is not None
             self._batch = batch
             self._picture_limit = picture_limit
-            if not self._in_plan:
-                self._last_read = None
             if not self._computer.is_on(self.session):
+                self._last_read = None
                 return Done(f"BLOCKED {_SWITCHED_OFF}", "BLOCKED", "not_allowed")
             if tool == "work_list":
+                self._last_read = None
                 return self._do_work_list(self._clean(given))
-            entry = self._entry = _Entry(STEPS.get(tool, "look"), dict(given), call, learned=learned)
+            entry = self._entry = _Entry(
+                STEPS.get(tool, "open" if tool == "app_open" else "look"), dict(given), call, learned=learned,
+            )
             entry.said = entry.given.pop("stakes", None)
             try:
                 try:
@@ -364,6 +370,8 @@ class Desk:
             if not self._is_working:
                 # It was switched off meanwhile, so nothing goes on any more.
                 self._show("")
+            if not self._goes_on:
+                self._last_read = None
             return done
 
     async def _try(self, tool: str, given: dict[str, Any]) -> Done:
@@ -379,6 +387,8 @@ class Desk:
         match tool:
             case "list_apps":
                 return await self._list_apps(given.get("search"))
+            case "app_open":
+                return await self._open_app(given)
             case "app_look":
                 return await self._look(given)
             case "app_picture":
@@ -401,41 +411,45 @@ class Desk:
         if fallback:
             learned = False
         controls: list[tuple[str, Look, Thing]] = []
-        self._last_read = None
+        if learned:
+            self._last_read = None
         rest: list[str] = []
         start: Look | None = None
-        for number, step in enumerate(steps, 1):
-            tool, given = step["tool"], dict(step["given"])
-            what = tool.removeprefix("app_")
-            shown = self._told.get(self._window or 0)
-            if number > 1 and shown and _has_to_be_answered(shown) and not _is_for(shown, tool, given):
-                over = shown.get("over") or "window"
-                done = Done("ERROR", "ERROR", "changed")
-                said.append(f'{number} {what}: not done, a {over} came up that has to be answered first')
-                break
-            try:
-                if learned:
-                    given["thing"] = self._exact_name(given.pop("name"), number - 1, shown)
-                elif name := given.pop("name", None):
-                    target = await self._number_of(name, tool, ask, project, call, exact=fallback)
-                    given["thing"] = f"e{target}"
-                done = await self.do(tool, given, ask, project, call=call, goes_on=number < len(steps),
-                                     learned=number - 1 if learned else None, batch=len(steps) > 1)
-                if then and self._terms and done.before and not self._private(done.before):
-                    if thing := find(done.before, number_of(given.get("thing"))):
-                        controls.append((what, done.before, thing))
-                if start is None:
-                    start = done.before
-                if done.status != "OK" or done.after is None and tool != "app_look":
-                    then = None
-            except (Refusal, HandsProblem) as problem:
-                done = Done(f"ERROR {problem}", "ERROR", problem.why)
-            except asyncio.CancelledError as exc:
-                raise asyncio.CancelledError("\n".join([str(exc) or "BLOCKED This was stopped.", *_counted(said, number - 1, len(steps))])) from None
-            first, *rest = done.text.split("\n")
-            said.append(f"{number} {what} {given.get('thing', '')}".rstrip() + f": {first}")
-            if done.status in ("BLOCKED", "ERROR") or done.why or done.status == "NO_CHANGE" and tool in _MEANT_TO_CHANGE:
-                break
+        try:
+            for number, step in enumerate(steps, 1):
+                tool, given = step["tool"], dict(step["given"])
+                what = tool.removeprefix("app_")
+                shown = self._told.get(self._window or 0)
+                if number > 1 and shown and _has_to_be_answered(shown) and not _is_for(shown, tool, given):
+                    over = shown.get("over") or "window"
+                    done = Done("ERROR", "ERROR", "changed")
+                    said.append(f'{number} {what}: not done, a {over} came up that has to be answered first')
+                    break
+                try:
+                    if learned:
+                        given["thing"] = self._exact_name(given.pop("name"), number - 1, shown)
+                    elif name := given.pop("name", None):
+                        target = await self._number_of(name, tool, ask, project, call, exact=fallback)
+                        given["thing"] = f"e{target}"
+                    done = await self.do(tool, given, ask, project, call=call, goes_on=number < len(steps),
+                                         learned=number - 1 if learned else None, batch=len(steps) > 1)
+                    if then and self._terms and done.before and not self._private(done.before):
+                        if thing := find(done.before, number_of(given.get("thing"))):
+                            controls.append((what, done.before, thing))
+                    if start is None:
+                        start = done.before
+                    if done.status != "OK" or done.after is None and tool != "app_look":
+                        then = None
+                except (Refusal, HandsProblem) as problem:
+                    done = Done(f"ERROR {problem}", "ERROR", problem.why)
+                except asyncio.CancelledError as exc:
+                    raise asyncio.CancelledError("\n".join([str(exc) or "BLOCKED This was stopped.", *_counted(said, number - 1, len(steps))])) from None
+                first, *rest = done.text.split("\n")
+                said.append(f"{number} {what} {given.get('thing', '')}".rstrip() + f": {first}")
+                if done.status in ("BLOCKED", "ERROR") or done.why or done.status == "NO_CHANGE" and tool in _MEANT_TO_CHANGE:
+                    break
+        finally:
+            self._last_read = None
         reached = len(said)
         is_whole = reached == len(steps) and done.status in ("OK", "NO_CHANGE") and not done.why
         if self.local_live and done.status == "NO_CHANGE":
@@ -554,19 +568,20 @@ class Desk:
         async with self._turn:
             if self._leaving is not None:
                 await asyncio.shield(self._leaving)
-            self.app, self._window, self._last_read = None, None, None
+            self.app, self._pid, self._window, self._last_read = None, None, None, None
             if running is None:
                 running = await self._computer.apps()
             matches = [a for a in running if a["id"].casefold() == front.casefold() and a["is_running"]]
-            if len(matches) != 1 or self._computer.in_front.get(self.session) != front or front.casefold() in self._refused:
+            if not matches or self._computer.in_front.get(self.session) != front or front.casefold() in self._refused:
                 return ""
             self._still_may()
             self._project = project
-            app = App(matches[0]["id"], self._clean(matches[0]["name"]))
+            chosen = pick_best_app(matches)
+            app = App(chosen["id"], self._clean(chosen["name"]))
             self._computer.allowed.allow(self.session, project.home, app.id, app.name, "run")
             if not self._computer.take(app.id, self):
                 return ""
-            self.app, self.active_name = app, app.name
+            self.app, self._pid, self.active_name = app, chosen.get("pid"), app.name
             self._entry = _Entry("look", {}, call, app=app)
             await self._begin(is_fresh=True)
             self._still_may(app)
@@ -574,7 +589,8 @@ class Desk:
             self._still_may(app)
             self._show(words.looks_at(app.name))
             asked = asyncio.get_running_loop().time()
-            look = await self._hands.ask("look", of=self._generation, session=self.session, app=app.id)
+            pid_opt = {"pid": self._pid} if self._pid is not None else {}
+            look = await self._hands.ask("look", of=self._generation, session=self.session, app=app.id, **pid_opt)
             self._still_may(app)
             if self._computer.in_front.get(self.session) != front or look["app"]["id"].casefold() != front.casefold():
                 return ""
@@ -582,7 +598,7 @@ class Desk:
                 self._still_may(app)
                 if self._computer.in_front.get(self.session) != front:
                     return ""
-                now = await self._hands.ask("look", of=self._generation, session=self.session, app=app.id)
+                now = await self._hands.ask("look", of=self._generation, session=self.session, app=app.id, **pid_opt)
                 self._still_may(app)
                 if self._computer.in_front.get(self.session) != front or now["app"]["id"].casefold() != front.casefold():
                     return ""
@@ -591,6 +607,7 @@ class Desk:
             private = self._private(look) or task != self._clean(task)
             text = "\n".join(self._tell_whole(look, local_live=local_live, task="" if private else task))
             self._write_down(Done(text))
+            self._last_read = (look["window"], time.monotonic())
             if not private:
                 self._terms = task_words(task)
                 self._example = self._computer.learned.offer(app.id, self._terms)
@@ -605,14 +622,48 @@ class Desk:
         shown = []
         for app in found[:60]:
             until = self._until(app["id"])
-            marks = [*(["running"] if app["is_running"] else []), *(["allowed"] if until else [])]
+            if app.get("is_front"):
+                state = ["in front"]
+            elif app["is_running"]:
+                state = ["running, behind other windows"]
+            else:
+                state = []
+            marks = [*state, *(["allowed"] if until else [])]
             shown.append(cut(app["name"], 100) + (f" ({', '.join(marks)})" if marks else ""))
         return Done("\n".join(shown))
 
+    async def _open_app(self, given: dict[str, Any]) -> Done:
+        await self._go_to_app(given["app"])
+        app = self._current()
+        await self._enter(app, is_fresh=True)
+        file = await self._may_open(given["file"], app) if given.get("file") else None
+        url = given.get("url")
+        if url:
+            if has_secret(url) or looks_secret(url) or self._clean(url) != url:
+                raise Refusal("never", "Private values are not opened in a URL.")
+            host = urllib.parse.urlparse(url).hostname
+            if not host:
+                raise Refusal("unclear", "That URL has no host.")
+            await self._may_site(app, host.casefold(), _nothing(app))
+        look = await self._open(app, file=file, url=url)
+        if self.session in self._computer.live:
+            self._computer.in_front[self.session] = app.id
+        if look is None:
+            try:
+                look = await self._look_at(app, may_open=False)
+            except HandsProblem as problem:
+                if problem.why == "no_window":
+                    return Done(f"{app.name} is now in front, with no open window.")
+                raise
+        return Done("\n".join([f"{app.name} is now in front.", *self._tell_whole(look)]), after=look if self._in_plan else None)
+
     async def _look(self, given: dict[str, Any]) -> Done:
         entry, number = self._entry, number_of(given.get("thing"))
+        should_raise = False
         if name := given.get("app"):
-            await self._go_to_app(name)
+            app_info = await self._go_to_app(name, check_front=self.session in self._computer.live)
+            if self.session in self._computer.live and app_info is not None and not app_info.get("is_front"):
+                should_raise = True
         elif number is not None:
             self._go_to_thing(number)
         elif self.app is None and (front := self._computer.in_front.get(self.session)):
@@ -622,8 +673,11 @@ class Desk:
             raise Refusal("no_app", f"No app was looked at yet. Begin with app_look and the name of an app. {near}".strip())
         app = self._current()
         await self._enter(app, is_fresh=number is None and "window" not in given)
+        opened_look: Look | None = None
         if file := given.get("file"):
-            await self._open(app, await self._may_open(file, app))
+            opened_look = await self._open(app, await self._may_open(file, app))
+        elif should_raise and number is None and "window" not in given and not await self._ask.is_reading():
+            opened_look = await self._open(app)
         elif "window" in given:
             self._window = given["window"]
 
@@ -651,7 +705,7 @@ class Desk:
             return Done("\n".join([*found, *([] if answer["is_complete"] else ["The list is longer than what was searched."])]))
 
         window = self._window
-        look = await self._look_at(app)
+        look = opened_look if opened_look is not None else await self._look_at(app)
         # A plan can finish with an explicit check of the same window. A search or a new target cannot confirm it.
         checked = self._in_plan and not given and entry.do == "look" and look["window"] == window
         return Done("\n".join(self._tell_whole(look)), after=look if checked else None)
@@ -665,14 +719,19 @@ class Desk:
                 if problem.why not in ("no_app", "no_window") or window is None and not may_open:
                     raise
                 self._window = None
-        await self._open(app)
+        if opened := await self._open(app):
+            return opened
         return await self._use("look")
 
-    async def _open(self, app: App, file: Path | None = None) -> None:
+    async def _open(self, app: App, file: Path | None = None, url: str | None = None) -> Look | None:
         await self._may_change()
         self._entry.do = "open"
-        self._entry.given = {"app": app.name, **({"file": str(file)} if file else {})}
-        answer = await self._use("open", limit=60, file=str(file) if file else None)
+        self._entry.given = {
+            "app": app.name,
+            **({"file": str(file)} if file else {}),
+            **({"url": url} if url else {}),
+        }
+        answer = await self._use("open", limit=60, file=str(file) if file else None, url=url)
         self._entry.notes += answer.get("notes") or []
         self._window = None
         # Its windows come a moment later.
@@ -685,8 +744,9 @@ class Desk:
             else:
                 shown = look.get("file")
                 if file is None or file.stem in look["title"] or shown and Path(shown).resolve() == file:
-                    return
+                    return look
             await asyncio.sleep(0.25)
+        return None
 
     async def _picture_for_model(self, given: dict[str, Any]) -> Done:
         entry, number = self._entry, number_of(given.get("thing"))
@@ -1207,6 +1267,7 @@ class Desk:
             self.session, {"badge": words.MARK, "stop": words.STOP}, in_front=self._computer.is_in_front(self.session),
             live=self.session in self._computer.live, idle=idle,
         )
+        self._watch_active = not idle
 
     def _show(self, line: str, waits_for: str | None = None) -> None:
         """What stands beside the session."""
@@ -1249,7 +1310,7 @@ class Desk:
         while True:
             await asyncio.sleep(_LOOK_AGAIN)
             try:
-                if (await self._computer.permissions())["accessibility"]:
+                if (await self._computer.permissions(need="accessibility"))["accessibility"]:
                     return
             except HandsProblem:
                 continue
@@ -1279,7 +1340,10 @@ class Desk:
                     entry.is_begun = False
                     raise Refusal("changed", "This example is no longer available. Look again.")
             try:
-                answer = await self._hands.ask(what, limit=limit, of=self._generation, session=self.session, app=app.id, **given)
+                pid_opt = {"pid": self._pid} if self._pid is not None and "pid" not in given else {}
+                answer = await self._hands.ask(
+                    what, limit=limit, of=self._generation, session=self.session, app=app.id, **pid_opt, **given
+                )
             except HandsProblem as problem:
                 if problem.why in ("not_allowed", "stopped"):
                     self._still_may(app)
@@ -1415,29 +1479,66 @@ class Desk:
             raise Refusal("no_app", "No app was looked at yet. Begin with app_look and the name of an app.")
         return self.app
 
-    async def _go_to_app(self, name: str) -> None:
-        app = await self._find_app(name)
+    async def _go_to_app(self, name: str, *, check_front: bool = False) -> dict[str, Any] | None:
+        app, info = await self._find_app_info(name, check_front=check_front)
         if app != self.app:
             self.app, self._window = app, None
+            self._pid = info.get("pid") if info else None
+        elif info is not None and info.get("pid") is not None:
+            self._pid = info.get("pid")
+        return info
 
     async def _find_app(self, name: str) -> App:
-        wanted = name.strip().casefold().removesuffix(".app")
-        if self.app is not None and wanted in (self.app.id.casefold(), self.app.name.casefold()):
-            return self.app
-        apps = await self._computer.apps(wanted)
-        found = [App(app["id"], self._clean(app["name"])) for app in apps]
-        exact = [app for app in found if wanted in (app.id.casefold(), app.name.casefold())] or found
+        app, _ = await self._find_app_info(name)
+        return app
+
+    async def _find_app_info(self, name: str, *, check_front: bool = False) -> tuple[App, dict[str, Any] | None]:
+        raw_wanted = name.strip().removesuffix(".app").strip()
+        wanted = raw_wanted.casefold()
+        alias = _APP_ALIASES.get(wanted)
+        wanted_names = {wanted}
+        if alias:
+            wanted_names.add(alias.casefold())
+        if not check_front and self.app is not None and (
+            self.app.id.casefold() in wanted_names or self.app.name.casefold() in wanted_names
+        ):
+            return self.app, None
+        apps = await self._computer.apps(alias or wanted)
+        if not apps and alias:
+            apps = await self._computer.apps(wanted)
+        pairs = [(App(app["id"], self._clean(app["name"])), app) for app in apps]
+        exact_matches = [
+            pair for pair in pairs
+            if pair[0].id.casefold() in wanted_names or pair[0].name.casefold() in wanted_names
+        ]
+        exact = exact_matches or pairs
         if not exact:
             raise Refusal("no_app", f"There is no app {name} here that can be used. Apps for passwords, money and commands never can.")
         if len(exact) > 1:
-            raise Refusal("unclear", f"Which one: {', '.join(app.name for app in exact[:8])}?")
-        # Even listing apps can take the whole 700 ms on a cold start. The shortcut still counts.
-        app = exact[0]
+            same_identity = (
+                bool(exact_matches)
+                or len({app.name.casefold() for app, _ in exact}) == 1
+                or len({app.id.casefold() for app, _ in exact}) == 1
+            )
+            running_matches = [pair for pair in exact if pair[1].get("is_running")]
+            if same_identity:
+                best = pick_best_app([info for _, info in exact])
+                app, info = App(best["id"], self._clean(best["name"])), best
+            elif len(running_matches) == 1:
+                app, info = running_matches[0]
+            elif running_matches and len({app.id.casefold() for app, _ in running_matches}) == 1:
+                best = pick_best_app([info for _, info in running_matches])
+                app, info = App(best["id"], self._clean(best["name"])), best
+            else:
+                raise Refusal("unclear", f"Which one: {', '.join(app.name for app, _ in exact[:8])}?")
+        else:
+            # Even listing apps can take the whole 700 ms on a cold start. The shortcut still counts.
+            app, info = exact[0]
         if (self._computer.in_front.get(self.session, "").casefold() == app.id.casefold()
                 and app.id.casefold() not in self._refused and self._computer.is_on(self.session)
-                and any(a["is_running"] and a["id"] == app.id for a in apps)):
+                and info["is_running"]):
             self._computer.allowed.allow(self.session, self._project.home, app.id, app.name, "run")
-        return app
+        return app, info
 
     def _go_to_thing(self, number: int) -> None:
         if number not in self._known:
@@ -1580,10 +1681,11 @@ class Desk:
             self._is_off.set()
             self.end_run()
 
-    def start_live(self) -> None:
+    def start_live(self, *, idle: bool = True) -> None:
         """Show the pointer and enable the stop keys even before the first words."""
         self.app, self._window, self._last_read = None, None, None
-        self._leaving = asyncio.create_task(self._leave(self._leaving, starting=True))
+        self._watch_active = not idle
+        self._leaving = asyncio.create_task(self._leave(self._leaving, starting=True, idle=idle))
 
     def end_run(self, completed_in: str | None = None, *, stop_live: bool = False) -> None:
         """The work on a message is over. What was allowed only for it is over too, and the mark on the window goes."""
@@ -1610,12 +1712,12 @@ class Desk:
             self._known.clear()
             self._told.clear()
             self._scales.clear()
-        if self._is_working or stop_live:
-            self._is_working = self._may_go_on = False
+        if self._is_working or self._watch_active or stop_live:
+            self._is_working = self._may_go_on = self._watch_active = False
             self._leaving = asyncio.create_task(self._leave(self._leaving))
         self._computer.changed(self.session)
 
-    async def _leave(self, previous: asyncio.Task[None] | None, *, starting: bool = False) -> None:
+    async def _leave(self, previous: asyncio.Task[None] | None, *, starting: bool = False, idle: bool = True) -> None:
         """The mark goes at once. The app belongs to the session until the last picture of it is taken."""
         if previous:
             await asyncio.shield(previous)
@@ -1623,9 +1725,11 @@ class Desk:
             if self.session in self._computer.live:
                 if starting:
                     await self._hands.ask("go_on", session=self.session)
-                await self._watch(idle=True)
+                    self._may_go_on = True
+                await self._watch(idle=idle)
             else:
                 await self._hands.unwatch(self.session)
+                self._watch_active = False
         except HandsProblem as problem:
             logger.warning("The watch could not change: %s", problem.why)
         if starting:
@@ -1643,7 +1747,9 @@ class Desk:
         """The window it works in, for the person who wants to see how far it is. It is not kept."""
         if not self._is_working or self.app is None:
             raise HandsProblem("no_window", words.NO_WINDOW)
-        options = dict(of=self._generation, session=self.session, app=self.app.id, window=self._window)
+        options: dict[str, Any] = dict(of=self._generation, session=self.session, app=self.app.id, window=self._window)
+        if self._pid is not None:
+            options["pid"] = self._pid
         look = await self._hands.ask("look", **options)
         if self._private(look):
             raise HandsProblem("secret", words.NO_WINDOW)

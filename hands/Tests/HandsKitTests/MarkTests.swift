@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 @testable import HandsKit
 
@@ -109,5 +110,38 @@ import Testing
             after.things[index].site = "other.example"
             #expect(after.makeMark() != before.makeMark(), "\(index)")
         }
+    }
+
+    @Test func pointerAndHoveredDoNotChangeMarkOrEquality() {
+        let before = window([thing(1, "button", "Save")])
+        var after = before
+        after.hovered = 1
+        after.pointer = [15, 25]
+        #expect(after.makeMark() == before.makeMark())
+        #expect(after.isLike(before, besides: []))
+    }
+
+    @Test func resolveHoverFallsBackToSmallestItemAndOmitsSecrets() {
+        let windowFrame = CGRect(x: 100, y: 50, width: 400, height: 300)
+        let big = Reader.Found(element: .app(1), role: "table", name: "List", frame: CGRect(x: 110, y: 60, width: 300, height: 200))
+        let button = Reader.Found(element: .app(2), role: "button", name: "Send", frame: CGRect(x: 150, y: 100, width: 60, height: 24))
+        let secret = Reader.Found(element: .app(3), role: "password", name: "PIN", frame: CGRect(x: 250, y: 100, width: 80, height: 24), isSecret: true)
+        let found: [Int: Reader.Found] = [1: big, 2: button, 3: secret]
+        let byElement: [Element: Int] = [.app(1): 1, .app(2): 2, .app(3): 3]
+
+        let direct = Desk.resolveHover(pointer: CGPoint(x: 170, y: 110), windowFrame: windowFrame, byElement: byElement, found: found, secrets: [secret.frame]) { _ in .app(2) }
+        #expect(direct.hovered == 2 && direct.pointer == [70, 60])
+
+        let fallback = Desk.resolveHover(pointer: CGPoint(x: 170, y: 110), windowFrame: windowFrame, byElement: byElement, found: found, secrets: [secret.frame]) { _ in nil }
+        #expect(fallback.hovered == 2 && fallback.pointer == [70, 60])
+
+        let empty = Desk.resolveHover(pointer: CGPoint(x: 450, y: 300), windowFrame: windowFrame, byElement: byElement, found: found, secrets: [secret.frame]) { _ in nil }
+        #expect(empty.hovered == nil && empty.pointer == [350, 250])
+
+        let onSecretRect = Desk.resolveHover(pointer: CGPoint(x: 280, y: 110), windowFrame: windowFrame, byElement: byElement, found: found, secrets: [secret.frame]) { _ in .app(1) }
+        #expect(onSecretRect.hovered == nil && onSecretRect.pointer == nil)
+
+        let onSecretElement = Desk.resolveHover(pointer: CGPoint(x: 170, y: 110), windowFrame: windowFrame, byElement: byElement, found: found, secrets: []) { _ in .app(3) }
+        #expect(onSecretElement.hovered == nil && onSecretElement.pointer == nil)
     }
 }

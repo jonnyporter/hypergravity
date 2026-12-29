@@ -484,27 +484,95 @@ private struct MenuBarSession: View {
     }
 }
 
-/// The mark in the menu bar: the hole with its disk. A dot joins it when something waits.
+/// The mark in the menu bar: a Gargantua black hole with an open dark event horizon,
+/// upper and lower gravitationally lensed arches, and a tilted accretion disk.
+/// A dot joins it at top-right when something waits.
 enum MenuBarMark {
-    static func image(isWaiting: Bool) -> NSImage {
-        let image = NSImage(size: NSSize(width: 20, height: 18), flipped: false) { _ in
-            NSColor.black.setStroke()
-            NSColor.black.setFill()
-            let center = NSPoint(x: 10, y: 9)
-            NSBezierPath(ovalIn: NSRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)).fill()
+    private static let idleImage = render(isWaiting: false)
+    private static let waitingImage = render(isWaiting: true)
 
-            let disk = NSBezierPath(ovalIn: NSRect(x: -8.6, y: -2.6, width: 17.2, height: 5.2))
-            disk.transform(using: AffineTransform(rotationByDegrees: 9))
-            disk.transform(using: AffineTransform(translationByX: center.x, byY: center.y))
-            // Cut free where the disk passes in front.
-            NSGraphicsContext.current?.compositingOperation = .destinationOut
-            disk.lineWidth = 3
-            disk.stroke()
-            NSGraphicsContext.current?.compositingOperation = .sourceOver
-            disk.lineWidth = 1.3
-            disk.stroke()
+    static func image(isWaiting: Bool) -> NSImage {
+        let img = isWaiting ? waitingImage : idleImage
+        img.accessibilityDescription = isWaiting ? Copy.Screen.labelHypergravitySessionWaitingForYou : Copy.Screen.labelHypergravity
+        return img
+    }
+
+    private static func render(isWaiting: Bool) -> NSImage {
+        let size = NSSize(width: 24, height: 18)
+        let image = NSImage(size: size, flipped: false) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            let center = CGPoint(x: 12.0, y: 9.0)
+            let holeRadius: CGFloat = 3.7
+
+            ctx.saveGState()
+            ctx.translateBy(x: center.x, y: center.y)
+            ctx.rotate(by: -9.0 * .pi / 180.0)
+
+            NSColor.black.setFill()
+            NSColor.black.setStroke()
+
+            // Continuous smooth Gargantua gravitational-lensing outer halo:
+            // prominent upper arch and softer lower arch around the circular event horizon.
+            ctx.fillEllipse(in: CGRect(x: -5.4, y: -4.1, width: 10.8, height: 10.2))
+            ctx.fillEllipse(in: CGRect(x: -4.85, y: -5.3, width: 9.7, height: 9.2))
+
+            // Carve out the circular dark event horizon void so the center reads as a black hole.
+            ctx.saveGState()
+            ctx.setBlendMode(.clear)
+            ctx.fillEllipse(in: CGRect(
+                x: -holeRadius, y: -holeRadius,
+                width: holeRadius * 2, height: holeRadius * 2
+            ))
+            ctx.restoreGState()
+
+            // Carve a crisp thin gap along the front accretion disk for foreground/background depth.
+            let gap = CGMutablePath()
+            gap.move(to: CGPoint(x: -10.8, y: 0.15))
+            gap.addQuadCurve(to: CGPoint(x: 10.8, y: 0.15), control: CGPoint(x: 0.0, y: -1.85))
+            ctx.saveGState()
+            ctx.setBlendMode(.clear)
+            ctx.addPath(gap)
+            ctx.setLineWidth(2.6)
+            ctx.setLineCap(.round)
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            // Tapered equatorial accretion disk sweeping cleanly across the front.
+            let disk = CGMutablePath()
+            disk.move(to: CGPoint(x: -10.9, y: 0.15))
+            disk.addCurve(
+                to: CGPoint(x: 0.0, y: -1.55),
+                control1: CGPoint(x: -7.2, y: -0.95),
+                control2: CGPoint(x: -3.4, y: -1.55)
+            )
+            disk.addCurve(
+                to: CGPoint(x: 10.9, y: 0.15),
+                control1: CGPoint(x: 3.4, y: -1.55),
+                control2: CGPoint(x: 7.2, y: -0.95)
+            )
+            disk.addCurve(
+                to: CGPoint(x: 0.0, y: 0.15),
+                control1: CGPoint(x: 6.8, y: 0.05),
+                control2: CGPoint(x: 3.2, y: 0.15)
+            )
+            disk.addCurve(
+                to: CGPoint(x: -10.9, y: 0.15),
+                control1: CGPoint(x: -3.2, y: 0.15),
+                control2: CGPoint(x: -6.8, y: 0.05)
+            )
+            disk.closeSubpath()
+            ctx.addPath(disk)
+            ctx.fillPath()
+
+            ctx.restoreGState()
+
             if isWaiting {
-                NSBezierPath(ovalIn: NSRect(x: 15, y: 12, width: 5, height: 5)).fill()
+                ctx.saveGState()
+                ctx.setBlendMode(.clear)
+                ctx.fillEllipse(in: CGRect(x: 17.6, y: 12.2, width: 5.4, height: 5.4))
+                ctx.restoreGState()
+                NSColor.black.setFill()
+                ctx.fillEllipse(in: CGRect(x: 18.5, y: 13.1, width: 3.6, height: 3.6))
             }
             return true
         }

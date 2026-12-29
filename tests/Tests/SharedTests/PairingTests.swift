@@ -51,6 +51,26 @@ struct PairingTests {
         #expect(before.keys == nil)
     }
 
+    @Test func parsesMinimalComputerHealthAndOS() throws {
+        let minimalJSON = Data("""
+        {"server_id":"box-1","hostname":"Tower","version":"0.1.0","os":"windows","arch":"x86_64","model_stream":1}
+        """.utf8)
+        let health = try JSONDecoder().decode(HealthResponse.self, from: minimalJSON)
+        #expect(health.status == "ok")
+        #expect(health.app == "Hypergravity")
+        #expect(health.serverID == "box-1")
+        #expect(health.hostname == "Tower")
+        #expect(health.os == "windows")
+        #expect(health.arch == "x86_64")
+        #expect(health.modelStream == 1)
+
+        #expect(MacWords.kind("Tower", os: "windows") == "PC")
+        #expect(MacWords.kind("devbox", os: "linux") == "computer")
+        #expect(MacWords.kind("workstation", os: nil) == "computer")
+        #expect(MacWords.kind("Sams-MacBook-Pro", os: "darwin") == "MacBook")
+        #expect(MacWords.kind("Studio", os: "darwin") == "Mac")
+    }
+
     @Test func plainHTTPStaysOnThisMac() {
         #expect(ConnectionConfig(macName: "Mac", lanURL: "http://127.0.0.1:8765", token: "abc").isThisMac)
         for address in ["http://192.168.1.24:8765", "http://127.0.0.1.example.com:8765", "http://localhost.example:1", ""] {
@@ -62,10 +82,10 @@ struct PairingTests {
 /// What the relay knows comes up to the screen, and the words for developers don't.
 struct RelayProblemTests {
     private let words: [(RelayProblem, String)] = [
-        (.macNotThere, "Your Mac isn’t connected to the relay."),
+        (.macNotThere, "Your computer isn’t connected to the relay."),
         (.tooManyDevices, "Too many devices are connected to the relay."),
-        (.keyRefused, "The relay rejected this pairing key. Scan the QR code on your Mac to pair again."),
-        (.replyTooLarge, "The response from your Mac is too large for the relay."),
+        (.keyRefused, "The relay rejected this pairing key. Scan the QR code on your computer to pair again."),
+        (.replyTooLarge, "The response from your computer is too large for the relay."),
     ]
 
     @Test func itsWordsComeUp() {
@@ -73,7 +93,7 @@ struct RelayProblemTests {
             let error = APIError.from(MacChannelError.relay(problem))
             #expect(error.localizedDescription == words)
             guard let issue = ConnectionIssue(error: error, network: nil, config: nil) else {
-                // The Mac is there then, so the screen stays and shows the words beside what failed.
+                // The computer is there then, so the screen stays and shows the words beside what failed.
                 #expect(problem == .replyTooLarge)
                 continue
             }
@@ -84,9 +104,9 @@ struct RelayProblemTests {
 
     @Test func theWordsForDevelopersStayAway() {
         for error in [MacChannelError.ended, .timedOut, .closed(code: 1011, reason: "Traceback")] {
-            #expect(APIError.from(error).localizedDescription == "Couldn’t reach your Mac.")
+            #expect(APIError.from(error).localizedDescription == "Couldn’t reach your computer.")
         }
-        #expect(APIError.untrustedServer("Port 80").localizedDescription == "Something else responded instead of your Mac.")
+        #expect(APIError.untrustedServer("Port 80").localizedDescription == "Something else responded instead of your computer.")
     }
 
     /// Several ways were tried, and a person hears about one of them.
@@ -98,5 +118,109 @@ struct RelayProblemTests {
         #expect(told(quiet, relay, .unauthorized) == APIError.unauthorized.localizedDescription)
         #expect(told(other, quiet) == quiet.localizedDescription)
         #expect(told(other) == other.localizedDescription)
+    }
+}
+
+struct HardwareAndMultiComputerIsolationTests {
+    @Test func decodesPCHardwareAndFormatsGPUAndVRAM() throws {
+        let json = """
+        {
+          "hostname": "workstation",
+          "os": "windows",
+          "arch": "x86_64",
+          "memory_total_gb": 64.0,
+          "memory_used_gb": 21.5,
+          "memory_available_gb": 42.5,
+          "swap_used_gb": 0.0,
+          "hardware": {
+            "os": "windows",
+            "os_name": "Windows 11",
+            "arch": "x86_64",
+            "cpu": "AMD Ryzen 9 7950X",
+            "memory_unified": false,
+            "memory_total_gb": 64.0,
+            "memory_used_gb": 21.5,
+            "memory_available_gb": 42.5,
+            "gpu_name": "NVIDIA GeForce RTX 4090",
+            "gpu_vendor": "nvidia",
+            "gpu_backend": "cuda",
+            "gpu_count": 1,
+            "gpu_memory_total_gb": 24.0,
+            "gpu_memory_used_gb": 4.2,
+            "gpu_memory_available_gb": 19.8,
+            "gpus": [
+              {
+                "name": "NVIDIA GeForce RTX 4090",
+                "vendor": "nvidia",
+                "backend": "cuda",
+                "memory_total_gb": 24.0,
+                "memory_used_gb": 4.2,
+                "memory_available_gb": 19.8,
+                "unified": false
+              }
+            ]
+          }
+        }
+        """
+        let status = try JSONDecoder().decode(ServerStatus.self, from: Data(json.utf8))
+        let hw = try #require(status.hardware)
+        #expect(status.os == "windows")
+        #expect(status.arch == "x86_64")
+        #expect(hw.hasDiscreteGPU)
+        #expect(hw.hasDiscreteVRAM)
+        #expect(HardwareWords.gpuLine(for: hw) == "NVIDIA GeForce RTX 4090 (CUDA)")
+        #expect(HardwareWords.heroLine(for: hw) == "RTX 4090, 19.8 of 24 GB VRAM free")
+        #expect(HardwareWords.vramLine(for: hw) == "19.8 of 24 GB VRAM free")
+        #expect(HardwareWords.memoryLine(for: hw, status: status) == "42.5 of 64 GB RAM free")
+        #expect(HardwareWords.systemLine(for: hw) == "AMD Ryzen 9 7950X, Windows 11")
+        #expect(HardwareWords.savedSummary(for: hw) == "RTX 4090, 24 GB VRAM, 64 GB RAM")
+
+        let appleSilicon = HardwareInfo(
+            os: "darwin",
+            osName: "macOS 15.4",
+            arch: "arm64",
+            cpu: "Apple M3 Max",
+            memoryUnified: true,
+            memoryTotalGB: 36,
+            memoryUsedGB: 17.6,
+            memoryAvailableGB: 18.4,
+            gpuName: "Apple M3 Max",
+            gpuVendor: "apple",
+            gpuBackend: "metal",
+            gpuCount: 1,
+            gpuMemoryTotalGB: 36
+        )
+        #expect(!appleSilicon.hasDiscreteGPU)
+        #expect(!appleSilicon.hasDiscreteVRAM)
+        #expect(HardwareWords.heroLine(for: appleSilicon) == "")
+        #expect(HardwareWords.memoryLine(for: appleSilicon, status: nil) == "18.4 of 36 GB unified memory free")
+        #expect(HardwareWords.savedSummary(for: appleSilicon) == "Apple M3 Max, 36 GB")
+    }
+
+    @Test @MainActor func messageDraftsStayIsolatedPerComputerAcrossSwitchesAndErase() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("drafts-iso-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let drafts = MessageDrafts(folder: dir)
+        drafts.switchComputer(to: "pc-1")
+        drafts.put("s1", "PC draft message")
+        #expect(drafts["s1"]?.text == "PC draft message")
+
+        // Switch to another computer and write its own draft.
+        drafts.switchComputer(to: "mac-2")
+        #expect(drafts["s1"] == nil)
+        drafts.put("s2", "Mac draft message")
+        #expect(drafts["s2"]?.text == "Mac draft message")
+
+        // Switching back to PC preserves the PC draft completely untouched.
+        drafts.switchComputer(to: "pc-1")
+        #expect(drafts["s1"]?.text == "PC draft message")
+        #expect(drafts["s2"] == nil)
+
+        // Erasing one computer deletes only its drafts and leaves the other computer intact.
+        drafts.eraseComputer("pc-1")
+        #expect(drafts["s1"] == nil)
+        drafts.switchComputer(to: "mac-2")
+        #expect(drafts["s2"]?.text == "Mac draft message")
     }
 }

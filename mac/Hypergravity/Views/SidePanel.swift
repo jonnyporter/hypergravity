@@ -23,6 +23,11 @@ struct SidePanel: View {
 
     var body: some View {
         let now = Standing(session, socket, window, app)
+        let agentEntries = AgentsPanelView.collectCached(
+            from: socket.messages,
+            parentAgentID: session.agentID,
+            parentIsActive: socket.agentState.isActive
+        )
         VStack(spacing: 0) {
             if let approval, let question = ComputerQuestion(approval) {
                 bar { Text(Copy.List.needsYou).type(.macRow).foregroundStyle(HG.muted).lineLimit(1) }
@@ -42,8 +47,8 @@ struct SidePanel: View {
                 .id(approval.id)
                 foot(approval, now)
             } else {
-                bar { tabs(now) }
-                page(now)
+                bar { tabs(now, agentEntries: agentEntries) }
+                page(now, agentEntries: agentEntries)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -58,14 +63,9 @@ struct SidePanel: View {
         }
     }
 
-    private func tabs(_ now: Standing) -> some View {
+    private func tabs(_ now: Standing, agentEntries: [AgentsPanelView.Entry]) -> some View {
         let open = window.side ?? .changes
         let requestNumber = now.work?.request?.number ?? conversation.git.state?.pullRequest?.number
-        let agentEntries = AgentsPanelView.collect(
-            from: socket.messages,
-            parentAgentID: session.agentID,
-            parentIsActive: socket.agentState.isActive
-        )
         let activeAgents = agentEntries.reduce(0) { $0 + $1.activeCount }
         let hasAgents = !agentEntries.isEmpty || window.openAgentID != nil
         let shown = WindowModel.Side.tabs(
@@ -113,7 +113,7 @@ struct SidePanel: View {
     }
 
     @ViewBuilder
-    private func page(_ now: Standing) -> some View {
+    private func page(_ now: Standing, agentEntries: [AgentsPanelView.Entry]) -> some View {
         // The window has one filled button. Where the panel covers the conversation, nobody sees
         // the one above the message box.
         let isQuiet = !covers && now.row?.filled != nil
@@ -279,7 +279,8 @@ struct SidePanel: View {
                 parentSocket: socket,
                 client: app.client,
                 selectedID: Bindable(window).openAgentID,
-                onOpenInMain: { id in window.show(id) }
+                onOpenInMain: { id in window.show(id) },
+                precomputedEntries: agentEntries
             )
             .id(session.id)
         case .files: FilesPage(session: session)
@@ -1419,7 +1420,7 @@ struct ChangedFile: View {
                     .overlay(alignment: .bottom) { Rule() }
                 }
                 HStack(spacing: 16) {
-                    mainActions
+                    mainActions(diff)
                     MoreMenu { moreActions(diff) }
                 }
                 .buttonStyle(.macQuiet())
@@ -1433,12 +1434,13 @@ struct ChangedFile: View {
     /// Everything that can be done with the file, for the right click.
     @ViewBuilder
     private func actions(_ diff: FileDiff) -> some View {
-        mainActions
+        mainActions(diff)
         moreActions(diff)
     }
 
     @ViewBuilder
-    private var mainActions: some View {
+    private func mainActions(_ diff: FileDiff) -> some View {
+        let fullPath = (folder as NSString).appendingPathComponent(file.path)
         if canMarkFine {
             let isFine = file.isFine == true
             Button(isFine ? Copy.Changes.unmark : Copy.Changes.fine) { onFine(!isFine) }
@@ -1446,6 +1448,10 @@ struct ChangedFile: View {
         }
         if !isDeleted {
             Button(Copy.Screen.labelOpen, action: onWhole)
+        }
+        Button(Copy.Files.copyPath, sign: .copy) { Clipboard.copy(fullPath) }
+        if !diff.isEmpty {
+            Button(Copy.Screen.labelCopyChanges, sign: .copy) { Clipboard.copy(file.diff) }
         }
     }
 
@@ -1459,7 +1465,6 @@ struct ChangedFile: View {
             Button(Copy.Files.openOutside) { Outside.openInEditor(path) }
             Button(Copy.Screen.labelShowInFinder) { Outside.showInFinder(path) }
         }
-        if !diff.isEmpty { Button(Copy.Screen.labelCopyChanges, sign: .copy) { Clipboard.copy(file.diff) } }
     }
 
     private func preferredWhyLine(_ diff: FileDiff) -> Int? {
@@ -1608,32 +1613,128 @@ struct AgentsPanelView: View {
     let client: APIClient?
     @Binding var selectedID: String?
     let onOpenInMain: (String) -> Void
+    var precomputedEntries: [Entry]? = nil
 
     @State private var parentSteerDraft = ""
     @State private var isSteering = false
+
+    private struct ToolFingerprint: Equatable {
+        let id: String
+        let name: String
+        let parentCallID: String?
+        let argumentsJSON: String
+        let output: String?
+        let status: ToolCallStatus
+        let helperName: String?
+    }
+
+    private struct CacheKey: Equatable {
+        let parentAgentID: String
+        let parentIsActive: Bool
+        let tools: [ToolFingerprint]
+    }
+
+    @MainActor private static var cachedKey: CacheKey?
+    @MainActor private static var cachedEntries: [Entry] = []
+
+    /// Skips re-parsing tool arguments on streaming text deltas or unrelated tool calls.
+    @MainActor static func collectCached(
+        from messages: [ChatMessage],
+        parentAgentID: String = "",
+        parentIsActive: Bool = false
+    ) -> [Entry] {
+        var tools: [ToolFingerprint] = []
+        for message in messages {
+            for tool in message.toolCalls {
+                guard tool.name == "helper" || (tool.parentCallID?.isEmpty == false) else { continue }
+                tools.append(ToolFingerprint(
+                    id: tool.id,
+                    name: tool.name,
+                    parentCallID: tool.parentCallID,
+                    argumentsJSON: tool.argumentsJSON,
+                    output: tool.output,
+                    status: tool.status,
+                    helperName: tool.helperName
+                ))
+            }
+        }
+        let key = CacheKey(parentAgentID: parentAgentID, parentIsActive: parentIsActive, tools: tools)
+        if cachedKey == key {
+            return cachedEntries
+        }
+        let entries = collect(from: messages, parentAgentID: parentAgentID, parentIsActive: parentIsActive)
+        cachedKey = key
+        cachedEntries = entries
+        return entries
+    }
+
+    static func workerStatus(
+        toolStatus: ToolCallStatus,
+        isKilled: Bool,
+        explicitStatus: String?
+    ) -> StatusMark.Kind {
+        if isKilled { return .unfinished }
+        if let raw = explicitStatus?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty {
+            switch raw {
+            case "working", "running", "active", "starting":
+                return .working
+            case "waiting", "pending", "pending_approval", "waiting_answer":
+                return .waiting
+            case "failed", "error":
+                return .failed
+            case "killed", "stopped", "unfinished", "cancelled", "canceled", "rejected":
+                return .unfinished
+            case "done", "completed", "complete", "arrived", "idle", "ready":
+                return .arrived
+            default:
+                break
+            }
+        }
+        switch toolStatus {
+        case .running:
+            return .working
+        case .pendingApproval, .waitingAnswer:
+            return .waiting
+        case .error:
+            return .failed
+        case .rejected:
+            return .unfinished
+        case .completed:
+            return .arrived
+        }
+    }
 
     static func collect(
         from messages: [ChatMessage],
         parentAgentID: String = "",
         parentIsActive: Bool = false
     ) -> [Entry] {
+        _ = parentIsActive
         let tools = messages.flatMap(\.toolCalls)
         var childrenByParent: [String: [ToolCallItem]] = [:]
-        var killedWorkers: Set<String> = []
+        var killedWorkersByParent: [String: Set<String>] = [:]
+        var modelOverridesByParent: [String: [String: String]] = [:]
         for tool in tools {
             if let parent = tool.parentCallID, !parent.isEmpty, parent != tool.id {
                 childrenByParent[parent, default: []].append(tool)
-            }
-            if tool.name == "helper" {
-                let args = tool.parsedArguments
-                if (args["kind"] as? String) == "swarm",
-                   (args["swarm_action"] as? String) == "kill",
-                   let target = (args["agent"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !target.isEmpty {
-                    killedWorkers.insert(target)
+                if tool.name == "helper", tool.status != .error, tool.status != .rejected {
+                    let args = tool.parsedArguments
+                    if (args["kind"] as? String) == "swarm",
+                       let target = (args["agent"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !target.isEmpty {
+                        let swarmAction = (args["swarm_action"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if swarmAction == "kill" {
+                            killedWorkersByParent[parent, default: []].insert(target)
+                        } else if swarmAction == "model",
+                                  let newModel = (args["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  !newModel.isEmpty {
+                            modelOverridesByParent[parent, default: [:]][target] = newModel
+                        }
+                    }
                 }
             }
         }
+        let knownCanonicalProviders: Set<String> = ["antigravity", "claude", "codex", "local"]
         return tools.compactMap { tool in
             guard tool.name == "helper", tool.parentCallID == nil else { return nil }
             let args = tool.parsedArguments
@@ -1649,32 +1750,45 @@ struct AgentsPanelView: View {
             let rawTask = (args["task"] as? String ?? args["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let task = (rawTask?.isEmpty == false) ? rawTask : nil
             let rawModel = (args["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let model = (rawModel?.isEmpty == false) ? rawModel : nil
+            let modelOverrides = modelOverridesByParent[tool.id] ?? [:]
+            let baseModel = (rawModel?.isEmpty == false) ? rawModel : nil
+            let model = modelOverrides[title] ?? baseModel
             let explicitProvider = StepWords.providerID(tool, fallback: nil)
-            let resolvedProvider = ProviderMark.canonicalID(for: explicitProvider ?? rawAgent ?? parentAgentID)
-            let finalProvider = resolvedProvider.isEmpty ? ProviderMark.canonicalID(for: parentAgentID) : resolvedProvider
+            let finalProvider: String
+            if let explicitProvider {
+                let canonical = ProviderMark.canonicalID(for: explicitProvider)
+                finalProvider = canonical.isEmpty ? ProviderMark.canonicalID(for: parentAgentID) : canonical
+            } else if let rawAgent, knownCanonicalProviders.contains(ProviderMark.canonicalID(for: rawAgent)) {
+                finalProvider = ProviderMark.canonicalID(for: rawAgent)
+            } else {
+                finalProvider = ProviderMark.canonicalID(for: parentAgentID)
+            }
             let isSwarm = kind == "swarm" && swarmAction == "add"
             let rawSwarmTitle = (args["swarm_title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let swarmTitle = (rawSwarmTitle?.isEmpty == false) ? rawSwarmTitle : nil
+            let killedForParent = killedWorkersByParent[tool.id] ?? []
+            let explicitSwarmStatus = (args["swarm_status"] as? String) ?? (args["status"] as? String)
             var workers: [SwarmWorker] = []
             if isSwarm {
                 if let rawWorkers = args["swarm_workers"] as? [[String: Any]], !rawWorkers.isEmpty {
                     workers = rawWorkers.enumerated().map { idx, item in
                         let wname = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "\(title)-\(idx + 1)"
                         let wtask = (item["task"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let isKilled = killedWorkers.contains(wname) || killedWorkers.contains(title)
-                        let status: StatusMark.Kind = isKilled ? .unfinished : (parentIsActive || tool.status == .running ? .working : .arrived)
+                        let wmodel = (item["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let wstatus = (item["status"] as? String) ?? explicitSwarmStatus
+                        let isKilled = killedForParent.contains(wname) || killedForParent.contains(title)
+                        let status = workerStatus(toolStatus: tool.status, isKilled: isKilled, explicitStatus: wstatus)
                         return SwarmWorker(
                             id: "\(tool.id)::\(wname)",
                             name: wname,
                             task: (wtask?.isEmpty == false) ? wtask : task,
-                            model: model,
+                            model: modelOverrides[wname] ?? modelOverrides[title] ?? ((wmodel?.isEmpty == false) ? wmodel : baseModel),
                             status: status
                         )
                     }
                 } else {
-                    let isKilled = killedWorkers.contains(title)
-                    let status: StatusMark.Kind = isKilled ? .unfinished : (parentIsActive || tool.status == .running ? .working : .arrived)
+                    let isKilled = killedForParent.contains(title)
+                    let status = workerStatus(toolStatus: tool.status, isKilled: isKilled, explicitStatus: explicitSwarmStatus)
                     workers = [SwarmWorker(id: "\(tool.id)::\(title)", name: title, task: task, model: model, status: status)]
                 }
             }
@@ -1695,29 +1809,29 @@ struct AgentsPanelView: View {
     }
 
     private var entries: [Entry] {
-        Self.collect(from: messages, parentAgentID: parentAgentID, parentIsActive: parentIsActive)
+        precomputedEntries ?? Self.collectCached(from: messages, parentAgentID: parentAgentID, parentIsActive: parentIsActive)
     }
 
-    private var activeEntry: Entry? {
+    private func activeEntry(in list: [Entry]) -> Entry? {
         guard let selectedID else { return nil }
-        return entries.first { entry in
+        return list.first { entry in
             entry.id == selectedID
                 || entry.sessionID == selectedID
                 || entry.swarmWorkers.contains { $0.id == selectedID }
         }
     }
 
-    private var activeWorker: SwarmWorker? {
-        guard let selectedID, let entry = activeEntry, entry.isSwarm else { return nil }
+    private func activeWorker(in entry: Entry) -> SwarmWorker? {
+        guard let selectedID, entry.isSwarm else { return nil }
         return entry.swarmWorkers.first { $0.id == selectedID }
     }
 
     var body: some View {
         let list = entries
-        if let entry = activeEntry {
-            detailView(entry, worker: activeWorker, showBack: true)
-        } else if let directSession = selectedID, list.isEmpty {
-            childSessionView(sessionID: directSession, title: Copy.Agents.name, providerID: parentAgentID, showBack: false)
+        if let entry = activeEntry(in: list) {
+            detailView(entry, worker: activeWorker(in: entry), showBack: true)
+        } else if let directSession = selectedID {
+            childSessionView(sessionID: directSession, title: Copy.Agents.name, providerID: parentAgentID, showBack: !list.isEmpty)
         } else if list.isEmpty {
             Text(Copy.Screen.labelOtherAgent)
                 .type(.macRow)
@@ -1917,6 +2031,14 @@ struct AgentsPanelView: View {
         let headerTitle = worker?.name ?? entry.title
         let headerStatus = worker?.status ?? entry.displayStatus
         let headerTask = worker?.task ?? entry.task
+        let visibleChildren: [ToolCallItem] = {
+            guard let worker else { return entry.children }
+            return entry.children.filter { child in
+                if child.helperName == worker.name { return true }
+                let target = (child.parsedArguments["agent"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return target == worker.name
+            }
+        }()
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 if showBack {
@@ -1944,7 +2066,7 @@ struct AgentsPanelView: View {
             Rule()
 
             if let sessionID = entry.sessionID, let client {
-                ChildAgentChatView(sessionID: sessionID, client: client)
+                ChildAgentChatView(sessionID: sessionID, client: client, onOpenInMain: { onOpenInMain(sessionID) })
                     .id(sessionID)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
@@ -1960,10 +2082,10 @@ struct AgentsPanelView: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
-                            if !entry.children.isEmpty {
+                            if !visibleChildren.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text(Copy.Helpers.activity).type(.label).foregroundStyle(HG.dim)
-                                    ForEach(entry.children) { child in
+                                    ForEach(visibleChildren) { child in
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text(StepWords.describe(child).plain)
                                                 .type(.smallStrong)
@@ -2022,7 +2144,7 @@ struct AgentsPanelView: View {
             }
         }
         return HStack(spacing: 8) {
-            TextField(Copy.Helpers.message(targetName), text: $parentSteerDraft)
+            TextField(Copy.Helpers.askParent(targetName), text: $parentSteerDraft)
                 .textFieldStyle(.plain)
                 .type(.small)
                 .onSubmit(send)
@@ -2050,69 +2172,112 @@ struct AgentsPanelView: View {
             .padding(.vertical, 10)
             Rule()
             if let client {
-                ChildAgentChatView(sessionID: sessionID, client: client)
+                ChildAgentChatView(sessionID: sessionID, client: client, onOpenInMain: { onOpenInMain(sessionID) })
                     .id(sessionID)
             }
         }
     }
 }
 
-/// Live streaming chat view backed by a child session's own WebSocket.
+/// Live streaming message view backed by a child session's own WebSocket.
 private struct ChildAgentChatView: View {
     let sessionID: String
     let client: APIClient
+    let onOpenInMain: () -> Void
 
     @StateObject private var socket: SessionSocket
     @State private var draft = ""
     @State private var isSending = false
+    @State private var isAtBottom = true
 
-    init(sessionID: String, client: APIClient) {
+    init(sessionID: String, client: APIClient, onOpenInMain: @escaping () -> Void) {
         self.sessionID = sessionID
         self.client = client
+        self.onOpenInMain = onOpenInMain
         _socket = StateObject(wrappedValue: SessionSocket(sessionID: sessionID, apiClient: client))
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    if socket.messages.isEmpty, socket.agentState.isActive {
-                        HStack(spacing: 8) {
-                            StatusMark(kind: .working)
-                            Text(Copy.Helpers.working).type(.small).foregroundStyle(HG.muted)
-                        }
-                        .padding(.vertical, 8)
-                    }
-                    ForEach(socket.messages) { msg in
-                        let body = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !body.isEmpty || !msg.toolCalls.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(msg.role == .user ? Copy.Helpers.you : Copy.Helpers.agent)
-                                    .type(.label)
-                                    .foregroundStyle(HG.dim)
-                                if !body.isEmpty {
-                                    Text(verbatim: body)
-                                        .type(.small)
-                                        .foregroundStyle(HG.ink)
-                                        .textSelection(.enabled)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                if !msg.toolCalls.isEmpty {
-                                    Text(Copy.Helpers.steps(msg.toolCalls.count))
-                                        .type(.label)
-                                        .foregroundStyle(HG.muted)
-                                }
+            if !socket.pendingApprovals.isEmpty || !socket.pendingQuestions.isEmpty {
+                HStack(spacing: 8) {
+                    StatusMark(kind: .waiting)
+                    Text(Copy.List.needsYou)
+                        .type(.smallStrong)
+                        .foregroundStyle(HG.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button(Copy.Helpers.openInMain, action: onOpenInMain)
+                        .buttonStyle(.macQuiet(HG.accentText, .small))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(HG.accentSoft)
+                Rule()
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        if socket.messages.isEmpty, socket.agentState.isActive {
+                            HStack(spacing: 8) {
+                                StatusMark(kind: .working)
+                                Text(Copy.Helpers.working).type(.small).foregroundStyle(HG.muted)
                             }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(msg.role == .user ? HG.accentSoft : HG.raised, in: RoundedRectangle(cornerRadius: 8))
+                            .padding(.vertical, 8)
                         }
+                        ForEach(socket.messages) { msg in
+                            let body = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !body.isEmpty || !msg.toolCalls.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(msg.role == .user ? Copy.Helpers.you : Copy.Helpers.agent)
+                                        .type(.label)
+                                        .foregroundStyle(HG.dim)
+                                    if !body.isEmpty {
+                                        if msg.role == .assistant {
+                                            MessageText(text: body)
+                                                .equatable()
+                                        } else {
+                                            Text(verbatim: body)
+                                                .type(.small)
+                                                .foregroundStyle(HG.ink)
+                                                .textSelection(.enabled)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                    if !msg.toolCalls.isEmpty {
+                                        Text(Copy.Helpers.steps(msg.toolCalls.count))
+                                            .type(.label)
+                                            .foregroundStyle(HG.muted)
+                                    }
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(msg.role == .user ? HG.accentSoft : HG.raised, in: RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+                        if let error = socket.lastError, !error.isEmpty {
+                            Text(error).type(.small).foregroundStyle(HG.bad)
+                        }
+                        Color.clear
+                            .frame(height: 1)
+                            .id("bottom")
                     }
-                    if let error = socket.lastError, !error.isEmpty {
-                        Text(error).type(.small).foregroundStyle(HG.bad)
+                    .padding(14)
+                    .onGeometryChange(for: Bool.self) { geo in
+                        guard let seen = geo.bounds(of: .scrollView(axis: .vertical)) else { return true }
+                        return geo.size.height - seen.maxY < 60
+                    } action: { isAtBottom = $0 }
+                }
+                .onChange(of: socket.streamRevision) { _, _ in
+                    if isAtBottom {
+                        proxy.scrollTo("bottom", anchor: .bottom)
                     }
                 }
-                .padding(14)
+                .onChange(of: socket.messages.count) { _, _ in
+                    if isAtBottom {
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                }
             }
             Rule()
             HStack(spacing: 8) {

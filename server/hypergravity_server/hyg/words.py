@@ -38,8 +38,8 @@ class ModeChoice(argparse.Action):
 
 BYPASS_TERMINAL = _i.Word("hyg.bypass.terminal", "Bypass requires confirmation in an interactive terminal.")  # words: draft
 BYPASS_CONFIRM = _i.Word("hyg.bypass.confirm", "Type yes to turn on Bypass.")  # words: draft
-BYPASS_OLD = _i.Word("hyg.bypass.old", "Update Hypergravity on this Mac to use Bypass.")  # words: draft
-NO_PROJECT_OLD = _i.Word("hyg.noProject.old", "Update Hypergravity on this Mac to work without a project. You can still ask questions with hyg ask --no-project.")  # words: draft
+BYPASS_OLD = _i.Word("hyg.bypass.old", "Update Hypergravity on this computer to use Bypass.")  # words: draft
+NO_PROJECT_OLD = _i.Word("hyg.noProject.old", "Update Hypergravity on this computer to work without a project. You can still ask questions with hyg ask --no-project.")  # words: draft
 HAS_PROJECT = _i.Word("hyg.noProject.has", "This session already belongs to a project.")  # words: draft
 BYPASS_ON = _i.Word("hyg.bypass.on", "Bypass: works without asking and can change files outside this folder.")  # words: draft
 
@@ -289,7 +289,7 @@ def wish_of(approval: dict[str, Any]) -> Wish:
     path = plain(str(args.get("path") or ""), strict=True)
     if name == "run_command":
         command = approval.get("command") or str(args.get("command") or "")
-        warning = _i.t("hyg.wish_of.3", "This command can write anywhere on your Mac.") if approval.get("sandboxed") is False else ""
+        warning = _i.t("hyg.wish_of.3", "This command can write anywhere on your computer.") if approval.get("sandboxed") is False else ""
         return Wish(_i.t("hyg.wish_of.4", "Run this command?"), command=plain(command.strip(), strict=True), warning=warning)
     if name in ("write_file", "edit_file"):
         diff = approval.get("diff_preview") or ""
@@ -342,7 +342,7 @@ def ending_of(session: dict[str, Any]) -> tuple[str, bool]:
             return _i.t("hyg.ending_of.6", "The agent stopped at its own limit of {turns}{left}", turns=steps, left=left), False  # words: draft
         return _i.t("hyg.ending_of.5", "The agent stopped at its own step limit{left}", left=left), False  # words: draft
     if outcome == "interrupted":
-        return _i.t("hyg.ending_of.7", "Cut off when Hypergravity closed on your Mac{left}", left=left), False
+        return _i.t("hyg.ending_of.7", "Cut off when Hypergravity closed on your computer{left}", left=left), False
     if outcome == "stopped":
         return _i.t("hyg.ending_of.8", "Stopped by you{left}", left=left), False
     if outcome == "empty":
@@ -395,7 +395,7 @@ DOC_PAGE_ONLY_DOCUMENT = _i.Word("hyg.DOC_PAGE_ONLY_DOCUMENT", "Use --rows A:B f
 DOC_ROWS_ONLY_TABLE = _i.Word("hyg.DOC_ROWS_ONLY_TABLE", "Use --page N for documents instead of --rows.")
 
 # words: draft
-UPDATE_FOR_DOCS = _i.Word("hyg.UPDATE_FOR_DOCS", "Update Hypergravity on your Mac to see previews.")
+UPDATE_FOR_DOCS = _i.Word("hyg.UPDATE_FOR_DOCS", "Update Hypergravity on your computer to see previews.")
 
 # words: draft
 DOC_SHEET_EMPTY = _i.Word("hyg.DOC_SHEET_EMPTY", "This sheet is empty")
@@ -611,7 +611,7 @@ EDIT_EMPTY_PATH = _i.Word("hyg.EDIT_EMPTY_PATH", "Name a file to open: hyg edit 
 # `choose_worker` when neither a ready agent nor an eligible local model is available.
 # words: draft
 FIRST_START_NO_WORKER = (
-    _i.Word("hyg.FIRST_START_NO_WORKER", "No agent or model is ready on this Mac. Run hyg agents to sign in, or hyg get to download a model.")
+    _i.Word("hyg.FIRST_START_NO_WORKER", "No agent or model is ready on this computer. Run hyg agents to sign in, or hyg get to download a model.")
 )
 
 
@@ -798,7 +798,7 @@ DECISION_MUST_REVIEW = _i.Word("hyg.DECISION_MUST_REVIEW", "Open in app to revie
 DECISION_RULE_UNCERTAIN = _i.Word("hyg.DECISION_RULE_UNCERTAIN", "Check whether this finished before running it again.")  # words: draft
 
 # Shown when deciding a held rule step returns 404 on an older Mac app.
-DECISION_RULE_UPDATE_MAC = _i.Word("hyg.DECISION_RULE_UPDATE_MAC", "Update Hypergravity on your Mac to decide rule steps.")  # words: draft
+DECISION_RULE_UPDATE_MAC = _i.Word("hyg.DECISION_RULE_UPDATE_MAC", "Update Hypergravity on your computer to decide rule steps.")  # words: draft
 
 # Shown on stderr when `hyg decisions` runs without a terminal and without `--json`.
 DECISIONS_NEEDS_TERMINAL = _i.Word("hyg.DECISIONS_NEEDS_TERMINAL", "Run hyg decisions in a terminal to respond, or pass --json.")  # words: draft
@@ -892,7 +892,7 @@ AGREED_REVISION_NEGATIVE = _i.Word("hyg.AGREED_REVISION_NEGATIVE", "Revision mus
 AGREED_REVISION_NEEDS_EDIT = _i.Word("hyg.AGREED_REVISION_NEEDS_EDIT", "Use --revision with --goal, --decision, --boundary, or --clear-failed.")  # words: draft
 AGREED_CLEAR_FAILED_EMPTY = _i.Word("hyg.AGREED_CLEAR_FAILED_EMPTY", "Name the failed attempt ID to clear: --clear-failed ID.")  # words: draft
 DIFF_EMPTY = _i.Word("hyg.DIFF_EMPTY", "No changes to show.")  # words: draft
-AGREED_OLD_HELPER = _i.Word("hyg.AGREED_OLD_HELPER", "Update Hypergravity on your Mac to use this command.")  # words: draft
+AGREED_OLD_HELPER = _i.Word("hyg.AGREED_OLD_HELPER", "Update Hypergravity on your computer to use this command.")  # words: draft
 AGREED_REPLACE_CONFIRM = _i.Word("hyg.AGREED_REPLACE_CONFIRM", "Replace these items?")  # words: draft
 
 
@@ -946,7 +946,7 @@ Widgets
   hyg widget rm SLOT     remove a saved agent widget""")
 
 # Connected to an older helper without agent widget routes.
-UPDATE_FOR_WIDGETS = _i.Word("hyg.UPDATE_FOR_WIDGETS", "Update Hypergravity on your Mac to use agent widgets.")  # words: draft
+UPDATE_FOR_WIDGETS = _i.Word("hyg.UPDATE_FOR_WIDGETS", "Update Hypergravity on your computer to use agent widgets.")  # words: draft
 
 # Usage errors for `hyg widget`.
 WIDGET_USAGE = _i.Word("hyg.WIDGET_USAGE", "Use hyg widget ls, hyg widget set SLOT --form ..., or hyg widget rm SLOT.")  # words: draft
@@ -985,10 +985,10 @@ HELP_WITH_MOVING_IN = _i.Word("hyg.HELP_WITH_MOVING_IN", """\
   hyg keys             show shortcuts, --custom, --check, --json""")
 
 # Shown when an older Hypergravity on this Mac does not have /api/imports.
-UPDATE_FOR_IMPORTS = _i.Word("hyg.UPDATE_FOR_IMPORTS", "Update Hypergravity on your Mac to import past conversations.")  # words: draft
+UPDATE_FOR_IMPORTS = _i.Word("hyg.UPDATE_FOR_IMPORTS", "Update Hypergravity on your computer to import past conversations.")  # words: draft
 
 # Status line while `hyg import --scan` scans local tool histories.
-IMPORT_SCANNING = _i.Word("hyg.IMPORT_SCANNING", "Scanning this Mac")  # words: draft
+IMPORT_SCANNING = _i.Word("hyg.IMPORT_SCANNING", "Scanning this computer")  # words: draft
 
 # Empty states and hints for `hyg import`.
 IMPORT_NOTHING_SCANNED = _i.Word("hyg.IMPORT_NOTHING_SCANNED", "Nothing scanned yet. Hypergravity only looks in other tools when you ask.")  # words: draft
@@ -1009,7 +1009,7 @@ IMPORT_FLAG_CONFLICT = _i.Word("hyg.IMPORT_FLAG_CONFLICT", "Use --continue by it
 IMPORT_CONTINUE_USAGE = _i.Word("hyg.IMPORT_CONTINUE_USAGE", "Name a conversation ID: hyg import --continue ID.")  # words: draft
 IMPORT_SEARCH_USAGE = _i.Word("hyg.IMPORT_SEARCH_USAGE", "Enter words to search: hyg import --search WORDS.")  # words: draft
 IMPORT_FILE_MISSING_CLI = (  # words: draft
-    _i.Word("hyg.IMPORT_FILE_MISSING_CLI", "Original file was removed. Use Hypergravity on your Mac or iPhone to start from a saved summary, if available.")
+    _i.Word("hyg.IMPORT_FILE_MISSING_CLI", "Original file was removed. Use Hypergravity on your computer or iPhone to start from a saved summary, if available.")
 )
 
 
@@ -1060,7 +1060,7 @@ Preview
   hyg proof [SESSION]    whether proof matches current files, --json""")
 
 # Shown when `hyg preview` or `hyg proof` runs against an older helper.
-PREVIEW_UPDATE_MAC = _i.Word("hyg.PREVIEW_UPDATE_MAC", "Update Hypergravity on your Mac to use Preview and Proof.")  # words: draft
+PREVIEW_UPDATE_MAC = _i.Word("hyg.PREVIEW_UPDATE_MAC", "Update Hypergravity on your computer to use Preview and Proof.")  # words: draft
 
 # Shown by `hyg preview` when no project server port is running.
 PREVIEW_EMPTY = _i.Word("hyg.PREVIEW_EMPTY", "No running app found for this project")  # words: draft
@@ -1119,7 +1119,7 @@ Rules
   hyg rules suggest      list suggestions, or --accept, --later, or --never ID""")
 
 # Shown when an older Hypergravity helper does not expose /api/rules.
-RULES_UPDATE_MAC = _i.Word("hyg.RULES_UPDATE_MAC", "Update Hypergravity on your Mac to manage rules.")  # words: draft
+RULES_UPDATE_MAC = _i.Word("hyg.RULES_UPDATE_MAC", "Update Hypergravity on your computer to manage rules.")  # words: draft
 
 # Usage and validation errors for `hyg rules`.
 RULES_USAGE = (  # words: draft
@@ -1230,7 +1230,7 @@ def rule_question_hint(option_count: int, *, allow_custom: bool) -> str:
 
 def rule_timed_out(rule_id: str) -> str:
     return (  # words: draft
-        _i.t("hyg.rule_timed_out", "Timed out waiting for “{rule_id}”. It may still be running on your Mac. Check with hyg rules show {rule_id} before retrying.", rule_id=rule_id)
+        _i.t("hyg.rule_timed_out", "Timed out waiting for “{rule_id}”. It may still be running on your computer. Check with hyg rules show {rule_id} before retrying.", rule_id=rule_id)
     )
 
 # ----------------------------------------------------- terminal, actions, space
@@ -1246,7 +1246,7 @@ Terminal and actions
 
 # Shown when an older Mac helper returns 404 for terminal, action, setup, or space routes.
 # words: draft
-UPDATE_FOR_TERMINAL = _i.Word("hyg.UPDATE_FOR_TERMINAL", "Update Hypergravity on your Mac to use the terminal.")
+UPDATE_FOR_TERMINAL = _i.Word("hyg.UPDATE_FOR_TERMINAL", "Update Hypergravity on your computer to use the terminal.")
 
 # Shared messages for commands needing a yes or no in a terminal.
 # words: draft
@@ -1307,7 +1307,7 @@ ACTIONS_TRUST_NOTE = _i.Word("hyg.ACTIONS_TRUST_NOTE", "Runs this exact command 
 # words: draft
 ACTIONS_TRUST_NEEDS_TERMINAL = _i.Word("hyg.ACTIONS_TRUST_NEEDS_TERMINAL", "Run hyg actions run in a terminal to approve this action.")
 # words: draft
-ACTIONS_CANNOT_TRUST = _i.Word("hyg.ACTIONS_CANNOT_TRUST", "Couldn’t approve this action. Update Hypergravity on your Mac and try again.")
+ACTIONS_CANNOT_TRUST = _i.Word("hyg.ACTIONS_CANNOT_TRUST", "Couldn’t approve this action. Update Hypergravity on your computer and try again.")
 # words: draft
 ACTIONS_NOT_TRUSTED = _i.Word("hyg.ACTIONS_NOT_TRUSTED", "needs approval")
 # words: draft
@@ -1323,7 +1323,7 @@ def action_not_found(named: str) -> str:
 # Confirmation question before approving and running an untrusted action.
 # words: draft
 def action_trust_ask(name: str) -> str:
-    return _i.t("hyg.action_trust_ask", "Allow “{name}” to run on your Mac?", name=name)
+    return _i.t("hyg.action_trust_ask", "Allow “{name}” to run on your computer?", name=name)
 
 
 # Shown after a foreground action exits non-zero.
@@ -1413,8 +1413,8 @@ Limits, races, and split plans
   hyg split [SESSION]  draft a split plan, --start [ID] to run it""")
 
 # Older helper without Step 5 routes.
-UPDATE_FOR_WORKERS = _i.Word("hyg.UPDATE_FOR_WORKERS", "Update Hypergravity on your Mac to use limits, races, and split plans.")  # words: draft
-GO_CLEAN_OLD_HELPER = _i.Word("hyg.GO_CLEAN_OLD_HELPER", "Update Hypergravity on your Mac to use clean handover.")  # words: draft
+UPDATE_FOR_WORKERS = _i.Word("hyg.UPDATE_FOR_WORKERS", "Update Hypergravity on your computer to use limits, races, and split plans.")  # words: draft
+GO_CLEAN_OLD_HELPER = _i.Word("hyg.GO_CLEAN_OLD_HELPER", "Update Hypergravity on your computer to use clean handover.")  # words: draft
 GO_CLEAN_AGENT_REQUIRED = _i.Word("hyg.GO_CLEAN_AGENT_REQUIRED", "Choose an agent with -a to start clean.")  # words: draft
 GO_CLEAN_EXTRA_ARGS = _i.Word("hyg.GO_CLEAN_EXTRA_ARGS", "Use hyg go --clean -a AGENT without extra message or model flags.")  # words: draft
 
@@ -1426,7 +1426,7 @@ WORKERS_PACING_AHEAD = _i.Word("hyg.WORKERS_PACING_AHEAD", "Running ahead of pac
 WORKERS_PACING_ROOM = _i.Word("hyg.WORKERS_PACING_ROOM", "Room for long work")  # words: draft
 WORKERS_PACING_TIGHT = _i.Word("hyg.WORKERS_PACING_TIGHT", "Usage pace is tight")  # words: draft
 WORKERS_AUTO_HANDOVER = _i.Word("hyg.WORKERS_AUTO_HANDOVER", "Hand over automatically when a limit is reached")  # words: draft
-WORKERS_SUGGEST_LOCAL = _i.Word("hyg.WORKERS_SUGGEST_LOCAL", "Suggest a model on this Mac when a limit is low")  # words: draft
+WORKERS_SUGGEST_LOCAL = _i.Word("hyg.WORKERS_SUGGEST_LOCAL", "Suggest a model on this computer when a limit is low")  # words: draft
 WORKERS_DAYS_INVALID = _i.Word("hyg.WORKERS_DAYS_INVALID", "Use a whole number of days from 1 to 365.")  # words: draft
 WORKERS_FLAGS_WITH_HANDOVER = _i.Word("hyg.WORKERS_FLAGS_WITH_HANDOVER", "Use --hand-over by itself, without --project or --days.")  # words: draft
 WORKERS_AGENT_STATES = {  # words: draft
@@ -1580,7 +1580,7 @@ Night shift
                          --days N, -C FOLDER, --items METRIC, --json""")
 
 # Shown when an older Hypergravity helper does not expose /api/night or /api/week.
-NIGHT_UPDATE_MAC = _i.Word("hyg.NIGHT_UPDATE_MAC", "Update Hypergravity on your Mac to use Night shift and Week.")  # words: draft
+NIGHT_UPDATE_MAC = _i.Word("hyg.NIGHT_UPDATE_MAC", "Update Hypergravity on your computer to use Night shift and Week.")  # words: draft
 
 # Usage and validation messages for `hyg night`.
 NIGHT_USAGE = (  # words: draft
@@ -1615,7 +1615,7 @@ NIGHT_PLAN_HEADING = _i.Word("hyg.NIGHT_PLAN_HEADING", "Plan before starting")  
 NIGHT_RESUME_HEADING = _i.Word("hyg.NIGHT_RESUME_HEADING", "Resuming from last shift")  # words: draft
 NIGHT_NEEDS_TERMINAL = _i.Word("hyg.NIGHT_NEEDS_TERMINAL", "Needs confirmation in a terminal.")  # words: draft
 NIGHT_NOTHING_CHANGED = _i.Word("hyg.NIGHT_NOTHING_CHANGED", "Nothing changed.")  # words: draft
-NIGHT_LOCAL_AGENT = _i.Word("hyg.NIGHT_LOCAL_AGENT", "Model on this Mac")  # words: draft
+NIGHT_LOCAL_AGENT = _i.Word("hyg.NIGHT_LOCAL_AGENT", "Model on this computer")  # words: draft
 NIGHT_UNREAD = _i.Word("hyg.NIGHT_UNREAD", "unread")  # words: draft
 NIGHT_REPORT_TITLE = _i.Word("hyg.NIGHT_REPORT_TITLE", "Last night")  # words: draft
 NIGHT_REPORT_READY = _i.Word("hyg.NIGHT_REPORT_READY", "Ready")  # words: draft
@@ -1722,7 +1722,7 @@ MORE_DONE = _i.Word("hyg.MORE_DONE", "Done.")  # words: draft
 RAW_OUTPUT = _i.Word("hyg.RAW_OUTPUT", "Redirect the bytes to a file without --json. For details, use hyg doc info.")  # words: draft
 RAW_FAILED = _i.Word("hyg.RAW_FAILED", "Couldn’t copy the full file. Check it with hyg doc info and try again.")  # words: draft
 SURE_TERMINAL = _i.Word("hyg.SURE_TERMINAL", "Needs confirmation in a terminal. Review the action or rerun with --yes.")  # words: draft
-SURE_OLDER = _i.Word("hyg.SURE_OLDER", "Update Hypergravity on your Mac to check the details. Continue with this older version?")  # words: draft
+SURE_OLDER = _i.Word("hyg.SURE_OLDER", "Update Hypergravity on your computer to check the details. Continue with this older version?")  # words: draft
 SURE_HELP = _i.Word("hyg.SURE_HELP", "Use --yes in scripts. Without it, a required confirmation exits with code 3.")  # words: draft
 SURE_MESSAGE = _i.Word("hyg.SURE_MESSAGE", "Choose a message with --before ID, or use hyg back in a terminal.")  # words: draft
 SURE_YES = _i.Word("hyg.SURE_YES", "yes")  # words: draft
@@ -1757,11 +1757,11 @@ __getattr__ = _i.constants(globals())
 def more_usage(group: str) -> str:
     return _i.t("hyg.more_usage", "Check the arguments with hyg help {group}.", group=group)  # words: draft
 
-HELP_UPDATES = _i.Word("hyg.HELP_UPDATES", "  hyg version          show current version and any available update\n  hyg update           review an update in Hypergravity on this Mac")  # words: draft
-UPDATE_OPEN = _i.Word("hyg.UPDATE_OPEN", "Open Hypergravity on this Mac and check for updates in Settings.")  # words: draft
+HELP_UPDATES = _i.Word("hyg.HELP_UPDATES", "  hyg version          show current version and any available update\n  hyg update           review an update in Hypergravity on this computer")  # words: draft
+UPDATE_OPEN = _i.Word("hyg.UPDATE_OPEN", "Open Hypergravity on this computer and check for updates in Settings.")  # words: draft
 UPDATE_REVIEW = _i.Word("hyg.UPDATE_REVIEW", "Review in Hypergravity")  # words: draft
 UPDATE_UNDO = _i.Word("hyg.UPDATE_UNDO", "You choose in Hypergravity. You can go back to the previous version in Settings for 14 days.")  # words: draft
-UPDATE_CONTINUE = _i.Word("hyg.UPDATE_CONTINUE", "Continue in Hypergravity on this Mac.")  # words: draft
+UPDATE_CONTINUE = _i.Word("hyg.UPDATE_CONTINUE", "Continue in Hypergravity on this computer.")  # words: draft
 
 
 def hyg_version(version: str) -> str:

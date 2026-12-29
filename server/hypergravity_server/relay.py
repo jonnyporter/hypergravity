@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import ssl
 import time
 from collections import deque
 from collections.abc import Callable, Sequence
@@ -74,6 +75,20 @@ def _valid_delivery_id(value: Any) -> bool:
 class _WithoutRedirects(websockets.asyncio.client.connect):
     def process_redirect(self, exc: Exception) -> Exception | str:
         return exc
+
+
+def _relay_ssl_context(address: str) -> ssl.SSLContext | None:
+    """Use certifi CA bundle when available for wss:// so Windows/standalone Python trusts Cloudflare."""
+    if not address.startswith("wss://"):
+        return None
+    try:
+        import certifi
+    except ImportError:
+        return None
+    try:
+        return ssl.create_default_context(cafile=certifi.where())
+    except OSError:
+        return None
 
 
 def room_address(relay: str, room: str) -> str:
@@ -300,22 +315,28 @@ class Room:
             while self.parked_reason is None and not self.is_over:
                 began = time.monotonic()
                 try:
-                    async with _WithoutRedirects(
-                        self._address,
-                        additional_headers=self._headers,
-                        max_size=MAX_MESSAGE,
-                        ping_interval=SOCKET_PING_SECONDS,
-                        ping_timeout=SOCKET_PING_SECONDS,
-                        close_timeout=1,
-                    ) as socket:
+                    connect_kwargs: dict[str, Any] = {
+                        "additional_headers": self._headers,
+                        "max_size": MAX_MESSAGE,
+                        "ping_interval": SOCKET_PING_SECONDS,
+                        "ping_timeout": SOCKET_PING_SECONDS,
+                        "close_timeout": 1,
+                    }
+                    if (ssl_ctx := _relay_ssl_context(self._address)) is not None:
+                        connect_kwargs["ssl"] = ssl_ctx
+                    async with _WithoutRedirects(self._address, **connect_kwargs) as socket:
                         await self._serve(socket)
                 except websockets.exceptions.InvalidStatus as exc:
                     if exc.response.status_code == 403:
                         self.parked_reason = "room_auth_mismatch"
                         self._gen_event.set()
-                    logger.warning("The relay refused this Mac (HTTP %s)", exc.response.status_code)
+                    logger.warning("The relay refused this computer (HTTP %s)", exc.response.status_code)
                 except (OSError, TimeoutError, websockets.exceptions.WebSocketException) as exc:
-                    logger.warning("No connection to the relay: %s", type(exc).__name__)
+                    detail = getattr(exc, "errno", None) or getattr(exc, "reason", None)
+                    if detail:
+                        logger.warning("No connection to the relay: %s (%s)", type(exc).__name__, detail)
+                    else:
+                        logger.warning("No connection to the relay: %s", type(exc).__name__)
                 if time.monotonic() - began > LONGEST_PAUSE:
                     pause = FIRST_PAUSE  # It worked for a while, so this is a new problem.
                 if self.parked_reason is None:
@@ -352,7 +373,7 @@ class Room:
             if socket.close_code == HOST_REPLACED:
                 self.parked_reason = "host_superseded"
                 self._gen_event.set()
-                logger.error("Another helper has taken this Mac's place at the relay")
+                logger.error("Another helper has taken this computer's place at the relay")
 
     def on_socket_connected(self) -> None:
         pass

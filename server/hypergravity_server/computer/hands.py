@@ -50,16 +50,14 @@ class HandsGone(HandsProblem):
 
 
 def find_hands() -> Path | None:
-    """In the app that holds the helper, or the newest ones that were built in the checkout."""
+    """In the app that holds the helper, or explicitly chosen via HYPERGRAVITY_HANDS."""
     chosen = os.environ.get("HYPERGRAVITY_HANDS")
     if chosen is not None:
         return Path(chosen) if Path(chosen).is_file() else None
     inside = Path(sys.executable).parents
     if len(inside) > 3 and (packed := inside[3] / "Helpers" / APP / "Contents" / "MacOS" / NAME).is_file():
         return packed
-    built = Path(__file__).resolve().parents[3] / "hands" / ".build"
-    found = [path for place in ("release", "debug") if (path := built / place / NAME).is_file()]
-    return max(found, key=lambda path: path.stat().st_mtime, default=None)
+    return None
 
 
 class Hands:
@@ -89,6 +87,10 @@ class Hands:
     @property
     def is_running(self) -> bool:
         return self._process is not None and self._process.is_running
+
+    @property
+    def is_busy(self) -> bool:
+        return bool(self._open)
 
     async def started(self) -> int:
         """Starts the hands if they do not run. The number of this start."""
@@ -170,10 +172,24 @@ class Hands:
         """Ends the program until somebody asks again. It has permissions, so it only runs while it is needed."""
         async with self._starting:
             process, self._process = self._process, None
+            reader, self._reader = self._reader, None
         if process is not None:
             await process.stop()
-        if self._reader is not None:
-            await asyncio.gather(self._reader, return_exceptions=True)
+        if reader is not None:
+            await asyncio.gather(reader, return_exceptions=True)
+
+    async def rest_if_idle(self) -> bool:
+        """Ends the program only when no question is waiting on it."""
+        async with self._starting:
+            if self._open:
+                return False
+            process, self._process = self._process, None
+            reader, self._reader = self._reader, None
+        if process is not None:
+            await process.stop()
+        if reader is not None:
+            await asyncio.gather(reader, return_exceptions=True)
+        return True
 
     async def close(self) -> None:
         self._is_closed = True

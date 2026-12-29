@@ -7,7 +7,9 @@ from typing import Any
 
 import pytest
 
-from hypergravity_server.computer.tools import COMPUTER_TOOLS, DEFINITIONS, PROMPT, STEPS, WAY_IN, checked, definitions, number_of
+from hypergravity_server.computer.tools import (
+    COMPUTER_TOOLS, DEFINITIONS, LIVE, LOCAL_LIVE, PROMPT, STEPS, TAKES_OVER, WAY_IN, checked, definitions, number_of,
+)
 from hypergravity_server.tools import ALL_TOOLS, TOOL_DEFINITIONS, validate_tool_arguments
 
 
@@ -29,6 +31,9 @@ def test_a_number_in_every_form(written: Any, number: int | None) -> None:
     [
         ("list_apps", {}, {}),
         ("list_apps", {"search": "Mail", "why": "because"}, {"search": "Mail"}),
+        ("app_open", {"app": "Google Chrome"}, {"app": "Google Chrome"}),
+        ("app_open", {"app": "Google Chrome", "url": " https://example.com/a "}, {"app": "Google Chrome", "url": "https://example.com/a"}),
+        ("app_open", {"app": "Preview", "file": "report.pdf"}, {"app": "Preview", "file": "report.pdf"}),
         ("app_look", {"app": "Mail", "window": None, "thing": ""}, {"app": "Mail"}),
         ("app_look", {"window": "window 2", "search": 12}, {"window": 2, "search": "12"}),
         ("app_look", {"thing": "20"}, {"thing": "e20"}),
@@ -94,6 +99,10 @@ def test_what_is_meant(tool: str, given: dict[str, Any], meant: dict[str, Any]) 
         ("app_drag", {"to": 1}, "what to drag"),
         ("app_wait", {}, "'text' or 'thing'"),
         ("app_look", {"window": "the first"}, "number of a window"),
+        ("app_open", {}, "app_open needs 'app'"),
+        ("app_open", {"app": "Safari", "file": "a.html", "url": "https://example.com"}, "not both"),
+        ("app_open", {"app": "Safari", "url": "javascript:alert(1)"}, "http:// or https://"),
+        ("app_open", {"app": "Safari", "url": "file:///etc/passwd"}, "http:// or https://"),
         ("app_script", {}, "the whole script"),
         ("hand_over", {}, "what the person should do"),
         ("work_list", {"item": 1, "state": "maybe"}, "done, skipped or failed"),
@@ -116,9 +125,11 @@ def test_the_tools_are_whole() -> None:
         assert all("description" in one or "enum" in one for one in given["properties"].values())
     # Without eyes there is nothing to do with a picture.
     assert [tool["function"]["name"] for tool in definitions(can_see=False)] == [name for name in names if name != "app_picture"]
-    # Everything a small model has to read once it works in an app, in about 2,300 tokens. Before, it is a fifth of that.
-    assert len(PROMPT) + len(str(DEFINITIONS)) < 9_800
-    assert len(str(WAY_IN)) < 1_700 and [tool["function"]["name"] for tool in WAY_IN] == ["list_apps", "app_look"]
+    # Everything a small model has to read once it works in an app, in about 2,400 tokens. Before, it is a fifth of that.
+    assert len(PROMPT) + len(str(DEFINITIONS)) < 10_400
+    assert len(str(WAY_IN)) < 2_200 and [tool["function"]["name"] for tool in WAY_IN] == ["list_apps", "app_open", "app_look"]
+    for guidance in (LIVE, LOCAL_LIVE, TAKES_OVER):
+        assert "app_open" in guidance and "app_picture" in guidance and "cmd+l" in guidance
 
 
 def test_the_other_tools_are_checked_as_before() -> None:

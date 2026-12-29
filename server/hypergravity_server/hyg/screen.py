@@ -12,9 +12,14 @@ import os
 import select
 import shutil
 import sys
-import termios
 import time
-import tty
+
+try:
+    import termios
+    import tty
+except ImportError:  # pragma: no cover - Windows
+    termios = None  # type: ignore[assignment]
+    tty = None  # type: ignore[assignment]
 from collections.abc import Callable
 from typing import Self, TextIO
 
@@ -201,6 +206,8 @@ class Keyboard:
 
     @classmethod
     def find(cls) -> Self | None:
+        if os.name == "nt" or not hasattr(os, "tcgetpgrp") or not hasattr(os, "O_NOCTTY"):
+            return None
         # Confirm only on a foreground terminal. An inherited terminal can still
         # report its foreground group when the device file cannot.
         for inherited in (False, True):

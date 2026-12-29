@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from .. import git_work, words
 from ..db import utc_now
 from ..models import Asked, SessionSummary, title_for
+from .adapters import ADAPTERS
 from .bridge import ASK_AGENT, WAIT_FOR_AGENT
 from .catalog import AGENT_NAMES, LOCAL_AGENT
 
@@ -141,6 +142,26 @@ def named_in(said: Iterable[str], infos: Iterable[AgentInfo], own: SessionSummar
     return found
 
 
+def _adapter_id_for(called: str) -> str | None:
+    """Resolves a built-in adapter id from an id, display name, program name, or alias."""
+    text = called.strip().lower()
+    if not text or text == LOCAL_AGENT:
+        return None
+    if text in ADAPTERS:
+        return text
+    for spec in ADAPTERS.values():
+        if text in (spec.name.lower(), spec.program.lower()):
+            return spec.id
+    for agent_id, aliases in _ALSO_CALLED.items():
+        if text in aliases and agent_id in ADAPTERS:
+            return agent_id
+    for spec in ADAPTERS.values():
+        names = (spec.id.lower(), spec.name.lower(), spec.program.lower(), *_ALSO_CALLED.get(spec.id, ()))
+        if any(_is_said(word, text) for word in names):
+            return spec.id
+    return None
+
+
 def _find(called: str, infos: list[AgentInfo], own: SessionSummary) -> str | None:
     """The id of the agent that is called like this."""
     called = called.strip().lower()
@@ -158,12 +179,23 @@ class Help:
     who: str
     folder: str
     reads_only: bool
+    task: str = ""
     provider: str = ""
     agent_id: str = ""
     model: str = ""
     step: str = field(default_factory=lambda: f"help_{uuid.uuid4().hex}")
     # What it has to say, once it has ended: the text, and whether it went well.
     answer: asyncio.Task[tuple[str, bool]] | None = None
+
+    def step_arguments(self) -> dict[str, Any]:
+        return {
+            "task": self.task,
+            "agent": self.who,
+            "session": self.id,
+            **({"provider": self.provider} if self.provider else {}),
+            **({"agent_id": self.agent_id} if self.agent_id else {}),
+            **({"model": self.model} if self.model else {}),
+        }
 
 
 class Helping:
@@ -187,24 +219,22 @@ class Helping:
             help = self._helps.get(str(asked["id"]).strip())
             if help is None or help.asked_by != session.id:
                 return _NOT_RUNNING, True
-            return await self._wait(turn, help)
+            step_id = help.step
+            if (
+                callable(getattr(turn, "has_step", None))
+                and callable(getattr(turn, "step", None))
+                and not turn.has_step(step_id)
+            ):
+                step_id = f"help_{uuid.uuid4().hex}"
+                help.step = step_id
+                await turn.step(step_id, "helper", help.step_arguments())
+            return await self._wait(turn, help, step_id=step_id)
         try:
             help = await self._start(session, asked)
         except _No as no:
             return str(no), True
-        await turn.step(
-            help.step,
-            "helper",
-            {
-                "task": str(asked["task"]).strip(),
-                "agent": help.who,
-                "session": help.id,
-                **({"provider": help.provider} if help.provider else {}),
-                **({"agent_id": help.agent_id} if help.agent_id else {}),
-                **({"model": help.model} if help.model else {}),
-            },
-        )
-        return await self._wait(turn, help)
+        await turn.step(help.step, "helper", help.step_arguments())
+        return await self._wait(turn, help, step_id=help.step)
 
     async def stop_for(self, session_id: str) -> None:
         """Whoever stops an agent also means those that it has asked."""
@@ -216,10 +246,18 @@ class Helping:
             self._helps.pop(help.id, None)
 
     async def close(self) -> None:
-        for help in self._helps.values():
+        helps = list(self._helps.values())
+        self._helps.clear()
+        tasks: list[asyncio.Task[Any]] = []
+        for help in helps:
+            if (help.answer is not None and not help.answer.done()) or self._runner.is_running(help.id):
+                with suppress(Exception):
+                    await self._runner.stop(help.id)
             if help.answer is not None:
                 help.answer.cancel()
-        self._helps.clear()
+                tasks.append(help.answer)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def recover(self) -> None:
         """After a start: whoever was helping has ended with the helper."""
@@ -230,7 +268,9 @@ class Helping:
         if len(task) > _LONGEST_TASK:
             raise _No(_TOO_LONG)
         called = str(asked["agent"])
-        if (known := called.strip().lower()) and known != LOCAL_AGENT:
+        if (resolved := _adapter_id_for(called)) is not None:
+            await runner.agents.knows(resolved)
+        elif (known := called.strip().lower()) and known != LOCAL_AGENT:
             await runner.agents.knows(known)
         infos = [info for info in runner.agents.infos() if info.state != "missing"]
         agent = _find(called, infos, session)
@@ -269,6 +309,7 @@ class Helping:
                 who=who,
                 folder=session.workspace_path,
                 reads_only=reads_only,
+                task=task,
                 provider=provider,
                 agent_id=agent,
                 model=model,
@@ -309,14 +350,14 @@ class Helping:
             effort = known.default_effort or known.efforts[0]
         return info.name, model, effort or "medium"
 
-    async def _wait(self, turn: AgentTurn, help: Help) -> tuple[str, bool]:
+    async def _wait(self, turn: AgentTurn, help: Help, *, step_id: str | None = None) -> tuple[str, bool]:
         assert help.answer is not None
         done, _ = await asyncio.wait({help.answer}, timeout=PATIENCE)
         if not done:
             return f"{help.who} is still working. Wait on with {WAIT_FOR_AGENT} and id {help.id}.", False
         text, is_good = (_STOPPED, False) if help.answer.cancelled() else help.answer.result()
         self._helps.pop(help.id, None)
-        await turn.end_step(help.step, output=text, worked=is_good)
+        await turn.end_step(step_id or help.step, output=text, worked=is_good)
         return text, not is_good
 
     async def _see_through(self, help: Help, message: str, asker: SessionSummary) -> tuple[str, bool]:
@@ -326,8 +367,7 @@ class Helping:
             await self._pass_on_sources(help.asked_by, help.id)
             by = AGENT_NAMES.get(asker.agent_id, asker.agent_id)
             await runner.handle_user_message(help.id, message, asked=Asked(do="help", by=by))
-            while runner.is_running(help.id):
-                await asyncio.sleep(_EVERY)
+            await runner.wait_run_finished(help.id)
             return await self._answer(help)
         except Exception as problem:
             logger.warning("An agent that was asked for help broke off: %s", type(problem).__name__)

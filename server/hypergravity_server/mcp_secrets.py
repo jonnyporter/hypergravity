@@ -7,7 +7,6 @@ Uses `files.keeping.key_of_this_mac` so Keychain isolation under `HYPERGRAVITY_D
 from __future__ import annotations
 
 import errno
-import fcntl
 import hashlib
 import json
 import logging
@@ -15,8 +14,14 @@ import os
 import re
 import secrets
 import stat
+import sys
 import threading
 import traceback
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -293,12 +298,28 @@ def _fill(fd: int, data: bytes) -> None:
         if written <= 0:
             raise OSError(errno.EIO, "Short write")
         left = left[written:]
-    try:
-        fcntl.fcntl(fd, _BARRIER)
-    except OSError as exc:
-        if exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EIO):
-            raise
+    if fcntl is not None and sys.platform == "darwin":
+        try:
+            fcntl.fcntl(fd, _BARRIER)
+        except OSError as exc:
+            if exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EIO):
+                raise
+            os.fsync(fd)
+    else:
         os.fsync(fd)
+
+
+_USE_DIR_FD = os.name != "nt" and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_O_BINARY = getattr(os, "O_BINARY", 0)
+
+
+def _is_regular_path(path: Path) -> bool:
+    try:
+        info = os.stat(path, follow_symlinks=False)
+        return stat.S_ISREG(info.st_mode)
+    except OSError:
+        return False
 
 
 def _read_all(fd: int) -> bytes:
@@ -333,6 +354,10 @@ class McpSecrets:
 
     def has(self, scope: str) -> bool:
         file_id = _file_id(scope)
+        if not _USE_DIR_FD:
+            if not self._folder.is_dir() or self._folder.is_symlink():
+                return False
+            return _is_regular_path(self._folder / file_id)
         try:
             place = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except OSError:
@@ -409,6 +434,18 @@ class McpSecrets:
             return self._delete_locked(file_id)
 
     def _delete_locked(self, file_id: str) -> bool:
+        if not _USE_DIR_FD:
+            if not self._folder.exists():
+                return False
+            if self._folder.is_symlink() or not self._folder.is_dir():
+                raise SecretStoreError("Couldn’t open the secrets folder.")
+            try:
+                os.unlink(self._folder / file_id)
+                return True
+            except FileNotFoundError:
+                return False
+            except OSError as exc:
+                raise SecretStoreError("Couldn’t delete the saved secret.") from exc
         try:
             place = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except FileNotFoundError:
@@ -433,6 +470,32 @@ class McpSecrets:
     def load_scrubber(self) -> int:
         """Decrypts existing secret files into the scrubber, skipping unreadable files without deleting them."""
         with self._lock:
+            if not _USE_DIR_FD:
+                if not self._folder.is_dir() or self._folder.is_symlink():
+                    return 0
+                try:
+                    ids = [name for name in os.listdir(self._folder) if _FILE_ID.fullmatch(name)]
+                except OSError:
+                    return 0
+                if not ids:
+                    return 0
+                key = self._read_key()
+                if key is None:
+                    return 0
+                loaded = 0
+                for file_id in ids:
+                    try:
+                        raw = self._read_file(file_id)
+                        if raw is None:
+                            continue
+                        scope, data = self._decrypt(file_id, raw, key)
+                        if _file_id(scope) != file_id:
+                            continue
+                        self._scrubber.learn_mapping(scope, data)
+                        loaded += 1
+                    except (SecretStoreError, ValueError, OSError):
+                        continue
+                return loaded
             try:
                 place = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             except OSError:
@@ -545,6 +608,14 @@ class McpSecrets:
         # Keep the lock file in place so flock serializes instances and processes on the same inode.
         if create:
             self._folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not _USE_DIR_FD:
+            if not self._folder.exists():
+                yield
+                return
+            if self._folder.is_symlink() or not self._folder.is_dir():
+                raise SecretStoreError("Couldn’t open the secrets folder.")
+            yield
+            return
         try:
             place = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except FileNotFoundError:
@@ -565,11 +636,13 @@ class McpSecrets:
                 raise SecretStoreError("Couldn’t open the secrets folder.") from exc
             if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
                 os.fchmod(fd, 0o600)
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
             try:
                 yield
             finally:
-                fcntl.flock(fd, fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
         finally:
             if fd >= 0:
                 os.close(fd)
@@ -612,6 +685,24 @@ class McpSecrets:
 
     def _write_file(self, file_id: str, data: bytes) -> None:
         self._folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not _USE_DIR_FD:
+            if self._folder.is_symlink() or not self._folder.is_dir():
+                raise SecretStoreError("Couldn’t open the secrets folder.")
+            aside = self._folder / f".tmp-{secrets.token_hex(8)}"
+            fd = os.open(aside, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o600)
+            try:
+                try:
+                    _fill(fd, data)
+                finally:
+                    os.close(fd)
+                os.replace(aside, self._folder / file_id)
+            except BaseException:
+                try:
+                    os.unlink(aside)
+                except OSError:
+                    pass
+                raise
+            return
         place = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             os.fchmod(place, 0o700)
@@ -634,6 +725,22 @@ class McpSecrets:
             os.close(place)
 
     def _read_file(self, file_id: str) -> bytes | None:
+        if not _USE_DIR_FD:
+            if not self._folder.exists():
+                return None
+            if self._folder.is_symlink() or not self._folder.is_dir():
+                raise SecretStoreError("Couldn’t open the secrets folder.")
+            target = self._folder / file_id
+            if not target.exists():
+                return None
+            if target.is_symlink() or not _is_regular_path(target):
+                raise SecretStoreError("Couldn’t read the saved secret.")
+            try:
+                return target.read_bytes()
+            except FileNotFoundError:
+                return None
+            except OSError as exc:
+                raise SecretStoreError("Couldn’t read the saved secret.") from exc
         try:
             place = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except FileNotFoundError:

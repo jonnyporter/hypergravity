@@ -21,6 +21,7 @@ import httpx
 
 from . import words as app_words
 from .config import get_total_memory_bytes, is_local_lm_studio_url
+from .hardware import get_discrete_gpu_memory_bytes
 from .hyg.words import span
 from .localmodels import words
 from .localmodels.find import CHAT, Notes, describe_folder, describe_gguf, read_json
@@ -91,10 +92,20 @@ def find_lms_binary() -> str | None:
     override = os.environ.get("HYPERGRAVITY_LMS_BIN", "").strip()
     if override:
         return override if Path(override).is_file() else None
-    candidates = [
+    candidates: list[str | None] = [
         shutil.which("lms"),
         str(Path.home() / ".lmstudio" / "bin" / "lms"),
     ]
+    if os.name == "nt":
+        candidates = [
+            shutil.which("lms.exe"),
+            shutil.which("lms.cmd"),
+            *candidates,
+            str(Path.home() / ".lmstudio" / "bin" / "lms.exe"),
+            str(Path.home() / ".lmstudio" / "bin" / "lms.cmd"),
+        ]
+        if local_appdata := os.environ.get("LOCALAPPDATA"):
+            candidates.append(str(Path(local_appdata) / "LM-Studio" / "bin" / "lms.exe"))
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
             return candidate
@@ -161,11 +172,13 @@ def _extract_params_label(
     return ""
 
 
-def _fits_in_memory(size_bytes: int, total_mem_bytes: int) -> bool:
+def _fits_in_memory(
+    size_bytes: int, total_mem_bytes: int, gpu_mem_bytes: int = 0
+) -> bool:
     if size_bytes <= 0:
         return True
-    # ~78% of unified memory (~28 GiB on a 36 GiB Mac) leaves headroom for macOS + KV cache.
-    budget = int(total_mem_bytes * 0.78)
+    # ~78% of unified/system memory, or 90% of dedicated GPU VRAM when larger.
+    budget = max(int(total_mem_bytes * 0.78), int(gpu_mem_bytes * 0.90))
     return size_bytes <= budget
 
 
@@ -289,7 +302,7 @@ def _lm_studio_index_paths(home: Path) -> dict[str, Path]:
             )
             target = files[0] if files else None
         elif isinstance(folder := model.get("concreteModelDirAbsolutePath"), str) and folder:
-            target = Path(folder.rstrip("/"))
+            target = Path(folder.rstrip("/\\"))
         if target is not None:
             for name in names:
                 paths.setdefault(name, target)
@@ -353,6 +366,7 @@ def _model_from_item(
     loaded: set[str],
     total_mem_bytes: int,
     efforts: list[str] | None = None,
+    gpu_mem_bytes: int = 0,
 ) -> ModelInfo | None:
     """One entry of `lms ls --json`. `None` for something that can't hold a conversation."""
     if item.get("type") in ("embedding", "embeddings"):
@@ -363,7 +377,7 @@ def _model_from_item(
     display_name = str(item.get("displayName") or model_id)
     size_bytes = int(item.get("sizeBytes") or 0)
     is_loaded = any(lm == model_id or lm.startswith(f"{model_id}:") for lm in loaded)
-    fits = _fits_in_memory(size_bytes, total_mem_bytes)
+    fits = _fits_in_memory(size_bytes, total_mem_bytes, gpu_mem_bytes)
     raw_max = item.get("maxContextLength")
     context_max = (
         raw_max
@@ -924,6 +938,7 @@ class LMStudioClient:
     async def list_models(self) -> list[ModelInfo]:
         loaded = set(await self.get_loaded_models())
         total_mem_bytes = get_total_memory_bytes()
+        gpu_mem_bytes = await asyncio.to_thread(get_discrete_gpu_memory_bytes)
 
         items = await self._fetch_cli_items()
         if items is None:
@@ -941,7 +956,9 @@ class LMStudioClient:
         models: list[ModelInfo] = []
         for item in items:
             model_id = str(item.get("modelKey") or item.get("id") or item.get("path") or "")
-            model = _model_from_item(item, loaded, total_mem_bytes, efforts_by_id.get(model_id))
+            model = _model_from_item(
+                item, loaded, total_mem_bytes, efforts_by_id.get(model_id), gpu_mem_bytes
+            )
             if model is None:
                 continue
             models.append(model)

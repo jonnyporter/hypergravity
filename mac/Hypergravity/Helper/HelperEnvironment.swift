@@ -35,8 +35,11 @@ enum HelperEnvironment {
     static func loginPath(_ base: [String: String], timeout: Duration = .seconds(5)) async -> String? {
         let mark = "hypergravity-path:"
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: loginShell(base))
-        process.arguments = ["-ilc", "printf '\\n\(mark)%s\\n' \"$PATH\""]
+        let shell = loginShell(base)
+        process.executableURL = URL(fileURLWithPath: shell)
+        // Without +m, interactive zsh tries to grab the controlling terminal and stops on SIGTTOU/SIGTTIN.
+        let isZsh = URL(fileURLWithPath: shell).lastPathComponent == "zsh"
+        process.arguments = (isZsh ? ["+m"] : []) + ["-ilc", "printf '\\n\(mark)%s\\n' \"$PATH\""]
         process.environment = clean(base)
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

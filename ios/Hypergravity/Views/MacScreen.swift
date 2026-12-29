@@ -235,8 +235,7 @@ struct MacScreen: View {
     }
 
     private var macName: String {
-        let name = appState.connectionConfig?.macName ?? ""
-        return name.isEmpty ? MacWords.kind(name) : name
+        appState.activeComputerTitle
     }
 
     private var place: String {
@@ -270,13 +269,16 @@ struct MacScreen: View {
         ScreenPage {
             VStack(spacing: 0) {
                 memory
-                MacPermissionCheck().padding(.horizontal, Space.side)
-                if appState.deviceIdentity?.rights == .all, appState.deviceIdentity?.kind == .phone {
-                    Button { navigator.open(.macCheck) } label: {
-                        LinkRowLabel(title: ScreenWords.check, note: ScreenWords.here)
+                hardwareSection
+                if appState.activeComputerIsMac {
+                    MacPermissionCheck().padding(.horizontal, Space.side)
+                    if appState.deviceIdentity?.rights == .all, appState.deviceIdentity?.kind == .phone {
+                        Button { navigator.open(.macCheck) } label: {
+                            LinkRowLabel(title: ScreenWords.check, note: ScreenWords.here)
+                        }
+                        .buttonStyle(.row)
+                        .padding(.horizontal, Space.side)
                     }
-                    .buttonStyle(.row)
-                    .padding(.horizontal, Space.side)
                 }
                 if !planLimits.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
@@ -883,6 +885,74 @@ struct MacScreen: View {
     }
 
     @ViewBuilder
+    private var hardwareSection: some View {
+        if let hw = appState.serverStatus?.hardware {
+            let gpuLine = HardwareWords.gpuLine(for: hw)
+            let vramLine = HardwareWords.vramLine(for: hw)
+            let memLine = HardwareWords.memoryLine(for: hw, status: appState.serverStatus)
+            let sysLine = HardwareWords.systemLine(for: hw)
+            if gpuLine != nil || vramLine != nil || memLine != nil || sysLine != nil {
+                VStack(alignment: .leading, spacing: 0) {
+                    SectionLabel(Copy.Hardware.heading)
+                        .padding(.bottom, 8)
+                    if let gpuLine {
+                        hardwareRow(Copy.Hardware.gpu, value: gpuLine, hasRule: false)
+                    }
+                    if let vramLine {
+                        VStack(alignment: .leading, spacing: 6) {
+                            hardwareRow(Copy.Hardware.vram, value: vramLine, hasRule: gpuLine != nil)
+                            if let ratio = hw.vramUsageRatio {
+                                GeometryReader { proxy in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(HG.rule)
+                                        Capsule().fill(HG.accent)
+                                            .frame(width: max(4, proxy.size.width * ratio))
+                                    }
+                                }
+                                .frame(height: 4)
+                                .padding(.bottom, 10)
+                            }
+                        }
+                    }
+                    if let memLine {
+                        hardwareRow(
+                            hw.memoryUnified ? Copy.Hardware.unifiedMemory : Copy.Hardware.memory,
+                            value: memLine,
+                            hasRule: gpuLine != nil || vramLine != nil
+                        )
+                    }
+                    if let sysLine {
+                        hardwareRow(
+                            Copy.Hardware.system,
+                            value: sysLine,
+                            hasRule: gpuLine != nil || vramLine != nil || memLine != nil
+                        )
+                    }
+                    Rule()
+                }
+                .padding(.horizontal, Space.side)
+                .padding(.top, 22)
+            }
+        }
+    }
+
+    private func hardwareRow(_ title: String, value: String, hasRule: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .type(.label)
+                .foregroundStyle(HG.dim)
+            Text(value)
+                .type(.row)
+                .foregroundStyle(HG.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) { if hasRule { Rule() } }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
     private var modelsSection: some View {
         let list = rows
         let found = filtered
@@ -1362,7 +1432,7 @@ struct LoadingScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHead(title: Copy.Screen.labelYour("\(MacWords.kind(appState.connectionConfig?.macName ?? ""))")) {
+            ScreenHead(title: Copy.Screen.labelYour("\(MacWords.kind(appState.connectionConfig?.macName ?? "", os: appState.activeComputerOS))")) {
                 Text((appState.connectionConfig?.activeRoute ?? .lan).place)
             }
             if let load = appState.load { page(load) }

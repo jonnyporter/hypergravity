@@ -30,6 +30,17 @@ struct ChangesScreen: View {
     @State private var takingBack: TakeBackItem?
     @State private var confirmingReview: ChatModel.ReviewTarget?
     @State private var goesOn = false
+    @State private var cachedFilterKey: FilterKey?
+    @State private var cachedOrderedFiles: [ChangedFileItem] = []
+    @State private var cachedFilteredFiles: [ChangedFileItem] = []
+    @State private var cachedBuckets: [(bucket: ReviewBucket, files: [ChangedFileItem])] = []
+
+    private struct FilterKey: Equatable {
+        let revision: UInt64
+        let supportsStep3: Bool
+        let isFinding: Bool
+        let query: String
+    }
 
     private static let inlineLimit = 20
 
@@ -54,20 +65,63 @@ struct ChangesScreen: View {
         findQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var currentFilterKey: FilterKey {
+        FilterKey(
+            revision: chat.changesRevision,
+            supportsStep3: supportsStep3,
+            isFinding: isFinding,
+            query: trimmedFind
+        )
+    }
+
     private var orderedFiles: [ChangedFileItem] {
+        if cachedFilterKey == currentFilterKey { return cachedOrderedFiles }
+        return computeOrderedFiles()
+    }
+
+    private var filteredFiles: [ChangedFileItem] {
+        if cachedFilterKey == currentFilterKey { return cachedFilteredFiles }
+        return computeFilteredFiles(from: computeOrderedFiles())
+    }
+
+    private func computeOrderedFiles() -> [ChangedFileItem] {
         guard let answer else { return [] }
         guard supportsStep3 else { return answer.files }
         return ReviewOrder.sort(answer.files, guardFindings: answer.guardFindings, readFirst: answer.readFirst)
     }
 
-    private var filteredFiles: [ChangedFileItem] {
-        let files = orderedFiles
+    private func computeFilteredFiles(from files: [ChangedFileItem]) -> [ChangedFileItem] {
         guard isFinding, !trimmedFind.isEmpty, let answer else { return files }
         return files.filter { file in
             file.path.localizedCaseInsensitiveContains(trimmedFind)
                 || file.diff.localizedCaseInsensitiveContains(trimmedFind)
                 || answer.comments.contains { $0.path == file.path && $0.body.localizedCaseInsensitiveContains(trimmedFind) }
         }
+    }
+
+    private func computeBuckets(from files: [ChangedFileItem], answer: WorkspaceChangesResponse) -> [(bucket: ReviewBucket, files: [ChangedFileItem])] {
+        let grouped = Dictionary(grouping: files) { file in
+            ReviewOrder.bucket(for: file, guardFindings: answer.guardFindings, readFirst: answer.readFirst)
+        }
+        return [ReviewBucket.blocked, .flagged, .other, .fine, .folded].compactMap { bucket in
+            guard let items = grouped[bucket], !items.isEmpty else { return nil }
+            return (bucket, items)
+        }
+    }
+
+    private func refreshFileCache() {
+        let key = currentFilterKey
+        guard key != cachedFilterKey else { return }
+        let ordered = computeOrderedFiles()
+        let filtered = computeFilteredFiles(from: ordered)
+        cachedOrderedFiles = ordered
+        cachedFilteredFiles = filtered
+        if supportsStep3, let answer {
+            cachedBuckets = computeBuckets(from: filtered, answer: answer)
+        } else {
+            cachedBuckets = []
+        }
+        cachedFilterKey = key
     }
 
     private var showsFindButton: Bool {
@@ -189,16 +243,19 @@ struct ChangesScreen: View {
         }
         .screen()
         .environment(\.isMacInReach, chat.isInReach)
+        .onChange(of: currentFilterKey, initial: true) { _, _ in
+            refreshFileCache()
+        }
         .task {
             async let agents: () = appState.lookForAgents()
             if chat.work?.isMultiRepo == true {
                 canRestore = !RestoreWork.messages(chat.socket.messages).isEmpty
                 await multi.loadChanges()
                 if !multi.showsMultiRepoChanges {
-                    await load()
+                    await load(silent: chat.changesResponse != nil)
                 }
             } else {
-                await load()
+                await load(silent: chat.changesResponse != nil)
             }
             _ = await agents
         }
@@ -206,15 +263,14 @@ struct ChangesScreen: View {
             if isMulti == true { Task { await multi.loadChanges() } }
         }
         .onChange(of: chat.work?.changes) { _, _ in
+            // ChatModel.onWorkUpdated already triggers a silent refreshChanges() for single-repo sessions.
+            canRestore = !RestoreWork.messages(chat.socket.messages).isEmpty
             if chat.work?.isMultiRepo == true {
-                Task {
-                    canRestore = !RestoreWork.messages(chat.socket.messages).isEmpty
-                    await multi.loadChanges()
-                    if !multi.showsMultiRepoChanges { await load() }
-                }
-            } else {
-                Task { await load() }
+                Task { await multi.loadChanges() }
             }
+        }
+        .onChange(of: chat.changesUpdatedAt) { _, _ in
+            syncAfterChangesUpdate()
         }
         .sheet(item: $takingBack) { item in
             TakeBackPartSheet(chat: chat, item: item)
@@ -550,7 +606,7 @@ struct ChangesScreen: View {
                 .padding(.horizontal, Space.side)
                 .padding(.vertical, 16)
         } else if supportsStep3 {
-            let grouped = bucketedFiles(files, answer: answer)
+            let grouped = cachedFilterKey == currentFilterKey ? cachedBuckets : computeBuckets(from: files, answer: answer)
             ForEach(grouped, id: \.bucket) { group in
                 if grouped.count > 1 || group.bucket != .other {
                     SectionLabel(bucketTitle(group.bucket))
@@ -811,23 +867,32 @@ struct ChangesScreen: View {
         return withCode(branch) { Copy.Screen.labelUncommittedChangesOn($0, sum) }
     }
 
-    private func load() async {
-        let loaded = await chat.refreshChanges(silent: false)
+    private func load(silent: Bool = false) async {
+        let loaded = await chat.refreshChanges(silent: silent)
         canRestore = !RestoreWork.messages(chat.socket.messages).isEmpty
         if let answer = chat.changesResponse {
             if loaded {
                 chat.clearChangesFocusIfMissing(in: answer.files)
             }
-            if answer.files.isEmpty {
-                isFinding = false
-                findQuery = ""
-                findFocused = false
-            }
-            if openPath == nil || !answer.files.contains(where: { $0.path == openPath }) {
-                openPath = orderedFiles.first?.path
-                openStartsExpanded = false
-            }
-            if answer.isGitRepo, answer.files.isEmpty { await git.look() }
+            syncAfterChangesUpdate()
+        }
+    }
+
+    private func syncAfterChangesUpdate() {
+        canRestore = !RestoreWork.messages(chat.socket.messages).isEmpty
+        refreshFileCache()
+        guard let answer = chat.changesResponse else { return }
+        if answer.files.isEmpty {
+            isFinding = false
+            findQuery = ""
+            findFocused = false
+        }
+        if openPath == nil || !answer.files.contains(where: { $0.path == openPath }) {
+            openPath = orderedFiles.first?.path
+            openStartsExpanded = false
+        }
+        if answer.isGitRepo, answer.files.isEmpty {
+            Task { await git.look() }
         }
     }
 

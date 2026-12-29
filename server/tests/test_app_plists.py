@@ -30,9 +30,9 @@ def test_siri_gets_its_texts_as_literals():
     """Xcode reads the commands for Siri out of the source, and stops the build at a text that it has to compute."""
     computed = [
         f'{path.relative_to(ROOT)}:{number}'
-        for folder in ('ios', 'mac', 'shared')
+        for folder in ('ios', 'mac/Hypergravity', 'shared')
         for path in sorted((ROOT / folder).rglob('*.swift'))
-        if '.build' not in path.parts
+        if '.build' not in path.parts and path.is_file()
         for number, line in enumerate(path.read_text().splitlines(), 1)
         if re.search(r'LocalizedStringResource\(stringLiteral: (?!")', line)
     ]

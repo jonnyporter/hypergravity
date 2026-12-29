@@ -213,7 +213,7 @@ async def computer(desk: Desk) -> int:
 
     tell(f"{sid}  {_state(data.get('is_on'))}")
     if data.get("is_there") is False:
-        tell(i18n.t("hyg.computer.unavailable_here", "Work in apps is unavailable on this Mac."))  # words: draft
+        tell(i18n.t("hyg.computer.unavailable_here", "Work in apps is unavailable on this computer."))  # words: draft
     if data.get("now"):
         tell(_line(data["now"]))
     for grant in data.get("allowed") or []:

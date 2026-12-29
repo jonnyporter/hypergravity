@@ -23,10 +23,10 @@ enum MemoryWords {
     /// the whole Mac is short of memory.
     static func note(status: ServerStatus?, share: MemoryShare?) -> String? {
         if let share, share.isModelMostlyOnDisk {
-            return tr("MemoryWords.note", "The model is loaded, but macOS moved {1} of its {2} to disk while unused. The first reply takes longer.", "\(number(share.modelOnDisk))", "\(gigabytes(share.model + share.modelOnDisk))")
+            return tr("MemoryWords.note", "The model is loaded, but the system moved {1} of its {2} to disk while unused. The first reply takes longer.", "\(number(share.modelOnDisk))", "\(gigabytes(share.model + share.modelOnDisk))")
         }
         guard let swap = status?.swapUsedGB, swap >= 1 else { return nil }
-        return tr("MemoryWords.note.2", "Low memory. macOS moved {1} to disk.", "\(gigabytes(swap))")
+        return tr("MemoryWords.note.2", "Low memory. The system moved {1} to disk.", "\(gigabytes(swap))")
     }
 }
 
@@ -40,7 +40,7 @@ extension ModelInfo {
     var fitText: String {
         // Without a size nobody can tell.
         if sizeBytes <= 0 { return isVision ? tr("ModelInfo.fitText", "Size unknown, supports images") : tr("ModelInfo.fitText.2", "Size unknown") }
-        if !fitsInMemory { return tr("ModelInfo.fitText.3", "Too large for your Mac") }
+        if !fitsInMemory { return tr("ModelInfo.fitText.3", "Too large for your computer") }
         return isVision ? tr("ModelInfo.fitText.4", "Fits, supports images") : tr("ModelInfo.fitText.5", "Fits")
     }
 }
@@ -180,7 +180,7 @@ extension SandboxPolicy {
         switch self {
         case .workspace: return tr("SandboxPolicy.title", "This folder only")
         case .readOnly: return tr("SandboxPolicy.title.2", "Nowhere")
-        case .unrestricted: return tr("SandboxPolicy.title.3", "Anywhere on your Mac")
+        case .unrestricted: return tr("SandboxPolicy.title.3", "Anywhere on your computer")
         }
     }
 
@@ -197,7 +197,7 @@ extension SandboxPolicy {
         switch self {
         case .workspace: return tr("SandboxPolicy.summary", "Shell in this folder")
         case .readOnly: return tr("SandboxPolicy.summary.2", "Shell can only read")
-        case .unrestricted: return tr("SandboxPolicy.summary.3", "Shell anywhere on your Mac")
+        case .unrestricted: return tr("SandboxPolicy.summary.3", "Shell anywhere on your computer")
         }
     }
 }
@@ -248,9 +248,11 @@ enum MacWords {
     static var staysInMenuBar: String { tr("MacWords.staysInMenuBar", "Stay in menu bar") }
     static var staysInMenuBarNote: String { tr("MacWords.staysInMenuBarNote", "Keeps working in the menu bar for your phone when the window closes.") }
 
-    /// What sort of Mac it is, from its name on the network. The name itself is often long and
-    /// may carry a person's name.
-    static func kind(_ name: String) -> String {
+    /// What kind of computer it is, from its reported OS or network hostname.
+    static func kind(_ name: String, os: String? = nil) -> String {
+        let lowerOS = os?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lowerOS == "windows" { return Copy.Pairing.pcKind }
+        if lowerOS == "linux" { return Copy.Pairing.computerKind }
         let plain = name.lowercased().filter(\.isLetter)
         for (part, kind) in [
             ("macbook", "MacBook"), ("macmini", "Mac mini"), ("macstudio", "Mac Studio"),
@@ -258,7 +260,126 @@ enum MacWords {
         ] where plain.contains(part) {
             return kind
         }
-        return "Mac"
+        return lowerOS == "darwin" ? "Mac" : Copy.Pairing.computerKind
+    }
+
+    static func platformLabel(_ os: String?) -> String? {
+        switch os?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "windows": return Copy.Pairing.windowsKind
+        case "linux": return Copy.Pairing.linuxKind
+        case "darwin": return "Mac"
+        default: return nil
+        }
+    }
+}
+
+enum HardwareWords {
+    static func shortGPUName(_ raw: String) -> String {
+        let parts = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: " + ")
+            .map { part -> String in
+                var text = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                var countPrefix = ""
+                if let range = text.range(of: #"^\d+x\s+"#, options: .regularExpression) {
+                    countPrefix = String(text[range])
+                    text = String(text[range.upperBound...])
+                }
+                for prefix in ["NVIDIA GeForce ", "AMD Radeon ", "Intel(R) ", "Intel "] {
+                    if text.hasPrefix(prefix), text.count > prefix.count {
+                        text = String(text.dropFirst(prefix.count))
+                    }
+                }
+                return countPrefix + text
+            }
+        return parts.joined(separator: " + ")
+    }
+
+    static func backendLabel(_ raw: String?) -> String? {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "cuda": return "CUDA"
+        case "rocm": return "ROCm"
+        case "vulkan": return "Vulkan"
+        case "directml": return "DirectML"
+        case "metal": return "Metal"
+        default: return nil
+        }
+    }
+
+    /// Full GPU title with compute backend when known, e.g. "NVIDIA GeForce RTX 4090 (CUDA)".
+    static func gpuLine(for hardware: HardwareInfo) -> String? {
+        guard let name = hardware.gpuName, !name.isEmpty else { return nil }
+        if let backend = backendLabel(hardware.gpuBackend) {
+            return "\(name) (\(backend))"
+        }
+        return name
+    }
+
+    /// Compact single line for the home screen when paired with a discrete GPU PC.
+    static func heroLine(for hardware: HardwareInfo?) -> String {
+        guard let hardware, hardware.hasDiscreteGPU, let gpu = hardware.gpuName else { return "" }
+        let shortName = shortGPUName(gpu)
+        if let total = hardware.gpuMemoryTotalGB, total > 0 {
+            if let free = hardware.gpuMemoryAvailableGB {
+                return "\(shortName), \(Copy.Hardware.vramFree(MemoryWords.number(free), MemoryWords.gigabytes(total)))"
+            }
+            return "\(shortName), \(Copy.Hardware.vramTotal(MemoryWords.gigabytes(total)))"
+        }
+        return shortName
+    }
+
+    /// Detailed VRAM line for the computer detail screen (discrete GPUs only).
+    static func vramLine(for hardware: HardwareInfo) -> String? {
+        guard hardware.hasDiscreteVRAM, let total = hardware.gpuMemoryTotalGB else { return nil }
+        if let free = hardware.gpuMemoryAvailableGB {
+            return Copy.Hardware.vramFree(MemoryWords.number(free), MemoryWords.gigabytes(total))
+        }
+        return Copy.Hardware.vramTotal(MemoryWords.gigabytes(total))
+    }
+
+    /// Detailed RAM / unified memory line for the computer detail screen.
+    static func memoryLine(for hardware: HardwareInfo?, status: ServerStatus?) -> String? {
+        let total = status?.memoryTotalGB ?? hardware?.memoryTotalGB ?? 0
+        guard total > 0 else { return nil }
+        let free = status?.memoryAvailableGB ?? hardware?.memoryAvailableGB ?? 0
+        if hardware?.memoryUnified == true {
+            return Copy.Hardware.unifiedFree(MemoryWords.number(free), MemoryWords.gigabytes(total))
+        }
+        return Copy.Hardware.ramFree(MemoryWords.number(free), MemoryWords.gigabytes(total))
+    }
+
+    /// Processor and OS line, e.g. "AMD Ryzen 9 7950X, Windows 11".
+    static func systemLine(for hardware: HardwareInfo) -> String? {
+        var parts: [String] = []
+        if let cpu = hardware.cpu, !cpu.isEmpty {
+            parts.append(cpu)
+        }
+        if let osName = hardware.osName, !osName.isEmpty {
+            parts.append(osName)
+        } else if let platform = MacWords.platformLabel(hardware.os) {
+            parts.append(platform)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// Short persistent summary saved on `ConnectionConfig`, e.g. "RTX 4090, 24 GB VRAM, 64 GB RAM".
+    static func savedSummary(for hardware: HardwareInfo?) -> String? {
+        guard let hardware else { return nil }
+        var parts: [String] = []
+        if let gpu = hardware.gpuName, !gpu.isEmpty {
+            parts.append(shortGPUName(gpu))
+        }
+        if hardware.hasDiscreteVRAM, let vram = hardware.gpuMemoryTotalGB, vram > 0 {
+            parts.append(Copy.Hardware.vramTotal(MemoryWords.gigabytes(vram)))
+        }
+        if let ram = hardware.memoryTotalGB, ram > 0 {
+            if hardware.memoryUnified {
+                parts.append(MemoryWords.gigabytes(ram))
+            } else {
+                parts.append(Copy.Hardware.ramTotal(MemoryWords.gigabytes(ram)))
+            }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 }
 

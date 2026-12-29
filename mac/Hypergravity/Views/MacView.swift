@@ -331,6 +331,21 @@ private struct MacOverview: View {
                     VStack(alignment: .leading, spacing: 6) { parts(share, memoryNote: memoryNote) }
                 }
                 .accessibilityHidden(true)
+                if let hw = app.status?.hardware {
+                    let details = [
+                        HardwareWords.gpuLine(for: hw),
+                        HardwareWords.vramLine(for: hw),
+                        HardwareWords.systemLine(for: hw),
+                    ].compactMap { $0 }.filter { !$0.isEmpty }
+                    if !details.isEmpty {
+                        Text(details.joined(separator: " · "))
+                            .type(.macRow)
+                            .foregroundStyle(HG.dim)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: 460)
+                    }
+                }
                 if let note = MemoryWords.note(status: app.status, share: share) {
                     Text(note)
                         .type(.macRow)

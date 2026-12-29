@@ -39,8 +39,8 @@ struct Reader {
     }
 
     private static let shape = [
-        kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXPositionAttribute,
-        kAXSizeAttribute, kAXHiddenAttribute, kAXIdentifierAttribute,
+        kAXRoleAttribute, kAXSubroleAttribute, kAXRoleDescriptionAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
+        kAXPositionAttribute, kAXSizeAttribute, kAXHiddenAttribute, kAXIdentifierAttribute,
     ]
 
     private(set) var found: [Found] = []
@@ -115,7 +115,13 @@ struct Reader {
         let isVisible = !seen.isNull && seen.width >= 2 && seen.height >= 2
         if !isVisible, frame.width >= 1, frame.height >= 1 { return }
 
-        if Rules.isSecret(role: role, subrole: subrole, name: facts.text(kAXTitleAttribute) + " " + facts.text(kAXDescriptionAttribute)) {
+        let secretName = [
+            facts.text(kAXTitleAttribute), facts.text(kAXDescriptionAttribute), facts.text(kAXIdentifierAttribute),
+        ].joined(separator: " ")
+        if Rules.isSecret(
+            role: role, subrole: subrole, name: secretName,
+            roleDescription: facts.text(kAXRoleDescriptionAttribute)
+        ) {
             secrets.append(frame)
             let hint = element.text(kAXPlaceholderValueAttribute)
             add(Found(element: element, role: "password", name: name(element, facts, help: hint), frame: frame, isSecret: true), place, facts)
@@ -272,11 +278,22 @@ struct Reader {
         if text.isEmpty { text = name(element, facts) }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if Rules.isSecretValue(text) {
+            secrets.append(frame)
+            add(Found(element: element, role: "password", name: "", frame: frame, isSecret: true), place, facts)
+            return
+        }
         // In a page one sentence often comes in pieces: a word in bold, a link, the rest.
         if let last = found.last, Self.joinsText(last, with: frame, text: text, in: place.section, row: place.row, isWeb: place.isWeb, site: place.site) {
-            found[found.count - 1].name += " " + text
+            let joined = last.name + " " + text
             found[found.count - 1].frame = last.frame.union(frame)
             found[found.count - 1].seen = last.seen.union(frame.intersection(place.clip))
+            if Rules.isSecretValue(joined) {
+                found[found.count - 1].name = ""
+                hide(found.count - 1)
+                return
+            }
+            found[found.count - 1].name = joined
             return
         }
         add(Found(element: element, role: "text", name: String(text.prefix(Self.maxText)), length: text.count > Self.maxText ? text.count : nil, frame: frame), place, facts)
@@ -294,7 +311,10 @@ struct Reader {
         var name = name(element, facts, help: state.text(kAXPlaceholderValueAttribute))
         if name.isEmpty { name = state.text(kAXHelpAttribute) }
         // The words that say so may be any of these.
-        if [name, facts.text(kAXDescriptionAttribute), state.text(kAXPlaceholderValueAttribute), state.text(kAXHelpAttribute)].contains(where: Rules.isSecretName) {
+        if [
+            name, facts.text(kAXDescriptionAttribute), facts.text(kAXIdentifierAttribute),
+            state.text(kAXPlaceholderValueAttribute), state.text(kAXHelpAttribute),
+        ].contains(where: Rules.isSecretName) {
             secrets.append(frame)
             return add(Found(element: element, role: "password", name: name, frame: frame, isSecret: true), place, facts)
         }
@@ -306,6 +326,10 @@ struct Reader {
         }
         var thing = Found(element: element, role: kind, name: name, frame: frame)
         let text = Self.text(of: element, characters: state.number(kAXNumberOfCharactersAttribute).map(Int.init))
+        if Rules.isSecretValue(text.beginning) {
+            secrets.append(frame)
+            return add(Found(element: element, role: "password", name: name, frame: frame, isSecret: true), place, facts)
+        }
         thing.value = text.beginning
         thing.length = text.length > text.beginning.count ? text.length : nil
         if state.flag(kAXEnabledAttribute) == false { thing.states.append("disabled") }
@@ -374,9 +398,10 @@ struct Reader {
 
     private mutating func addRow(_ element: Element, _ facts: Facts, _ frame: CGRect, _ place: Place) {
         let state = element.read([kAXSelectedAttribute, "AXDisclosing", "AXDisclosedRows"])
-        var texts: [String] = [], controls: [(Element, Facts)] = []
+        var texts: [String] = [], controls: [(Element, Facts, String?)] = []
         var left = 60
-        gather(element, into: &texts, &controls, left: &left)
+        var previousLabel = ""
+        gather(element, into: &texts, &controls, previousLabel: &previousLabel, left: &left)
         var thing = Found(element: element, role: "row", name: String(texts.joined(separator: " | ").prefix(Self.maxText)), frame: frame)
         if state.flag(kAXSelectedAttribute) == true { thing.states.append("selected") }
         if let isOpen = state.flag("AXDisclosing"), isOpen || state.elements("AXDisclosedRows")?.isEmpty == false {
@@ -385,34 +410,78 @@ struct Reader {
         add(thing, place, facts)
         var inside = place
         inside.row = element
-        for (control, shape) in controls { walk(control, shape, inside) }
+        for (control, shape, secretLabel) in controls {
+            if let secretLabel {
+                let controlFrame = shape.frame ?? .null
+                secrets.append(controlFrame)
+                add(Found(element: control, role: "password", name: secretLabel, frame: controlFrame, isSecret: true), inside, shape)
+            } else {
+                walk(control, shape, inside)
+            }
+        }
+    }
+
+    static func scrubRowCell(_ text: String, after previousLabel: String) -> (shown: String, isSecret: Bool, nextLabel: String) {
+        if Rules.isSecretLabel(previousLabel) || Rules.isSecretValue(text) {
+            return ("(hidden)", true, "")
+        }
+        return (text, false, text)
     }
 
     /// The words of a row, and what can be pressed or filled in inside it.
-    private func gather(_ element: Element, into texts: inout [String], _ controls: inout [(Element, Facts)], left: inout Int) {
+    private mutating func gather(
+        _ element: Element, into texts: inout [String], _ controls: inout [(Element, Facts, String?)],
+        previousLabel: inout String, left: inout Int
+    ) {
         for child in element.children where left > 0 {
             left -= 1
-            let shape = child.read(Self.shape), name = shape.text(kAXTitleAttribute) + " " + shape.text(kAXDescriptionAttribute)
-            switch shape.text(kAXRoleAttribute) {
+            let shape = child.read(Self.shape)
+            let name = [
+                shape.text(kAXTitleAttribute), shape.text(kAXDescriptionAttribute), shape.text(kAXIdentifierAttribute),
+            ].joined(separator: " ")
+            let role = shape.text(kAXRoleAttribute)
+            switch role {
             // Hidden like everywhere else, also when nobody can change it.
-            case let role where Rules.isSecret(role: role, subrole: shape.text(kAXSubroleAttribute), name: name):
-                controls.append((child, shape))
+            case _ where Rules.isSecret(
+                role: role, subrole: shape.text(kAXSubroleAttribute), name: name,
+                roleDescription: shape.text(kAXRoleDescriptionAttribute)
+            ):
+                controls.append((child, shape, nil))
+                previousLabel = ""
             // An embedded frame has its own site and must not be folded into the enclosing row.
             case "AXWebArea":
-                controls.append((child, shape))
+                controls.append((child, shape, nil))
+                previousLabel = ""
             case kAXStaticTextRole:
                 let text = child.text(kAXValueAttribute).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty { texts.append(text) }
+                if !text.isEmpty {
+                    let cell = Self.scrubRowCell(text, after: previousLabel)
+                    if cell.isSecret, let frame = shape.frame { secrets.append(frame) }
+                    texts.append(cell.shown)
+                    previousLabel = cell.nextLabel
+                }
             case kAXTextFieldRole, kAXTextAreaRole:
-                if child.canSet(kAXValueAttribute) { controls.append((child, shape)) }
-                else if case let text = child.text(kAXValueAttribute), !text.isEmpty { texts.append(text) }
+                if child.canSet(kAXValueAttribute) {
+                    let secretLabel = Rules.isSecretLabel(previousLabel)
+                        ? previousLabel.trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+                        : nil
+                    controls.append((child, shape, secretLabel))
+                    previousLabel = ""
+                } else if case let text = child.text(kAXValueAttribute).trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                    let cell = Self.scrubRowCell(text, after: previousLabel)
+                    if cell.isSecret, let frame = shape.frame { secrets.append(frame) }
+                    texts.append(cell.shown)
+                    previousLabel = cell.nextLabel
+                }
             case kAXImageRole:
                 let text = shape.text(kAXDescriptionAttribute)
                 if !text.isEmpty { texts.append(text) }
-            case let role where Self.pressable[role] != nil || role == kAXComboBoxRole:
-                controls.append((child, shape))
+                previousLabel = ""
+            case _ where Self.pressable[role] != nil || role == kAXComboBoxRole:
+                controls.append((child, shape, nil))
+                previousLabel = ""
             default:
-                gather(child, into: &texts, &controls, left: &left)
+                gather(child, into: &texts, &controls, previousLabel: &previousLabel, left: &left)
             }
         }
     }

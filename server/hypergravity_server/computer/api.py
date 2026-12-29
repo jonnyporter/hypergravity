@@ -73,10 +73,10 @@ async def _tried[T](work: Coroutine[Any, Any, T]) -> T:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-async def _about(computer: Computer, ask: str | None = None) -> dict[str, Any]:
+async def _about(computer: Computer, ask: str | None = None, need: str | None = None) -> dict[str, Any]:
     if not computer.hands.is_there:
         return {"is_there": False, "is_on": False, "asks": computer.allowed.asks, "text": words.NO_HANDS, "permissions": []}
-    given = await _tried(computer.permissions(ask))
+    given = await _tried(computer.permissions(ask, need=need))
     permissions = [
         {"name": name, "is_given": given[name], "is_needed": name == "accessibility", "title": title, "text": text}
         for name, (title, text) in words.PERMISSIONS.items()
@@ -144,9 +144,9 @@ def register_computer_routes(app: FastAPI, require_auth: Callable[..., Any]) -> 
         return await grants(request, computer)
 
     @app.get("/api/computer", dependencies=guards)
-    async def get_computer(computer: Its) -> dict[str, Any]:
+    async def get_computer(computer: Its, need: Literal["accessibility", "screen"] | None = None) -> dict[str, Any]:
         """Whether agents can work in other apps here, and what macOS still has to allow."""
-        return await _about(computer)
+        return await _about(computer, need=need)
 
     @app.patch("/api/computer", dependencies=[Depends(require_auth), scope("all")])
     async def switch_here(body: SwitchHere, computer: Its) -> dict[str, Any]:

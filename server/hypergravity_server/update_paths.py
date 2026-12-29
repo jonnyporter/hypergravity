@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import os
-import pwd
 import re
 import shlex
 import sys
 from functools import cache
 from pathlib import Path
 from unicodedata import normalize
+
+try:
+    import pwd
+except ImportError:  # pragma: no cover - Windows
+    pwd = None  # type: ignore[assignment]
 
 from .config import get_config_path, get_db_path
 
@@ -25,7 +29,7 @@ def bundle() -> Path | None:
 def roots() -> frozenset[Path]:
     app = bundle()
     homes = {Path.home()}
-    if app:
+    if app and pwd is not None and hasattr(os, "getuid"):
         homes.add(Path(pwd.getpwuid(os.getuid()).pw_dir))
     places = {Path("/Applications/Hypergravity.app")}
     if app:
@@ -37,11 +41,12 @@ def roots() -> frozenset[Path]:
 
 
 def shelves() -> set[str]:
-    return {str(p.parent / f".hypergravity-update-{os.getuid()}-") for p in roots() if p.name != "updates"}
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    return {str(p.parent / f".hypergravity-update-{uid}-") for p in roots() if p.name != "updates"}
 
 
 def _name(path: Path | str) -> str:
-    return normalize("NFD", str(path)).casefold()
+    return normalize("NFD", str(path).replace("\\", "/")).casefold()
 
 
 @cache
@@ -94,10 +99,14 @@ def mentions(command: str, folder: str) -> bool:
     """Check a bridge request, including paths relative to its working directory."""
     home = str(Path.home())
     text = command.replace("${HOME}", home).replace("$HOME", home).replace("~/", home + "/")
-    literal = _name(text.replace("\\", ""))
-    if _embedded(_settings(get_config_path(), get_db_path())).search(literal):
+    if os.name == "nt":
+        text = text.replace("~\\", home + "\\")
+    pattern = _embedded(_settings(get_config_path(), get_db_path()))
+    # Check both slash-normalized text (catches Windows backslash paths) and backslash-stripped text
+    # (catches POSIX shell backslash-escaped paths like /Appli\cations/Hypergravity.app).
+    if pattern.search(_name(text)) or pattern.search(_name(text.replace("\\", ""))):
         return True
-    shell = shlex.shlex(text, posix=True, punctuation_chars=True)
+    shell = shlex.shlex(text, posix=(os.name != "nt"), punctuation_chars=True)
     shell.whitespace_split = True
     shell.commenters = ""
     try:
@@ -105,6 +114,8 @@ def mentions(command: str, folder: str) -> bool:
     except ValueError:
         tokens = text.split()
     for index, token in enumerate(tokens):
+        if os.name == "nt":
+            token = token.strip('"\'')
         name = token.partition("=")[-1] if "=" in token else token
         if not name or name[0] in "-;&|<>()" or "\n" in name:
             continue

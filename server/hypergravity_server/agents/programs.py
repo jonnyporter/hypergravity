@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import signal
+import sys
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -74,6 +75,8 @@ _login_path_lock = asyncio.Lock()
 
 async def _ask_shell_for_path() -> str:
     """The PATH the person has in Terminal. Empty if their shell does not say it in time."""
+    if os.name == "nt":
+        return ""
     shell = os.environ.get("SHELL") or "/bin/zsh"
     if Path(shell).name not in _KNOWN_SHELLS or not Path(shell).exists():
         return ""
@@ -119,24 +122,49 @@ def _node_folders() -> list[str]:
     return [str(p / "bin") for p in versions]
 
 
+def _windows_usual_folders() -> list[str]:
+    folders = [
+        str(Path("~/.local/bin").expanduser()),
+        str(Path("~/.bun/bin").expanduser()),
+        str(Path("~/.cargo/bin").expanduser()),
+    ]
+    if appdata := os.environ.get("APPDATA"):
+        folders.append(str(Path(appdata) / "npm"))
+    if local_appdata := os.environ.get("LOCALAPPDATA"):
+        folders.extend(
+            [
+                str(Path(local_appdata) / "Programs" / "Git" / "cmd"),
+                str(Path(local_appdata) / "Microsoft" / "WinGet" / "Links"),
+            ]
+        )
+    return folders
+
+
 async def search_path() -> str:
     """All folders to look in: what the shell says first, then the usual ones."""
     global _login_path
     async with _login_path_lock:
         if _login_path is None:
             _login_path = await _ask_shell_for_path()
-    folders = [
-        *_login_path.split(":"),
-        *os.environ.get("PATH", "").split(":"),
-        *(str(Path(f).expanduser()) for f in _USUAL_FOLDERS),
-        *_node_folders(),
-        *_SYSTEM_FOLDERS,
-    ]
+    sep = os.pathsep
+    if os.name == "nt":
+        folders = [
+            *os.environ.get("PATH", "").split(sep),
+            *_windows_usual_folders(),
+        ]
+    else:
+        folders = [
+            *_login_path.split(sep),
+            *os.environ.get("PATH", "").split(sep),
+            *(str(Path(f).expanduser()) for f in _USUAL_FOLDERS),
+            *_node_folders(),
+            *_SYSTEM_FOLDERS,
+        ]
     seen: dict[str, None] = {}
     for folder in folders:
-        if folder.startswith("/"):
+        if folder and os.path.isabs(folder):
             seen.setdefault(folder)
-    return ":".join(seen)
+    return sep.join(seen)
 
 
 def has_agents_override() -> bool:
@@ -150,18 +178,28 @@ def forget_search_path() -> None:
     _login_path = None
 
 
+def _windows_pathext() -> tuple[str, ...]:
+    raw = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+    exts = tuple(ext.strip().lower() for ext in raw.split(";") if ext.strip())
+    return exts or (".com", ".exe", ".bat", ".cmd")
+
+
 def find_program(name: str, path: str) -> str | None:
-    if not name or "/" in name or name in (".", ".."):
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
         return None
-    for folder in path.split(":"):
+    exts = _windows_pathext() if os.name == "nt" else ()
+    has_ext = os.name == "nt" and any(name.lower().endswith(ext) for ext in exts)
+    for folder in path.split(os.pathsep):
         if not folder:
             continue
-        candidate = Path(folder) / name
-        try:
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                return str(candidate)
-        except PermissionError:
-            continue
+        names = (name,) if (os.name != "nt" or has_ext) else (name, *(f"{name}{ext}" for ext in exts))
+        for candidate_name in names:
+            candidate = Path(folder) / candidate_name
+            try:
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    return str(candidate)
+            except PermissionError:
+                continue
     return None
 
 
@@ -175,8 +213,10 @@ class Place:
 
 
 def _in_apps(table: dict[str, tuple[tuple[str, str], ...]], name: str) -> list[Place]:
+    if sys.platform != "darwin":
+        return []
     only = os.environ.get(_ONLY_IN)
-    folders = [f for f in only.split(":") if f] if only is not None else list(_APP_FOLDERS)
+    folders = [f for f in only.split(os.pathsep) if f] if only is not None else list(_APP_FOLDERS)
     return [
         Place(str(program), app)
         for app, inside in table.get(name, ())
@@ -188,10 +228,12 @@ def _in_apps(table: dict[str, tuple[tuple[str, str], ...]], name: str) -> list[P
 
 def _claude_desktop() -> list[Place]:
     """Claude keeps its Mac runtime in Application Support, separate from the VM and downloads."""
+    if sys.platform != "darwin":
+        return []
     only = os.environ.get(_ONLY_IN)
     if only == "":
         return []
-    folders = only.split(":") if only is not None else _APP_FOLDERS
+    folders = only.split(os.pathsep) if only is not None else _APP_FOLDERS
     if not any((Path(folder).expanduser() / f"Claude{_APP_SUFFIX}").is_dir() for folder in folders):
         return []
     root = (Path(only) if only else Path.home()) / "Library/Application Support/Claude"
@@ -236,7 +278,7 @@ def find_places(name: str, path: str) -> list[Place]:
     apps = _claude_desktop() if name == "claude" else _in_apps(_IN_APPS, name)
     never = {Path(place.program).resolve() for place in _in_apps(_FORMERLY_IN_APPS, name)}
     links: dict[Path, str] = {}
-    for folder in os.environ.get(_ONLY_IN, path).split(":"):
+    for folder in os.environ.get(_ONLY_IN, path).split(os.pathsep):
         if folder and (program := find_program(name, folder)):
             links.setdefault(Path(program).resolve(), program)
     places: dict[Path, Place] = {}
@@ -301,14 +343,20 @@ def _slug_part(raw: str, fallback: str, max_len: int = 32) -> str:
     return trimmed or fallback
 
 
+def _has_illegal_colon(path_str: str) -> bool:
+    if os.name == "nt" and len(path_str) >= 2 and path_str[0].isalpha() and path_str[1] == ":":
+        return ":" in path_str[2:]
+    return ":" in path_str
+
+
 def create_account_dir(kind: str, label: str, *, base_dir: Path | None = None) -> Path:
-    """Create a colon-free mode 0700 sign-in folder for an isolated account."""
+    """Create an isolated mode 0700 sign-in folder for an account."""
     spec = ADAPTERS.get(kind)
     if spec is None or spec.account_env is None:
         raise ValueError(f"Unsupported account kind: {kind}")
     root = base_dir if base_dir is not None else get_config_path().parent / "accounts"
     root_abs = Path(os.path.abspath(root))
-    if ":" in str(root_abs) or ":" in str(root_abs.resolve()):
+    if _has_illegal_colon(str(root_abs)) or _has_illegal_colon(str(root_abs.resolve())):
         raise ValueError("Account directory can’t contain colons.")
     root_existed = root_abs.exists()
     root_abs.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -317,7 +365,7 @@ def create_account_dir(kind: str, label: str, *, base_dir: Path | None = None) -
         os.chmod(root_abs, 0o700)
     folder_name = f"{_slug_part(kind, 'agent', 16)}-{_slug_part(label, 'account', 24)}-{uuid.uuid4().hex[:8]}"
     account_dir = Path(os.path.abspath(root_abs / folder_name))
-    if ":" in str(account_dir) or ":" in str(account_dir.resolve()):
+    if _has_illegal_colon(str(account_dir)) or _has_illegal_colon(str(account_dir.resolve())):
         raise ValueError("Account directory can’t contain colons.")
     resolved_root = root_abs.resolve()
     resolved_dir = account_dir.resolve()
@@ -340,7 +388,7 @@ def account_env_for(kind: str, env_dir: str | Path) -> dict[str, str]:
     if mode is None:
         raise ValueError(f"Unsupported account kind: {kind}")
     folder = str(env_dir)
-    if not folder or ":" in folder:
+    if not folder or _has_illegal_colon(folder):
         raise ValueError("Account directory can’t contain colons.")
     if mode == "claude":
         return {"CLAUDE_CONFIG_DIR": folder}

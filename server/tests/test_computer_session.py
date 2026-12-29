@@ -284,7 +284,7 @@ async def test_nobody_has_to_switch_anything_on(begin: Any, stage: Stage) -> Non
     await session.answers("approve_session")
     assert await session.done() == "completed"
     first, second = model.requests[:2]
-    assert COMPUTER_TOOLS & set(first["tools"]) == {"list_apps", "app_look"} and PROMPT not in first["messages"][0]["content"]
+    assert COMPUTER_TOOLS & set(first["tools"]) == {"list_apps", "app_open", "app_look"} and PROMPT not in first["messages"][0]["content"]
     # This one can't see pictures.
     everything = COMPUTER_TOOLS - {"app_picture"}
     assert everything <= set(second["tools"]) and PROMPT in second["messages"][0]["content"]
@@ -852,6 +852,11 @@ def test_whether_it_is_possible_here(helper: Helper, stage: Stage) -> None:
     given = [(one["name"], one["is_given"], one["is_needed"]) for one in said["permissions"]]
     assert given == [("accessibility", True, True), ("screen", False, False)]
     assert (said["permissions"][1]["title"], said["permissions"][1]["text"]) == (title, text)
+    stage.play("permissions", screen=False)
+    starts_before = len(stage.asked("start"))
+    said = helper.asks("GET", "/api/computer?need=accessibility").json()
+    assert said["permissions"][1]["is_given"] is False and len(stage.asked("start")) == starts_before
+    assert helper.asks("GET", "/api/computer?need=camera").status_code == 422
     said = helper.asks("POST", "/api/computer/permissions", ask="screen").json()
     assert said["permissions"][1]["is_given"] is True and stage.asked("permissions")[-1]["ask"] == "screen"
     assert helper.asks("POST", "/api/computer/permissions", ask="camera").status_code == 422

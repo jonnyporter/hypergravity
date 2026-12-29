@@ -42,7 +42,8 @@ from tests.test_terminal_perms import _pair
 
 def prepare(project: Path) -> None:
     home = project.parent
-    assert Path.home() == home and home.name.startswith("hg-phone-")
+    resolved_home = home.resolve()
+    assert Path.home().resolve() == resolved_home and resolved_home.name.startswith("hg-phone-")
     for program in ("claude", "codex", "agy", "open"):
         put_stand_in(home / "programs" / program)
     if "accounts" in sys.argv:
@@ -71,7 +72,7 @@ def prepare(project: Path) -> None:
 
     async def reveal(command: str, flag: str, path: str) -> AsyncMock:
         assert (command, flag) == ("/usr/bin/open", "-R")
-        assert Path(path).is_relative_to(home)
+        assert Path(path).resolve().is_relative_to(resolved_home)
         return AsyncMock()
 
     for module in [tools_api, routes]:

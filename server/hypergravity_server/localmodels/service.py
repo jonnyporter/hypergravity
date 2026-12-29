@@ -120,14 +120,15 @@ class Installed:
 
     def for_library(self) -> Engines:
         macos = _needs_macos(self.mlx)
+        is_apple_silicon = sys.platform == "darwin" and platform.machine().lower() == "arm64"
         return Engines(
             llama="" if self.llama else "no_engine",
             mlx=(
-                "no_engine" if not self.mlx
+                "no_engine" if not self.mlx or not is_apple_silicon
                 else "needs_macos" if _numbers(platform.mac_ver()[0]) < _numbers(macos)
                 else ""
             ),
-            mlx_families=families.mlx_families(self.mlx) if self.mlx else frozenset(),
+            mlx_families=families.mlx_families(self.mlx) if self.mlx and is_apple_silicon else frozenset(),
             mlx_macos=macos,
         )
 
@@ -145,10 +146,11 @@ def _numbers(version: str) -> tuple[int, ...]:
 def installed() -> Installed:
     """Looks beside the helper's own Python, or where HYPERGRAVITY_ENGINES says."""
     folder = Path(os.environ.get("HYPERGRAVITY_ENGINES") or Path(sys.prefix) / "engines")
-    llama, mlx = folder / "llama-server", folder / "mlx"
-    return Installed(
-        llama if os.access(llama, os.X_OK) else None, mlx if mlx.is_dir() else None
-    )
+    llama_name = "llama-server.exe" if os.name == "nt" else "llama-server"
+    llama, mlx = folder / llama_name, folder / "mlx"
+    has_llama = llama.is_file() and (os.name == "nt" or os.access(llama, os.X_OK))
+    has_mlx = sys.platform == "darwin" and platform.machine().lower() == "arm64" and mlx.is_dir()
+    return Installed(llama if has_llama else None, mlx if has_mlx else None)
 
 
 def models_for(config: ServerConfig) -> LMStudioClient:
@@ -574,7 +576,11 @@ class LocalModels(LMStudioClient):
     async def _room(self) -> fit.Room:
         """What a model could have if the one that is loaded now went away."""
         async with self._measuring:
-            given_back = self._loaded.engine.memory_bytes() if self._loaded else 0
+            given_back = 0
+            if self._loaded is not None:
+                given_back = self._loaded.engine.memory_bytes()
+                if given_back <= 0:
+                    given_back = fit.needed(self._loaded.entry.found, self._loaded.engine.context_length)
             return await finish(asyncio.to_thread(fit.room_now, given_back))
 
     async def _load_unlocked(
@@ -809,8 +815,9 @@ class LocalModels(LMStudioClient):
                 logger.exception("The loaded model could not be looked after")
 
     async def unload_if_unused(self) -> None:
-        """Also when macOS is about to run out of memory and nobody works with the model."""
-        self._short_of_memory = self._short_of_memory + 1 if fit.is_memory_critical() else 0
+        """Also when the OS is about to run out of memory and nobody works with the model."""
+        is_critical = await asyncio.to_thread(fit.is_memory_critical)
+        self._short_of_memory = self._short_of_memory + 1 if is_critical else 0
 
         def why() -> str:
             loaded = self._loaded
@@ -1100,8 +1107,10 @@ class LocalModels(LMStudioClient):
                 why = str(exc)
             if not loaded.engine.alive:
                 await finish(loaded.engine.stop())
-                self._loaded = None
-                self._went = {"model_id": entry.id, "display_name": entry.title, "line": why}
+                async with self._measuring:
+                    if self._loaded is loaded:
+                        self._loaded = None
+                        self._went = {"model_id": entry.id, "display_name": entry.title, "line": why}
 
         def end(task: asyncio.Task[None]) -> None:
             loaded.doing = loaded.session = None
@@ -1284,8 +1293,10 @@ class LocalModels(LMStudioClient):
 
 
 def _now() -> float:
-    """Seconds. They also pass while the Mac sleeps, which those of `time.monotonic` do not."""
-    return time.clock_gettime(time.CLOCK_MONOTONIC)
+    """Monotonic seconds, preferring CLOCK_MONOTONIC where available."""
+    if hasattr(time, "clock_gettime") and hasattr(time, "CLOCK_MONOTONIC"):
+        return time.clock_gettime(time.CLOCK_MONOTONIC)
+    return time.monotonic()
 
 
 def _their_name(entry: Entry | None, name: str) -> str:

@@ -224,7 +224,7 @@ extension LandedWorkService {
         if hasLanded {
             try await survey.prepare(target: target.commit, name: target.name, emptyTree: emptyTree)
             stretches += try await landed(
-                before: isContained ? nil : fork, point: point, range: range, branch: worktree.branch, moments: moments, survey: survey, git: git
+                before: isContained ? nil : fork, point: point, range: range, branch: worktree.branch, moments: moments, survey: &survey, git: git
             )
         }
         if hasTakenIn, let start = range.start { stretches = try await withHeld(stretches, since: start, moments: moments, target: target.commit.oid, git: git) }
@@ -339,7 +339,7 @@ extension LandedWorkService {
     /// The parts of the work that the target contains, the newest first. What the folder had taken in in between, by a merge
     /// or a rebase, is the work of others. Without a start, only merged stretches off the target line are followed.
     private func landed(
-        before fork: String?, point: String, range: WorkRange, branch: String?, moments: [Moment], survey: LandedSurvey, git: GitReader
+        before fork: String?, point: String, range: WorkRange, branch: String?, moments: [Moment], survey: inout LandedSurvey, git: GitReader
     ) async throws -> [FolderFacts.Stretch] {
         let start = range.start
         var result: [FolderFacts.Stretch] = [], current = point

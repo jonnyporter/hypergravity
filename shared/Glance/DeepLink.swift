@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Single parser for all `hypergravity://` links (and legacy `museremote://pair`).
+/// Single parser for all `hypergravity://` links.
 ///
 /// Kept `Foundation`-only (plus `Darwin` for symlink resolution) so apps and extensions can share
 /// the same validation rules. Named `GlanceDeepLink` because `shared/Networking/PushCalls.swift`
@@ -9,7 +9,6 @@ import Foundation
 /// `ios/Hypergravity/App/HypergravityApp.swift`.
 enum GlanceDeepLink: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     static let scheme = "hypergravity"
-    static let legacyPairScheme = "museremote"
     static let maxProjectLength = 4_096
     static let maxPromptLength = 8_000
     static let maxFromLength = 40
@@ -176,10 +175,6 @@ enum GlanceDeepLink: Equatable, Sendable, CustomStringConvertible, CustomDebugSt
             return nil
         }
 
-        if rawScheme == legacyPairScheme {
-            guard host == "pair" else { return nil }
-            return parsePair(components: components, originalURL: originalURL)
-        }
         guard rawScheme == scheme else { return nil }
 
         switch host {

@@ -22,6 +22,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
+from . import __version__
 from .files.env import is_risky
 from .lifecycle import CommandRegistry
 from .tools import MAX_OUTPUT_CHARS, _terminate_process_group, truncate_output, without_secrets
@@ -761,7 +762,7 @@ class StdioMcpClient:
                 {
                     "protocolVersion": MCP_PROTOCOL_VERSION,
                     "capabilities": {},
-                    "clientInfo": {"name": "hypergravity", "version": "2.0.0"},
+                    "clientInfo": {"name": "hypergravity", "version": __version__},
                 },
                 timeout=INIT_LIST_TIMEOUT_SECONDS,
             )
@@ -851,7 +852,7 @@ class StdioMcpClient:
             if proc.stdin is not None and not proc.stdin.is_closing():
                 proc.stdin.close()
             await _terminate_process_group(proc.pid, proc)
-            CommandRegistry.shared().finished(proc.pid)
+            await asyncio.to_thread(CommandRegistry.shared().finished, proc.pid)
         reply_tasks = list(self._reply_tasks)
         self._reply_tasks.clear()
         for task in (*reply_tasks, reader, stderr_task):
@@ -997,7 +998,7 @@ class StdioMcpClient:
                 with suppress(OSError):
                     await _terminate_process_group(proc.pid, proc)
                 if self._proc is proc:
-                    CommandRegistry.shared().finished(proc.pid)
+                    await asyncio.to_thread(CommandRegistry.shared().finished, proc.pid)
                     self._proc = None
                     self.process_info = None
                     if not self._manually_stopped and not self._idle_stopped:
@@ -1164,7 +1165,7 @@ class HttpMcpClient:
                     {
                         "protocolVersion": MCP_PROTOCOL_VERSION,
                         "capabilities": {},
-                        "clientInfo": {"name": "hypergravity", "version": "2.0.0"},
+                        "clientInfo": {"name": "hypergravity", "version": __version__},
                     },
                     timeout=INIT_LIST_TIMEOUT_SECONDS,
                 )

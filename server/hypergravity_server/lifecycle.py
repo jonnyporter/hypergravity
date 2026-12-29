@@ -9,10 +9,9 @@ first one was started by the app or in Terminal.
 from __future__ import annotations
 
 import errno
-import fcntl
+import ipaddress
 import json
 import os
-import resource
 import signal
 import socket
 import subprocess
@@ -23,6 +22,21 @@ from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:  # POSIX
+    msvcrt = None  # type: ignore[assignment]
+
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None  # type: ignore[assignment]
 
 from . import __version__
 
@@ -65,13 +79,14 @@ class InstanceLock:
 
     def acquire(self, *, port: int, server_id: str, started_by: str) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(self.path, flags, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _lock_file_nonblocking(fd)
         except OSError as exc:
             info = _read_json(fd)
             os.close(fd)
-            if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
+            if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
                 raise AlreadyRunningError(info) from exc
             raise
         payload = {
@@ -81,8 +96,13 @@ class InstanceLock:
             "started_by": started_by,
             "version": __version__,
         }
+        encoded = json.dumps(payload).encode("utf-8")
         os.ftruncate(fd, 0)
-        os.pwrite(fd, json.dumps(payload).encode("utf-8"), 0)
+        if hasattr(os, "pwrite"):
+            os.pwrite(fd, encoded, 0)
+        else:
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, encoded)
         self._fd = fd
 
     def release(self) -> None:
@@ -92,35 +112,119 @@ class InstanceLock:
             os.ftruncate(self._fd, 0)
         except OSError:
             pass
+        if msvcrt is not None and fcntl is None:
+            with suppress(OSError):
+                os.lseek(self._fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
+                msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
         os.close(self._fd)
         self._fd = None
 
 
+_WIN_LOCK_OFFSET = 0x7FFF0000
+
+
+def _lock_file_nonblocking(fd: int) -> None:
+    if fcntl is not None:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return
+    if msvcrt is not None:
+        # Lock a high sentinel byte instead of byte 0 so other processes can still read the JSON payload.
+        os.lseek(fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        os.lseek(fd, 0, os.SEEK_SET)
+
+
 def _read_json(fd: int) -> dict[str, Any]:
     try:
-        parsed = json.loads(os.pread(fd, 4096, 0) or b"{}")
+        if hasattr(os, "pread"):
+            raw = os.pread(fd, 4096, 0)
+        else:
+            os.lseek(fd, 0, os.SEEK_SET)
+            raw = os.read(fd, 4096)
+        parsed = json.loads(raw or b"{}")
     except (OSError, ValueError):
         return {}
     return parsed if isinstance(parsed, dict) else {}
 
 
-def open_listening_socket(host: str, port: int) -> socket.socket:
+def _non_loopback_bind_hosts() -> list[str]:
+    """Concrete local interface IPv4 addresses for platforms where 0.0.0.0 conflicts with 127.0.0.1."""
+    hosts: list[str] = []
+
+    def add(candidate: str) -> None:
+        try:
+            addr = ipaddress.IPv4Address(candidate)
+        except ValueError:
+            return
+        if not addr.is_loopback and not addr.is_unspecified and candidate not in hosts:
+            hosts.append(candidate)
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("8.8.8.8", 80))
+            add(probe.getsockname()[0])
+    except OSError:
+        pass
+
+    try:
+        from .config import get_tailscale_ip
+
+        if ts_ip := get_tailscale_ip(use_cache=False):
+            add(ts_ip)
+    except Exception:
+        pass
+
+    if sys.platform.startswith("linux"):
+        try:
+            proc = subprocess.run(
+                ["ip", "-4", "-o", "addr", "show"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+            if proc.returncode == 0:
+                for line in proc.stdout.splitlines():
+                    parts = line.split()
+                    if "inet" in parts:
+                        idx = parts.index("inet")
+                        if idx + 1 < len(parts):
+                            add(parts[idx + 1].split("/", 1)[0])
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_STREAM):
+            add(str(info[4][0]))
+    except OSError:
+        pass
+
+    return hosts
+
+
+def open_listening_socket(host: str, port: int, *, check_loopback: bool = True) -> socket.socket:
     """Bind the port before anything else starts, so a taken port is a clear answer.
 
     A listener on the loopback address does not stop macOS from binding 0.0.0.0 as well, and
     the app would then talk to the wrong program. So loopback is asked first.
     """
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-            raise PortInUseError(port)
-    except PortInUseError:
-        raise
-    except OSError:
-        pass
+    if check_loopback:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                raise PortInUseError(port)
+        except PortInUseError:
+            raise
+        except OSError:
+            pass
 
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     sock = socket.socket(family, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if os.name == "nt":
+        # On Windows, SO_REUSEADDR allows ambiguous dual-binds and port hijacking; use exclusive bind.
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         sock.bind((host, port))
     except OSError as exc:
@@ -132,21 +236,56 @@ def open_listening_socket(host: str, port: int) -> socket.socket:
     return sock
 
 
-def open_listening_sockets(host: str, port: int) -> tuple[socket.socket, socket.socket | None]:
-    """One for programs on this Mac, and one for the network with the same number, where only the
-    channel for phones answers. There is no second one when `host` is this Mac itself."""
+def open_listening_sockets(
+    host: str, port: int
+) -> tuple[socket.socket, socket.socket | list[socket.socket] | None]:
+    """One socket for local programs on 127.0.0.1, and network socket(s) for paired devices."""
     local = open_listening_socket("127.0.0.1", port)
     if host in ("127.0.0.1", "::1", "localhost"):
         return local, None
     try:
-        return local, open_listening_socket(host, port)
+        if os.name == "nt" and host in ("0.0.0.0", "::", ""):
+            hosts = _non_loopback_bind_hosts()
+            if not hosts:
+                return local, None
+            bound: list[socket.socket] = []
+            for concrete in hosts:
+                try:
+                    bound.append(open_listening_socket(concrete, port, check_loopback=False))
+                except OSError:
+                    continue
+            if bound:
+                return local, bound[0] if len(bound) == 1 else bound
+            return local, None
+        # Loopback was just checked and bound above; probing 127.0.0.1 again hits the
+        # unbound-for-listen local socket on macOS and stalls for the full 500ms timeout.
+        try:
+            return local, open_listening_socket(host, port, check_loopback=False)
+        except PortInUseError:
+            if sys.platform != "darwin" and host in ("0.0.0.0", "::", ""):
+                # Linux forbids binding 0.0.0.0 on the same port as an existing 127.0.0.1 socket.
+                hosts = _non_loopback_bind_hosts()
+                if not hosts:
+                    return local, None
+                bound = []
+                for concrete in hosts:
+                    try:
+                        bound.append(open_listening_socket(concrete, port, check_loopback=False))
+                    except OSError:
+                        continue
+                if bound:
+                    return local, bound[0] if len(bound) == 1 else bound
+                return local, None
+            raise
     except BaseException:
         local.close()
         raise
 
 
 def allow_many_connections(count: int = 4096) -> None:
-    """What the Dock starts may only have 256 files open, and every connection is one."""
+    """Raise the open-file limit where supported (macOS Dock apps default to 256)."""
+    if resource is None:
+        return
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     if soft < count:
         with suppress(OSError, ValueError):
@@ -186,6 +325,8 @@ def exit_after(seconds: float, code: int = 0) -> threading.Timer:
 
 def _process_start(pid: int) -> str | None:
     """Start time of a process, to tell it from a later one with the same number."""
+    if os.name == "nt":
+        return None
     try:
         proc = subprocess.run(
             ["/bin/ps", "-o", "lstart=", "-p", str(pid)],
@@ -293,6 +434,10 @@ class CommandRegistry:
 
 
 def _kill_group(pid: int) -> None:
+    if not hasattr(os, "killpg"):
+        with suppress(OSError):
+            os.kill(pid, signal.SIGTERM)
+        return
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(pid, sig)

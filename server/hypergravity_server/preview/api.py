@@ -825,6 +825,7 @@ def register_preview_routes(
             project=keeper.project_of(session),
             session_id=session.id,
             blocked=_blocked_ports(request),
+            client=getattr(request.app.state, "preview_proxy_client", None),
         )
 
     @app.api_route(

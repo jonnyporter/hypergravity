@@ -11,6 +11,7 @@ import signal
 import socket
 import sys
 import threading
+from collections.abc import Sequence
 from contextlib import redirect_stdout, suppress
 from pathlib import Path
 from typing import BinaryIO
@@ -59,7 +60,7 @@ def _ensure_local_lm_studio_started(lm_studio_url: str) -> None:
     messages = {
         "remote": f"Using remote LM Studio at {lm_studio_url}. Skipping local startup.",
         "running": f"LM Studio is already running at {lm_studio_url}.",
-        "started": "Started LM Studio on this Mac.",
+        "started": "Started LM Studio on this computer.",
         "missing": "LM Studio CLI (lms) not found on PATH or at ~/.lmstudio/bin/lms.",
         "failed": "Couldn’t start LM Studio automatically. Start it manually if needed.",
     }
@@ -85,7 +86,7 @@ def resolve_effective_config(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="hypergravity-server",
-        description="Start Hypergravity on this Mac.",
+        description="Start Hypergravity on this computer.",
     )
     parser.add_argument(
         "--host",
@@ -301,7 +302,7 @@ def _app_secret(app_owned: bool) -> str | None:
 def _serve(
     cfg: ServerConfig,
     local: socket.socket,
-    network: socket.socket | None,
+    network: socket.socket | Sequence[socket.socket] | None,
     *,
     db_path: Path,
     args: argparse.Namespace,
@@ -343,10 +344,11 @@ def _serve(
 
     if args.app_owned:
         # A group of its own, so the app can end everything the helper started if it crashes.
-        try:
-            os.setpgid(0, 0)
-        except OSError:
-            pass
+        if hasattr(os, "setpgid"):
+            try:
+                os.setpgid(0, 0)
+            except OSError:
+                pass
 
         def _owner_gone() -> None:
             server.should_exit = True

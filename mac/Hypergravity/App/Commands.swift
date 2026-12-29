@@ -19,7 +19,7 @@ extension Desk {
         // While something is looked for, Return belongs to what was found.
         if current?.finding != nil || current?.isSearching == true {
             switch command {
-            case .send, .steerNow, .stop, .approve, .reject, .dictate, .readAloud: return false
+            case .send, .steerNow, .stop, .approve, .reject, .dictate, .readAloud, .copyLastAnswer: return false
             default: break
             }
         }
@@ -68,7 +68,7 @@ extension Desk {
         }
         if current?.finding != nil {
             switch command {
-            case .send, .steerNow, .stop, .approve, .reject, .dictate, .readAloud:
+            case .send, .steerNow, .stop, .approve, .reject, .dictate, .readAloud, .copyLastAnswer:
                 return false
             default:
                 break
@@ -84,7 +84,7 @@ extension Desk {
         }
         if current?.finding != nil || (!fromSearch && current?.isSearching == true) {
             switch command {
-            case .send, .steerNow, .stop, .approve, .reject, .dictate, .readAloud:
+            case .send, .steerNow, .stop, .approve, .reject, .dictate, .readAloud, .copyLastAnswer:
                 return Copy.CommandReason.closeTheOpenSearchPanelFirst // words: draft
             default:
                 break
@@ -142,7 +142,12 @@ extension Desk {
         case .archive:
             if !app.supportsOrganization { return Copy.CommandReason.updateHypergravityOnYourMac } // words: draft
             return session == nil ? Copy.CommandReason.openASessionFirst : Copy.CommandReason.waitUntilThisSessionStops // words: draft
-        case .rename, .delete, .showInFinder, .openTerminal, .terminal, .preview, .changes, .files, .env, .plan:
+        case .copyLastAnswer:
+            if current?.place == .start || session == nil {
+                return Copy.CommandReason.openASessionFirst // words: draft
+            }
+            return Copy.Speaking.nothingToRead
+        case .rename, .delete, .showInFinder, .openTerminal, .terminal, .preview, .changes, .files, .env, .plan, .agreed, .request, .agents:
             return Copy.CommandReason.openASessionFirst // words: draft
         case .checks:
             return Copy.CommandReason.noChecksForThisSession // words: draft
@@ -194,7 +199,10 @@ extension Desk {
         case .archive:
             guard let session, app.supportsOrganization else { return false }
             return session.isArchived || ListRowActions.canArchive(session)
-        case .rename, .delete, .showInFinder, .openTerminal, .terminal, .preview, .changes, .files, .env: return session != nil
+        case .copyLastAnswer:
+            guard let conversation else { return false }
+            return VoiceControlsModel.lastAssistantAnswer(in: conversation.socket.messages) != nil
+        case .rename, .delete, .showInFinder, .openTerminal, .terminal, .preview, .changes, .files, .env, .agreed, .request, .agents: return session != nil
         case .checks: return standing?.work?.checks != nil || standing?.work?.proof?.hasProof == true || current?.side == .checks
         case .plan: return session != nil
         case .copyDiff: return conversation?.changes?.files.isEmpty == false
@@ -221,6 +229,8 @@ extension Desk {
         case .preview: return toggle(isOpen(.preview))
         case .checks: return toggle(isOpen(.checks))
         case .plan: return toggle(isOpen(.plan))
+        case .request: return toggle(isOpen(.request))
+        case .agents: return toggle(isOpen(.agents))
         case .files: return toggle(isOpen(.files))
         case .env: return toggle(isOpen(.env))
         default: return command.title
@@ -253,6 +263,11 @@ extension Desk {
                       let text = VoiceControlsModel.lastAssistantAnswer(in: conversation.socket.messages) {
                 _ = MacSpeechPlayback.shared.toggleAnswer(text, sessionID: session.id)
             }
+        case .copyLastAnswer:
+            if let conversation,
+               let text = VoiceControlsModel.lastAssistantAnswer(in: conversation.socket.messages) {
+                Clipboard.copy(text)
+            }
         case .nextWaiting: if let next = app.groups.nextWaiting(after: current?.sessionID) { show(next.id) }
         case .previousSession: if let target = adjacentSession(offset: -1) { show(target.id) }
         case .nextSession: if let target = adjacentSession(offset: 1) { show(target.id) }
@@ -266,6 +281,9 @@ extension Desk {
         case .preview: current?.toggle(.preview)
         case .checks: current?.toggle(.checks)
         case .plan: current?.toggle(.plan)
+        case .agreed: current?.toggleAgreed()
+        case .request: current?.toggle(.request)
+        case .agents: current?.toggle(.agents)
         case .files: current?.toggle(.files)
         case .env: current?.toggle(.env)
         case .pin: if let session { app.setPinned(session.id, !session.pinned) }

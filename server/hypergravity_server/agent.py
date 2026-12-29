@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
@@ -47,6 +48,7 @@ from .agents.turn import (
 )
 from .computer import spoken
 from .computer.local import FirstLook, do_in_apps, pictures_for
+from .computer import reflex as computer_reflex
 from .computer.record import Timeline, arrival
 from .computer.tools import COMPUTER_TOOLS, LIVE, LOCAL_LIVE, definitions as app_definitions
 from .db import Database, utc_now
@@ -465,6 +467,16 @@ class ResolveOutcome:
         return self.status == "ok"
 
 
+def _host_os_label() -> str:
+    if sys.platform == "darwin":
+        return "macOS"
+    if sys.platform == "win32":
+        return "Windows"
+    if sys.platform.startswith("linux"):
+        return "Linux"
+    return "desktop"
+
+
 def build_system_prompt(session: SessionSummary) -> str:
     """For LM Studio. What our own engines get is in `conversation.py`."""
     strength = REASONING_STRENGTH_MAP.get(
@@ -473,7 +485,7 @@ def build_system_prompt(session: SessionSummary) -> str:
     mode_note = MODE_INSTRUCTIONS.get(session.agent_mode, MODE_INSTRUCTIONS["agent"])
     return (
         f"Reasoning strength: {strength}.\n\n"
-        "You are Hypergravity, a local-first agentic coding and macOS workspace assistant.\n"
+        f"You are Hypergravity, a local-first agentic coding and {_host_os_label()} workspace assistant.\n"
         f"Active workspace directory: {session.workspace_path}\n"
         f"{mode_note}\n\n"
         "Guidelines:\n"
@@ -581,7 +593,8 @@ class _Subscriber:
         self.ws = ws
         self.locale = i18n.CURRENT_LOCALE.get()
         self.on_dead = on_dead
-        self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=maxsize)
+        self.use_text = isinstance(ws, WebSocket)
+        self.queue: asyncio.Queue[dict[str, Any] | str] = asyncio.Queue(maxsize=maxsize)
         self.closed = False
         self._task: asyncio.Task[None] = asyncio.create_task(
             self._pump(), name=f"hg-ws-pump-{session_id}"
@@ -592,8 +605,13 @@ class _Subscriber:
             while not self.closed:
                 event = await self.queue.get()
                 try:
+                    send = (
+                        self.ws.send_text(event)
+                        if isinstance(event, str)
+                        else self.ws.send_json(event)
+                    )
                     await asyncio.wait_for(
-                        self.ws.send_json(event),
+                        send,
                         timeout=SUBSCRIBER_SEND_TIMEOUT_SECONDS,
                     )
                 except Exception:
@@ -607,11 +625,16 @@ class _Subscriber:
         except asyncio.CancelledError:
             return
 
-    def enqueue(self, event: dict[str, Any]) -> bool:
+    def enqueue(self, event: dict[str, Any], *, text: str | None = None) -> bool:
         if self.closed:
             return False
+        payload: dict[str, Any] | str = (
+            (text if text is not None else json.dumps(event, separators=(",", ":"), ensure_ascii=False))
+            if self.use_text
+            else event
+        )
         try:
-            self.queue.put_nowait(event)
+            self.queue.put_nowait(payload)
             return True
         except asyncio.QueueFull:
             self.closed = True
@@ -658,6 +681,21 @@ class SessionBroadcaster:
             event = {"type": "work_updated", "work": work}
             sub.enqueue(event if self.nets is None else self.nets.out_of(session_id, event))
 
+    async def send_to(self, session_id: str, ws: WebSocket, event: dict[str, Any]) -> None:
+        """Scrubs and enqueues a unicast event on one subscriber's pump to avoid concurrent sends."""
+        sub = self._subscribers.get(session_id, {}).get(ws)
+        if sub is None:
+            return
+        scrubbed = event if self.nets is None else self.nets.out_of(session_id, event)
+        if not sub.enqueue(scrubbed):
+            self.disconnect(session_id, ws)
+            try:
+                await ws.close(code=1013)
+            except Exception:
+                pass
+            return
+        await asyncio.sleep(0)
+
     def disconnect(self, session_id: str, ws: WebSocket) -> None:
         subs = self._subscribers.get(session_id)
         if not subs:
@@ -690,9 +728,26 @@ class SessionBroadcaster:
         subs = list(self._subscribers.get(session_id, {}).values())
         if not subs:
             return
+        serialized_default: str | None = None
+        serialized_variants: dict[str, str] = {}
         dead: list[WebSocket] = []
         for sub in subs:
-            if not sub.enqueue(variants.get(sub.locale, event) if variants else event):
+            payload = variants.get(sub.locale, event) if variants else event
+            text: str | None = None
+            if sub.use_text:
+                if variants and sub.locale in variants:
+                    text = serialized_variants.get(sub.locale)
+                    if text is None:
+                        text = serialized_variants[sub.locale] = json.dumps(
+                            payload, separators=(",", ":"), ensure_ascii=False
+                        )
+                else:
+                    if serialized_default is None:
+                        serialized_default = json.dumps(
+                            event, separators=(",", ":"), ensure_ascii=False
+                        )
+                    text = serialized_default
+            if not sub.enqueue(payload, text=text):
                 dead.append(sub.ws)
         for ws in dead:
             self.disconnect(session_id, ws)
@@ -1129,9 +1184,18 @@ class _SessionRuntime:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     saving_steers: dict[str, QueuedSteer] = field(default_factory=dict)
     steers_saved: asyncio.Condition = field(init=False)
+    run_idle: asyncio.Event = field(default_factory=asyncio.Event)
+    settings_changed: asyncio.Event = field(default_factory=asyncio.Event)
 
     def __post_init__(self) -> None:
         self.steers_saved = asyncio.Condition(self.lock)
+        self.run_idle.set()
+
+    def sync_idle(self) -> None:
+        if self.active_run_id is None and (self.active_task is None or self.active_task.done()):
+            self.run_idle.set()
+        else:
+            self.run_idle.clear()
 
     active_run_id: str | None = None
     widget_run: str | None = None
@@ -1643,6 +1707,7 @@ class AgentRunner:
                 self._clear_run_audio(session_id, run_id=run_id)
                 rt.active_run_id = None
                 rt.active_task = None
+                rt.sync_idle()
             if rt.stopping_run_id == run_id:
                 rt.stopping_run_id = None
             rt.active_state = "idle"
@@ -1757,6 +1822,29 @@ class AgentRunner:
         if rt.active_run_id is not None:
             return True
         return rt.active_task is not None and not rt.active_task.done()
+
+    async def wait_run_finished(self, session_id: str) -> None:
+        """Waits until any active run for `session_id` has completed."""
+        while self.is_running(session_id):
+            rt = self._runtimes.get(session_id)
+            if rt is None:
+                return
+            task = rt.active_task
+            if task is not None and not task.done():
+                await asyncio.wait({task})
+                continue
+            if not self.is_running(session_id):
+                return
+            await rt.run_idle.wait()
+
+    def settings_event(self, session_id: str) -> asyncio.Event:
+        """Returns the per-session event signalled when session settings change."""
+        return self._rt(session_id).settings_changed
+
+    def notify_settings_changed(self, session_id: str) -> None:
+        """Wakes drivers following live session mode or settings updates."""
+        if rt := self._runtimes.get(session_id):
+            rt.settings_changed.set()
 
     def get_runtime_status(self, session_id: str) -> tuple[bool, str]:
         rt = self._runtimes.get(session_id)
@@ -1951,6 +2039,7 @@ class AgentRunner:
 
     async def mode_changed(self, session: SessionSummary, *, only: str | None = None) -> None:
         """Only outstanding tool permissions can be answered by changing the mode."""
+        self.notify_settings_changed(session.id)
         if session.agent_mode != "auto":
             return
         rt = self._rt(session.id)
@@ -2013,6 +2102,9 @@ class AgentRunner:
         model_or_agent_changed: bool = False,
     ) -> None:
         """Invalidate pending approvals when session mode becomes read-only, workspace changes, or sandbox policy changes."""
+        self.notify_settings_changed(session_id)
+        if self.early.pending(session_id):
+            await self.early.discard(session_id)
         if model_or_agent_changed:
             rt = self._rt(session_id)
             async with rt.lock:
@@ -2235,6 +2327,7 @@ class AgentRunner:
                 rt.active_task = None
                 rt.active_state = "idle"
                 rt.active_started_at = None
+                rt.sync_idle()
         end_task = self._spawn_end_run(session_id, run, active_run_id, usage)
         last_run = run.model_dump() if run is not None else None
         if outcome == "error" and detail:
@@ -2369,6 +2462,7 @@ class AgentRunner:
             if rt.active_run_id == target_run_id:
                 rt.active_run_id = None
                 rt.active_task = None
+                rt.sync_idle()
             rt.stopping_run_id = None
             rt.active_state = "idle"
             rt.active_started_at = None
@@ -4254,6 +4348,7 @@ class AgentRunner:
                 rt.following_audio.pop(queued.id, None)
             rt.worker = selected
             rt.active_run_id = run_id
+            rt.sync_idle()
             rt.active_state = "thinking"
             started_at = utc_now()
             rt.active_started_at = started_at
@@ -4282,6 +4377,7 @@ class AgentRunner:
                         rt.active_run_id = None
                         rt.active_state = "idle"
                         rt.active_started_at = None
+                        rt.sync_idle()
                 message = (
                     "Session not found."
                     if session is None
@@ -4303,6 +4399,7 @@ class AgentRunner:
                             rt.active_run_id = None
                             rt.active_state = "idle"
                             rt.active_started_at = None
+                            rt.sync_idle()
                     await self.broadcaster.broadcast(
                         session_id,
                         {"type": "error", "message": app_words.AUDIO_UNSUPPORTED},
@@ -4315,6 +4412,7 @@ class AgentRunner:
                         rt.active_run_id = None
                         rt.active_state = "idle"
                         rt.active_started_at = None
+                        rt.sync_idle()
                 await self.broadcaster.broadcast(
                     session_id, {"type": "error", "message": "Session not found."}
                 )
@@ -4358,6 +4456,7 @@ class AgentRunner:
                             rt.active_run_id = None
                             rt.active_state = "idle"
                             rt.active_started_at = None
+                            rt.sync_idle()
                     return
                 if fresh_values is not None:
                     attach_comments = True
@@ -4435,6 +4534,7 @@ class AgentRunner:
                         rt.active_run_id = None
                         rt.active_state = "idle"
                         rt.active_started_at = None
+                        rt.sync_idle()
                 return
             committed = True
             user_msg = saved
@@ -4495,6 +4595,7 @@ class AgentRunner:
                         name=f"hypergravity-agent-{session_id}",
                     )
                     rt.active_task = task
+                    rt.sync_idle()
                     task.add_done_callback(
                         lambda t, sid=session_id, rid=run_id: self._cleanup_task(sid, rid, t)
                     )
@@ -4523,6 +4624,7 @@ class AgentRunner:
                     rt.active_task = None
                     rt.active_state = "idle"
                     rt.active_started_at = None
+                    rt.sync_idle()
             raise
         finally:
             if queued:
@@ -4538,6 +4640,7 @@ class AgentRunner:
             rt.active_run_id = None
             rt.active_state = "idle"
             rt.active_started_at = None
+            rt.sync_idle()
         await self._report_disk_error(session_id)
         await self._set_status_and_broadcast(session_id, "idle", "")
 
@@ -4570,6 +4673,7 @@ class AgentRunner:
             rt.active_run_id = None
             rt.active_state = "idle"
             rt.active_started_at = None
+        rt.sync_idle()
 
     def _clear_run_audio(
         self, session_id: str, *, steers: bool = False, run_id: str | None = None
@@ -5157,6 +5261,12 @@ class AgentRunner:
             if events_of is not None
             else self._events_of(session, write_out)  # type: ignore[arg-type]
         )
+        def _materialize() -> None:
+            if reasoning_chunks:
+                assistant_msg.reasoning_content = "".join(reasoning_chunks)
+            if content_chunks:
+                assistant_msg.content = "".join(content_chunks)
+
         try:
             async with aclosing(stream) as events:  # type: ignore[type-var]
                 async for event in events:
@@ -5180,7 +5290,6 @@ class AgentRunner:
                             reasoning_started_mono = time.monotonic()
                             await self._set_status_and_broadcast(session.id, "thinking", "Thinking")
                         reasoning_chunks.append(event.text)
-                        assistant_msg.reasoning_content = "".join(reasoning_chunks)
                         await self.broadcaster.broadcast(
                             session.id,
                             {
@@ -5206,7 +5315,6 @@ class AgentRunner:
                                 "Writing",
                             )
                         content_chunks.append(event.text)
-                        assistant_msg.content = "".join(content_chunks)
                         await self.broadcaster.broadcast(
                             session.id,
                             {
@@ -5218,10 +5326,13 @@ class AgentRunner:
                     elif event.kind == "tool_draft":
                         if reasoning_started_mono is not None and reasoning_ended_mono is None:
                             reasoning_ended_mono = time.monotonic()
+                        if draft is None:
+                            _materialize()
                         draft, draft_mono = event, time.monotonic()
                         await tell_draft(follower.feed(event.tool_name, event.text))
                     elif event.kind == "tool_calls":
                         await tell_draft(follower.rest())
+                        _materialize()
                         if (
                             event.tool_calls
                             and reasoning_started_mono is not None
@@ -5234,6 +5345,7 @@ class AgentRunner:
                     elif event.kind == "done":
                         finish_reason = event.finish_reason
         finally:
+            _materialize()
             teller.cancel()
             await asyncio.gather(teller, return_exceptions=True)
             if reasoning_started_mono is not None:
@@ -5494,6 +5606,7 @@ class AgentRunner:
                                 rt.active_task = None
                                 rt.active_state = "idle"
                                 rt.active_started_at = None
+                                rt.sync_idle()
                     if should_continue:
                         empty_replies = 0
                         continue
@@ -5739,6 +5852,7 @@ class AgentRunner:
                     rt.active_task = None
                     rt.active_state = "idle"
                     rt.active_started_at = None
+                    rt.sync_idle()
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "error", "message": detail},
@@ -5776,15 +5890,69 @@ class AgentRunner:
             audio_input=rt.following_audio.get(item.id),
         )
 
+    async def _try_slingshot_reflex(self, session: SessionSummary, run_id: str) -> bool:
+        """Executes pure instant Slingshot reflexes directly via Hands without starting an LLM."""
+        if (
+            self.computer is None
+            or session.id not in self.computer.live
+            or session.agent_mode in ("ask", "plan")
+        ):
+            return False
+        messages = await self.db.list_messages(session.id)
+        last = messages[-1] if messages else None
+        if (
+            last is None
+            or last.role != "user"
+            or last.image_data_urls
+            or last.audio_clips
+            or last.pins
+            or last.attachments
+            or last.asked is not None
+        ):
+            return False
+        result = await computer_reflex.try_instant(self.computer, session.id, last.content)
+        if result is None:
+            return False
+        rt = self._rt(session.id)
+        if rt.timeline is not None:
+            rt.timeline.mark("first")
+            rt.timeline.mark("last")
+            rt.timeline.mark("word")
+        reply = ChatMessage(
+            id=str(uuid.uuid4()),
+            session_id=session.id,
+            role="assistant",
+            content=result.reply,
+            agent_mode=session.agent_mode,
+            created_at=utc_now(),
+        )
+        saved = await self.db.add_message(reply)
+        if saved is not None:
+            await self.broadcaster.broadcast(
+                session.id, {"type": "message_created", "message": saved.model_dump()}
+            )
+        while True:
+            if await self.finish_run(session.id, run_id, "completed", None):
+                return True
+            if await self._drain_steers(session.id, run_id=run_id):
+                return False
+            async with rt.lock:
+                if rt.active_run_id != run_id or rt.stopping_run_id == run_id:
+                    return True
+
     async def _run_in_english(self, session_id: str, run_id: str) -> None:
         rt = self._rt(session_id)
         session: SessionSummary | None = None
         resume = None
+        reflex_handled = False
         try:
             session = await self.db.get_session(session_id)
             if session is None:
                 return
             session = session.for_turn(rt.worker)
+            if await self._try_slingshot_reflex(session, run_id):
+                reflex_handled = True
+                return
             if (initial_disk := await self._start_guard(session, run_id)) is not None:
                 await self.trip_guard(session_id, run_id, initial_disk, cancel_run=False)
                 await self._finalize_guard_stop(session_id, run_id, session)
@@ -5823,6 +5991,7 @@ class AgentRunner:
                     rt.active_task = None
                     rt.active_state = "idle"
                     rt.active_started_at = None
+                    rt.sync_idle()
             await self.broadcaster.broadcast(
                 session_id,
                 {"type": "error", "message": detail},
@@ -5838,7 +6007,7 @@ class AgentRunner:
                 },
             )
         finally:
-            if self.early.pending(session_id):
+            if not reflex_handled and self.early.pending(session_id):
                 await self.early.discard(session_id)
             await self._stop_guard(session_id, run_id)
             if resume and session:
@@ -6500,6 +6669,7 @@ class AgentRunner:
             rt.active_detail = ""
             rt.active_state = "running_tool"
             rt.active_started_at = utc_now()
+            rt.sync_idle()
         try:
             await asyncio.shield(task)
             return call
@@ -6521,6 +6691,7 @@ class AgentRunner:
         finally:
             if rt.active_task is task:
                 rt.active_task = None
+                rt.sync_idle()
                 await self._set_status_and_broadcast(sid, "idle", "")
 
     async def _execute_single_tool_call(

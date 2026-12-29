@@ -54,6 +54,10 @@ public struct WindowState: Codable, Sendable, Equatable {
     /// Things that were left out because there were too many.
     public var more: Int
     public var focused: Int?
+    /// The thing under the person's pointer in this window, if any. Never counted in `mark`.
+    public var hovered: Int? = nil
+    /// Where the person's pointer sits inside this window, in window-relative points. Never counted in `mark`.
+    public var pointer: [Int]? = nil
     /// What Return would press, and what Escape would press.
     public var `default`: Int?
     public var cancel: Int?
@@ -105,11 +109,13 @@ public struct WindowState: Codable, Sendable, Equatable {
         "FR", "BTC", "ETH",
     ]
 
-    /// Whether everything is as in the other look, besides what never rests.
+    /// Whether everything is as in the other look, besides what never rests and where the pointer happens to sit.
     func isLike(_ other: WindowState, besides restless: Set<Int>) -> Bool {
         func calm(_ state: WindowState) -> WindowState {
             var state = state
-            state.mark = ""
+            if !restless.isEmpty { state.mark = "" }
+            state.hovered = nil
+            state.pointer = nil
             for index in state.things.indices where restless.contains(state.things[index].n) {
                 state.things[index].name = ""
                 state.things[index].value = nil
@@ -118,7 +124,7 @@ public struct WindowState: Codable, Sendable, Equatable {
             }
             return state
         }
-        return self == other || !restless.isEmpty && calm(self) == calm(other)
+        return self == other || calm(self) == calm(other)
     }
 }
 

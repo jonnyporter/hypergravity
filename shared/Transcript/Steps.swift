@@ -746,7 +746,7 @@ struct StepList: View {
                     if !agentSteps.isEmpty {
                         Button {
                             if let openAgentsPanel {
-                                openAgentsPanel(agentSteps.first?.tools.first?.id)
+                                openAgentsPanel(agentSteps.first?.tools.first(where: { $0.name == "helper" })?.id)
                             } else {
                                 showsAll = true
                             }

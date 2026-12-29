@@ -42,3 +42,10 @@ relay/.wrangler/
 
 # Finished films and sounds stay on the Mac
 exports/
+
+# Private strategy and review notes (never publish to public remotes)
+docs/plan/launch-and-socials.md
+docs/plan/open-source-and-strategy.md
+docs/plan/slingshot-cross-app-film.md
+docs/plan/slingshot-video-audio.md
+docs/reviews/2026-12-27-tips-and-provider-sign-in.md

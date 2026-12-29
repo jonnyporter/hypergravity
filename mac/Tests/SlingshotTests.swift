@@ -483,6 +483,168 @@ final class SlingshotTests: XCTestCase {
         XCTAssertTrue(keys.press(at: 2.4, control: false))
         XCTAssertTrue(keys.press(at: 8, control: true))
     }
+
+    func testReturningFromSystemSettingsRecoversMicrophone() async throws {
+        let mic = TestMicrophone()
+        mic.error = .microphoneDenied
+        let sling = try make(mic, Helper(), listen: true)
+        defer { sling.stop() }
+        for _ in 0..<100 where sling.ear.error == nil { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(sling.ear.error, .microphoneDenied)
+        XCTAssertFalse(mic.isListening)
+
+        mic.error = nil
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        for _ in 0..<100 where !mic.isListening { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(mic.isListening)
+        XCTAssertNil(sling.ear.error)
+    }
+
+    func testLookUntilReadyWaitsBeforeStartingMicClearsPollingErrorAndOpensSettingsOnFirstAllow() async throws {
+        let port = 19541
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SlingshotStubURLProtocol.self]
+        let lock = NSLock()
+        var getCalls = 0
+        var askCalls = 0
+        let missingJSON = Data("""
+        {"is_there":true,"is_on":true,"asks":"each","text":"","permissions":[
+            {"name":"accessibility","is_given":false,"is_needed":true,"title":"Accessibility","text":"Needed"}
+        ]}
+        """.utf8)
+        let readyJSON = Data("""
+        {"is_there":true,"is_on":true,"asks":"each","text":"","permissions":[
+            {"name":"accessibility","is_given":true,"is_needed":true,"title":"Accessibility","text":"Needed"}
+        ]}
+        """.utf8)
+        SlingshotStubURLProtocol.register(port: port) { request in
+            lock.lock()
+            defer { lock.unlock() }
+            if request.url?.path == "/health" {
+                return (200, Data(#"{"status":"ok","app":"Hypergravity","hostname":"Test","version":"1.0"}"#.utf8))
+            }
+            if request.url?.path == "/api/computer" {
+                getCalls += 1
+                if getCalls == 1 { return (503, Data(#"{"detail":"The hands stopped by itself."}"#.utf8)) }
+                if getCalls == 2 { return (200, missingJSON) }
+                return (200, readyJSON)
+            }
+            if request.url?.path == "/api/computer/permissions" {
+                askCalls += 1
+                return (200, missingJSON)
+            }
+            return (404, Data(#"{"detail":"Not found"}"#.utf8))
+        }
+        defer { SlingshotStubURLProtocol.unregister(port: port) }
+
+        let preferences = Preferences(defaults: try TestDefaults.make(in: self))
+        preferences.listensSlingshot = true
+        let app = AppModel(preferences: preferences)
+        app.setClientForTesting(APIClient(
+            config: ConnectionConfig(macName: "Test", lanURL: "http://127.0.0.1:\(port)", token: "t"),
+            urlSessionConfiguration: config
+        ))
+        let mic = TestMicrophone()
+        var opened: [String] = []
+        let sling = Slingshot(app: app, input: mic, service: Helper(), openPermission: { opened.append($0) }, now: { mic.time })
+        defer { sling.stop() }
+
+        sling.begin(connected: true)
+        // Must wait for fetchComputerAbout() before starting mic while client != nil && about == nil.
+        XCTAssertEqual(mic.starts, 0)
+
+        // First poll fails with 503 and sets session.problem.
+        for _ in 0..<200 where sling.session.problem == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNotNil(sling.session.problem)
+        XCTAssertEqual(mic.starts, 0)
+
+        // Second poll succeeds with missing accessibility and clears the stale polling error.
+        for _ in 0..<200 where sling.about == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(sling.session.problem)
+        XCTAssertNotNil(sling.missing)
+        XCTAssertEqual(mic.starts, 0)
+
+        // Very first click on Allow asks macOS and immediately opens System Settings if still !isGiven.
+        let perm = try XCTUnwrap(sling.missing)
+        sling.allow(perm)
+        for _ in 0..<200 where opened.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(opened, ["accessibility"])
+        lock.lock()
+        let askedCount = askCalls
+        lock.unlock()
+        XCTAssertEqual(askedCount, 1)
+
+        // Third poll returns ready and starts the microphone.
+        for _ in 0..<200 where !mic.isListening { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(sling.ready)
+        XCTAssertNil(sling.session.problem)
+        XCTAssertTrue(mic.isListening)
+    }
+
+    func testThinkingLineAndLiveStatusBarReflectActiveWork() async throws {
+        let reasoningMessage = ChatMessage(
+            id: "r1", sessionID: "room", role: .assistant, content: "",
+            reasoningContent: "<plan>\nFirst check the window.\n**Adjusting** `exposure` and contrast now"
+        )
+        XCTAssertEqual(Slingshot.thinkingLine(for: reasoningMessage), "Adjusting exposure and contrast now")
+
+        let toolMessage = ChatMessage(
+            id: "t1", sessionID: "room", role: .assistant, content: "",
+            reasoningContent: "Checking controls",
+            toolCalls: [ToolCallItem(id: "c1", name: "app_look", argumentsJSON: #"{"app":"Photos"}"#, status: .running)]
+        )
+        XCTAssertFalse(Slingshot.thinkingLine(for: toolMessage).isEmpty)
+        XCTAssertNotEqual(Slingshot.thinkingLine(for: toolMessage), "Checking controls")
+
+        let mic = TestMicrophone()
+        let sling = try make(mic, Helper(), listen: false)
+        defer { sling.stop() }
+        let client = APIClient(config: ConnectionConfig(macName: "Example", lanURL: "http://127.0.0.1:1", token: "fixture"))
+        let conversation = Conversation(id: "room", client: client, startedAt: nil)
+        let socket = conversation.socket
+        socket.setConnectedForTesting()
+        sling.observe(conversation)
+
+        socket.handleIncomingData(Data(#"{"type":"status","state":"thinking"}"#.utf8))
+        socket.handleIncomingData(Data(#"{"type":"message_created","message":{"id":"m1","session_id":"room","role":"assistant","content":"","reasoning_content":"Looking at the image exposure"}}"#.utf8))
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(sling.working)
+        XCTAssertEqual(sling.thinking, "Looking at the image exposure")
+
+        // When action arrives from Computer, action takes precedence and thinking clears.
+        socket.handleIncomingData(Data(#"{"type":"computer_changed","computer":{"live":true,"now":"Works in Photos"}}"#.utf8))
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(sling.action, "Works in Photos")
+        XCTAssertEqual(sling.thinking, "")
+
+        // Render live status bar in a real panel and verify its accessibility label.
+        _ = NSApplication.shared
+        sling.show(nil, isStarting: true, thinking: "Adjusting exposure and contrast")
+        let host = NSHostingController(rootView: SlingshotView(sling: sling, still: true)
+            .environment(sling.app).environment(sling.window).appLanguage()
+            .environment(\.accessibilityEnabled, true))
+        let panel = SlingshotPanel(contentViewController: host)
+        defer { panel.contentViewController = nil }
+        panel.setContentSize(host.view.fittingSize)
+        host.view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(30))
+        var labels: Set<String> = []
+        var seen = Set<ObjectIdentifier>()
+        func visit(_ item: AnyObject) {
+            guard seen.insert(ObjectIdentifier(item)).inserted else { return }
+            if let object = item as? NSObject {
+                for key in ["accessibilityLabel", "accessibilityValue"] where object.responds(to: NSSelectorFromString(key)) {
+                    let value = object.value(forKey: key)
+                    if let label = (value as? NSAttributedString)?.string ?? value as? String, !label.isEmpty {
+                        labels.insert(label)
+                    }
+                }
+            }
+            for child in item.accessibilityChildren?() ?? [] { visit(child as AnyObject) }
+        }
+        for item in host.view.accessibilityChildrenInNavigationOrder() ?? [] { visit(item) }
+        XCTAssertTrue(labels.contains("Adjusting exposure and contrast"), "Found labels: \(labels)")
+    }
 }
 
 extension SlingshotTests {
@@ -733,4 +895,45 @@ extension SlingshotTests {
             try data.write(to: URL(fileURLWithPath: path).appending(path: scene.rawValue + ".png"))
         }
     }
+}
+
+private final class SlingshotStubURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) private static var handlers: [Int: (URLRequest) -> (Int, Data)] = [:]
+    private static let lock = NSLock()
+
+    static func register(port: Int, handler: @escaping (URLRequest) -> (Int, Data)) {
+        lock.lock()
+        handlers[port] = handler
+        lock.unlock()
+    }
+
+    static func unregister(port: Int) {
+        lock.lock()
+        handlers.removeValue(forKey: port)
+        lock.unlock()
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let port = url.port else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        Self.lock.lock()
+        let handler = Self.handlers[port]
+        Self.lock.unlock()
+        guard let handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
+        }
+        let (status, data) = handler(request)
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

@@ -994,43 +994,58 @@ def _open_workspace_file_readonly(
     if resolved == get_config_path().resolve():
         raise WorkspaceSecurityError("This file contains your Mac’s pairing key.")
 
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
-
-    cur_fd = os.open(str(root), dir_flags)
-    try:
-        for part in rel.parts[:-1]:
+    if os.name == "nt":
+        cur = root
+        for part in rel.parts:
             if part in ("", ".", ".."):
                 raise WorkspaceSecurityError(f"Invalid path component in '{target_path}'")
+            cur = cur / part
+            if cur.is_symlink():
+                raise WorkspaceSecurityError(f"Symlink component rejected for '{target_path}'")
+        try:
+            file_fd = os.open(str(resolved), os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(f"File not found: {target_path}") from exc
+        except IsADirectoryError as exc:
+            raise IsADirectoryError(f"Not a file: {target_path}") from exc
+    else:
+        dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
+
+        cur_fd = os.open(str(root), dir_flags)
+        try:
+            for part in rel.parts[:-1]:
+                if part in ("", ".", ".."):
+                    raise WorkspaceSecurityError(f"Invalid path component in '{target_path}'")
+                try:
+                    next_fd = os.open(part, dir_flags | nofollow, dir_fd=cur_fd)
+                except OSError as exc:
+                    if exc.errno == errno.ELOOP:
+                        raise WorkspaceSecurityError(
+                            f"Symlink component rejected for '{target_path}'"
+                        ) from exc
+                    raise
+                os.close(cur_fd)
+                cur_fd = next_fd
+
+            leaf = rel.parts[-1]
+            if leaf in ("", ".", ".."):
+                raise WorkspaceSecurityError(f"Invalid filename in '{target_path}'")
             try:
-                next_fd = os.open(part, dir_flags | nofollow, dir_fd=cur_fd)
+                # Otherwise a named pipe would hold us for ever.
+                file_fd = os.open(leaf, os.O_RDONLY | os.O_NONBLOCK | nofollow, dir_fd=cur_fd)
             except OSError as exc:
                 if exc.errno == errno.ELOOP:
                     raise WorkspaceSecurityError(
-                        f"Symlink component rejected for '{target_path}'"
+                        f"Symlink file rejected for '{target_path}'"
                     ) from exc
+                if exc.errno == errno.ENOENT:
+                    raise FileNotFoundError(f"File not found: {target_path}") from exc
+                if exc.errno == errno.EISDIR:
+                    raise IsADirectoryError(f"Not a file: {target_path}") from exc
                 raise
+        finally:
             os.close(cur_fd)
-            cur_fd = next_fd
-
-        leaf = rel.parts[-1]
-        if leaf in ("", ".", ".."):
-            raise WorkspaceSecurityError(f"Invalid filename in '{target_path}'")
-        try:
-            # Otherwise a named pipe would hold us for ever.
-            file_fd = os.open(leaf, os.O_RDONLY | os.O_NONBLOCK | nofollow, dir_fd=cur_fd)
-        except OSError as exc:
-            if exc.errno == errno.ELOOP:
-                raise WorkspaceSecurityError(
-                    f"Symlink file rejected for '{target_path}'"
-                ) from exc
-            if exc.errno == errno.ENOENT:
-                raise FileNotFoundError(f"File not found: {target_path}") from exc
-            if exc.errno == errno.EISDIR:
-                raise IsADirectoryError(f"Not a file: {target_path}") from exc
-            raise
-    finally:
-        os.close(cur_fd)
 
     try:
         st = os.fstat(file_fd)
@@ -2662,6 +2677,8 @@ def preview_run_command(
 
 
 def _pgid_alive(pgid: int) -> bool:
+    if os.name == "nt" or not hasattr(os, "killpg"):
+        return False
     try:
         os.killpg(pgid, 0)
         return True
@@ -2680,6 +2697,25 @@ async def _terminate_process_group(
     only_if_alive: bool = False,
 ) -> None:
     """Terminate the entire process group (SIGTERM -> grace wait -> SIGKILL), even if leader exited."""
+    if os.name == "nt" or not hasattr(os, "killpg"):
+        if proc.returncode is None:
+            try:
+                proc.terminate()
+            except (ProcessLookupError, OSError):
+                pass
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=0.5)
+            except (asyncio.TimeoutError, ProcessLookupError, OSError):
+                try:
+                    proc.kill()
+                except (ProcessLookupError, OSError):
+                    pass
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=1.0)
+                except (asyncio.TimeoutError, ProcessLookupError, OSError):
+                    pass
+        return
+
     if only_if_alive and not _pgid_alive(pgid) and proc.returncode is not None:
         return
 
@@ -2695,7 +2731,7 @@ async def _terminate_process_group(
 
     if _pgid_alive(pgid):
         try:
-            os.killpg(pgid, signal.SIGKILL)
+            os.killpg(pgid, getattr(signal, "SIGKILL", signal.SIGTERM))
         except (ProcessLookupError, PermissionError, OSError):
             pass
 
@@ -2758,18 +2794,29 @@ async def run_command_detailed(
             "-lc",
             command,
         ]
-    else:
+    elif os.name == "nt":
+        exec_args = [os.environ.get("COMSPEC", "cmd.exe"), "/c", command]
+    elif sys.platform == "darwin" and Path("/bin/zsh").exists():
         exec_args = ["/bin/zsh", "-lc", command]
+    else:
+        shell = shutil.which("bash") or shutil.which("zsh") or "/bin/sh"
+        exec_args = [shell, "-lc" if Path(shell).name in ("bash", "zsh") else "-c", command]
 
-    proc = await asyncio.create_subprocess_exec(
-        *exec_args,
-        cwd=str(root),
-        env=env,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-    )
+    spawn_kwargs: dict[str, Any] = {
+        "cwd": str(root),
+        "env": env,
+        "stdin": asyncio.subprocess.DEVNULL,
+        "stdout": asyncio.subprocess.PIPE,
+        "stderr": asyncio.subprocess.PIPE,
+    }
+    if os.name == "nt":
+        creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        if creationflags:
+            spawn_kwargs["creationflags"] = creationflags
+    else:
+        spawn_kwargs["start_new_session"] = True
+
+    proc = await asyncio.create_subprocess_exec(*exec_args, **spawn_kwargs)
     pgid = proc.pid
     commands = CommandRegistry.shared()
 

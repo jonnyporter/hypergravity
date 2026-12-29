@@ -1,12 +1,12 @@
 # Hypergravity
 
-Hypergravity runs coding agents on your Mac and lets you direct the same work from your Mac, iPhone or terminal.
+Hypergravity runs coding agents on your computer and lets you direct the same work from your desktop, iPhone or terminal. You can pair up to 3 computers directly with your iPhone.
 
 ![The start page with the black hole, the message box and Slingshot](docs/look/pages/home.png)
 
 ![A conversation about delivery dates in the Harbor project](docs/pictures/mac.png)
 
-[Every page as it looks today](docs/look/README.md)
+[Every page as it looks today](docs/look/README.md), [Feature & Windows parity guide](docs/FEATURES.md)
 
 - **Catch a misleading pass.** If an agent removes a test assertion, the [test guard](server/tests/test_tests_guard_loop.py) can stop the merge and show which check disappeared.
 - **See what made it into main.** The [Git engine](engine/) follows changes through a merge and can flag lines that go missing in later commits.
@@ -22,18 +22,18 @@ The Mac app includes the helper and the terminal command. You can also [build bo
 
 ## Your first five minutes
 
-1. Open a Git project on your Mac. Choose an agent or local model and start in a separate copy so your current files stay put.
+1. Open a Git project on your computer. Choose an agent or local model and start in a separate copy so your current files stay put.
 2. Describe one change. Try “Show the delivery date in the destination’s time zone. Run the tests.”
 3. Open the changes. Read the diff and check the test results. If a case still fails, ask the agent to explain it or fix it.
 4. When you’re satisfied, choose **Merge**. Check the destination branch and confirm. Look at the result on main.
-5. To take the next question with you, choose **Pair a device** on the Mac. Open Hypergravity on your iPhone and scan the code.
+5. To take the next question with you, choose **Pair a Phone** on your computer. Open Hypergravity on your iPhone and scan the code.
 
 ![The shared checks page at iPhone width beside an example terminal session for Harbor](docs/pictures/phone.png)
 
 ## How it works
 
-The helper on the Mac keeps the sessions and runs commands. A separate copy gets its own Git branch.
-The Mac app, phone and terminal talk to the same helper. The phone can connect directly on your network or through a configured relay.
+The helper on your computer keeps the sessions and runs commands. A separate copy gets its own Git branch.
+The desktop app, phone and terminal talk to the same helper. The phone can connect directly on your network or through a configured relay.
 
 Use the built-in engines for local models or connect a local model server.
 External agents include Claude Code, Codex, Antigravity, OpenCode, Kiro, GitHub Copilot, Pi, Muse Code, fx and Grok Build.
@@ -43,9 +43,9 @@ Hypergravity can install the ones that are missing and start their own sign-in. 
 
 **Auto** starts new sessions unless you choose another mode. Claude Code, Codex and supported ACP agents use their own automatic review. If they refer a decision to you, you see their question. With a local model, an endpoint or a program without automatic review, Hypergravity [checks the step](docs/plan/modes.md#4a-our-own-review). Tests, installs, web reads, project edits, deletions and pushes to a feature branch can run without a question. Scripts can do more than their command line shows.
 
-**Bypass** lets the agent work without approval and can give it the same file access you have. A program can still enforce its own limits. Check the session, agent, folder and Mac before turning it on. Switching back to Auto takes effect without confirmation. Choosing Bypass for one session leaves the default for new sessions unchanged.
+**Bypass** lets the agent work without approval and can give it the same file access you have. A program can still enforce its own limits. Check the session, agent, folder and computer before turning it on. Switching back to Auto takes effect without confirmation. Choosing Bypass for one session leaves the default for new sessions unchanged.
 
-In **Settings > General**, look for **Install hyg** or **Copy command**. Use `hyg --mode bypass "task"` for a new session or `hyg mode bypass` for the current one. Both require typing `yes` in a foreground terminal. Without `--mode`, a new session follows the Mac’s **New sessions start in** setting. If you approved Bypass there, new terminal sessions on this Mac skip the question. Scripts still need to choose a different mode. From a project folder, try these commands.
+In **Settings > General**, look for **Install hyg** or **Copy command**. Use `hyg --mode bypass "task"` for a new session or `hyg mode bypass` for the current one. Both require typing `yes` in a foreground terminal. Without `--mode`, a new session follows your computer’s **New sessions start in** setting. If you approved Bypass there, new terminal sessions on this computer skip the question. Scripts still need to choose a different mode. From a project folder, try these commands.
 
 ```sh
 hyg ask "Where is the cutoff?"
@@ -90,7 +90,7 @@ Run `bash mac/Tests/picture-book.sh --readme` with ffmpeg installed to redraw th
 
 ## Limits
 
-The phone needs an awake Mac with the helper running. Local model support depends on memory,
+The phone needs an awake computer with the helper running. Local model support depends on memory,
 model format and the installed engines. External agents may require accounts and charge for use.
 Checks can miss mistakes. Read the changes before merging.
 

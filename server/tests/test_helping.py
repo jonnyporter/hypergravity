@@ -157,3 +157,96 @@ async def test_waits_on_for_one_that_takes_long(desk: Desk, monkeypatch: pytest.
     assert answer[0].startswith("Codex has finished.") and answer[1] is False
     again = await desk.runner.helping.call(Turn(), "wait_for_agent", {"id": child.id})  # type: ignore[arg-type]
     assert again == (helping._NOT_RUNNING, True)
+
+
+async def test_cross_turn_wait_for_agent_emits_and_completes_visible_step(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    from hypergravity_server.agents.turn import AgentTurn
+
+    monkeypatch.setattr(helping, "PATIENCE", 0.0)
+    session = await desk.session("claude", agent_mode="auto")
+    await desk.says(session, "let codex write")
+    [child] = await helpers_of(desk, session)
+    await desk.until(lambda: not desk.runner.is_running(child.id), "the helper")
+
+    monkeypatch.setattr(helping, "PATIENCE", 30.0)
+    later_turn = AgentTurn(desk.runner, session, "later-turn")
+    answer = await desk.runner.helping.call(later_turn, "wait_for_agent", {"id": child.id})
+    await later_turn.end_message()
+    assert answer[0].startswith("Codex has finished.") and answer[1] is False
+    steps = await help_steps(desk, session)
+    assert len(steps) == 2
+    assert steps[-1].status == "completed"
+    assert steps[-1].output and steps[-1].output.startswith("Codex has finished.")
+    assert json.loads(steps[-1].arguments_json)["session"] == child.id
+
+
+async def test_helping_close_stops_running_children_and_cancels_tasks(desk: Desk) -> None:  # noqa: F811
+    session = await desk.session("claude", agent_mode="auto")
+    await desk.runner.handle_user_message(session.id, "let codex long")
+    children: list[SessionSummary] = []
+    for _ in range(600):
+        if (children := await helpers_of(desk, session)) and desk.runner.is_running(children[0].id):
+            break
+        await helping.asyncio.sleep(0.01)
+    [child] = children
+    help_obj = desk.runner.helping._helps[child.id]
+    assert help_obj.answer is not None and not help_obj.answer.done()
+
+    await desk.runner.helping.close()
+    assert not desk.runner.helping._helps
+    assert help_obj.answer.done()
+    assert not desk.runner.is_running(child.id)
+    await desk.runner.stop(session.id)
+    await desk.done(session)
+
+
+async def test_helping_start_resolves_adapter_aliases_and_display_names_before_knows(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    session = await desk.session("claude", agent_mode="auto")
+    seen_knows: list[str] = []
+    orig_knows = desk.runner.agents.knows
+
+    async def spy_knows(agent_id: str) -> bool:
+        seen_knows.append(agent_id)
+        return await orig_knows(agent_id)
+
+    monkeypatch.setattr(desk.runner.agents, "knows", spy_knows)
+    for called, expected in [
+        ("GitHub Copilot", "copilot"),
+        ("Grok Build", "grok"),
+        ("kiro-cli", "kiro"),
+        ("Gemini", "antigravity"),
+        ("ChatGPT", "codex"),
+    ]:
+        with pytest.raises(helping._No):
+            await desk.runner.helping._start(session, {"agent": called, "task": "check"})
+        assert seen_knows[-1] == expected
+
+
+async def test_see_through_waits_for_run_without_sleep_polling(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    session = await desk.session("claude", agent_mode="auto")
+    waited_ids: list[str] = []
+    real_wait = desk.runner.wait_run_finished
+
+    async def spy_wait(session_id: str) -> None:
+        waited_ids.append(session_id)
+        await real_wait(session_id)
+
+    sleeps: list[float] = []
+    real_sleep = helping.asyncio.sleep
+
+    async def spy_sleep(delay: float, *args: Any, **kwargs: Any) -> Any:
+        sleeps.append(delay)
+        return await real_sleep(delay, *args, **kwargs)
+
+    monkeypatch.setattr(desk.runner, "wait_run_finished", spy_wait)
+    monkeypatch.setattr(helping.asyncio, "sleep", spy_sleep)
+    assert await desk.says(session, "let codex write") == "completed"
+    [child] = await helpers_of(desk, session)
+    assert waited_ids == [child.id]
+    assert helping._EVERY not in sleeps

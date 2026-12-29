@@ -83,12 +83,8 @@ private final class MacPermissions: PermissionSource {
             }
         case .accessibility, .screen:
             guard let client = app.client else { return }
-            let key = "Permission." + item.rawValue
-            if !defaults.bool(forKey: key) {
-                guard let about = try? await client.askForComputerPermission(item.rawValue) else { return }
-                defaults.set(true, forKey: key)
-                if about.permissions.contains(where: { $0.name == item.rawValue && $0.isGiven }) { return }
-            }
+            let about = try? await client.askForComputerPermission(item.rawValue)
+            if about?.permissions.contains(where: { $0.name == item.rawValue && $0.isGiven }) == true { return }
             guard !Task.isCancelled else { return }
             Outside.openComputerPermission(item.rawValue)
         case .network:

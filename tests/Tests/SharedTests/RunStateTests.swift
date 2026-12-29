@@ -165,14 +165,14 @@ struct MemoryShareTests {
         #expect(share.model == 2)
         #expect(share.modelOnDisk == 17)
         #expect(share.isModelMostlyOnDisk)
-        #expect(MemoryWords.note(status: measured, share: share)?.hasPrefix("The model is loaded, but macOS moved 17 of its 19 GB") == true)
+        #expect(MemoryWords.note(status: measured, share: share)?.hasPrefix("The model is loaded, but the system moved 17 of its 19 GB") == true)
     }
 
     @Test func aMeasureFarBelowTheFileIsNotTrusted() throws {
         let share = try #require(MemoryShare(status: try status(#","model_memory_gb":2,"model_moved_out_gb":0"#), models: [model(gigabytes: 16)]))
         #expect(share.model == 16)
         #expect(!share.isModelMostlyOnDisk)
-        #expect(MemoryWords.note(status: try status(), share: share) == "Low memory. macOS moved 25 GB to disk.")
+        #expect(MemoryWords.note(status: try status(), share: share) == "Low memory. The system moved 25 GB to disk.")
     }
 
     @Test func thePartsAddUp() throws {

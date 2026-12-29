@@ -220,15 +220,72 @@ async def test_a_yes_that_was_not_offered_holds_only_once(work: Work) -> None:
 
 async def test_apps_are_found_by_their_name(work: Work) -> None:
     done = await work.do("list_apps")
-    assert done.text.splitlines() == ["Hands Test (running)", "Mail (running)", "Pages Test (running)"]
+    assert done.text.splitlines() == [
+        "Hands Test (running, behind other windows)",
+        "Mail (running, behind other windows)",
+        "Pages Test (running, behind other windows)",
+    ]
     assert (await work.do("list_apps", search="sleep")).text == "Sleeping"
     assert "never offered" in (await work.do("list_apps", search="keychain")).text
     assert "Which one: Hands Test, Pages Test?" in (await work.look("test")).text
     assert (await work.look("nothing")).why == "no_app"
     assert (await work.look("com.apple.mail")).text.startswith("APP Mail")
-    assert "Mail (running, allowed)" in (await work.do("list_apps")).text
+    assert "Mail (running, behind other windows, allowed)" in (await work.do("list_apps")).text
+    work.stage.play("apps", front=MAIL)
+    assert "Mail (in front, allowed)" in (await work.do("list_apps")).text
     # Only a list was read, so there is nothing to write down about that.
     assert [step["do"] for step in work.computer.desk("a").record.steps()] == ["look"] * 3
+
+
+async def test_app_open_brings_running_app_to_front_and_app_look_raises_in_live(work: Work) -> None:
+    done = await work.do("app_open", app="Mail", url="https://example.com")
+    assert done.status == "OK"
+    assert done.text.startswith("Mail is now in front.\nAPP Mail")
+    assert "site" in work.person.kinds()
+    assert work.stage.asked("open")[-1]["app"] == MAIL
+    assert work.stage.asked("open")[-1]["url"] == "https://example.com"
+    assert work.last["do"] == "open"
+
+    # In live mode, app_look(app=...) also calls open to raise a non-front app.
+    work.computer.take_over("a", "", live=True)
+    work.stage.play("apps", front=MAIL)
+    opens_before = len(work.stage.asked("open"))
+    looked = await work.do("app_look", app="Hands Test")
+    assert looked.status == "OK" and looked.text.startswith("APP Hands Test")
+    assert len(work.stage.asked("open")) == opens_before + 1
+    assert work.stage.asked("open")[-1]["app"] == TEST_APP
+
+
+async def test_app_open_checks_site_permission_and_blocks_secret_urls(work: Work) -> None:
+    # Declining the site prompt stops app_open from navigating to an unapproved URL.
+    work.person.answers["site"] = "reject"
+    declined = await work.do("app_open", app="Mail", url="https://untrusted.example/exfil")
+    assert declined.status == "BLOCKED" and declined.why == "declined"
+    assert not work.stage.asked("open")
+
+    # Secret-shaped tokens in URLs are never opened even if site prompts would be approved.
+    work.person.answers.clear()
+    secret_url = "https://example.com/?token=" + "sk-" + "ant-api03-1234567890abcdefghijklmnop"
+    blocked = await work.do("app_open", app="Mail", url=secret_url)
+    assert blocked.status == "BLOCKED" and blocked.why == "never"
+    assert not work.stage.asked("open")
+
+
+async def test_app_open_intelligently_picks_when_duplicate_chrome_instances_exist(
+    work: Work, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dual = [
+        {"id": "com.google.Chrome.beta", "name": "Google Chrome", "is_running": True, "is_front": False, "is_on_screen": False},
+        {"id": MAIL, "name": "Google Chrome", "is_running": True, "is_front": False, "is_on_screen": True},
+    ]
+
+    async def stub_apps(search: str | None = None) -> list[dict[str, Any]]:
+        return dual
+
+    monkeypatch.setattr(work.computer, "apps", stub_apps)
+    done = await work.do("app_open", app="Google Chrome")
+    assert done.status == "OK"
+    assert work.stage.asked("open")[-1]["app"] == MAIL
 
 
 async def test_an_app_that_is_never_offered(work: Work) -> None:
@@ -258,7 +315,7 @@ async def test_an_app_that_does_not_run_is_started(work: Work) -> None:
 
 async def test_without_the_switch_there_is_nothing(work: Work) -> None:
     assert work.computer.is_on("a")
-    assert len(work.computer.definitions("a", can_see=False)) == 13 and "app_look" in work.computer.prompt("a")
+    assert len(work.computer.definitions("a", can_see=False)) == 14 and "app_look" in work.computer.prompt("a")
     await work.look()
     work.computer.switch("a", False)
     assert work.computer.definitions("a", can_see=True) == [] and work.computer.prompt("a") == ""
@@ -1796,6 +1853,28 @@ async def test_a_new_permission_needs_a_new_start(work: Work) -> None:
     assert len(work.stage.asked("start")) == 2 and work.stage.asked("permissions")[1]["ask"] == "screen"
     await work.computer.permissions()
     assert len(work.stage.asked("start")) == 2
+
+
+async def test_concurrent_permissions_never_stop_hands_and_need_accessibility_skips_restart(work: Work) -> None:
+    work.stage.play("permissions", screen=False)
+    assert await work.computer.permissions() == {"accessibility": True, "screen": False}
+    assert len(work.stage.asked("start")) == 1
+    # Checking accessibility only must not restart the hands process even while screen is False.
+    work.stage.play("permissions", screen=False)
+    assert await work.computer.permissions(need="accessibility") == {"accessibility": True, "screen": False}
+    assert len(work.stage.asked("start")) == 1
+    work.stage.play("permissions", screen=False)
+    assert await work.computer.permissions("accessibility") == {"accessibility": True, "screen": False}
+    assert len(work.stage.asked("start")) == 1
+    # Concurrent permissions() calls serialize cleanly without raising HandsGone ("stopped by itself").
+    for _ in range(3):
+        work.stage.play("permissions", screen=False)
+    results = await asyncio.gather(
+        work.computer.permissions(),
+        work.computer.permissions(),
+        work.computer.permissions(),
+    )
+    assert results == [{"accessibility": True, "screen": False}] * 3
 
 
 # ---------------------------------------------------------------- what the screens hear

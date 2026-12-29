@@ -96,7 +96,7 @@ def recover(text: str, schemas: dict[str, Any]) -> AccumulatedToolCall:
         tool = "app_" + step["do"] if name == "app_do" else name
         args = {k: v for k, v in step.items() if k != "do"}
         if "name" in args:
-            if tool == "app_look" or "thing" in args or not args.pop("name").strip():
+            if tool in ("app_look", "app_open") or "thing" in args or not args.pop("name").strip():
                 raise ValueError
             # As in _planned, check a named step before its number is known.
             args["thing"] = "e1"

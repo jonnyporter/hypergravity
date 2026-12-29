@@ -253,4 +253,38 @@ final class SlingshotEarTests: XCTestCase {
             XCTAssertEqual(mic.starts, 1)
         }
     }
+
+    func testDelayedASRDoesNotDoubleCountSilenceAndFinalSendsEarly() async {
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var sent: [String] = []
+        ear.sent = { sent.append($0) }
+        await mic.ready(ear)
+
+        // Voice ends at t = 1.0, delayed ASR text arrives at t = 1.4.
+        mic.pause(1.0, rms: 0.1)
+        mic.pause(0.4, rms: 0.001)
+        mic.onSegment?("Open Notes", false)
+        // At t = 1.60: voicePause = 0.60, wordsPause = 0.20 -> not yet.
+        mic.pause(0.20, rms: 0.001)
+        XCTAssertTrue(sent.isEmpty)
+        // At t = 1.66: voicePause = 0.66 >= 0.65 and wordsPause = 0.26 >= 0.25 -> sends without waiting another 0.7s.
+        mic.pause(0.06, rms: 0.001)
+        XCTAssertEqual(sent, ["Open Notes"])
+        mic.onSegment?("Open Notes", true)
+
+        // Final segment sends after 0.35s quiet, while respecting unfinished clauses.
+        mic.pause(0.5, rms: 0.1)
+        mic.pause(0.36, rms: 0.001)
+        mic.onSegment?("Open Mail and", true)
+        XCTAssertEqual(sent.count, 1)
+        mic.pause(1.15, rms: 0.001)
+        XCTAssertEqual(sent, ["Open Notes", "Open Mail and"])
+
+        mic.pause(0.5, rms: 0.1)
+        mic.pause(0.36, rms: 0.001)
+        mic.onSegment?("Close tab", true)
+        XCTAssertEqual(sent, ["Open Notes", "Open Mail and", "Close tab"])
+        ear.stop()
+    }
 }

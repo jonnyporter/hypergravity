@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ctypes
 import hashlib
 import ipaddress
 import json
@@ -13,6 +14,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -215,7 +217,7 @@ def normalize_wormhole_url(raw: object) -> str | None:
     elif scheme in ("http", "ws"):
         if not is_loopback:
             raise ConfigError(
-                f"Relay address must use https:// unless it’s on this Mac: {raw!r}."
+                f"Relay address must use https:// unless it’s on this computer: {raw!r}."
             )
         norm_scheme = "http"
     else:
@@ -351,7 +353,7 @@ def homes_without_project(database: Path | None = None) -> tuple[Path, Path]:
 def without_git_above() -> dict[str, str]:
     """For Git: a repository further up, such as one with the settings of the home folder, is not the project of such work."""
     homes = [os.environ.get("GIT_CEILING_DIRECTORIES", ""), *map(str, homes_without_project())]
-    return {"GIT_CEILING_DIRECTORIES": ":".join(filter(None, homes))}
+    return {"GIT_CEILING_DIRECTORIES": os.pathsep.join(filter(None, homes))}
 
 
 def get_peers_path(config_path: Path | None = None) -> Path:
@@ -636,7 +638,7 @@ def get_hostname() -> str:
     name = socket.gethostname().strip()
     if name.endswith(".local"):
         name = name[: -len(".local")]
-    return name or "Mac"
+    return name or "Computer"
 
 
 def _run_short_cmd(args: list[str], timeout: float = 1.5) -> str | None:
@@ -672,7 +674,7 @@ def clear_network_cache() -> None:
 
 
 def _discover_lan_ip() -> str:
-    if shutil.which("ipconfig"):
+    if sys.platform == "darwin" and shutil.which("ipconfig"):
         for iface in ("en0", "en1"):
             out = _run_short_cmd(["ipconfig", "getifaddr", iface])
             if out and _is_valid_ipv4(out) and not out.startswith("127."):
@@ -704,19 +706,19 @@ def get_lan_ip(*, use_cache: bool = True) -> str:
 
 
 def _discover_tailscale_ip() -> str | None:
-    """The address Tailscale gave this Mac, read from the list of networks.
+    """The address Tailscale gave this computer, read from network interfaces.
 
     Tailscale's own program is never started for this. On a Mac it is the app itself, so every question opened the app.
     """
     if shutil.which("ifconfig"):
         out = _run_short_cmd(["ifconfig"], timeout=2.0)
         if out:
-            in_utun = False
+            in_tunnel = False
             for line in out.splitlines():
                 if not line.startswith((" ", "\t")):
-                    in_utun = line.startswith("utun")
+                    in_tunnel = line.startswith(("utun", "tailscale"))
                     continue
-                if in_utun:
+                if in_tunnel:
                     match = re.search(r"\binet\s+(\d+\.\d+\.\d+\.\d+)\b", line)
                     if match:
                         candidate = match.group(1)
@@ -726,6 +728,30 @@ def _discover_tailscale_ip() -> str | None:
                                 return candidate
                         except ValueError:
                             continue
+
+    if sys.platform.startswith("linux") and shutil.which("ip"):
+        out = _run_short_cmd(["ip", "-4", "-o", "addr", "show"], timeout=2.0)
+        if out:
+            for line in out.splitlines():
+                parts = line.split()
+                if len(parts) >= 4 and parts[1].startswith(("tailscale", "utun")):
+                    candidate = parts[3].split("/", 1)[0]
+                    try:
+                        if ipaddress.IPv4Address(candidate) in TAILSCALE_CGNAT:
+                            return candidate
+                    except ValueError:
+                        continue
+
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            candidate = str(info[4][0])
+            try:
+                if ipaddress.IPv4Address(candidate) in TAILSCALE_CGNAT:
+                    return candidate
+            except ValueError:
+                continue
+    except OSError:
+        pass
 
     return None
 
@@ -807,19 +833,83 @@ def parse_swapusage(output: str) -> float:
     return value / float(GIB)
 
 
+def _windows_memory_status() -> tuple[int, int] | None:
+    if os.name != "nt":
+        return None
+    try:
+        class _MemoryStatusEx(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        status = _MemoryStatusEx()
+        status.dwLength = ctypes.sizeof(_MemoryStatusEx)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
+            return int(status.ullTotalPhys), int(status.ullAvailPhys)
+    except (AttributeError, OSError):
+        return None
+    return None
+
+
+def _linux_meminfo_bytes() -> tuple[int, int, int] | None:
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        values: dict[str, int] = {}
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            key, _, rest = line.partition(":")
+            parts = rest.split()
+            if parts and parts[0].isdigit():
+                values[key] = int(parts[0]) * 1024
+        total = values.get("MemTotal", 0)
+        avail = values.get("MemAvailable", values.get("MemFree", 0))
+        swap_total = values.get("SwapTotal", 0)
+        swap_free = values.get("SwapFree", 0)
+        if total > 0:
+            return total, avail, max(0, swap_total - swap_free)
+    except OSError:
+        return None
+    return None
+
+
+_TOTAL_MEMORY_CACHE: int | None = None
+
+
 def get_total_memory_bytes() -> int:
-    """Return total physical memory in bytes via `sysctl hw.memsize` (fallback 36 GiB)."""
-    if shutil.which("sysctl"):
+    """Return total physical memory in bytes across macOS, Linux, and Windows (cached)."""
+    global _TOTAL_MEMORY_CACHE
+    if _TOTAL_MEMORY_CACHE is not None:
+        return _TOTAL_MEMORY_CACHE
+    total: int | None = None
+    if sys.platform == "darwin" and shutil.which("sysctl"):
         out = _run_short_cmd(["sysctl", "-n", "hw.memsize"])
         if out and out.isdigit():
-            return int(out)
-    try:
-        pages = os.sysconf("SC_PHYS_PAGES")
-        page_size = os.sysconf("SC_PAGE_SIZE")
-        if pages > 0 and page_size > 0:
-            return int(pages * page_size)
-    except (AttributeError, OSError, ValueError):
-        pass
+            total = int(out)
+    if total is None and (win_mem := _windows_memory_status()):
+        if win_mem[0] > 0:
+            total = win_mem[0]
+    if total is None and (linux_mem := _linux_meminfo_bytes()):
+        if linux_mem[0] > 0:
+            total = linux_mem[0]
+    if total is None:
+        try:
+            pages = os.sysconf("SC_PHYS_PAGES")
+            page_size = os.sysconf("SC_PAGE_SIZE")
+            if pages > 0 and page_size > 0:
+                total = int(pages * page_size)
+        except (AttributeError, OSError, ValueError):
+            pass
+    if total is not None and total > 0:
+        _TOTAL_MEMORY_CACHE = total
+        return total
     return 36 * GIB
 
 
@@ -829,17 +919,13 @@ def is_memory_short(pressure_level: str | None) -> bool:
 
 
 def get_memory_telemetry() -> dict[str, float]:
-    """Return macOS memory usage telemetry in GiB with clean fallbacks.
-
-    `swap_used_gb` is only told while macOS itself calls memory short. What was moved to the disk
-    in a busy hour stays there for days, and the apps take the figure as a sign of trouble now.
-    """
+    """Return memory usage telemetry in GiB across macOS, Linux, and Windows."""
     total_bytes = get_total_memory_bytes()
     total_gb = total_bytes / float(GIB)
     used_gb = 0.0
     swap_used_gb = 0.0
 
-    if shutil.which("vm_stat"):
+    if sys.platform == "darwin" and shutil.which("vm_stat"):
         vm_out = _run_short_cmd(["vm_stat"])
         if vm_out:
             page_size, counts = parse_vm_stat(vm_out)
@@ -854,11 +940,16 @@ def get_memory_telemetry() -> dict[str, float]:
                 active = counts.get("pages active", 0)
                 used_pages = active + wired + compressed
             used_gb = (used_pages * page_size) / float(GIB)
+    elif win_mem := _windows_memory_status():
+        used_gb = max(0, win_mem[0] - win_mem[1]) / float(GIB)
+    elif linux_mem := _linux_meminfo_bytes():
+        used_gb = max(0, linux_mem[0] - linux_mem[1]) / float(GIB)
+        swap_used_gb = linux_mem[2] / float(GIB)
 
     used_gb = min(total_gb, max(0.0, used_gb))
     available_gb = max(0.0, total_gb - used_gb)
 
-    if shutil.which("sysctl"):
+    if sys.platform == "darwin" and shutil.which("sysctl"):
         level = _run_short_cmd(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"])
         if is_memory_short(level):
             swap_out = _run_short_cmd(["sysctl", "-n", "vm.swapusage"])

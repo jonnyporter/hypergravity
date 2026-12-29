@@ -1086,11 +1086,20 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(collected.count, 1)
         XCTAssertEqual(collected[0].children.map(\.id), ["m1"])
 
-        XCTAssertEqual(ProviderMark.canonicalID(for: "Gemini Neon (High)"), "antigravity")
+        XCTAssertEqual(ProviderMark.canonicalID(for: "antigravity"), "antigravity")
+        XCTAssertEqual(ProviderMark.canonicalID(for: "agy"), "antigravity")
+        XCTAssertEqual(ProviderMark.canonicalID(for: "Gemini Neon (High)"), "gemini neon (high)")
+        XCTAssertEqual(ProviderMark.canonicalID(for: "my-gemini-proxy"), "my-gemini-proxy")
+        XCTAssertEqual(ProviderMark.canonicalID(for: "custom-gpt-4"), "custom-gpt-4")
+        XCTAssertEqual(ProviderMark.canonicalID(for: "openai-compatible"), "openai-compatible")
+        XCTAssertEqual(ProviderMark.displayName(for: "my-gemini-proxy"), "my-gemini-proxy")
+        XCTAssertEqual(ProviderMark.displayName(for: "custom-gpt-4"), "custom-gpt-4")
         XCTAssertEqual(ProviderMark.displayName(for: "antigravity"), "Antigravity")
         XCTAssertEqual(ProviderMark.displayName(for: "claude"), "Claude Code")
+        XCTAssertEqual(ProviderMark.displayName(for: "claude-code"), "Claude Code")
         XCTAssertEqual(ProviderMark.displayName(for: "codex"), "Codex")
 
+        // Completed historical swarm does not flip back to .working when parentIsActive is true.
         let swarmAdd = ToolCallItem(
             id: "sw1",
             name: "helper",
@@ -1109,9 +1118,102 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(swarmEntries.count, 1)
         XCTAssertEqual(swarmEntries[0].providerID, "antigravity")
         XCTAssertEqual(swarmEntries[0].swarmWorkers.count, 2)
-        XCTAssertEqual(swarmEntries[0].activeCount, 1)
+        XCTAssertEqual(swarmEntries[0].activeCount, 0)
         XCTAssertEqual(swarmEntries[0].swarmWorkers[0].status, .unfinished)
-        XCTAssertEqual(swarmEntries[0].swarmWorkers[1].status, .working)
+        XCTAssertEqual(swarmEntries[0].swarmWorkers[1].status, .arrived)
+
+        // Running swarm, scoped kill across reused names, scoped model override, error, and rejected statuses.
+        let swarmA = ToolCallItem(
+            id: "swA",
+            name: "helper",
+            argumentsJSON: #"{"provider":"antigravity","kind":"swarm","swarm_action":"add","agent":"reviewer","model":"flash","swarm_workers":[{"name":"reviewer-1","task":"A1"},{"name":"reviewer-2","task":"A2"}]}"#,
+            status: .running
+        )
+        let swarmAKill = ToolCallItem(
+            id: "swAKill",
+            name: "helper",
+            argumentsJSON: #"{"provider":"antigravity","kind":"swarm","swarm_action":"kill","agent":"reviewer-1"}"#,
+            status: .completed,
+            parentCallID: "swA"
+        )
+        let swarmAModel = ToolCallItem(
+            id: "swAModel",
+            name: "helper",
+            argumentsJSON: #"{"provider":"antigravity","kind":"swarm","swarm_action":"model","agent":"reviewer-2","model":"pro"}"#,
+            status: .completed,
+            parentCallID: "swA"
+        )
+        let swarmB = ToolCallItem(
+            id: "swB",
+            name: "helper",
+            argumentsJSON: #"{"provider":"codex","kind":"swarm","swarm_action":"add","agent":"reviewer","model":"o4","swarm_workers":[{"name":"reviewer-1","task":"B1"}]}"#,
+            status: .running
+        )
+        let swarmErr = ToolCallItem(
+            id: "swErr",
+            name: "helper",
+            argumentsJSON: #"{"provider":"codex","kind":"swarm","swarm_action":"add","agent":"broken","swarm_workers":[{"name":"broken-1","task":"Fail"}]}"#,
+            status: .error
+        )
+        let swarmRej = ToolCallItem(
+            id: "swRej",
+            name: "helper",
+            argumentsJSON: #"{"provider":"codex","kind":"swarm","swarm_action":"add","agent":"denied","swarm_workers":[{"name":"denied-1","task":"Deny"}]}"#,
+            status: .rejected
+        )
+        let swarmExplicit = ToolCallItem(
+            id: "swExp",
+            name: "helper",
+            argumentsJSON: #"{"provider":"claude","kind":"swarm","swarm_action":"add","agent":"explicit","swarm_workers":[{"name":"explicit-1","task":"Run","status":"working"},{"name":"explicit-2","task":"Stop","status":"killed"}]}"#,
+            status: .completed
+        )
+        let multiMsg = ChatMessage(
+            id: "msg3",
+            sessionID: "s1",
+            role: .assistant,
+            content: "",
+            toolCalls: [swarmA, swarmAKill, swarmAModel, swarmB, swarmErr, swarmRej, swarmExplicit]
+        )
+        let multi = AgentsPanelView.collect(from: [multiMsg], parentAgentID: "antigravity", parentIsActive: false)
+        XCTAssertEqual(multi.count, 5)
+        XCTAssertEqual(multi[0].swarmWorkers[0].status, .unfinished)
+        XCTAssertEqual(multi[0].swarmWorkers[1].status, .working)
+        XCTAssertEqual(multi[0].swarmWorkers[1].model, "pro")
+        XCTAssertEqual(multi[1].swarmWorkers[0].status, .working)
+        XCTAssertEqual(multi[1].swarmWorkers[0].model, "o4")
+        XCTAssertEqual(multi[2].swarmWorkers[0].status, .failed)
+        XCTAssertEqual(multi[3].swarmWorkers[0].status, .unfinished)
+        XCTAssertEqual(multi[4].swarmWorkers[0].status, .working)
+        XCTAssertEqual(multi[4].swarmWorkers[1].status, .unfinished)
+
+        let cached1 = AgentsPanelView.collectCached(from: [multiMsg], parentAgentID: "antigravity", parentIsActive: false)
+        let streamMsg = ChatMessage(
+            id: "msg3",
+            sessionID: "s1",
+            role: .assistant,
+            content: "streaming text delta",
+            toolCalls: [swarmA, swarmAKill, swarmAModel, swarmB, swarmErr, swarmRej, swarmExplicit]
+        )
+        let cached2 = AgentsPanelView.collectCached(from: [streamMsg], parentAgentID: "antigravity", parentIsActive: false)
+        XCTAssertEqual(cached1, cached2)
+
+        // Streaming tool output updates on a helper call invalidate the cache so detailView stays live.
+        let swarmAUpdated = ToolCallItem(
+            id: "swA",
+            name: "helper",
+            argumentsJSON: swarmA.argumentsJSON,
+            status: .running,
+            output: "Progress update from worker"
+        )
+        let outputMsg = ChatMessage(
+            id: "msg3",
+            sessionID: "s1",
+            role: .assistant,
+            content: "streaming text delta",
+            toolCalls: [swarmAUpdated, swarmAKill, swarmAModel, swarmB, swarmErr, swarmRej, swarmExplicit]
+        )
+        let cached3 = AgentsPanelView.collectCached(from: [outputMsg], parentAgentID: "antigravity", parentIsActive: false)
+        XCTAssertEqual(cached3[0].helper.output, "Progress update from worker")
     }
 
     func testTheFirstPortCanBeChosen() {
@@ -1237,7 +1339,7 @@ final class ModelTests: XCTestCase {
             isConnected: true,
             readySummary: MacReadySummary(agents: [], models: [])
         )
-        XCTAssertEqual(checking.title, "This Mac")
+        XCTAssertEqual(checking.title, "This computer")
         XCTAssertEqual(checking.note, "")
 
         let starting = MacSentence(
@@ -1274,7 +1376,7 @@ final class ModelTests: XCTestCase {
             readySummary: MacReadySummary(agents: [], models: [])
         )
         XCTAssertEqual(notInstalled.title, "LM Studio not installed")
-        XCTAssertEqual(notInstalled.note, "Needed for models on this Mac.")
+        XCTAssertEqual(notInstalled.note, "Needed for models on this computer.")
 
         let closed = MacSentence(
             supervisorState: running,
@@ -1282,7 +1384,7 @@ final class ModelTests: XCTestCase {
             readySummary: MacReadySummary(agents: [], models: [])
         )
         XCTAssertEqual(closed.title, "LM Studio isn’t open")
-        XCTAssertEqual(closed.note, "Open it to run models on this Mac.")
+        XCTAssertEqual(closed.note, "Open it to run models on this computer.")
 
         let farAway = MacSentence(
             supervisorState: running,
@@ -1300,7 +1402,7 @@ final class ModelTests: XCTestCase {
             readySummary: MacReadySummary(agents: [codex], models: [])
         )
         XCTAssertEqual(closedDefaultWithAgent.title, "LM Studio isn’t open")
-        XCTAssertEqual(closedDefaultWithAgent.note, "Open it to run models on this Mac.")
+        XCTAssertEqual(closedDefaultWithAgent.note, "Open it to run models on this computer.")
 
         for server in [ModelServer.notInstalled, .closed, .farAway("10.0.0.9")] {
             let sidebarWithAgent = MacSentence(
@@ -4195,16 +4297,26 @@ final class ModelTests: XCTestCase {
         let built = MainMenu(desk: Desk(app: app)).buildMenu()
         XCTAssertEqual(AppCommand.agreedKeys, "⌥⌘6")
         XCTAssertEqual(AppCommand.agreed.keys, "⌥⌘6")
+        XCTAssertTrue(AppCommand.allCases.contains(.agreed))
+        XCTAssertTrue(AppCommand.allCases.contains(.agents))
+        XCTAssertTrue(AppCommand.allCases.contains(.request))
+        XCTAssertTrue(AppCommand.allCases.contains(.copyLastAnswer))
 
-        var used: Set<String> = Set(AppCommand.allCases.map(\.keys))
+        var menuKeys: [String: String] = [:]
         func walk(_ menu: NSMenu) {
             for item in menu.items {
-                if let key = MainMenu.shortcutText(for: item) { used.insert(key) }
+                if let key = MainMenu.shortcutText(for: item) {
+                    XCTAssertNil(menuKeys[key], "Shortcut \(key) collided between \(menuKeys[key] ?? "") and \(item.title)")
+                    menuKeys[key] = item.title
+                }
                 if let submenu = item.submenu { walk(submenu) }
             }
         }
         walk(built.bar)
-        XCTAssertFalse(used.contains(AppCommand.agreedKeys))
+        XCTAssertEqual(menuKeys[AppCommand.agreedKeys], AppCommand.agreed.title)
+        XCTAssertEqual(menuKeys[AppCommand.agents.keys], AppCommand.agents.title)
+        XCTAssertEqual(menuKeys[AppCommand.request.keys], AppCommand.request.title)
+        XCTAssertEqual(menuKeys[AppCommand.copyLastAnswer.keys], AppCommand.copyLastAnswer.title)
     }
 
     func testWindowModelRaceTabAndAgreedToggle() {

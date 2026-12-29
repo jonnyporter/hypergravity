@@ -13,6 +13,7 @@ enum Route: Hashable {
     case notifications
     case pairAgain
     case byHand
+    case editAddress
     case phoneLocal
     case phoneEndpoints
     case colors

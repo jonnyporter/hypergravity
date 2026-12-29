@@ -91,8 +91,9 @@ extension Desk {
             view = now
         }
         let pointer = way == .live ? room.pointer : nil
+        var keepActive = false
         defer {
-            if let pointer { DispatchQueue.main.async { pointer.rest(session) } }
+            if let pointer, !keepActive { DispatchQueue.main.async { pointer.rest(session) } }
         }
         let number = view.window.number
         let deed = Deed(mark: mark ?? (way == .live ? view.state.mark : nil))
@@ -152,6 +153,7 @@ extension Desk {
             }
             try settle(grip, eyes, isQuick: question.quick == true && opensNothing(question, view), &answer)
             restIfPossible(answer.state)
+            keepActive = question.quick == true
         } catch {
             // Also a step that went wrong may have brought the app to the front.
             let notes = restore(grip)
@@ -182,10 +184,19 @@ extension Desk {
 
     /// Whoever takes over the Mac works in front of the person. Says whether the window had to be brought there.
     private func comeForward(_ view: View, _ session: String) throws -> Bool {
-        let senses = room.watch.senses, isInUse = element.element(kAXFocusedWindowAttribute)?.windowID.map(view.ids.contains) ?? true
-        guard senses.front != pid || !isInUse else { return false }
+        let senses = room.watch.senses
+        let isInUse = element.element(kAXFocusedWindowAttribute)?.windowID.map(view.ids.contains) ?? false
+        let isHidden = element.flag(kAXHiddenAttribute)
+        let isMinimised = view.window.element.flag(kAXMinimizedAttribute)
+        guard senses.front != pid || !isInUse || isHidden || isMinimised else { return false }
         try room.watch.check(session)
-        if !isInUse {
+        if isHidden {
+            element.set(kAXHiddenAttribute, false)
+        }
+        if isMinimised {
+            view.window.element.set(kAXMinimizedAttribute, false)
+        }
+        if !isInUse || isMinimised {
             view.window.element.set(kAXMainAttribute, true)
             view.window.element.perform(kAXRaiseAction)
         }
@@ -597,9 +608,13 @@ extension Desk {
     /// Whether the app has a field for a password in use right now.
     private var isAtSecret: Bool {
         guard let used = element.element(kAXFocusedUIElementAttribute) else { return false }
-        let facts = used.read([kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXHelpAttribute])
-        let names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXHelpAttribute].map(facts.text)
-        return names.contains { Rules.isSecret(role: facts.text(kAXRoleAttribute), subrole: facts.text(kAXSubroleAttribute), name: $0) }
+        let facts = used.read([
+            kAXRoleAttribute, kAXSubroleAttribute, kAXRoleDescriptionAttribute, kAXTitleAttribute,
+            kAXDescriptionAttribute, kAXIdentifierAttribute, kAXPlaceholderValueAttribute, kAXHelpAttribute,
+        ])
+        let names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXIdentifierAttribute, kAXPlaceholderValueAttribute, kAXHelpAttribute].map(facts.text)
+        let role = facts.text(kAXRoleAttribute), subrole = facts.text(kAXSubroleAttribute), roleDesc = facts.text(kAXRoleDescriptionAttribute)
+        return names.contains { Rules.isSecret(role: role, subrole: subrole, name: $0, roleDescription: roleDesc) }
     }
 
     /// Whether keys may be sent now: not into a password, and not while macOS keeps all keys for somebody's password.
@@ -665,7 +680,7 @@ extension Desk {
         }
         let before = thing.element.text(kAXValueAttribute)
         // In front of the person a menu may open, and that is quicker than typing.
-        if thing.role == "popup", room.watch.way(grip.session) != .shortcut, let how = try type(choice: option, in: thing, grip) { answer.how = how; return }
+        if thing.role == "popup", !room.watch.way(grip.session).worksInFront, let how = try type(choice: option, in: thing, grip) { answer.how = how; return }
         if thing.role == "combobox" {
             var written = question
             written.text = option

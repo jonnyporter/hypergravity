@@ -8,8 +8,10 @@ import logging
 import os
 import platform
 import secrets
+import socket
+import sys
 from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import aclosing, asynccontextmanager
+from contextlib import aclosing, asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +91,7 @@ class LlamaEngine(Engine):
         self._held: dict[str, tuple[int, int]] = {}
         # Places with a conversation that nobody needs any more, and its tokens.
         self._left: dict[int, int] = {}
+        self._tcp_port: int | None = None
         self.child = self._program_for(found)
 
     def _layout(self) -> str:
@@ -100,35 +103,46 @@ class LlamaEngine(Engine):
 
     def _program_for(self, found: Found) -> Child:
         helper = self.helper.path if self.helper else ""
+        env: dict[str, str] = {
+            # Makes it report its progress on standard output and end with standard input.
+            "LLAMA_SERVER_ROUTER_PORT": "1",
+        }
+        if sys.platform == "darwin":
+            # The weights stay locked in memory as long as the program runs: 115 days. macOS 14
+            # does not know that yet, there `--load-mode` does it.
+            env["GGML_METAL_RESIDENCY_KEEP_ALIVE_S"] = "10000000"
         return Child(
             self._program, self._arguments, base=self._base, folders=[self._program.parent],
             files=[Path(file) for file in (*found.files, found.eyes, helper) if file],
-            env={
-                # Makes it report its progress on standard output and end with standard input.
-                "LLAMA_SERVER_ROUTER_PORT": "1",
-                # The weights stay locked in memory as long as the program runs: 115 days. macOS 14
-                # does not know that yet, there `--load-mode` does it.
-                "GGML_METAL_RESIDENCY_KEEP_ALIVE_S": "10000000",
-            },
+            env=env,
         )
 
     def _arguments(self, own: Path) -> list[str]:
         (own / "key").write_text(self._key + "\n", "utf-8")
-        os.chmod(own / "key", 0o600)
+        with suppress(OSError):
+            os.chmod(own / "key", 0o600)
+        if os.name == "nt":
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.bind(("127.0.0.1", 0))
+                self._tcp_port = int(probe.getsockname()[1])
+            endpoint_args = ["--host", "127.0.0.1", "--port", str(self._tcp_port)]
+        else:
+            self._tcp_port = None
+            endpoint_args = ["--host", str(own / "s.sock")]
         # It accepts any name for the model. It is also what it writes into its answers.
         return [
             "--model", self.found.files[0], "--alias", "model",
             *(["--mmproj", self.found.eyes] if self.found.eyes else ["--no-mmproj"]),
-            "--host", str(own / "s.sock"), "--api-key-file", str(own / "key"),
+            *endpoint_args, "--api-key-file", str(own / "key"),
             "--ctx-size", str(self.context_length),
             "--batch-size", str(_LONGEST_STEP), "--ubatch-size", str(_LONGEST_STEP),
             "--parallel", str(self._places), "--kv-unified",
-            *(["--load-mode", "mmap+mlock"] if platform.mac_ver()[0].startswith("14.") else []),
+            *(["--load-mode", "mmap+mlock"] if sys.platform == "darwin" and platform.mac_ver()[0].startswith("14.") else []),
             "--n-gpu-layers", "999", "--fit", "off",
             "--jinja", "--no-ui", "--offline",
             "--cache-ram", "0",
             "--ctx-checkpoints", str(self._copies), "--checkpoint-min-step", "4096",
-            "--slot-save-path", str(own) + "/",
+            "--slot-save-path", str(own) + os.sep,
             *self._guessing(),
         ]
 
@@ -188,6 +202,8 @@ class LlamaEngine(Engine):
                     break
         finally:
             watching.cancel()
+            with suppress(asyncio.CancelledError):
+                await watching
         if self._client is not None:
             await asyncio.to_thread(self.look)
             self._template = await self._read_template(self._client)
@@ -197,6 +213,12 @@ class LlamaEngine(Engine):
         return False
 
     def _open(self, child: Child) -> httpx.AsyncClient:
+        if self._tcp_port is not None:
+            return httpx.AsyncClient(
+                base_url=f"http://127.0.0.1:{self._tcp_port}",
+                headers={"Authorization": f"Bearer {self._key}"},
+                timeout=httpx.Timeout(connect=10.0, read=None, write=60.0, pool=10.0),
+            )
         return httpx.AsyncClient(
             transport=httpx.AsyncHTTPTransport(uds=str(child.own / "s.sock")),
             base_url="http://model",

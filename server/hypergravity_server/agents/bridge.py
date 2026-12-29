@@ -360,7 +360,9 @@ class PermissionBridge:
                 await writer.drain()
             if self._token_version != token_version:
                 return
-            if work.exception():
+            if work.cancelled():
+                return
+            if not work.cancelled() and work.exception():
                 result: dict[str, Any] = {
                     "error": {"code": -32603, "message": self._scrub_text(self._error_message)}
                 }

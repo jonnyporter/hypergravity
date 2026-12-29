@@ -12,6 +12,7 @@ export const GUEST_PROOF_HASH_STORAGE_KEY = "guest_proofs_v1";
 export const GUEST_RATE_STORAGE_KEY = "guest_rate_v1";
 
 export const MAX_GUESTS_PER_ROOM = 8;
+export const MAX_PENDING_GUESTS_PER_ROOM = 16;
 export const MAX_GUEST_PROOFS_PER_ROOM = 64;
 export const MAX_GUEST_AUTH_FRAME_BYTES = 4096;
 export const MAX_GUEST_REGISTER_BYTES = 4096;
@@ -75,8 +76,33 @@ function hasOwn(obj: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-function utf8ByteLength(input: string): number {
-  return textEncoder.encode(input).byteLength;
+export function utf8ByteLength(input: string): number {
+  let bytes = 0;
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < input.length) {
+        const next = input.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i += 1;
+        } else {
+          // Lone high surrogate encodes as U+FFFD (3 bytes).
+          bytes += 3;
+        }
+      } else {
+        bytes += 3;
+      }
+    } else {
+      // Covers U+0800..U+FFFF, including lone low surrogates encoded as U+FFFD.
+      bytes += 3;
+    }
+  }
+  return bytes;
 }
 
 async function sha256Base64(input: string): Promise<string> {

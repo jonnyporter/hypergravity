@@ -1070,3 +1070,147 @@ async def test_channel_rejects_mixed_text_and_binary_parts() -> None:
         phone.put(b"B", ws.number, b"\x00\x01")
         phone.put(b"T", ws.number, b"oops")
         await asyncio.wait_for(phone.ended.wait(), 1)
+
+
+async def test_http_proxy_caches_port_reuses_shared_client_and_invalidates_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hypergravity_server.preview.proxy import (
+        create_proxy_client,
+        invalidate_port_cache,
+    )
+
+    def handle(req: RecordedRequest) -> RawResponse:
+        return RawResponse(status=200, body=req.target.encode("utf-8"))
+
+    async with raw_http_server(handle) as (port, _):
+        projects = FakeProjects([_program(port, session=SESSION)])
+        app = _make_proxy_app(projects)
+        shared = create_proxy_client()
+        app.state.preview_proxy_client = shared
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://mac"
+            ) as client:
+                r1 = await client.get(f"/api/sessions/{SESSION}/preview/proxy/{port}/a.js")
+                r2 = await client.get(f"/api/sessions/{SESSION}/preview/proxy/{port}/b.css")
+                assert r1.status_code == 200 and r1.content == b"/a.js"
+                assert r2.status_code == 200 and r2.content == b"/b.css"
+                # Port authorization was cached across both asset requests.
+                assert len(projects.calls) == 1
+                assert not shared.is_closed
+
+                invalidate_port_cache(projects, project=PROJECT, port=port)
+                r3 = await client.get(f"/api/sessions/{SESSION}/preview/proxy/{port}/c.js")
+                assert r3.status_code == 200
+                assert len(projects.calls) == 2
+        finally:
+            await shared.aclose()
+
+    # Upstream connect failure invalidates cached port so the next call re-verifies.
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    dead_port = sock.getsockname()[1]
+    sock.close()
+    dead_projects = FakeProjects([_program(dead_port, session=SESSION)])
+    dead_app = _make_proxy_app(dead_projects)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=dead_app), base_url="http://mac"
+    ) as client:
+        first = await client.get(f"/api/sessions/{SESSION}/preview/proxy/{dead_port}/")
+        assert first.status_code == 502
+        dead_projects.programs.clear()
+        second = await client.get(f"/api/sessions/{SESSION}/preview/proxy/{dead_port}/")
+        assert second.status_code == 403
+        assert len(dead_projects.calls) == 2
+
+
+async def test_http_proxy_streams_sse_incrementally() -> None:
+    send_second = asyncio.Event()
+
+    async def serve_sse(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(
+                b"HTTP/1.1 200 OK\r\n"
+                b"Content-Type: text/event-stream; charset=utf-8\r\n"
+                b"Cache-Control: no-cache\r\n"
+                b"Transfer-Encoding: chunked\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            first = b"data: hello\n\n"
+            writer.write(f"{len(first):x}\r\n".encode("ascii") + first + b"\r\n")
+            await writer.drain()
+            await asyncio.wait_for(send_second.wait(), timeout=5.0)
+            second = b"data: update\n\n"
+            writer.write(f"{len(second):x}\r\n".encode("ascii") + second + b"\r\n0\r\n\r\n")
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(serve_sse, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        app = _make_proxy_app(FakeProjects([_program(port, session=SESSION)]))
+        sent: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        request_sent = False
+        disconnected = asyncio.Event()
+
+        async def receive() -> dict[str, Any]:
+            nonlocal request_sent
+            if not request_sent:
+                request_sent = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+            await disconnected.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict[str, Any]) -> None:
+            await sent.put(message)
+
+        path = f"/api/sessions/{SESSION}/preview/proxy/{port}/events"
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("utf-8"),
+            "query_string": b"",
+            "headers": [(b"accept", b"text/event-stream")],
+            "client": ("127.0.0.1", 12345),
+            "server": ("127.0.0.1", 80),
+        }
+        task = asyncio.create_task(app(scope, receive, send))
+        try:
+            start_msg = await asyncio.wait_for(sent.get(), timeout=3.0)
+            assert start_msg["type"] == "http.response.start"
+            assert start_msg["status"] == 200
+            headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in start_msg["headers"]}
+            assert headers["content-type"].startswith("text/event-stream")
+
+            first_msg = await asyncio.wait_for(sent.get(), timeout=3.0)
+            assert first_msg["type"] == "http.response.body"
+            assert b"data: hello\n\n" in first_msg["body"]
+            assert first_msg.get("more_body", False) is True
+
+            # First SSE event arrived incrementally while upstream was still blocked on send_second.
+            send_second.set()
+            collected = bytearray()
+            while True:
+                msg = await asyncio.wait_for(sent.get(), timeout=3.0)
+                if msg["type"] == "http.response.body":
+                    collected.extend(msg.get("body", b""))
+                    if not msg.get("more_body", False):
+                        break
+            assert b"data: update\n\n" in collected
+            await asyncio.wait_for(task, timeout=3.0)
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    finally:
+        send_second.set()
+        server.close()
+        await server.wait_closed()

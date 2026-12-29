@@ -158,7 +158,7 @@ class Mac:
         # FastAPI sends a bare Not Found for a route missing from an older helper.
         code = body.get("code") if isinstance(body, dict) else None
         if answer.status_code == 404 and not code and detail == "Not Found":
-            raise HygProblem(i18n.t("hyg.mac.call", "Update Hypergravity on your Mac to use this command."), code="old_helper", status=404)
+            raise HygProblem(i18n.t("hyg.mac.call", "Update Hypergravity on your computer to use this command."), code="old_helper", status=404)
         has_detail = isinstance(detail, str) and bool(detail)
         words = detail if has_detail else i18n.t("hyg.mac.call.3", "Hypergravity returned error {value1}.", value1=answer.status_code)
         error = (NeedsYes if isinstance(body, dict) and body.get("question") else HygProblem)(words, code=None if has_detail else "http_error", status=answer.status_code)
@@ -226,6 +226,6 @@ def open_app(*paths: str, in_background: bool = False) -> None:
     try:
         done = subprocess.run(argv, capture_output=True, text=True, check=False)
     except OSError as exc:
-        raise HygProblem(i18n.t("hyg.mac.open_app", "Hypergravity isn’t installed on this Mac.")) from exc
+        raise HygProblem(i18n.t("hyg.mac.open_app", "Hypergravity isn’t installed on this computer.")) from exc
     if done.returncode != 0:
-        raise HygProblem(i18n.t("hyg.mac.open_app", "Hypergravity isn’t installed on this Mac."))
+        raise HygProblem(i18n.t("hyg.mac.open_app", "Hypergravity isn’t installed on this computer."))

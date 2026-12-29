@@ -62,7 +62,7 @@ struct UpdatePanel: View {
             MacRowText(title: Copy.Screen.labelVersion(AboutView.version), note: line, noteLines: nil).padding(.vertical, 10)
         case .move:
             HStack {
-                MacRowText(title: line, noteLines: nil)
+                MacRowText(title: Copy.Screen.labelVersion(AboutView.version), note: line, noteLines: nil)
                 Button(Copy.Updates.move, action: install)
                     .buttonStyle(.macPill(isFilled: false, height: 28))
                     .disabled(working)

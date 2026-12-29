@@ -60,6 +60,14 @@ for new routes in rights.py and cover both allowed and refused requests.
 7. Show how much is inside anything folded.
 8. Let people finish without changing settings. General settings fit on one screen.
 
+## Versioning
+
+Keep versions below `1.0.0` (for example `0.1.0`) until the project goes to release and open source.
+
+`Version.xcconfig` holds `MARKETING_VERSION` (`0.Y.Z` pre-release) and `CURRENT_PROJECT_VERSION` (1 to 3 dot-separated integers) for both the Mac and iPhone apps. Settings and About display `<MARKETING_VERSION> (<CURRENT_PROJECT_VERSION>)`, for example `0.1.0 (3)`. Keep `server/hypergravity_server/__init__.py`, `server/pyproject.toml`, and `relay/src/index.ts` aligned with `MARKETING_VERSION`.
+
+When finishing work on the app, increment `CURRENT_PROJECT_VERSION` in `Version.xcconfig` by 1 and report the latest version number (`<MARKETING_VERSION> (<CURRENT_PROJECT_VERSION>)`) in your final summary so it can be verified in Settings. Keep `CURRENT_PROJECT_VERSION` strictly numeric so `UpdateKit` and `tools/release/` checks remain valid.
+
 ## AI assistance
 
 Changes written with AI are welcome. You are responsible for every line,

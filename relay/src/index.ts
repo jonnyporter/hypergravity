@@ -51,6 +51,7 @@ import {
   MAX_GUEST_FRAME_BYTES,
   MAX_GUEST_PROOFS_PER_ROOM,
   MAX_GUESTS_PER_ROOM,
+  MAX_PENDING_GUESTS_PER_ROOM,
   consumeGuestRateEntry,
   findMatchingGuestProof,
   hasGuestAuthHeaders,
@@ -62,6 +63,7 @@ import {
   readGuestRegisterRequest,
   removeGuestProof,
   serveGuestViewer,
+  utf8ByteLength,
 } from "./guest.ts";
 import type { GuestProofMap, GuestRateMap, GuestSocketAttachment } from "./guest.ts";
 import {
@@ -82,6 +84,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const MAX_CLIENTS_PER_ROOM = 16;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024; // 16 MiB
+const MAX_HOST_FRAME_BYTES = 163_840; // Must stay within host WebSocket max_size (relay.py MAX_MESSAGE)
 const ROOM_EXPIRY_MS = 30 * 86400_000; // 30 days
 const PUSH_RATE_LIMIT_PER_MIN = 60;
 const PUSH_RATE_WINDOW_MS = 60_000;
@@ -99,10 +102,6 @@ function peerTag(peerId: string): string {
   return `peer:${peerId}`;
 }
 
-function utf8ByteLength(input: string): number {
-  return textEncoder.encode(input).byteLength;
-}
-
 interface RoomAuthState {
   hostHash: string;
   clientHash: string;
@@ -115,8 +114,9 @@ type SocketAttachment =
       role: "host" | "client";
       peerId: string;
       connectedAt: number;
+      notifiedOffline?: boolean;
     }
-  | GuestSocketAttachment;
+  | (GuestSocketAttachment & { notifiedOffline?: boolean });
 
 async function sha256Hex(input: string): Promise<string> {
   const bytes = textEncoder.encode(input);
@@ -143,7 +143,7 @@ export default {
       return Response.json({
         status: "ok",
         service: "hypergravity-wormhole",
-        version: "2.0.0",
+        version: "0.1.0",
         apns_configured: isApnsConfigured(env),
       });
     }
@@ -264,7 +264,7 @@ export default {
       if (hostAuth === clientAuth) {
         return new Response("Host and client proofs must be distinct", { status: 401 });
       }
-      const hostPub = await validateHostPublicKey(request.headers.get("X-Wormhole-Host-Pub"));
+      const hostPub = parseHostPublicKey(request.headers.get("X-Wormhole-Host-Pub"));
       if (!hostPub.ok) {
         return new Response("Invalid X-Wormhole-Host-Pub", { status: 400 });
       }
@@ -296,6 +296,7 @@ export class WormholeRoom implements DurableObject {
   private roomStateCache: RoomAuthState | null = null;
   private guestProofsCache: GuestProofMap | null = null;
   private guestRateCache: GuestRateMap | null = null;
+  private scheduledAlarmMs: number | null = null;
   private readonly lastActivity = new Map<string, number>();
   private sinkSnapshot: {
     keyP8: string | undefined;
@@ -765,6 +766,13 @@ export class WormholeRoom implements DurableObject {
       }
       const [evicted] = openClients.splice(oldestIdx, 1);
       const evictedMeta = evicted.deserializeAttachment() as SocketAttachment | null;
+      if (evictedMeta && evictedMeta.role === "client") {
+        try {
+          evicted.serializeAttachment({ ...evictedMeta, notifiedOffline: true });
+        } catch {
+          // ignore
+        }
+      }
       try {
         evicted.close(1012, "Evicted by newer client");
       } catch {
@@ -945,9 +953,32 @@ export class WormholeRoom implements DurableObject {
     const activeProofs = await this.getGuestProofs(now);
     const currentHost = this.getCurrentOpenHost(existing.currentHostId);
     const openGuests = this.sweepGuestSockets(now, activeProofs, currentHost);
-    // Guests live in their own capped pool and never evict clients or authenticated guests.
-    if (openGuests.length >= MAX_GUESTS_PER_ROOM) {
+    const authenticatedGuests: WebSocket[] = [];
+    const pendingGuests: Array<{ ws: WebSocket; connectedAt: number }> = [];
+    for (const sock of openGuests) {
+      const meta = sock.deserializeAttachment() as SocketAttachment | null;
+      if (!meta || meta.role !== "guest") continue;
+      if (meta.authenticated) {
+        authenticatedGuests.push(sock);
+      } else {
+        pendingGuests.push({ ws: sock, connectedAt: meta.connectedAt });
+      }
+    }
+    // Count MAX_GUESTS_PER_ROOM on authenticated guests only so unauthenticated sockets cannot lock them out.
+    if (authenticatedGuests.length >= MAX_GUESTS_PER_ROOM) {
       return new Response("Guest pool full", { status: 429 });
+    }
+    // Keep pending unauthenticated sockets in a separate bounded pool, evicting oldest first.
+    if (pendingGuests.length >= MAX_PENDING_GUESTS_PER_ROOM) {
+      pendingGuests.sort((a, b) => a.connectedAt - b.connectedAt);
+      const evictCount = pendingGuests.length - MAX_PENDING_GUESTS_PER_ROOM + 1;
+      for (let i = 0; i < evictCount; i++) {
+        try {
+          pendingGuests[i].ws.close(1012, "Evicted by newer pending guest");
+        } catch {
+          // ignore
+        }
+      }
     }
 
     const peerId = crypto.randomUUID();
@@ -975,9 +1006,13 @@ export class WormholeRoom implements DurableObject {
     message: string | ArrayBuffer,
     roomState: RoomAuthState | null
   ): Promise<void> {
+    const maxBytes = meta.authenticated ? MAX_GUEST_FRAME_BYTES : MAX_GUEST_AUTH_FRAME_BYTES;
+    if (typeof message === "string" && message.length > maxBytes) {
+      ws.close(1009, "Frame too large");
+      return;
+    }
     const incomingBytes =
       typeof message === "string" ? utf8ByteLength(message) : message.byteLength;
-    const maxBytes = meta.authenticated ? MAX_GUEST_FRAME_BYTES : MAX_GUEST_AUTH_FRAME_BYTES;
     if (incomingBytes > maxBytes) {
       ws.close(1009, "Frame too large");
       return;
@@ -1087,6 +1122,12 @@ export class WormholeRoom implements DurableObject {
       return;
     }
 
+    // Reject before stringifying when even the unescaped wrapper exceeds the guest frame cap.
+    // Wrapper: {"type":"wormhole_frame","role":"guest","peer_id":"","envelope":""} (68 bytes).
+    if (68 + meta.peerId.length + incomingBytes > MAX_GUEST_FRAME_BYTES) {
+      ws.close(1009, "Frame too large");
+      return;
+    }
     // Check wrapped size before charging rate limit so framing or escaping never spends quota.
     const routed = JSON.stringify({
       type: "wormhole_frame",
@@ -1143,6 +1184,10 @@ export class WormholeRoom implements DurableObject {
       return;
     }
 
+    if (typeof message === "string" && message.length > MAX_FRAME_BYTES) {
+      ws.close(1009, "Frame too large");
+      return;
+    }
     const incomingBytes =
       typeof message === "string" ? utf8ByteLength(message) : message.byteLength;
     if (incomingBytes > MAX_FRAME_BYTES) {
@@ -1174,12 +1219,18 @@ export class WormholeRoom implements DurableObject {
         return;
       }
 
+      // Reject before stringifying when even the unescaped wrapper exceeds the host's max_size.
+      // Wrapper: {"type":"wormhole_frame","peer_id":"","envelope":""} (53 bytes).
+      if (53 + meta.peerId.length + incomingBytes > MAX_HOST_FRAME_BYTES) {
+        ws.close(1009, "Frame too large");
+        return;
+      }
       const routed = JSON.stringify({
         type: "wormhole_frame",
         peer_id: meta.peerId,
         envelope: message,
       });
-      if (utf8ByteLength(routed) > MAX_FRAME_BYTES) {
+      if (utf8ByteLength(routed) > MAX_HOST_FRAME_BYTES) {
         ws.close(1009, "Frame too large");
         return;
       }
@@ -1235,7 +1286,7 @@ export class WormholeRoom implements DurableObject {
       return;
     }
 
-    if (utf8ByteLength(parsed.envelope) > MAX_FRAME_BYTES) {
+    if (parsed.envelope.length > MAX_FRAME_BYTES || utf8ByteLength(parsed.envelope) > MAX_FRAME_BYTES) {
       ws.close(1009, "Frame too large");
       return;
     }
@@ -1255,7 +1306,7 @@ export class WormholeRoom implements DurableObject {
       const target = targets[0];
       const targetMeta = target.deserializeAttachment() as SocketAttachment | null;
       if (targetMeta?.role === "guest") {
-        if (utf8ByteLength(parsed.envelope) > MAX_GUEST_FRAME_BYTES) {
+        if (parsed.envelope.length > MAX_GUEST_FRAME_BYTES || utf8ByteLength(parsed.envelope) > MAX_GUEST_FRAME_BYTES) {
           this.closeGuestSocket(target, targetMeta, 1009, "Frame too large", ws);
           return;
         }
@@ -1285,6 +1336,7 @@ export class WormholeRoom implements DurableObject {
   }
 
   async alarm(): Promise<void> {
+    this.scheduledAlarmMs = null;
     const now = Date.now();
     const roomState = await this.getRoomState();
     const activeProofs = await this.getGuestProofs(now);
@@ -1330,6 +1382,7 @@ export class WormholeRoom implements DurableObject {
     this.roomStateCache = null;
     this.guestProofsCache = null;
     this.guestRateCache = null;
+    this.scheduledAlarmMs = null;
     this.lastActivity.clear();
     await this.state.storage.deleteAll();
   }
@@ -1348,6 +1401,11 @@ export class WormholeRoom implements DurableObject {
           return candidateMeta?.peerId === roomState.currentHostId;
         });
         if (otherCurrentHosts.length === 0) {
+          // Slide room expiry on host disconnect so long-running rooms don't get wiped during brief sleep.
+          const now = Date.now();
+          const roomExpiresAtMs = now + ROOM_EXPIRY_MS;
+          await this.putRoomState({ ...roomState, roomExpiresAtMs });
+          await this.scheduleNextAlarm(now, roomExpiresAtMs);
           this.broadcastControl(CLIENT_TAG, {
             type: "wormhole_peer",
             role: "host",
@@ -1361,7 +1419,7 @@ export class WormholeRoom implements DurableObject {
         }
       }
     } else if (meta.role === "guest") {
-      if (meta.authenticated) {
+      if (meta.authenticated && !meta.notifiedOffline) {
         const currentHost = roomState ? this.getCurrentOpenHost(roomState.currentHostId) : null;
         if (currentHost) {
           this.safeSend(
@@ -1377,17 +1435,19 @@ export class WormholeRoom implements DurableObject {
       }
     } else {
       this.lastActivity.delete(meta.peerId);
-      const currentHost = roomState ? this.getCurrentOpenHost(roomState.currentHostId) : null;
-      if (currentHost) {
-        this.safeSend(
-          currentHost,
-          JSON.stringify({
-            type: "wormhole_peer",
-            role: "client",
-            online: false,
-            peer_id: meta.peerId,
-          })
-        );
+      if (!meta.notifiedOffline) {
+        const currentHost = roomState ? this.getCurrentOpenHost(roomState.currentHostId) : null;
+        if (currentHost) {
+          this.safeSend(
+            currentHost,
+            JSON.stringify({
+              type: "wormhole_peer",
+              role: "client",
+              online: false,
+              peer_id: meta.peerId,
+            })
+          );
+        }
       }
     }
   }
@@ -1474,7 +1534,11 @@ export class WormholeRoom implements DurableObject {
         }
       }
     }
+    if (this.scheduledAlarmMs !== null && this.scheduledAlarmMs <= nextAlarmMs) {
+      return;
+    }
     await this.state.storage.setAlarm(nextAlarmMs);
+    this.scheduledAlarmMs = nextAlarmMs;
   }
 
   private getOpenAuthenticatedGuests(): WebSocket[] {
@@ -1546,6 +1610,11 @@ export class WormholeRoom implements DurableObject {
     reason: string,
     currentHost: WebSocket | null
   ): void {
+    try {
+      ws.serializeAttachment({ ...meta, notifiedOffline: true });
+    } catch {
+      // ignore
+    }
     try {
       ws.close(code, reason);
     } catch {

@@ -85,6 +85,8 @@ _SKIP_SCRUB_KEYS: frozenset[str] = frozenset(
     }
 )
 _UNSET: Any = object()
+_USE_DIR_FD = os.name != "nt" and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+_O_BINARY = getattr(os, "O_BINARY", 0)
 
 
 class RuleStoreError(RuntimeError):
@@ -242,6 +244,8 @@ def _read_all_fd(fd: int, max_bytes: int | None = None) -> bytes:
 
 
 def _fsync_dir(dir_fd: int) -> None:
+    if dir_fd < 0:
+        return
     try:
         os.fsync(dir_fd)
     except OSError as exc:
@@ -269,6 +273,23 @@ def _atomic_write_in_dir(dir_fd: int, target_name: str, data: bytes, *, mode: in
 
 def _atomic_write_private(path: Path, data: bytes) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not _USE_DIR_FD:
+        if path.parent.is_symlink() or not path.parent.is_dir():
+            raise OSError(errno.ENOTDIR, "Not a directory")
+        tmp_path = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o600)
+        try:
+            try:
+                _write_all(fd, data)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(tmp_path, path)
+        except BaseException:
+            with suppress(OSError):
+                os.unlink(tmp_path)
+            raise
+        return
     dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         os.fchmod(dir_fd, 0o700)
@@ -284,7 +305,22 @@ def _learn_secret(values: Values, secret: str) -> None:
 # ------------------------------------------------------------------ atomic file helpers
 
 
-def _read_regular_no_symlink(dir_fd: int, name: str, *, max_bytes: int | None = None) -> tuple[bytes, int]:
+def _read_regular_no_symlink(
+    dir_fd: int, name: str, *, max_bytes: int | None = None, full_path: str | Path | None = None
+) -> tuple[bytes, int]:
+    if dir_fd < 0:
+        if full_path is None:
+            raise OSError(errno.EBADF, "Missing path for non-fd read")
+        info = os.stat(full_path, follow_symlinks=False)
+        if stat.S_ISLNK(info.st_mode):
+            raise Refused(403, words.FILE_LEADS_OUT)
+        if not stat.S_ISREG(info.st_mode):
+            raise Refused(404, words.NOT_A_FILE)
+        fd = os.open(full_path, os.O_RDONLY | _O_BINARY)
+        try:
+            return _read_all_fd(fd, max_bytes), stat.S_IMODE(info.st_mode)
+        finally:
+            os.close(fd)
     info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
     if stat.S_ISLNK(info.st_mode):
         raise Refused(403, words.FILE_LEADS_OUT)
@@ -304,7 +340,9 @@ def file_sha256(project_path: str | Path, rel_path: str) -> str | None:
         return None
     with spots.held(spot) as folder:
         try:
-            data, _ = _read_regular_no_symlink(folder, spot.name, max_bytes=MAX_INSTRUCTION_BYTES)
+            data, _ = _read_regular_no_symlink(
+                folder, spot.name, max_bytes=MAX_INSTRUCTION_BYTES, full_path=spot.full
+            )
         except FileNotFoundError:
             return None
     if len(data) > MAX_INSTRUCTION_BYTES:
@@ -367,7 +405,7 @@ def read_rule_toml(project_path: str | Path, slug: str) -> tuple[RuleSpec, str, 
     rel = rule_rel_path(slug)
     spot = spots.find(str(project_path), rel, follows=False)
     with spots.held(spot) as folder:
-        data, _ = _read_regular_no_symlink(folder, spot.name, max_bytes=MAX_FILE_BYTES)
+        data, _ = _read_regular_no_symlink(folder, spot.name, max_bytes=MAX_FILE_BYTES, full_path=spot.full)
     if len(data) > MAX_FILE_BYTES:
         raise RuleFileError("Rule file is too large.")
     text = data.decode("utf-8")
@@ -381,22 +419,33 @@ def delete_rule_toml(project_path: str | Path, slug: str) -> bool:
     spot = spots.find(str(project_path), rel, follows=False)
     with spots.held(spot) as folder:
         try:
-            info = os.stat(spot.name, dir_fd=folder, follow_symlinks=False)
+            info = (
+                os.stat(spot.full, follow_symlinks=False)
+                if folder < 0
+                else os.stat(spot.name, dir_fd=folder, follow_symlinks=False)
+            )
         except FileNotFoundError:
             return False
         if stat.S_ISLNK(info.st_mode):
             raise Refused(403, words.FILE_LEADS_OUT)
         if not stat.S_ISREG(info.st_mode):
             raise Refused(404, words.NOT_A_FILE)
-        os.unlink(spot.name, dir_fd=folder)
-        _fsync_dir(folder)
+        if folder < 0:
+            os.unlink(spot.full)
+        else:
+            os.unlink(spot.name, dir_fd=folder)
+            _fsync_dir(folder)
     return True
 
 
 def _check_not_symlink(spot: Spot) -> bool:
     with spots.held(spot) as folder:
         try:
-            info = os.stat(spot.name, dir_fd=folder, follow_symlinks=False)
+            info = (
+                os.stat(spot.full, follow_symlinks=False)
+                if folder < 0
+                else os.stat(spot.name, dir_fd=folder, follow_symlinks=False)
+            )
         except FileNotFoundError:
             return False
         if stat.S_ISLNK(info.st_mode):
@@ -533,17 +582,27 @@ class WebhookSecretStore:
 
     def _load_index_locked(self) -> dict[str, str]:
         index_path = self._folder / _INDEX_FILE
-        try:
-            dir_fd = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except FileNotFoundError:
-            return {}
-        try:
+        if not _USE_DIR_FD:
+            if not self._folder.exists():
+                return {}
+            if self._folder.is_symlink() or not self._folder.is_dir():
+                raise RuleStoreError("Webhook secret index is corrupt.")
             try:
-                data, _ = _read_regular_no_symlink(dir_fd, index_path.name)
+                data, _ = _read_regular_no_symlink(-1, index_path.name, full_path=index_path)
             except FileNotFoundError:
                 return {}
-        finally:
-            os.close(dir_fd)
+        else:
+            try:
+                dir_fd = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            except FileNotFoundError:
+                return {}
+            try:
+                try:
+                    data, _ = _read_regular_no_symlink(dir_fd, index_path.name)
+                except FileNotFoundError:
+                    return {}
+            finally:
+                os.close(dir_fd)
         try:
             parsed = json.loads(data.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
@@ -563,6 +622,12 @@ class WebhookSecretStore:
 
     def _unlink_blob(self, kept_id: str | None) -> None:
         if not isinstance(kept_id, str) or _KEPT_ID_RE.fullmatch(kept_id) is None:
+            return
+        if not _USE_DIR_FD:
+            if not self._folder.is_dir() or self._folder.is_symlink():
+                return
+            with suppress(OSError):
+                os.unlink(self._folder / kept_id)
             return
         try:
             dir_fd = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)

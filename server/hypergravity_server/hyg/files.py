@@ -9,9 +9,13 @@ import os
 import select
 import stat
 import sys
-import termios
 import threading
 import time
+
+try:
+    import termios
+except ImportError:  # pragma: no cover - Windows
+    termios = None  # type: ignore[assignment]
 from pathlib import Path
 from typing import Any
 

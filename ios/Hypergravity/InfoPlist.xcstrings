@@ -18,7 +18,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The camera scans the code your Mac shows to pair this phone, and takes pictures you add to a message."
+            "value": "The camera scans the code your computer shows to pair this phone, and takes pictures you add to a message."
           }
         }
       }
@@ -29,7 +29,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Face ID confirms approvals, protects hidden values in .env and checks it’s you before showing your Mac screen."
+            "value": "Face ID confirms approvals, protects hidden values in .env and checks it’s you before showing your computer screen."
           }
         }
       }
@@ -40,7 +40,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hypergravity talks to your Mac over your Wi-Fi."
+            "value": "Hypergravity talks to your computer over your Wi-Fi."
           }
         }
       }

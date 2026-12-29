@@ -23,7 +23,7 @@ final class NotificationService: UNNotificationServiceExtension {
         self.hasDelivered = false
         lock.unlock()
 
-        let output = NotificationDecrypter.decrypt(userInfo: request.content.userInfo, keys: PushKeyStore.load())
+        let output = NotificationDecrypter.decrypt(userInfo: request.content.userInfo, keyStore: PushKeyStore.shared)
         let updated = (request.content.mutableCopy() as? UNMutableNotificationContent)
             ?? UNMutableNotificationContent()
         NotificationDecrypter.apply(output, to: updated)

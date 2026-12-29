@@ -49,9 +49,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presence.start()
         statusItem.follow()
         desk.onLeftAlone = { [weak self] in self?.statusItem.introduce() }
+        desk.onCloseMenuBar = { [weak self] in self?.statusItem.close(animated: true) }
         quick.follow()
         slingshot.follow()
-        desk.onSlingshot = { [weak self] in self?.slingshot.toggle() }
+        desk.onSlingshot = { [weak self] in
+            self?.statusItem.close(animated: true)
+            self?.slingshot.toggle()
+        }
         #if HG_TESTING
         Driver.shared.start(desk, quick)
         #else

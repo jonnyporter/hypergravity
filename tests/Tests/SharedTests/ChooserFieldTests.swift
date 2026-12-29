@@ -32,7 +32,7 @@ struct ChooserFieldTests {
     @Test func aFieldSaysTheModelAndWhoseItIs() throws {
         let picked = ModelChoices(known, chosen: [opus, Worker(modelID: "qwen")]).picked
         #expect(picked.map(\.name) == ["Opus 5.6", "QWEN"])
-        #expect(picked.map(\.owner) == ["Claude Code", "This Mac"])
+        #expect(picked.map(\.owner) == ["Claude Code", "This computer"])
         #expect(picked[0].row.left?.number == "60%")
         #expect(picked[0].spoken.hasPrefix("Opus 5.6, Claude Code, 60% left"))
     }
@@ -42,7 +42,7 @@ struct ChooserFieldTests {
         let picked = ModelChoices(
             .init(agents: [grok]), chosen: [Worker(agentID: "grok", modelID: Worker.anyModel), Worker(modelID: Worker.anyModel)]
         ).picked
-        #expect(picked.map(\.name) == ["Grok", "Model on this Mac"])
+        #expect(picked.map(\.name) == ["Grok", "Model on this computer"])
         #expect(picked.map(\.owner) == [nil, nil])
     }
 

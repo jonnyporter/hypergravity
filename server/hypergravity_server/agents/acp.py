@@ -46,8 +46,8 @@ from .turn import (
 )
 
 NEEDS_SIGN_IN = -32000
-# How soon a change of the mode counts while it works, in seconds.
-FOLLOW_EVERY = 1.0
+# Fallback interval for mode checks when no settings update event arrives, in seconds.
+FOLLOW_EVERY = 5.0
 _UNKNOWN_SESSION = -32002
 _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
 _ENDINGS = {"max_tokens": "cut_off", "max_turn_requests": "turn_limit", "cancelled": "stopped"}
@@ -280,8 +280,17 @@ class AcpAgent:
 
     async def _follow_mode(self) -> None:
         """The person can change the mode while it works. That has to count at once: in Auto it no longer asks."""
+        getter = getattr(self._turn, "settings_event", None)
+        event: asyncio.Event | None = getter() if callable(getter) else None
         while True:
-            await asyncio.sleep(FOLLOW_EVERY)
+            if event is not None:
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=FOLLOW_EVERY)
+                except TimeoutError:
+                    pass
+                event.clear()
+            else:
+                await asyncio.sleep(FOLLOW_EVERY)
             try:
                 await self._settle_mode(await self._turn.session_now())
             except (AgentProblem, RpcError, SessionGone, TimeoutError):
@@ -314,6 +323,9 @@ class AcpAgent:
             current_model = (self._options.get("model") or {}).get("currentValue")
             self._default_model = str(current_model) if current_model else None
             self._is_open = True
+        getter = getattr(self._turn, "settings_event", None)
+        if callable(getter) and (settings_ev := getter()) is not None:
+            settings_ev.clear()
         await self._settle_choices(await self._turn.session_now())
 
         self._speaks = False

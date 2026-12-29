@@ -1463,7 +1463,9 @@ class Database:
         self.db_path = Path(db_path) if db_path is not None else get_db_path()
         self.on_change: Callable[[], None] | None = None
         self.write_revision = 0
+        self._write_lock_loop: asyncio.AbstractEventLoop | None = None
         self._write_lock = asyncio.Lock()
+        self._flush_lock_loop: asyncio.AbstractEventLoop | None = None
         self._flush_lock = asyncio.Lock()
         self.disk_paused: set[str] = set()
         self.disk_warning = False
@@ -1513,8 +1515,15 @@ class Database:
                     raise
                 await asyncio.sleep(0.05)
 
+    def _current_write_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._write_lock_loop is not loop:
+            self._write_lock = asyncio.Lock()
+            self._write_lock_loop = loop
+        return self._write_lock
+
     async def _run_write(self, fn: Callable[[], Awaitable[T]]) -> T:
-        async with self._write_lock:
+        async with self._current_write_lock():
             for attempt in range(MAX_WRITE_RETRIES):
                 try:
                     return await fn()
@@ -3112,11 +3121,18 @@ class Database:
 
         return await self._run_write(_op)
 
+    def _current_flush_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._flush_lock_loop is not loop:
+            self._flush_lock = asyncio.Lock()
+            self._flush_lock_loop = loop
+        return self._flush_lock
+
     async def flush_messages(self, session_id: str | None = None) -> None:
         """Retry writes in order. A commit may have succeeded before SQLite reported an error."""
         if not self._unsaved:
             return
-        async with self._flush_lock:
+        async with self._current_flush_lock():
             for mid, pending in list(self._unsaved.items()):
                 msg = pending.message
                 if session_id is not None and msg.session_id != session_id:
@@ -3321,9 +3337,9 @@ class Database:
 
         return await self._run_write(_op)
 
-    async def update_message(self, msg: ChatMessage) -> None:
+    async def update_message(self, msg: ChatMessage, *, index_search: bool = True) -> None:
         try:
-            await self._update_message(msg)
+            await self._update_message(msg, index_search=index_search)
         except Exception as exc:
             if disk_space.is_disk_full_error(exc, self.db_path):
                 before = self._unsaved.get(msg.id)
@@ -3334,8 +3350,8 @@ class Database:
                 self.disk_paused.add(msg.session_id)
             raise
 
-    async def _update_message(self, msg: ChatMessage) -> None:
-        if self.prepare_search is not None and msg.role in ("user", "assistant"):
+    async def _update_message(self, msg: ChatMessage, *, index_search: bool = True) -> None:
+        if index_search and self.prepare_search is not None and msg.role in ("user", "assistant"):
             await self.prepare_search(msg.session_id)
         is_handover = msg.role == "user" and msg.asked is not None and msg.asked.do == "hand_over"
         content, reasoning, tool_calls = self._said_body(msg)
@@ -3370,7 +3386,7 @@ class Database:
                         """,
                         (content, reasoning, msg.thinking_seconds, tool_calls, pins_json, attachments_json, msg.id),
                     )
-                    if msg.role in ("user", "assistant"):
+                    if index_search and msg.role in ("user", "assistant"):
                         indexed_body = self.scrub_search(
                             msg.session_id, content if is_handover else msg.content
                         )
@@ -4516,16 +4532,23 @@ class Database:
     ) -> int:
         if not session_ids:
             return 0
-        async with self._write_lock:
+        async with self._current_write_lock():
             for attempt in range(MAX_WRITE_RETRIES):
                 try:
-                    return await asyncio.to_thread(
-                        _index_sessions_sync,
-                        self.db_path,
-                        session_ids,
-                        scrub,
-                        only_unindexed=only_unindexed,
+                    task = asyncio.create_task(
+                        asyncio.to_thread(
+                            _index_sessions_sync,
+                            self.db_path,
+                            session_ids,
+                            scrub,
+                            only_unindexed=only_unindexed,
+                        )
                     )
+                    try:
+                        return await asyncio.shield(task)
+                    except asyncio.CancelledError:
+                        await asyncio.gather(task, return_exceptions=True)
+                        raise
                 except sqlite3.OperationalError as exc:
                     msg = str(exc).lower()
                     if ("locked" in msg or "busy" in msg) and attempt < MAX_WRITE_RETRIES - 1:

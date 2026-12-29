@@ -323,8 +323,8 @@ def why_not(agent: dict[str, Any]) -> str:
 
 
 _READY_AGENT_ORDER = ("claude", "codex", "antigravity")
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
-_THIS_MAC_ONLY = "This can only be done on your Mac."
+_OLD_HELPER = "Update Hypergravity on your computer to use this command."
+_THIS_MAC_ONLY = "This can only be done on your computer."
 _SETTINGS_TIMEOUT = 5.0
 _UNRUNNABLE_MODEL_STATES = frozenset(
     {"downloading", "incomplete", "drive_missing", "no_access", "unsupported"}
@@ -477,7 +477,7 @@ async def choose_worker(
                 return "local", chosen["id"]
             # words: draft
             raise HygProblem(
-                i18n.t("hyg.commands.choose_worker", "No model on this Mac is ready. List models with hyg models, or download one with hyg get.")
+                i18n.t("hyg.commands.choose_worker", "No model on this computer is ready. List models with hyg models, or download one with hyg get.")
             )
         selectable = [
             m for m in models if _is_selectable_local_model(m, allow_too_large=agent == "local")
@@ -485,7 +485,7 @@ async def choose_worker(
         if found := find_model(selectable, model, "display_name"):
             return "local", found["id"]
         if agent == "local":
-            raise HygProblem(i18n.t("hyg.commands.choose_worker.1", "No model on this Mac matches “{model}”. List models with hyg models.", model=model))
+            raise HygProblem(i18n.t("hyg.commands.choose_worker.1", "No model on this computer matches “{model}”. List models with hyg models.", model=model))
 
     agents = await all_agents(mac)
     if agent is None:
@@ -2013,9 +2013,9 @@ async def status(desk: Desk) -> int:
             if url := server_settings.get("lm_studio_url"):
                 lm_online = await _lm_studio_responding(url)
         if lm_online:
-            tell("Models on this Mac run in LM Studio.")  # words: draft
+            tell("Models on this computer run in LM Studio.")  # words: draft
         else:
-            tell("Models on this Mac run in LM Studio, which isn’t responding.")  # words: draft
+            tell("Models on this computer run in LM Studio, which isn’t responding.")  # words: draft
     if state["loaded_models"]:
         for model in state["loaded_models"]:
             title = (
@@ -2036,10 +2036,24 @@ async def status(desk: Desk) -> int:
     else:
         tell("No model loaded.")
     tell(i18n.t("hyg.commands.status", "{value1} of {value2} memory free.", value1=number_of_gigabytes(state['memory_available_gb']), value2=gigabytes(state['memory_total_gb'])))
+    if isinstance(hw := state.get("hardware"), dict):
+        gpu_name = hw.get("gpu_name")
+        vram_total = hw.get("gpu_memory_total_gb")
+        vram_avail = hw.get("gpu_memory_available_gb")
+        if gpu_name and not hw.get("memory_unified"):
+            backend = str(hw.get("gpu_backend") or "").upper()
+            label = f"{gpu_name} ({backend})" if backend and backend != "CPU" else str(gpu_name)
+            if isinstance(vram_total, (int, float)) and vram_total > 0:
+                if isinstance(vram_avail, (int, float)):
+                    tell(f"{label}, {number_of_gigabytes(vram_avail)} of {gigabytes(vram_total)} VRAM free.")
+                else:
+                    tell(f"{label}, {gigabytes(vram_total)} VRAM.")
+            else:
+                tell(f"{label}.")
     if state["wormhole_url"]:
         tell("Relay connected." if state["wormhole_connected"] else "Relay isn’t responding.")
     else:
-        tell("Relay is off. Your iPhone can reach this Mac on the same network only.")
+        tell("Relay is off. Your iPhone can reach this computer on the same network only.")
     if push_devices := state.get("push_devices") or 0:
         tell(texts.push_ready(push_devices) if state.get("push_ready") else texts.PUSH_WAITING)
     busy = [s for s in await desk.sessions() if s["is_active"] or s["work"]["state"] == "working"]
@@ -2209,7 +2223,7 @@ async def models(desk: Desk) -> int:
     found = (await desk.mac.get("/api/models"))["models"]
     screen = desk.screen
     if not found:
-        raise HygProblem(i18n.t("hyg.commands.models", "No models on this Mac. Browse models that fit with hyg get."))
+        raise HygProblem(i18n.t("hyg.commands.models", "No models on this computer. Browse models that fit with hyg get."))
     room = max(len(m["display_name"]) for m in found)
     for model in sorted(found, key=lambda m: (not m["loaded"], not _can_load(m), m["display_name"].lower())):
         mark = screen.good("●") if model["loaded"] else screen.dim("○")
@@ -2217,7 +2231,7 @@ async def models(desk: Desk) -> int:
         if model.get("line"):
             says = "" if model["state"] == "ready" and model["fit"] == "yes" else model["line"]
         else:
-            says = "loaded" if model["loaded"] else "" if model["fits_in_memory"] else "too large for this Mac"
+            says = "loaded" if model["loaded"] else "" if model["fits_in_memory"] else "too large for this computer"
         if (helper := model.get("helper")) and helper["state"] == "missing" and _can_load(model):
             says = ", ".join(s for s in (says, f"{helper['line']}: hyg get --helper {model['id']}") if s)
         screen.tell(f"{mark} {model['display_name']:<{room}}  {screen.dim(', '.join(n for n in (size, says) if n))}")
@@ -2233,7 +2247,7 @@ async def _named(desk: Desk) -> dict[str, Any]:
     named = " ".join(desk.args.name)
     model = find_model((await desk.mac.get("/api/models"))["models"], named, "display_name")
     if model is None:
-        raise HygProblem(i18n.t("hyg.commands._named", "No model on this Mac matches “{named}”. List models with hyg models.", named=named))
+        raise HygProblem(i18n.t("hyg.commands._named", "No model on this computer matches “{named}”. List models with hyg models.", named=named))
     return model
 
 
@@ -2243,7 +2257,7 @@ async def load(desk: Desk) -> int:
         why = plain(model.get("line") or "").rstrip(".")
         raise HygProblem(i18n.t("hyg.commands.load.3", "{value1} can’t be loaded.", value1=model['display_name']) + (f" {why}." if why else ""))
     if not model["fits_in_memory"] and not await desk.confirm(
-        i18n.t("hyg.commands.load.4", "{value1} exceeds this Mac’s memory. Loading may slow down your Mac or fail. Load anyway?", value1=model['display_name'])
+        i18n.t("hyg.commands.load.4", "{value1} exceeds this computer’s memory. Loading may slow down your computer or fail. Load anyway?", value1=model['display_name'])
     ):
         return FAILED
     await _spare_the_work(desk)
@@ -2381,7 +2395,7 @@ async def pair(desk: Desk) -> int:
     info = await desk.mac.post("/api/pairing", {"kind": "phone", "rights": "all"})
     assert info["pairing_uri"]
     desk.screen.tell(render_terminal_qr(info["pairing_uri"]))
-    desk.screen.tell(i18n.t("hyg.commands.pair", "Scan this with Hypergravity on your iPhone. Anyone with this QR code can use this Mac."))
+    desk.screen.tell(i18n.t("hyg.commands.pair", "Scan this with Hypergravity on your iPhone. Anyone with this QR code can use this computer."))
     return DONE
 
 

@@ -520,6 +520,6 @@ async def test_every_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
                     if route in _TERMINAL_OFF:
                         assert reply.json() == {"detail": words.TERMINAL_NOT_ALLOWED}, route
                     elif expected == _HERE:
-                        assert reply.json() == {"detail": "This can only be done on your Mac."}, route
+                        assert reply.json() == {"detail": words.MAC_ONLY}, route
             callers.problem.assert_awaited_once_with(*local)
         await phone.leave()

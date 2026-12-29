@@ -124,8 +124,9 @@ struct PairByCamera: View {
     }
 }
 
-/// Addresses to type, for when the Mac has moved or there is no code to scan.
+/// Addresses to type, for when a computer has moved or there is no code to scan.
 struct ManualScreen: View {
+    var editsCurrent: Bool = false
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var pairing: PairingModel
     @State private var showsRelay = false
@@ -176,8 +177,12 @@ struct ManualScreen: View {
         }
         .screen()
         .onAppear {
+            if editsCurrent && appState.isPaired {
+                pairing.fill(from: appState.connectionConfig)
+            } else {
+                pairing.reset()
+            }
             showsRelay = !pairing.relay.isEmpty
-            if appState.isPaired { pairing.fill(from: appState.connectionConfig) } else { pairing.forgetProblem() }
         }
         .onDisappear { pairing.stop() }
     }

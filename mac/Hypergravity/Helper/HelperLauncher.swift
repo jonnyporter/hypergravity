@@ -41,20 +41,26 @@ struct BundledHelper: HelperLaunching {
     }
 
     func launch(port: Int, savePort: Bool, trial: Bool) async throws -> any RunningHelper {
-        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
-            throw HelperLaunchError.missing
-        }
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments + ["--app-owned", "--port", String(port)] + (savePort ? ["--save-port"] : [])
-        process.environment = await environment()
-        process.environment?["HYPERGRAVITY_APP_PIPE"] = trial ? "trial" : "1"
-        process.currentDirectoryURL = HelperFiles.homeFolder()
-        let log = HelperLog.open(files.log)
-        process.standardOutput = log ?? FileHandle.nullDevice
-        process.standardError = log ?? FileHandle.nullDevice
-        let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
-        return try HelperProcess(process, appSecret: secret)
+        let executable = executable
+        let arguments = arguments
+        let files = files
+        let environment = environment
+        return try await Task.detached(priority: .userInitiated) {
+            guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+                throw HelperLaunchError.missing
+            }
+            let process = Process()
+            process.executableURL = executable
+            process.arguments = arguments + ["--app-owned", "--port", String(port)] + (savePort ? ["--save-port"] : [])
+            process.environment = await environment()
+            process.environment?["HYPERGRAVITY_APP_PIPE"] = trial ? "trial" : "1"
+            process.currentDirectoryURL = HelperFiles.homeFolder()
+            let log = HelperLog.open(files.log)
+            process.standardOutput = log ?? FileHandle.nullDevice
+            process.standardError = log ?? FileHandle.nullDevice
+            let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
+            return try HelperProcess(process, appSecret: secret)
+        }.value
     }
 }
 

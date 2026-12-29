@@ -1001,11 +1001,22 @@ final class AppModel {
         if let overviewAt, ContinuousClock.now - overviewAt < .seconds(limit) { return }
         overviewAt = .now
         let epoch = modelEpoch
+        let shouldFetchModelSettings = modelsWork != nil
+            && !modelSettingsUnsupported
+            && (needsModelSettingsRefresh || modelsWork?.settings == nil)
+        let modelSettingsVersion = modelsWork?.settingsVersion ?? 0
         async let statusReply = client.fetchStatus()
         async let modelsReply = client.fetchModelsCatalog(again: false)
         async let agents = client.fetchAgentsResponse()
+        async let modelSettingsReply: Result<ModelSettings, Error>? = shouldFetchModelSettings
+            ? {
+                do { return .success(try await client.fetchModelSettings()) }
+                catch { return .failure(error) }
+            }()
+            : nil
         let statusResult = try? await statusReply
         let modelsResult = try? await modelsReply
+        let agentsResult = try? await agents
         if epoch == modelEpoch {
             var readingSessionToFetch: String?
             if let status = statusResult {
@@ -1053,19 +1064,20 @@ final class AppModel {
                         lastLoadedContext = nil
                     }
                 }
-                if let work = modelsWork, work.supportsLocalModels, !modelSettingsUnsupported,
-                   needsModelSettingsRefresh || work.settings == nil {
-                    let version = work.settingsVersion
-                    do {
-                        let fetchedSettings = try await client.fetchModelSettings()
-                        work.take(fetchedSettings, ifVersion: version)
-                        needsModelSettingsRefresh = false
-                    } catch let error as APIError where error.statusCode == 404 || error.statusCode == 405 {
-                        modelSettingsUnsupported = true
-                        needsModelSettingsRefresh = false
-                    } catch {
-                        // Transient failure: leave `needsModelSettingsRefresh` true to retry on the next poll.
-                    }
+            }
+            if let new = agentsResult { take(new) }
+            if !hasOverview { hasOverview = true }
+            if let work = modelsWork, work.supportsLocalModels, !modelSettingsUnsupported,
+               let fetched = await modelSettingsReply {
+                switch fetched {
+                case let .success(fetchedSettings):
+                    work.take(fetchedSettings, ifVersion: modelSettingsVersion)
+                    needsModelSettingsRefresh = false
+                case let .failure(error as APIError) where error.statusCode == 404 || error.statusCode == 405:
+                    modelSettingsUnsupported = true
+                    needsModelSettingsRefresh = false
+                case .failure:
+                    break
                 }
             }
             if let sessionID = readingSessionToFetch,
@@ -1077,23 +1089,30 @@ final class AppModel {
         } else {
             // A load, unload, or session switch finished mid-flight; poll again with fresh state.
             overviewAt = nil
+            if let new = agentsResult { take(new) }
+            if !hasOverview { hasOverview = true }
         }
-        if let new = try? await agents { take(new) }
-        if !hasOverview { hasOverview = true }
-        if visibleWindows > 0, workersSupport != .unsupported, !isSavingWorkerSettings, !isLoadingWorkers {
-            await loadWorkers(days: activeWorkersDays, useCurrentFilter: true, silent: true)
-        }
-        guard !isOldHelper else { return }
+        let shouldLoadWorkers = visibleWindows > 0 && workersSupport != .unsupported && !isSavingWorkerSettings && !isLoadingWorkers
+        let shouldLoadDetails = !isOldHelper
         let phonesGeneration = connectionGeneration
         let phonesSeq = phonesFetchSeq
-        async let settings = client.fetchHelperSettings()
-        async let phones = client.fetchPhones()
-        async let loading: ModelLoading? = client.fetchLoading()
-        if let new = try? await settings, new != self.settings { self.settings = new }
-        if let new = try? await phones { take(new, startedAt: phonesSeq, generation: phonesGeneration) }
-        if let new = try? await loading, (new != nil || !isLoadingHere), new != self.loading {
-            self.loading = new
-            modelsWork?.take(loading: self.loading.map { LoadingModel(modelID: $0.modelID, progress: $0.progress) })
+        Task { [weak self] in
+            guard let self else { return }
+            async let workersTask: Void = shouldLoadWorkers
+                ? loadWorkers(days: activeWorkersDays, useCurrentFilter: true, silent: true)
+                : ()
+            if shouldLoadDetails {
+                async let settings = client.fetchHelperSettings()
+                async let phones = client.fetchPhones()
+                async let loading: ModelLoading? = client.fetchLoading()
+                if let new = try? await settings, new != self.settings { self.settings = new }
+                if let new = try? await phones { take(new, startedAt: phonesSeq, generation: phonesGeneration) }
+                if let new = try? await loading, (new != nil || !isLoadingHere), new != self.loading {
+                    self.loading = new
+                    modelsWork?.take(loading: self.loading.map { LoadingModel(modelID: $0.modelID, progress: $0.progress) })
+                }
+            }
+            await workersTask
         }
     }
 
@@ -2597,7 +2616,17 @@ final class AppModel {
         }
         let folder = new.folder ?? startFolder
         let generation = connectionGeneration
-        if isQuick || (new.worker ?? suggestedWorker) == nil || agents.contains(where: { $0.state == .checking }) {
+        let resolvedWorker = new.worker ?? suggestedWorker
+        let hasReadyWorker = hasOverview && resolvedWorker.map {
+            Self.isWorkerStartable(
+                $0,
+                models: chooserModels,
+                agents: agents,
+                modelsLoaded: modelsWork?.hasLoaded ?? true
+            )
+        } == true
+        let needsPrepare = !hasReadyWorker && (isQuick || resolvedWorker == nil || agents.contains(where: { $0.state == .checking }))
+        if needsPrepare {
             await prepareStart(client, worker: new.worker)
         }
         guard !Task.isCancelled, isConnected, generation == connectionGeneration else { return nil }

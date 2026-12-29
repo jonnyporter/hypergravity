@@ -290,7 +290,7 @@ def test_battery_gating_and_unknown_power_caps_at_one() -> None:
     assert on_batt.on_battery is True
     assert on_batt.battery_percent == 72
     assert on_batt.keep_awake_allowed is False
-    assert on_batt.reason == "Mac unplugged, battery at 72%."
+    assert on_batt.reason == "Computer unplugged, battery at 72%."
     assert "battery 72%" in on_batt.summary
 
     zero_batt = _probe(
@@ -298,11 +298,11 @@ def test_battery_gating_and_unknown_power_caps_at_one() -> None:
     )
     assert zero_batt.can_start is False
     assert zero_batt.battery_percent == 0
-    assert zero_batt.reason == "Mac unplugged, battery at 0%."
+    assert zero_batt.reason == "Computer unplugged, battery at 0%."
 
     no_pct = _probe(battery_reader=lambda: "Now drawing from 'Battery Power'")
     assert no_pct.can_start is False
-    assert no_pct.reason == "Mac unplugged, running on battery."
+    assert no_pct.reason == "Computer unplugged, running on battery."
 
     desktop = _probe(battery_reader=lambda: "Now drawing from 'AC Power'")
     assert desktop.can_start is True
@@ -389,14 +389,14 @@ def test_thermal_gating_and_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     assert critical.can_start is False
     assert critical.can_start_local is False
     assert critical.max_parallel == 0
-    assert critical.reason == "Mac too warm, waiting to cool down."
+    assert critical.reason == "Computer too warm, waiting to cool down."
 
     for raw in ("Critical", "critical\n"):
         padded = _probe(thermal_reader=lambda r=raw: r)
         assert padded.thermal_state == "critical"
         assert padded.can_start is False
         assert padded.max_parallel == 0
-        assert padded.reason == "Mac too warm, waiting to cool down."
+        assert padded.reason == "Computer too warm, waiting to cool down."
 
     assert _probe(thermal_reader=lambda: "  Serious  ").max_parallel == 1
 
@@ -574,8 +574,8 @@ def test_combined_reasons_and_default_wiring(
     assert combined.reason == "Free disk space fell to 4.8 GB, minimum is 5.0 GB."
     assert combined.reasons == [
         "Free disk space fell to 4.8 GB, minimum is 5.0 GB.",
-        "Mac unplugged, battery at 72%.",
-        "Mac too warm, waiting to cool down.",
+        "Computer unplugged, battery at 72%.",
+        "Computer too warm, waiting to cool down.",
     ]
 
     # Cap reasons accumulate without blocking remote starts.

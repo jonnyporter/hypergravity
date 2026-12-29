@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import base64
 import errno
-import fcntl
 import json
 import os
 import re
 import secrets
 import stat
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -34,6 +39,8 @@ _ACCOUNT = "kept-files"
 _NOT_FOUND = 44
 _SECURITY_TIMEOUT = 10.0
 _KEYCHAIN_LOCK = threading.Lock()
+_USE_DIR_FD = os.name != "nt" and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+_O_BINARY = getattr(os, "O_BINARY", 0)
 
 
 def key_of_this_mac(*, create: bool = True) -> bytes | None:
@@ -111,6 +118,24 @@ class Keeping:
     def prune(self, now: float | None = None) -> None:
         """Deletes kept files older than thirty days."""
         at = time.time() if now is None else now
+        if not _USE_DIR_FD:
+            if not self._folder.is_dir() or self._folder.is_symlink():
+                return
+            try:
+                with os.scandir(self._folder) as entries:
+                    for entry in entries:
+                        try:
+                            info = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if stat.S_ISREG(info.st_mode) and at - info.st_mtime > _KEPT_FOR:
+                            try:
+                                os.unlink(entry.path)
+                            except OSError:
+                                pass
+            except OSError:
+                return
+            return
         try:
             place = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except OSError:
@@ -131,6 +156,24 @@ class Keeping:
 
     def _write(self, id: str, data: bytes) -> None:
         self._folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not _USE_DIR_FD:
+            if self._folder.is_symlink() or not self._folder.is_dir():
+                raise OSError(errno.ENOTDIR, "Not a directory")
+            aside = self._folder / f".tmp-{secrets.token_hex(8)}"
+            file = os.open(aside, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o600)
+            try:
+                try:
+                    _fill(file, data)
+                finally:
+                    os.close(file)
+                os.replace(aside, self._folder / id)
+            except BaseException:
+                try:
+                    os.unlink(aside)
+                except OSError:
+                    pass
+                raise
+            return
         place = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             os.fchmod(place, 0o700)
@@ -153,6 +196,17 @@ class Keeping:
             os.close(place)
 
     def _read(self, id: str) -> bytes:
+        if not _USE_DIR_FD:
+            target = self._folder / id
+            try:
+                if self._folder.is_symlink() or not self._folder.is_dir():
+                    raise KeyError
+                info = os.stat(target, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode):
+                    raise KeyError
+                return target.read_bytes()
+            except OSError:
+                raise KeyError from None
         try:
             place = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except OSError:
@@ -198,11 +252,14 @@ def _fill(file: int, data: bytes) -> None:
     left = memoryview(data)
     while left:
         left = left[os.write(file, left) :]
-    try:
-        fcntl.fcntl(file, _BARRIER)
-    except OSError as exc:
-        if exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EIO):
-            raise
+    if fcntl is not None and sys.platform == "darwin":
+        try:
+            fcntl.fcntl(file, _BARRIER)
+        except OSError as exc:
+            if exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EIO):
+                raise
+            os.fsync(file)
+    else:
         os.fsync(file)
 
 

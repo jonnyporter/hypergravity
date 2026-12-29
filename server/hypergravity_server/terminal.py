@@ -6,10 +6,8 @@ import asyncio
 import base64
 import codecs
 import errno
-import fcntl
 import logging
 import os
-import pty
 import re
 import select
 import shutil
@@ -19,11 +17,20 @@ import struct
 import subprocess
 import sys
 import tempfile
-import termios
 import threading
 import time
 import uuid
 import weakref
+
+try:
+    import fcntl
+    import pty
+    import termios
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+    pty = None  # type: ignore[assignment]
+    termios = None  # type: ignore[assignment]
+from collections import deque
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -467,7 +474,7 @@ class TerminalSession:
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._flush_handle: asyncio.TimerHandle | None = None
         self._refresh_task: asyncio.Task[None] | None = None
-        self._pending_chunks: list[bytes] = []
+        self._pending_chunks: deque[bytes] = deque()
         self._eof_task: asyncio.Task[None] | None = None
         self._close_lock = asyncio.Lock()
         self._write_lock = threading.Lock()
@@ -480,13 +487,15 @@ class TerminalSession:
         self._setup_folder = tempfile.TemporaryDirectory(prefix="setup-") if setup_command else None
         if self._setup_folder:
             self.cwd = cwd = self._setup_folder.name
-        wake_r, wake_w = os.pipe()
-        os.set_blocking(wake_r, False)
-        os.set_blocking(wake_w, False)
+        wake_r: int | None = None
+        wake_w: int | None = None
         master_fd: int | None = None
         slave_fd: int | None = None
         proc: subprocess.Popen[bytes] | None = None
         try:
+            wake_r, wake_w = os.pipe()
+            os.set_blocking(wake_r, False)
+            os.set_blocking(wake_w, False)
             master_fd, slave_fd = pty.openpty()
             _set_winsize(slave_fd, rows, cols)
             env = terminal_env(cwd, project_root)
@@ -513,13 +522,18 @@ class TerminalSession:
                 os.close(slave_fd)
             if master_fd is not None:
                 os.close(master_fd)
-            os.close(wake_r)
-            os.close(wake_w)
+            if wake_r is not None:
+                os.close(wake_r)
+            if wake_w is not None:
+                os.close(wake_w)
             if proc is not None and proc.returncode is None:
                 with suppress(OSError):
                     os.killpg(proc.pid, signal.SIGKILL)
                 with suppress(subprocess.TimeoutExpired, OSError):
                     proc.wait(timeout=1.0)
+            if self._setup_folder is not None:
+                with suppress(OSError):
+                    self._setup_folder.cleanup()
             raise
 
         self._wake_r: int | None = wake_r
@@ -749,7 +763,7 @@ class TerminalSession:
             self._pending_chunks.clear()
             return
         while self._pending_chunks:
-            self._process_chunk(self._pending_chunks.pop(0))
+            self._process_chunk(self._pending_chunks.popleft())
 
     def _process_chunk(self, data: bytes) -> None:
         text = self._decoder.decode(data, final=False)

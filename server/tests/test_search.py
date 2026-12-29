@@ -1125,3 +1125,86 @@ def test_on_keys_change_force_rereads_same_mark_and_backgrounds_large_reindex(
 
     assert client.portal.call(trigger_bg) >= 1
     assert _fts_count(db.db_path, val_c) == 0
+
+
+async def test_incomplete_dir_walk_ttl_and_to_thread_stale_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    proj = make_repo(tmp_path / "huge")
+    for idx in range(5):
+        (proj / f"d{idx}").mkdir()
+    db = Database(tmp_path / "s.db")
+    await db.init()
+    idx = search_mod.SearchIndex(db)
+
+    # Cap dir marks below directory count so dirs_complete becomes False.
+    monkeypatch.setattr(search_mod, "_MOST_DIR_MARKS", 2)
+    monkeypatch.setattr(search_mod, "_INCOMPLETE_TTL_SECONDS", 10.0)
+    key_calls = 0
+    orig_files = search_mod.files_with_keys
+
+    async def spy_files(root: str) -> Any:
+        nonlocal key_calls
+        key_calls += 1
+        return await orig_files(root)
+
+    stale_threads: list[int] = []
+    orig_stale = search_mod._is_stale
+
+    def spy_stale(entry: Any, now: float | None = None) -> bool:
+        stale_threads.append(threading.get_ident())
+        return orig_stale(entry, now)
+
+    monkeypatch.setattr(search_mod, "files_with_keys", spy_files)
+    monkeypatch.setattr(search_mod, "_is_stale", spy_stale)
+
+    root, _ = await idx.refresh_folder(str(proj))
+    assert root is not None
+    assert key_calls == 1
+    entry = idx._projects[root]
+    assert entry.dirs_complete is False
+
+    # Within the 10 s TTL, incomplete dir walk is not treated as stale and runs off the main thread.
+    await idx.refresh_folder(str(proj))
+    assert key_calls == 1
+    assert stale_threads and stale_threads[-1] != threading.get_ident()
+
+    # Once the TTL elapses, refresh_folder rescans.
+    entry.refreshed_at -= 11.0
+    await idx.refresh_folder(str(proj))
+    assert key_calls == 2
+
+
+async def test_update_message_index_search_false_skips_prepare_and_fts(tmp_path: Path) -> None:
+    db = Database(tmp_path / "stream.db")
+    await db.init()
+    prepare_calls: list[str] = []
+
+    async def spy_prepare(sid: str, *args: Any, **kwargs: Any) -> None:
+        prepare_calls.append(sid)
+
+    db.prepare_search = spy_prepare
+    session = await db.create_session(title="Stream", workspace_path=str(tmp_path), model_id="default")
+    prepare_calls.clear()
+
+    msg = ChatMessage(
+        id="m-stream",
+        session_id=session.id,
+        role="assistant",
+        content="",
+        created_at=utc_now(),
+    )
+    await db.add_message(msg)
+    prepare_calls.clear()
+
+    msg.content = "streamingneedlealpha"
+    await db.update_message(msg, index_search=False)
+    assert prepare_calls == []
+    assert _fts_count(db.db_path, "streamingneedlealpha") == 0
+
+    msg.content = "streamingneedlefinal"
+    await db.update_message(msg, index_search=True)
+    assert prepare_calls == [session.id]
+    assert _fts_count(db.db_path, "streamingneedlefinal") == 1

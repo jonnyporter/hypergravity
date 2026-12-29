@@ -17,7 +17,7 @@ struct ConnectionScreen: View {
             ScreenPage {
                 VStack(alignment: .leading, spacing: 0) {
                     ConnectionLine(
-                        mac: MacWords.kind(config?.macName ?? ""),
+                        mac: appState.activeComputerTitle,
                         words: lineWords(unit: "ms"),
                         spoken: lineWords(unit: milliseconds == 1 ? "millisecond" : "milliseconds"),
                         isConnected: appState.isConnected
@@ -25,8 +25,9 @@ struct ConnectionScreen: View {
                     .padding(.top, 8)
                     .padding(.bottom, 18)
                     routes
+                    computersSection
                     SectionLabel(Copy.Screen.labelThisPairing).padding(.top, 20).padding(.bottom, 8)
-                    link(config?.macName ?? Copy.Screen.labelYourMac, pairedText, to: .pairAgain)
+                    link(appState.activeComputerTitle, pairedText, to: .pairAgain)
                     if let identity = appState.deviceIdentity {
                         LinkRowLabel(
                             title: Copy.Places.thisDeviceHeading,
@@ -36,12 +37,12 @@ struct ConnectionScreen: View {
                         )
                         .accessibilityElement(children: .combine)
                     }
-                    link(Copy.Screen.labelAddressAndKeys, address, to: .byHand)
+                    link(Copy.Screen.labelAddressAndKeys, address, to: .editAddress)
                 }
                 .padding(.horizontal, Space.side)
             } bottom: {
                 Button { Task { await appState.requestUnpair() } } label: {
-                    Text(Copy.Screen.labelUnpairYourMac).frame(maxWidth: .infinity)
+                    Text(Copy.Pairing.unpairComputer(appState.activeComputerTitle)).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.quiet(HG.bad, .body))
             }
@@ -117,6 +118,69 @@ struct ConnectionScreen: View {
             milliseconds = time
             try? await Task.sleep(for: .seconds(10))
         }
+    }
+
+    // MARK: Paired Computers
+
+    @ViewBuilder
+    private var computersSection: some View {
+        HStack(alignment: .firstTextBaseline) {
+            SectionLabel(Copy.Pairing.computersHeading)
+            Spacer(minLength: 8)
+            Text(Copy.Pairing.computersCount(appState.pairedComputers.count, AppState.maxPairedComputers))
+                .type(.label)
+                .foregroundStyle(HG.dim)
+        }
+        .padding(.top, 22)
+        .padding(.bottom, 8)
+
+        ForEach(appState.pairedComputers, id: \.computerKey) { computer in
+            let isCurrent = config?.matchesComputer(computer) == true
+            ChoiceRow(
+                title: computer.resolvedTitle,
+                note: computerSummary(for: computer, isCurrent: isCurrent),
+                isOn: isCurrent
+            ) {
+                if !isCurrent {
+                    appState.switchComputer(to: computer)
+                }
+            }
+            .contextMenu {
+                Button(role: .destructive) {
+                    Task { await appState.requestUnpair(computer) }
+                } label: {
+                    Label(Copy.Pairing.unpairComputer(computer.resolvedTitle), systemImage: "trash")
+                }
+            }
+        }
+
+        if appState.canPairMoreComputers {
+            Button { navigator.open(.pairAgain) } label: {
+                LinkRowLabel(title: Copy.Pairing.addComputer, note: nil, minHeight: 54)
+            }
+            .buttonStyle(.row)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+        }
+    }
+
+    private func computerSummary(for computer: ConnectionConfig, isCurrent: Bool) -> String {
+        var parts: [String] = []
+        if let osLabel = MacWords.platformLabel(computer.hostOS) {
+            parts.append(osLabel)
+        }
+        if let hw = computer.hardwareSummary, !hw.isEmpty {
+            parts.append(hw)
+        }
+        if isCurrent {
+            parts.append(Copy.Pairing.activeComputer)
+        } else if !computer.normalizedLANURL.isEmpty {
+            let lan = computer.normalizedLANURL
+            parts.append(lan.hasPrefix("http://") ? String(lan.dropFirst(7)) : lan)
+        } else if computer.hasValidWormhole {
+            parts.append(Copy.Screen.labelRelay)
+        }
+        return parts.joined(separator: ", ")
     }
 
     // MARK: Pairing

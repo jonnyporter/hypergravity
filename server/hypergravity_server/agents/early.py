@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import secrets
 import stat
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 
 _IDLE = 120
 _TOKEN = "HYPERGRAVITY_WIDGET_TOKEN"
+logger = logging.getLogger(__name__)
 _OPTIONS = {"agent_id", "model_id", "reasoning_effort", "fast", "agent_mode", "bypass",
             "sandbox_policy", "context_length", "auto_approve"}
 Program = Codex | AcpAgent | ClaudeCode
@@ -84,6 +86,7 @@ class EarlyStart:
         self._lock = asyncio.Lock()
         self._waiting: _Waiting | None = None
         self._closed = False
+        self._expiry_tasks: set[asyncio.Task[None]] = set()
 
     async def start(self, body: ModelReadyRequest) -> str:
         if (not body.ready_id or body.session_id or body.agent_id not in ("codex", "claude", "antigravity")
@@ -160,7 +163,17 @@ class EarlyStart:
     def _expire_after_idle(self, slot: _Waiting) -> None:
         if slot.timer:
             slot.timer.cancel()
-        slot.timer = asyncio.get_running_loop().call_later(_IDLE, lambda: asyncio.create_task(self._expire(slot)))
+        slot.timer = asyncio.get_running_loop().call_later(_IDLE, self._schedule_expire, slot)
+
+    def _schedule_expire(self, slot: _Waiting) -> None:
+        task = asyncio.create_task(self._expire(slot))
+        self._expiry_tasks.add(task)
+        task.add_done_callback(self._on_expire_done)
+
+    def _on_expire_done(self, task: asyncio.Task[None]) -> None:
+        self._expiry_tasks.discard(task)
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            logger.warning("Early start idle expiry failed: %s", type(exc).__name__)
 
     async def _expire(self, slot: _Waiting) -> None:
         async with self._lock:
@@ -177,6 +190,12 @@ class EarlyStart:
         async with self._lock:
             self._closed = True
             await self._end()
+        tasks = list(self._expiry_tasks)
+        self._expiry_tasks.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def discard(self, sid: str) -> None:
         """A stopped or failed first message may never have reached the driver."""

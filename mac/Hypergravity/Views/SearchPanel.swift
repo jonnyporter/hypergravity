@@ -28,16 +28,32 @@ struct SearchPanel: View {
     }
 
     static let commandHitLimit = 8
+    static let quickActionHitLimit = 10
+
+    struct QuickAction: Identifiable, Equatable {
+        enum Kind: Equatable {
+            case switchMode(AgentMode)
+            case switchWorker(Worker)
+        }
+
+        let id: String
+        let title: String
+        let detail: String?
+        let shortcutText: String?
+        let kind: Kind
+    }
 
     private enum SearchHit: Identifiable {
         case project(ProjectRow)
         case session(SessionSearchHit)
+        case quickAction(QuickAction)
         case command(AppCommand)
 
         var id: String {
             switch self {
             case let .project(project): return "project:\(project.path)"
             case let .session(hit): return "session:\(hit.id)"
+            case let .quickAction(action): return "action:\(action.id)"
             case let .command(command): return "command:\(command.rawValue)"
             }
         }
@@ -88,12 +104,30 @@ struct SearchPanel: View {
         Self.matchingCommands(query: search, keymap: keymap, limit: Self.commandHitLimit)
     }
 
+    private var matchingQuickActions: [QuickAction] {
+        guard let sessionID = window.sessionID,
+              let session = app.session(sessionID),
+              let conversation = app.conversation(sessionID) else {
+            return []
+        }
+        let all = Self.sessionQuickActions(
+            session: session,
+            conversation: conversation,
+            agents: app.agents,
+            models: app.chooserModels,
+            bypassAllowed: app.status?.bypassModes == true && session.isWritableHere
+        )
+        return Self.matchingQuickActions(in: all, query: search, limit: Self.quickActionHitLimit)
+    }
+
     var body: some View {
         let projects = matchingProjects
         let sessions = matchingSessions
+        let quickActions = matchingQuickActions
         let commands = matchingCommands
         let hits = projects.map(SearchHit.project)
             + sessions.map(SearchHit.session)
+            + quickActions.map(SearchHit.quickAction)
             + commands.map(SearchHit.command)
         let hitIDs = hits.map(\.id)
         let activeID = Self.resolvedSelection(chosenID: chosenID, in: hitIDs)
@@ -120,7 +154,7 @@ struct SearchPanel: View {
                         hasUnloadedArchived: hasUnloadedArchived
                     )
                 } else {
-                    resultsList(projects: projects, sessions: sessions, commands: commands, activeID: activeID)
+                    resultsList(projects: projects, sessions: sessions, quickActions: quickActions, commands: commands, activeID: activeID)
                 }
             }
             .frame(maxWidth: 560)
@@ -245,6 +279,7 @@ struct SearchPanel: View {
     private func resultsList(
         projects: [ProjectRow],
         sessions: [SessionSearchHit],
+        quickActions: [QuickAction],
         commands: [AppCommand],
         activeID: SearchHit.ID?
     ) -> some View {
@@ -286,10 +321,30 @@ struct SearchPanel: View {
                                 .padding(.vertical, 8)
                         }
                     }
+                    if !quickActions.isEmpty {
+                        MacLabel(Copy.Places.moreActions)
+                            .padding(.horizontal, 10)
+                            .padding(.top, (!projects.isEmpty || !sessions.isEmpty) ? 10 : 4)
+                            .padding(.bottom, 4)
+                        ForEach(quickActions) { action in
+                            let hit = SearchHit.quickAction(action)
+                            CommandSearchRow(
+                                title: action.title,
+                                shortcutText: action.shortcutText,
+                                contextText: action.detail,
+                                disabledReason: nil,
+                                isEnabled: true,
+                                isOpen: hit.id == activeID
+                            ) {
+                                go(hit, isAlone: false)
+                            }
+                            .id(hit.id)
+                        }
+                    }
                     if !commands.isEmpty {
                         MacLabel(Copy.MovingIn.commandsHeading)
                             .padding(.horizontal, 10)
-                            .padding(.top, (!projects.isEmpty || !sessions.isEmpty) ? 10 : 4)
+                            .padding(.top, (!projects.isEmpty || !sessions.isEmpty || !quickActions.isEmpty) ? 10 : 4)
                             .padding(.bottom, 4)
                         ForEach(commands) { command in
                             let hit = SearchHit.command(command)
@@ -474,6 +529,90 @@ struct SearchPanel: View {
         return attributed
     }
 
+    static func sessionQuickActions(
+        session: SessionSummary,
+        conversation: Conversation,
+        agents: [AgentInfo],
+        models: [ModelInfo],
+        bypassAllowed: Bool
+    ) -> [QuickAction] {
+        var actions: [QuickAction] = []
+        for mode in AgentMode.offered(bypass: bypassAllowed) where mode != session.agentMode {
+            actions.append(QuickAction(
+                id: "mode:\(mode.rawValue)",
+                title: Copy.Helpers.switchMode(mode.label),
+                detail: nil,
+                shortcutText: nil,
+                kind: .switchMode(mode)
+            ))
+        }
+        let isWorking = conversation.socket.agentState.isActive
+        for agent in agents where agent.state == .ready {
+            if isWorking && agent.id != session.agentID { continue }
+            if agent.models.isEmpty {
+                let worker = Worker(agentID: agent.id, modelID: Worker.anyModel)
+                guard worker != session.worker else { continue }
+                actions.append(QuickAction(
+                    id: "worker:\(agent.id):\(Worker.anyModel)",
+                    title: Copy.Helpers.switchAgent(agent.name),
+                    detail: nil,
+                    shortcutText: nil,
+                    kind: .switchWorker(worker)
+                ))
+            } else {
+                for model in agent.models {
+                    let worker = Worker(agentID: agent.id, modelID: model.id)
+                    guard worker != session.worker else { continue }
+                    actions.append(QuickAction(
+                        id: "worker:\(agent.id):\(model.id)",
+                        title: Copy.Helpers.switchAgent("\(agent.name), \(model.name)"),
+                        detail: nil,
+                        shortcutText: nil,
+                        kind: .switchWorker(worker)
+                    ))
+                }
+            }
+        }
+        if !isWorking || session.worker.isLocal {
+            for model in models where FirstStartState.isEligibleLocalModel(model) {
+                let worker = Worker(agentID: Worker.local, modelID: model.id)
+                guard worker != session.worker else { continue }
+                actions.append(QuickAction(
+                    id: "worker:local:\(model.id)",
+                    title: Copy.Helpers.switchAgent(model.displayName),
+                    detail: nil,
+                    shortcutText: nil,
+                    kind: .switchWorker(worker)
+                ))
+            }
+        }
+        return actions
+    }
+
+    static func matchingQuickActions(
+        in actions: [QuickAction],
+        query: String,
+        limit: Int = quickActionHitLimit
+    ) -> [QuickAction] {
+        guard limit > 0 else { return [] }
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else {
+            return Array(actions.prefix(min(limit, 4)))
+        }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let scored: [(action: QuickAction, rank: Int, index: Int)] = actions.enumerated().compactMap { index, action in
+            let haystack = [action.title, action.detail ?? "", action.id].joined(separator: " ")
+            guard words.allSatisfy({ haystack.localizedStandardContains($0) }) else { return nil }
+            let lower = action.title.lowercased()
+            let rank = lower.hasPrefix(needle) ? 0 : (lower.contains(needle) ? 1 : 2)
+            return (action, rank, index)
+        }
+        return scored
+            .sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }
+            .prefix(limit)
+            .map(\.action)
+    }
+
     static func matchingCommands(
         in commands: [AppCommand] = AppCommand.allCases,
         query: String,
@@ -591,6 +730,18 @@ struct SearchPanel: View {
                 from: window,
                 app: app
             )
+        case let .quickAction(action):
+            window.isSearching = false
+            switch action.kind {
+            case let .switchMode(mode):
+                if let sessionID = window.sessionID {
+                    app.choose(sessionID, SessionChanges(mode: mode))
+                }
+            case let .switchWorker(worker):
+                if let sessionID = window.sessionID {
+                    app.choose(sessionID, SessionChanges(worker: worker))
+                }
+            }
         case let .command(command):
             guard Desk.shared.canFromSearch(command) else { return }
             window.isSearching = false

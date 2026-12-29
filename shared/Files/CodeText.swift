@@ -41,17 +41,51 @@ struct CodeText {
         return result
     }
 
+    private final class CacheEntry: NSObject {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private static let maxCachedBytes = 256 * 1024
+    private static let coloredCache: NSCache<NSString, CacheEntry> = {
+        let cache = NSCache<NSString, CacheEntry>()
+        cache.countLimit = 128
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+
+    @MainActor static var themeKey: String {
+        let p = ColorStore.shared.palette
+        let c = p.codeParts
+        return "\(p.ink.hex)-\(p.muted.hex)-\(p.dim.hex)-\(c.keyword.hex)-\(c.string.hex)-\(c.number.hex)-\(c.key.hex)-\(c.comment.hex)"
+    }
+
+    #if DEBUG || HG_TESTING
+    @MainActor static func resetCacheForTesting() {
+        coloredCache.removeAllObjects()
+    }
+    #endif
+
     @MainActor static func colored(_ text: String, _ language: CodeLanguage?) -> AttributedString {
         let ink = HG.ink
-        guard language != nil, text.utf16.count < 40_000 else {
+        guard let language, text.utf16.count < 40_000 else {
             var plain = AttributedString(text)
             plain.foregroundColor = ink
             return plain
+        }
+        let byteCount = text.utf8.count
+        let shouldCache = byteCount <= maxCachedBytes
+        let cacheKey = shouldCache ? "\(language.name)\u{1F}\(themeKey)\u{1F}\(text)" as NSString : nil
+        if let cacheKey, let cached = coloredCache.object(forKey: cacheKey) {
+            return cached.value
         }
         var reader = CodeText(language), result = AttributedString()
         for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             if index > 0 { result += AttributedString("\n") }
             result += reader.line(String(line), ink)
+        }
+        if let cacheKey {
+            coloredCache.setObject(CacheEntry(result), forKey: cacheKey, cost: byteCount)
         }
         return result
     }

@@ -8,11 +8,16 @@ Nothing is looked at again and again, and without open files nothing happens at 
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import os
 import select
 from collections.abc import Callable, Iterable
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+
+_HAS_KQUEUE = hasattr(select, "kqueue") and hasattr(select, "KQ_NOTE_WRITE")
 _WHAT = (
     select.KQ_NOTE_WRITE
     | select.KQ_NOTE_EXTEND
@@ -20,6 +25,8 @@ _WHAT = (
     | select.KQ_NOTE_RENAME
     | select.KQ_NOTE_ATTRIB
     | select.KQ_NOTE_REVOKE
+    if _HAS_KQUEUE
+    else 0
 )
 _EVENTS_AT_ONCE = 256
 
@@ -36,6 +43,8 @@ class Watcher:
 
     def set(self, files: Iterable[str]) -> None:
         """These from now on, and no others."""
+        if not _HAS_KQUEUE:
+            return
         wanted = set(files)
         for gone in self._files.keys() - wanted:
             del self._files[gone]
@@ -60,7 +69,7 @@ class Watcher:
         """Where the file is now that had this name before."""
         opened = self._opened.get(file)
         try:
-            if opened is None or not os.fstat(opened).st_nlink:
+            if opened is None or not os.fstat(opened).st_nlink or fcntl is None or not hasattr(fcntl, "F_GETPATH"):
                 return None
             return os.fsdecode(fcntl.fcntl(opened, fcntl.F_GETPATH, b"\0" * 1024).rstrip(b"\0"))
         except OSError:
@@ -86,7 +95,12 @@ class Watcher:
                 return
             self._close(path)
         try:
-            new = os.open(path, os.O_EVTONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            new = os.open(
+                path,
+                getattr(os, "O_EVTONLY", os.O_RDONLY)
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_NONBLOCK", 0),
+            )
         except OSError:
             return
         if self._queue is None:

@@ -87,7 +87,7 @@ struct HomeScreen: View {
                 if !isStacked { Spacer(minLength: 0) }
                 if hasLoadedHome, appState.isConnected || appState.connectionIssue == nil {
                     if hasNoSessionsAtAll {
-                        Button(MacWords.kind(appState.connectionConfig?.macName ?? "")) { navigator.open(.mac) }
+                        Button(appState.activeComputerTitle) { navigator.open(.mac) }
                             .buttonStyle(.quiet())
                     } else {
                         IconButton(.search, Copy.Screen.labelSearchSessions) { showsSearch = true } // words: draft
@@ -2203,11 +2203,12 @@ private struct MacHero: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button { navigator.open(.mac) } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(Copy.List.yourMac(MacWords.kind(appState.connectionConfig?.macName ?? "")))
+                        Text(appState.activeComputerTitle)
                             .type(.name)
                             .foregroundStyle(HG.ink)
                         Group {
                             Text(words.model)
+                            if !words.hardware.isEmpty { Text(words.hardware) }
                             if !words.memory.isEmpty { Text(words.memory) }
                         }
                         .type(.label)
@@ -2222,7 +2223,12 @@ private struct MacHero: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint(Copy.Screen.labelShowsModelsAndMemory)
-                HomeMacCheck()
+                if appState.pairedComputers.count > 1 {
+                    ComputerSwitcherMenu()
+                }
+                if appState.activeComputerIsMac {
+                    HomeMacCheck()
+                }
             }
         }
     }
@@ -2238,19 +2244,23 @@ private struct MacHero: View {
     }
 }
 
-/// What the Mac is ready for: the model in one line, its memory in the other.
+/// What the computer is ready for: the model in one line, its GPU/VRAM and memory below.
 struct MacSentence {
     let model: String
+    let hardware: String
     let memory: String
 
     @MainActor
     init(_ appState: AppState) {
         guard let status = appState.serverStatus else {
-            (model, memory) = (Copy.Screen.labelConnecting, "")
+            (model, hardware, memory) = (Copy.Screen.labelConnecting, "", "")
             return
         }
+        hardware = HardwareWords.heroLine(for: status.hardware)
         let free = status.hasMemoryTelemetry
-            ? Copy.Screen.labelOfMemoryFree("\(MemoryWords.number(status.memoryAvailableGB))", "\(MemoryWords.gigabytes(status.memoryTotalGB))")
+            ? (status.hardware?.hasDiscreteGPU == true
+                ? Copy.Hardware.ramFree(MemoryWords.number(status.memoryAvailableGB), MemoryWords.gigabytes(status.memoryTotalGB))
+                : Copy.Screen.labelOfMemoryFree("\(MemoryWords.number(status.memoryAvailableGB))", "\(MemoryWords.gigabytes(status.memoryTotalGB))"))
             : ""
         if let load = appState.load, load.phase == .running {
             model = Copy.Screen.labelLoading("\(appState.displayName(for: load.modelID))")
@@ -2408,7 +2418,12 @@ private struct EmptyHome: View {
     var body: some View {
         FirstMessage(draft: first.open, isOnTop: isOnTop, typesAtOnce: false) {
             VStack(alignment: .leading, spacing: 0) {
-                HomeMacCheck()
+                if appState.pairedComputers.count > 1 {
+                    ComputerSwitcherMenu()
+                }
+                if appState.activeComputerIsMac {
+                    HomeMacCheck()
+                }
                 PhoneCloudRows()
                 if RulesPhoneEntry.showsInEmptyHome(isSupported: appState.supportsRules, overview: appState.rulesOverview) {
                     HomeRulesRow(summary: appState.rulesSummary, hasBottomRule: true) { navigator.open(.rules) }
@@ -2473,6 +2488,10 @@ private struct OfflineHome: View {
                 Button(Copy.PhoneLocal.entry) { navigator.open(.phoneLocal) }
                     .buttonStyle(.pill(.outlined, height: 48))
                     .padding(.top, 10)
+                if appState.pairedComputers.count > 1 {
+                    ComputerSwitcherMenu(isFullWidth: true)
+                        .padding(.top, 10)
+                }
 
                 if appState.sessions.contains(where: \.isActive) {
                     NoteBox(text: Copy.Screen.labelSessionsThatWereWorkingContinueOnYour)
@@ -2514,6 +2533,68 @@ private struct OfflineHome: View {
             .frame(maxWidth: .infinity)
         }
         .pullForNews { await appState.refreshAll() }
+    }
+}
+
+/// Compact menu to switch between up to 3 directly paired computers or add another.
+private struct ComputerSwitcherMenu: View {
+    var isFullWidth = false
+
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var navigator: Navigator
+
+    var body: some View {
+        Menu {
+            ForEach(appState.pairedComputers, id: \.computerKey) { computer in
+                let isCurrent = appState.connectionConfig?.matchesComputer(computer) == true
+                Button {
+                    if !isCurrent {
+                        appState.switchComputer(to: computer)
+                    }
+                } label: {
+                    if isCurrent {
+                        Label(computer.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(computer.displayName)
+                    }
+                }
+            }
+            if appState.canPairMoreComputers {
+                Divider()
+                Button { navigator.open(.pairAgain) } label: {
+                    Label(Copy.Pairing.addComputer, systemImage: "plus")
+                }
+            }
+            Divider()
+            Button { navigator.open(.connection) } label: {
+                Text(Copy.Screen.labelConnection)
+            }
+        } label: {
+            if isFullWidth {
+                HStack(spacing: 6) {
+                    Text(Copy.Pairing.switchComputer)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2)
+                }
+                .type(.small)
+                .foregroundStyle(HG.ink)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 24)
+                        .strokeBorder(HG.dim, lineWidth: 1)
+                }
+            } else {
+                HStack(spacing: 5) {
+                    Text(Copy.Pairing.switchComputer)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2)
+                }
+                .type(.label)
+                .foregroundStyle(HG.accentText)
+                .padding(.top, 4)
+                .frame(minHeight: 32, alignment: .leading)
+            }
+        }
     }
 }
 

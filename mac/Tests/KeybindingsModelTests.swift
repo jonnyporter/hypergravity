@@ -10,7 +10,7 @@ final class KeybindingsModelTests: XCTestCase {
         let entries = AppCommand.Group.allCases.flatMap(\.commands)
         XCTAssertEqual(entries.count, AppCommand.allCases.count)
         XCTAssertEqual(Set(entries), Set(AppCommand.allCases))
-        XCTAssertEqual(Set(KeymapStore.reservedManifestDefaults.map(\.command)), ["agreed", "whyLine"])
+        XCTAssertEqual(Set(KeymapStore.reservedManifestDefaults.map(\.command)), ["whyLine"])
     }
 
     func testALineThatOnlyRepeatsTheNameIsLeftOut() {

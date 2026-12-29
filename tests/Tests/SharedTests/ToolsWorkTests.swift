@@ -378,7 +378,7 @@ struct ToolsWorkTests {
         #expect(!phone.canSignInOAuth)
         #expect(!phone.canManageSkillFolders)
         #expect(!phone.canRevealSkillInFinder)
-        #expect(phone.macOnlyNote == "Use Hypergravity on your Mac for this.")
+        #expect(phone.macOnlyNote == "Use Hypergravity on your computer for this.")
         #expect(ToolsCapabilities.isAllowedServerURL("https://mcp.linear.app/mcp", on: .phone))
         #expect(!ToolsCapabilities.isAllowedServerURL("https://127.0.0.1:8443/mcp", on: .phone))
         #expect(!ToolsCapabilities.isAllowedServerURL("https://localhost/mcp", on: .phone))

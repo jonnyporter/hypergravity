@@ -159,8 +159,12 @@ struct OwnerInput: Decodable {
     func perform(_ input: OwnerInput) throws {
         switch try input.action(in: CGDisplayBounds(CGMainDisplayID())) {
         case let .tap(at, right, count, flags):
+            try check(targets: [at])
             for click in 1...count {
-                try check(targets: [at])
+                if click > 1 {
+                    guard MacCheck.isLocked == false else { throw ScreenFailure.locked }
+                    guard !IsSecureEventInputEnabled() else { throw ScreenFailure.secure }
+                }
                 try pressMouse(at, right: right, count: click, flags: flags)
                 release()
             }

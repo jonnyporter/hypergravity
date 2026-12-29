@@ -494,7 +494,7 @@ def test_workers_output_json_and_handover_switch() -> None:
     assert "420K read, $0" in out
     assert "Antigravity" in out and "Doesn’t report cost" in out
     assert "Hand over automatically when a limit is reached: off" in out
-    assert "Suggest a model on this Mac when a limit is low: on" in out
+    assert "Suggest a model on this computer when a limit is low: on" in out
 
     jcode, jout, _ = _run_cli(handler, ["workers", "--json"])
     assert jcode == 0
@@ -544,9 +544,9 @@ def test_workers_missing_fields_escaping_and_errors() -> None:
     with pytest.raises(HygProblem, match="Update Hypergravity"):
         _run_cli(lambda req: httpx.Response(404, json={"detail": "Not Found"}), ["workers"])
 
-    with pytest.raises(HygProblem, match="This can only be done on your Mac"):
+    with pytest.raises(HygProblem, match="This can only be done on your computer"):
         _run_cli(
-            lambda req: httpx.Response(403, json={"detail": "This can only be done on your Mac."}),
+            lambda req: httpx.Response(403, json={"detail": "This can only be done on your computer."}),
             ["workers", "--hand-over", "on"],
         )
 

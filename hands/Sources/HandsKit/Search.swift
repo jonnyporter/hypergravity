@@ -34,8 +34,8 @@ struct Search {
     private func fits(_ text: String) -> Bool { Self.fits(text, words) }
 
     private static let shape = [
-        kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXPositionAttribute, kAXSizeAttribute,
-        kAXHiddenAttribute,
+        kAXRoleAttribute, kAXSubroleAttribute, kAXRoleDescriptionAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
+        kAXPositionAttribute, kAXSizeAttribute, kAXHiddenAttribute, kAXIdentifierAttribute,
     ]
     private static let texts: Set = [kAXStaticTextRole, "AXHeading"]
     private static let fields: Set = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
@@ -51,14 +51,20 @@ struct Search {
             let role = facts.text(kAXRoleAttribute)
             guard facts.error == .success, facts.flag(kAXHiddenAttribute) != true, !Self.ignored.contains(role) else { continue }
             let name = [facts.text(kAXTitleAttribute), facts.text(kAXDescriptionAttribute)].first { !$0.isEmpty } ?? ""
-            guard !Rules.isSecret(role: role, subrole: facts.text(kAXSubroleAttribute), name: name) else { continue }
+            let secretName = [
+                facts.text(kAXTitleAttribute), facts.text(kAXDescriptionAttribute), facts.text(kAXIdentifierAttribute),
+            ].joined(separator: " ")
+            guard !Rules.isSecret(
+                role: role, subrole: facts.text(kAXSubroleAttribute), name: secretName,
+                roleDescription: facts.text(kAXRoleDescriptionAttribute)
+            ) else { continue }
             let frame = facts.frame ?? .zero
 
             if role == kAXRowRole {
                 let text = Reader.words(inside: child, limit: 20).joined(separator: " | ")
-                if fits(text) { add(child, "row", text, frame, isWeb) }
+                if !Rules.isSecretValue(text), fits(text) { add(child, "row", text, frame, isWeb) }
             } else if Self.texts.contains(role) {
-                let text = [child.text(kAXValueAttribute), name].first { !$0.isEmpty } ?? "", isHidden = Rules.isSecretLabel(before)
+                let text = [child.text(kAXValueAttribute), name].first { !$0.isEmpty } ?? "", isHidden = Rules.isSecretLabel(before) || Rules.isSecretValue(text)
                 before = text
                 if !isHidden, fits(text) { add(child, role == "AXHeading" ? "heading" : "text", text, frame, isWeb) }
                 if role == "AXHeading" { look(into: child, isWeb: isWeb) }
@@ -66,8 +72,8 @@ struct Search {
                 // Only by its name. Whether what is in it may be told is known only when it is seen together with what stands
                 // beside it, and answers to many small questions would spell out a password.
                 let more = child.read([kAXPlaceholderValueAttribute, kAXHelpAttribute])
-                let names = [name, more.text(kAXPlaceholderValueAttribute), more.text(kAXHelpAttribute)]
-                guard !names.contains(where: Rules.isSecretName), let name = names.first(where: { !$0.isEmpty }) else { continue }
+                let names = [name, facts.text(kAXIdentifierAttribute), more.text(kAXPlaceholderValueAttribute), more.text(kAXHelpAttribute)]
+                guard !names.contains(where: Rules.isSecretName), let name = [name, more.text(kAXPlaceholderValueAttribute), more.text(kAXHelpAttribute)].first(where: { !$0.isEmpty }) else { continue }
                 if fits(name) { add(child, role == kAXTextAreaRole ? "textarea" : "field", name, frame, isWeb) }
             } else if let kind = Reader.pressable[role] {
                 let text = name.isEmpty ? Reader.words(inside: child, limit: 8).joined(separator: " ") : name

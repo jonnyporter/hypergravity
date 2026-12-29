@@ -70,6 +70,14 @@ class PhoneLeft(ConnectionError):
     """There is nobody any more who could read this."""
 
 
+class _BadStream(Exception):
+    """Stream-scoped framing or encoding error that closes one stream without dropping the phone."""
+
+    def __init__(self, code: int = BROKEN) -> None:
+        super().__init__(str(code))
+        self.code = code
+
+
 def _parse_headers(raw: Any) -> list[tuple[bytes, bytes]]:
     if raw is None:
         return []
@@ -231,6 +239,11 @@ class _Request(_Stream):
             self._put({"type": "http.request", "body": b"", "more_body": False})
         raw_headers = told.get("raw_headers")
         headers = _parse_headers(told.get("headers") if raw_headers is None else raw_headers)
+        try:
+            raw_path = path.encode("utf-8")
+            query_string = query.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise _BadStream(BROKEN) from exc
         self.start({
             **phone.scope,
             "type": "http",
@@ -238,8 +251,8 @@ class _Request(_Stream):
             "scheme": "http",
             "method": str(told["method"]).upper(),
             "path": unquote(path),
-            "raw_path": path.encode("ascii"),
-            "query_string": query.encode("ascii"),
+            "raw_path": raw_path,
+            "query_string": query_string,
             "headers": headers,
         })
 
@@ -318,14 +331,19 @@ class _Session(_Stream):
         path_part, _, query_part = raw_target.partition("?")
         if not path_part.startswith("/"):
             raise ValueError("Not a path")
+        try:
+            raw_path = path_part.encode("utf-8")
+            query_string = query_part.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise _BadStream(BROKEN) from exc
         self.start({
             **phone.scope,
             "type": "websocket",
             "http_version": "1.1",
             "scheme": "ws",
             "path": unquote(path_part),
-            "raw_path": path_part.encode("utf-8"),
-            "query_string": query_part.encode("utf-8"),
+            "raw_path": raw_path,
+            "query_string": query_string,
             "headers": headers,
             "subprotocols": subprotocols,
         })
@@ -490,7 +508,10 @@ class Phone:
         self._highest = number
         if len(self.streams) >= MAX_STREAMS:
             return self.put(b"X", number, BUSY.to_bytes(2))
-        self.streams[number] = (_Request if kind == b"H" else _Session)(self, number, data)
+        try:
+            self.streams[number] = (_Request if kind == b"H" else _Session)(self, number, data)
+        except _BadStream as exc:
+            self.put(b"X", number, exc.code.to_bytes(2))
 
     def _check(self) -> None:
         """A phone that sleeps or lost its network says nothing, so it is only noticed by the quiet."""

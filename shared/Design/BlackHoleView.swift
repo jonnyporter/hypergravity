@@ -480,6 +480,7 @@ struct BlackHoleView: View {
         .onAppear {
             isVisible = true
             thermalState = ProcessInfo.processInfo.thermalState
+            savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
         .onDisappear {
             isVisible = false

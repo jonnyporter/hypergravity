@@ -607,9 +607,9 @@ async def _add_server(desk: Desk) -> int:
     shown = created if isinstance(created, dict) else body
     _print_servers(desk.screen, [shown])
     if shown.get("auth_kind") == "oauth":
-        desk.screen.say(desk.screen.dim(i18n.t("hyg.tools._add_server.6", "Sign in from This Mac, Tools in Hypergravity to finish connecting.")))  # words: draft
+        desk.screen.say(desk.screen.dim(i18n.t("hyg.tools._add_server.6", "Sign in from This computer, Tools in Hypergravity to finish connecting.")))  # words: draft
     elif shown.get("auth_kind") in ("header", "env") or shown.get("env_keys"):
-        desk.screen.say(desk.screen.dim(i18n.t("hyg.tools._add_server.9", "Add keys under This Mac, Tools in Hypergravity.")))  # words: draft
+        desk.screen.say(desk.screen.dim(i18n.t("hyg.tools._add_server.9", "Add keys under This computer, Tools in Hypergravity.")))  # words: draft
     return DONE
 
 

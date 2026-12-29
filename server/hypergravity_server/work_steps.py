@@ -476,6 +476,9 @@ class WorkSteps:
             )
             if updated is None:
                 raise StepRefused(words.hand_over_failed(target_name))
+            await self._agent.notify_session_updated(
+                session.id, model_or_agent_changed=True
+            )
             now_utc = datetime.now(UTC)
             limit_active = prev_limit is not None and (
                 (limit_until := moment(prev_limit.until)) is None or limit_until > now_utc
@@ -504,6 +507,9 @@ class WorkSteps:
                     session.id,
                     agent_id=prev_agent_id,
                     model_id=prev_model_id,
+                )
+                await self._agent.notify_session_updated(
+                    session.id, model_or_agent_changed=True
                 )
                 if record is not None and (
                     record.limit != prev_limit

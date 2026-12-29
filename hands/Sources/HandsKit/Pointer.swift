@@ -104,7 +104,9 @@ struct PointerScreen: Sendable {
 
     func work(reduced: Bool) {
         glow.opacity = 1
+        writing.isHidden = true
         guard !reduced else { return }
+        guard glow.animation(forKey: "breath") == nil else { return }
         let breath = CABasicAnimation(keyPath: "opacity")
         breath.fromValue = 1
         breath.toValue = 0.48

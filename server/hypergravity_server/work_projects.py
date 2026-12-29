@@ -653,6 +653,9 @@ class WorkProjects:
         return found
 
     async def stop(self, wanted: StopRequest) -> Stopped:
+        from .preview.proxy import invalidate_port_cache
+
+        invalidate_port_cache(self)
         folders = await self._folders(None)
         if wanted.started_at.startswith(UNVERIFIED_STARTED_PREFIX):
             rows = [

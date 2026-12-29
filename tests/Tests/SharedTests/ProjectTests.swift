@@ -348,7 +348,7 @@ struct ProjectWorkTests {
             #expect(failure.statusCode == code)
             #expect(failure.isOlderHelperRoute)
             #expect(failure.localizedDescription == Copy.Transport.updateMac)
-            #expect(failure.localizedDescription.contains("Update Hypergravity on your Mac"))
+            #expect(failure.localizedDescription.contains("Update Hypergravity on your computer"))
         }
         for (code, message) in [(404, "Checkpoint not found."), (405, "This folder is read only."), (500, "Not Found")] {
             #expect(APIError.serverError(statusCode: code, message: message).localizedDescription == message)

@@ -147,7 +147,7 @@ struct GetModelTests {
             hasLoadedSuggested: true
         )
         #expect(withSuggestions.isQueryEmpty)
-        #expect(withSuggestions.heading == "Suggested for this Mac")
+        #expect(withSuggestions.heading == "Suggested for this computer")
         #expect(withSuggestions.statusLine == nil)
         #expect(withSuggestions.bannerLine == nil)
 
@@ -160,7 +160,7 @@ struct GetModelTests {
             hasLoadedSuggested: true,
             device: .phone
         )
-        #expect(phoneSuggestions.heading == "Suggested for your Mac")
+        #expect(phoneSuggestions.heading == "Suggested for your computer")
 
         let loadingInitial = GetModelPageState.make(
             query: "",
@@ -170,7 +170,7 @@ struct GetModelTests {
             isLoadingSuggested: true,
             hasLoadedSuggested: false
         )
-        #expect(loadingInitial.heading == "Suggested for this Mac")
+        #expect(loadingInitial.heading == "Suggested for this computer")
         #expect(loadingInitial.statusLine == "Looking for models")
 
         let nothingToSuggest = GetModelPageState.make(
@@ -415,7 +415,7 @@ struct GetModelTests {
         #expect(details.variants.count == 3)
         #expect(details.variants[0].title == "Q4_K_M" && details.variants[0].isSelected && details.variants[0].note == nil)
         #expect(details.variants[1].title == "Q8_0" && !details.variants[1].isSelected && details.variants[1].note == "Fits if you close other apps")
-        #expect(details.variants[2].title == "BF16" && details.variants[2].note == "Too large for your Mac’s memory")
+        #expect(details.variants[2].title == "BF16" && details.variants[2].note == "Too large for your computer’s memory")
 
         // Choosing the tight Q8_0 variant updates size, format, memory, subtitle, and download target.
         let q8ID = gguf.variants[1].id
@@ -446,7 +446,7 @@ struct GetModelTests {
         #expect(phone.subtitle == Copy.Models.fitTooLarge)
         #expect(phone.alternative?.id == q8ID)
         #expect(phone.alternative?.note == Copy.Models.fitTight)
-        #expect(bf16Row.subtitle == "Too large for your Mac’s memory")
+        #expect(bf16Row.subtitle == "Too large for your computer’s memory")
 
         // MLX variants each have their own repo: choosing 8-bit switches both download repo and page URL.
         let mlx = try Made.offer("mlx-community/Qwen3-30B-4bit", name: "Qwen3 30B", [
@@ -918,7 +918,7 @@ struct GetModelTests {
             isLoadingSuggested: work.isLoadingSuggested,
             hasLoadedSuggested: work.hasLoadedSuggested
         )
-        #expect(loadingState.heading == "Suggested for this Mac")
+        #expect(loadingState.heading == "Suggested for this computer")
         #expect(loadingState.statusLine == "Looking for models")
 
         await suggestedGate.resume(returning: ModelOffersResponse(models: [suggested], line: nil))

@@ -139,7 +139,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turn on “Reach this Mac from anywhere” on your Mac for alerts while the app is closed."
+            "value": "Turn on “Reach this computer from anywhere” on your computer for alerts while the app is closed."
           }
         }
       }
@@ -161,7 +161,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update Hypergravity on your Mac to get notifications while the app is closed."
+            "value": "Update Hypergravity on your computer to get notifications while the app is closed."
           }
         }
       }
@@ -227,7 +227,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Can’t reach your Mac"
+            "value": "Can’t reach your computer"
           }
         }
       }
@@ -304,7 +304,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t reach your Mac. Open Hypergravity to try again."
+            "value": "Couldn’t reach your computer. Open Hypergravity to try again."
           }
         }
       }
@@ -777,7 +777,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pair your Mac in Hypergravity"
+            "value": "Pair your computer in Hypergravity"
           }
         }
       }
@@ -1129,7 +1129,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Can’t reach your Mac right now. Open this link again once connected."
+            "value": "Can’t reach your computer right now. Open this link again once connected."
           }
         }
       }
@@ -1151,7 +1151,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No ready agent on your Mac."
+            "value": "No ready agent on your computer."
           }
         }
       }
@@ -1162,7 +1162,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not paired with a Mac yet. Pair your Mac in Hypergravity."
+            "value": "Not paired with a computer yet. Pair your computer in Hypergravity."
           }
         }
       }
@@ -1184,7 +1184,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t reach your Mac."
+            "value": "Couldn’t reach your computer."
           }
         }
       }
@@ -1747,7 +1747,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Mac isn’t connected to the relay."
+            "value": "Your computer isn’t connected to the relay."
           }
         }
       }
@@ -1803,6 +1803,149 @@
           "stringUnit": {
             "state": "translated",
             "value": "6 remaining in api/"
+          }
+        }
+      }
+    },
+    "GlanceCopy.intentStartedAlone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Started “{1}”"
+          }
+        }
+      }
+    },
+    "GlanceCopy.whatToWorkOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What do you want to work on?"
+          }
+        }
+      }
+    },
+    "GlanceCopy.startAlone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start without a folder ({1})? {2}"
+          }
+        }
+      }
+    },
+    "GlanceCopy.noFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No folder"
+          }
+        }
+      }
+    },
+    "Limits.today": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today, {1}"
+          }
+        }
+      }
+    },
+    "Limits.todayAt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "today at {1}"
+          }
+        }
+      }
+    },
+    "Limits.todaySince": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "today, {1}"
+          }
+        }
+      }
+    },
+    "Limits.tomorrow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tomorrow, {1}"
+          }
+        }
+      }
+    },
+    "Limits.tomorrowAt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tomorrow at {1}"
+          }
+        }
+      }
+    },
+    "Limits.used": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1}% used"
+          }
+        }
+      }
+    },
+    "Limits.usedUp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used up"
+          }
+        }
+      }
+    },
+    "Limits.startedOver": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limit reset"
+          }
+        }
+      }
+    },
+    "Limits.noNumbers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No data"
           }
         }
       }

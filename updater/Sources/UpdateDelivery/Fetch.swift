@@ -80,6 +80,8 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private var received = false
     private var started = SuspendingClock.now
     private var start = 0
+    private var lastProgressAt: SuspendingClock.Instant?
+    private var lastProgressBytes = 0
 
     init(limit: Int) { self.limit = limit }
 
@@ -199,6 +201,8 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         }
         start = used
         started = now
+        lastProgressAt = nil
+        lastProgressBytes = used
         received = true
     }
 
@@ -209,7 +213,14 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         try checkUpdate(seconds < 30 || used - start >= seconds * 1024, .interrupted)
         if let output {
             try output.write(contentsOf: data)
-            progress?(used)
+            if used == limit
+                || lastProgressAt == nil
+                || (now - lastProgressAt!) >= .milliseconds(100)
+                || used - lastProgressBytes >= 262_144 {
+                lastProgressAt = now
+                lastProgressBytes = used
+                progress?(used)
+            }
         } else { bytes.append(data) }
     }
 

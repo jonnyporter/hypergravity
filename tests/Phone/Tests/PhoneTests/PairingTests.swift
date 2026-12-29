@@ -227,8 +227,74 @@ final class PairingTests: XCTestCase {
         let old = "hypergravity://pair?lan=http%3A%2F%2F192.168.1.24%3A8765&token=\(String(repeating: "k", count: 43))&server_id=mac-1"
         let app = open()
         let problem = try await use(PairingModel()) { $0.use(link: old, appState: app) }
-        XCTAssertEqual(problem, "Update Hypergravity on your Mac, then scan the new QR code.")
+        XCTAssertEqual(problem, "Update Hypergravity on your computer, then scan the new QR code.")
         XCTAssertFalse(app.isPaired)
+    }
+
+    func testPairUpToThreeComputersSwitchAndUnpairOne() async throws {
+        let second = try await RealHelper()
+        let third = try await RealHelper()
+        let fourth = try await RealHelper()
+        defer {
+            second.end()
+            third.end()
+            fourth.end()
+        }
+
+        let app = open()
+        try await scan(try await mac.code(), with: app)
+        XCTAssertEqual(app.pairedComputers.count, 1)
+        XCTAssertTrue(app.canPairMoreComputers)
+
+        // Pairing a 2nd computer keeps the 1st paired on its host and adds the 2nd.
+        try await scan(try await second.code(), with: app)
+        XCTAssertEqual(app.pairedComputers.count, 2)
+        XCTAssertTrue(app.canPairMoreComputers)
+        let macPhonesAfterSecond = try await mac.phones.count
+        let secondPhonesAfterSecond = try await second.phones.count
+        XCTAssertEqual(macPhonesAfterSecond, 1)
+        XCTAssertEqual(secondPhonesAfterSecond, 1)
+
+        // Pairing a 3rd computer reaches the 3-computer cap while keeping the first two intact.
+        try await scan(try await third.code(), with: app)
+        XCTAssertEqual(app.pairedComputers.count, 3)
+        XCTAssertFalse(app.canPairMoreComputers)
+        let macPhonesAfterThird = try await mac.phones.count
+        let secondPhonesAfterThird = try await second.phones.count
+        let thirdPhonesAfterThird = try await third.phones.count
+        XCTAssertEqual(macPhonesAfterThird, 1)
+        XCTAssertEqual(secondPhonesAfterThird, 1)
+        XCTAssertEqual(thirdPhonesAfterThird, 1)
+
+        // Pairing a 4th distinct computer is rejected cleanly without losing any of the 3.
+        let fourthCode = try await fourth.code()
+        let fourthProblem = try await use(PairingModel()) { $0.use(link: fourthCode, appState: app) }
+        XCTAssertEqual(fourthProblem, Copy.Pairing.computerLimitReached(3))
+        XCTAssertEqual(app.pairedComputers.count, 3)
+
+        // Persistence across app restarts preserves all 3 computers and the active selection.
+        let reopened = open()
+        XCTAssertEqual(reopened.pairedComputers.count, 3)
+        XCTAssertEqual(reopened.connectionConfig?.serverID, app.connectionConfig?.serverID)
+
+        // Switching back to the 1st computer works and connects without unpairing the others.
+        let firstConfig = try XCTUnwrap(reopened.pairedComputers.first)
+        reopened.switchComputer(to: firstConfig)
+        try await wait(for: "switched computer connects") { reopened.isConnected }
+        XCTAssertEqual(reopened.connectionConfig?.serverID, firstConfig.serverID)
+        let thirdPhonesAfterSwitch = try await third.phones.count
+        XCTAssertEqual(thirdPhonesAfterSwitch, 1)
+
+        // Unpairing only the active computer switches to a remaining computer instead of logging out.
+        await reopened.requestUnpair()
+        try await wait(for: "removed first computer") { try await self.mac.phones.isEmpty }
+        XCTAssertTrue(reopened.isPaired)
+        XCTAssertEqual(reopened.pairedComputers.count, 2)
+        XCTAssertTrue(reopened.canPairMoreComputers)
+        let secondPhonesAfterUnpair = try await second.phones.count
+        let thirdPhonesAfterUnpair = try await third.phones.count
+        XCTAssertEqual(secondPhonesAfterUnpair, 1)
+        XCTAssertEqual(thirdPhonesAfterUnpair, 1)
     }
 
     /// Running phone tests on macOS must not write or clear `push_keys` in the login Keychain.

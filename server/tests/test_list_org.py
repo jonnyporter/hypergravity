@@ -752,6 +752,7 @@ def test_purge_failure_after_file_removal_blocks_undo_delete(
 
     assert not copy.exists()
     assert sid in client.app.state.purging_sessions  # type: ignore[attr-defined]
+    assert sid not in client.app.state.delete_tokens  # type: ignore[attr-defined]
     assert client.portal.call(lambda: db.get_session(sid, include_deleted=True)) is not None
     restore = client.post(f"/api/sessions/{sid}/undo-delete")
     assert restore.status_code == 404
@@ -1465,3 +1466,34 @@ async def test_watch_the_clock_survives_transient_sessions_waiting_later_error(
             await asyncio.sleep(0.02)
         assert calls >= 2
         assert (await db.get_session(sid)).later_until is None  # type: ignore[union-attr]
+
+
+def test_purge_failure_after_row_deletion_clears_purging_and_delete_tokens(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(main, "UNDO_DELETE_SECONDS", 0.05)
+    made = client.post("/api/sessions", json={"workspace_path": str(tmp_path)}).json()
+    sid = made["id"]
+    db: Database = client.app.state.db  # type: ignore[attr-defined]
+    notifications = client.app.state.notifications  # type: ignore[attr-defined]
+    assert client.portal is not None
+
+    async def fail_notify(target_id: str) -> None:
+        if target_id == sid:
+            raise RuntimeError("post-delete notification failed")
+
+    monkeypatch.setattr(notifications, "on_session_deleted", fail_notify)
+    assert client.delete(f"/api/sessions/{sid}", params={"undo": "true"}).status_code == 200
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if (
+            sid not in client.app.state.pending_purges  # type: ignore[attr-defined]
+            and not client.app.state.active_purges  # type: ignore[attr-defined]
+        ):
+            break
+        time.sleep(0.02)
+
+    assert client.portal.call(lambda: db.get_session(sid, include_deleted=True)) is None
+    assert sid not in client.app.state.purging_sessions  # type: ignore[attr-defined]
+    assert sid not in client.app.state.delete_tokens  # type: ignore[attr-defined]

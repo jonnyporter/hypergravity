@@ -15,13 +15,48 @@ enum PushKeyStoreError: LocalizedError, Equatable, Sendable {
     }
 }
 
+struct PushKeyEntry: Codable, Equatable, Sendable {
+    let computerKey: String?
+    let serverID: String?
+    let token: String
+
+    var keys: PhoneKeys? { PhoneKeys(token: token) }
+}
+
+private struct PushKeyEnvelope: Codable {
+    let version: Int
+    let activeToken: String?
+    let entries: [PushKeyEntry]
+}
+
 protocol PushKeyReading: Sendable {
     func load() -> PhoneKeys?
+    func loadAll() -> [PushKeyEntry]
+}
+
+extension PushKeyReading {
+    func loadAll() -> [PushKeyEntry] {
+        guard let keys = load() else { return [] }
+        return [PushKeyEntry(computerKey: nil, serverID: nil, token: keys.token)]
+    }
 }
 
 protocol PushKeyStoring: PushKeyReading {
     func save(_ keys: PhoneKeys) throws
+    func saveAll(_ entries: [PushKeyEntry], activeToken: String?) throws
     func clear() throws
+}
+
+extension PushKeyStoring {
+    func saveAll(_ entries: [PushKeyEntry], activeToken: String?) throws {
+        if let activeToken, let keys = PhoneKeys(token: activeToken) {
+            try save(keys)
+        } else if let first = entries.first?.keys {
+            try save(first)
+        } else {
+            try clear()
+        }
+    }
 }
 
 protocol PushKeychainClient: Sendable {
@@ -90,6 +125,29 @@ struct KeychainPushKeyStore: PushKeyStoring {
     }
 
     func load() -> PhoneKeys? {
+        guard let data = loadRawData() else { return nil }
+        if let envelope = try? JSONDecoder().decode(PushKeyEnvelope.self, from: data) {
+            if let active = envelope.activeToken, let keys = PhoneKeys(token: active) {
+                return keys
+            }
+            return envelope.entries.compactMap(\.keys).first
+        }
+        guard let token = String(data: data, encoding: .utf8) else { return nil }
+        return PhoneKeys(token: token)
+    }
+
+    func loadAll() -> [PushKeyEntry] {
+        guard let data = loadRawData() else { return [] }
+        if let envelope = try? JSONDecoder().decode(PushKeyEnvelope.self, from: data) {
+            return envelope.entries.filter { $0.keys != nil }
+        }
+        guard let token = String(data: data, encoding: .utf8), PhoneKeys(token: token) != nil else {
+            return []
+        }
+        return [PushKeyEntry(computerKey: nil, serverID: nil, token: token)]
+    }
+
+    private func loadRawData() -> Data? {
         let group = resolvedAccessGroup()
         if requireAccessGroup, group == nil {
             return nil
@@ -98,20 +156,33 @@ struct KeychainPushKeyStore: PushKeyStoring {
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         let (status, result) = client.copyMatching(query)
-        guard status == errSecSuccess,
-              let data = result as? Data,
-              let token = String(data: data, encoding: .utf8) else {
+        guard status == errSecSuccess, let data = result as? Data else {
             return nil
         }
-        return PhoneKeys(token: token)
+        return data
     }
 
     func save(_ keys: PhoneKeys) throws {
+        try saveRawData(Data(keys.token.utf8))
+    }
+
+    func saveAll(_ entries: [PushKeyEntry], activeToken: String?) throws {
+        let valid = entries.filter { $0.keys != nil }
+        guard !valid.isEmpty else {
+            try clear()
+            return
+        }
+        let active = activeToken.flatMap { PhoneKeys(token: $0)?.token } ?? valid.first?.token
+        let envelope = PushKeyEnvelope(version: 2, activeToken: active, entries: valid)
+        let data = try JSONEncoder().encode(envelope)
+        try saveRawData(data)
+    }
+
+    private func saveRawData(_ data: Data) throws {
         let group = resolvedAccessGroup()
         if requireAccessGroup, group == nil {
             throw PushKeyStoreError.missingAccessGroup
         }
-        let data = Data(keys.token.utf8)
         let query = baseQuery(accessGroup: group)
         let updateAttributes: [String: Any] = [
             kSecValueData as String: data,
@@ -198,7 +269,11 @@ enum PushKeyStore {
     static let defaultAccessGroupCache = PushAccessGroupCache()
 
     static func load() -> PhoneKeys? { shared.load() }
+    static func loadAll() -> [PushKeyEntry] { shared.loadAll() }
     static func save(_ keys: PhoneKeys) throws { try shared.save(keys) }
+    static func saveAll(_ entries: [PushKeyEntry], activeToken: String?) throws {
+        try shared.saveAll(entries, activeToken: activeToken)
+    }
     static func clear() throws { try shared.clear() }
 
     /// Maps the app's own or shared Keychain group to the shared group, preserving any team prefix.

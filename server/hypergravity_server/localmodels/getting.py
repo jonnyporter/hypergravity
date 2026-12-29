@@ -77,7 +77,8 @@ class Getting:
             offers = await self.hub.search(wanted)
         except HubError as exc:
             return {"models": [], "line": str(exc), "retryable": True}
-        rows = await asyncio.to_thread(self._rows, offers, fit.room_usual())
+        room = await asyncio.to_thread(fit.room_usual)
+        rows = await asyncio.to_thread(self._rows, offers, room)
         line = None
         if not rows:
             line = words.nothing_fits(wanted) if offers else words.nothing_found(wanted)
@@ -85,7 +86,8 @@ class Getting:
 
     async def suggested(self) -> dict[str, Any]:
         """The strongest for each use that works well here. Known without asking anybody."""
-        rows = await asyncio.to_thread(self._suggest, fit.room_usual())
+        room = await asyncio.to_thread(fit.room_usual)
+        rows = await asyncio.to_thread(self._suggest, room)
         return {"models": rows, "line": None if rows else words.NOTHING_TO_SUGGEST, "retryable": False}
 
     def _suggest(self, room: fit.Room) -> list[dict[str, Any]]:

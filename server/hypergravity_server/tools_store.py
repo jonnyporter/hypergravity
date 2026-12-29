@@ -49,7 +49,7 @@ from .tools_web import (
 logger = logging.getLogger(__name__)
 
 CONFIG_VERSION = 1
-MAC_ONLY_DETAIL = "This can only be done on your Mac."
+MAC_ONLY_DETAIL = words.MAC_ONLY
 _MAX_NAME_LEN = 120
 _MAX_ARG_LEN = 4096
 _MAX_ARGS = 128

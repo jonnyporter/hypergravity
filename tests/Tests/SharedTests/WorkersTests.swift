@@ -198,10 +198,10 @@ struct AgentAdditiveDecodingTests {
             AgentInfo(id: "claude:work", name: "Claude Code", state: state, detail: detail, kind: .account, parentID: "claude", label: "Work")
         }
         #expect(account(.checking).problem == "Checking Claude Code, Work")
-        #expect(account(.missing).problem == "Claude Code, Work isn’t installed on your Mac.")
-        #expect(account(.signedOut).problem == "Claude Code, Work isn’t signed in on your Mac.")
-        #expect(account(.signedOut, detail: "").problem == "Claude Code, Work isn’t signed in on your Mac.")
-        #expect(account(.tooOld).problem == "Claude Code, Work is too old for Hypergravity. Update it on your Mac.")
+        #expect(account(.missing).problem == "Claude Code, Work isn’t installed on your computer.")
+        #expect(account(.signedOut).problem == "Claude Code, Work isn’t signed in on your computer.")
+        #expect(account(.signedOut, detail: "").problem == "Claude Code, Work isn’t signed in on your computer.")
+        #expect(account(.tooOld).problem == "Claude Code, Work is too old for Hypergravity. Update it on your computer.")
         #expect(account(.problem).problem == "Claude Code, Work isn’t responding.")
         #expect(account(.problem, detail: "Needs login.").problem == "Needs login.")
         #expect(account(.ready).problem == nil)
@@ -584,7 +584,7 @@ struct PhoneAgentsPresentationTests {
             .init(id: "version", title: "Version", value: "2.1.352", isMono: true),
             .init(id: "plan", title: "Plan", value: "Team"),
         ])
-        #expect(Copy.Agents.footerNote(for: account) == "Uses Claude Code, Work installed on your Mac with your account and plan.")
+        #expect(Copy.Agents.footerNote(for: account) == "Uses Claude Code, Work installed on your computer with your account and plan.")
 
         let acp = AgentInfo(id: "acp:my-acp", name: "My ACP", state: .ready, version: "0.4.0", kind: .acp)
         #expect(Copy.Agents.detailFacts(for: acp) == [
@@ -868,7 +868,7 @@ struct ExternalMCPAndRouteGuardTests {
         )
         #expect(
             AgentManagementSupport.errorMessage(for: APIError.networkError("offline"), fallback: Copy.Agents.acpProbeFailed)
-                == "Couldn’t reach your Mac."
+                == "Couldn’t reach your computer."
         )
         #expect(
             AgentManagementSupport.errorMessage(for: APIError.unauthorized, fallback: Copy.Agents.acpProbeFailed)
@@ -971,7 +971,7 @@ struct AgentRowSummaryTests {
         #expect(missingKeySummary.endpointDetail == "Local isn’t responding.")
 
         let emptyDetailEndpoint = AgentInfo(id: "api:empty", name: "Empty", state: .signedOut, detail: "  ", kind: .api, hasKey: true)
-        #expect(AgentRowSummary(emptyDetailEndpoint).endpointDetail == "Empty isn’t signed in on your Mac.")
+        #expect(AgentRowSummary(emptyDetailEndpoint).endpointDetail == "Empty isn’t signed in on your computer.")
 
         let oldNoCommand = AgentInfo(
             id: "opencode",

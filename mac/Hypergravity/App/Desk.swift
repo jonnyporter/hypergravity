@@ -19,6 +19,8 @@ final class Desk: NSObject {
     @ObservationIgnored var onLeftAlone: () -> Void = {}
     /// Brings up the small window for a task on the whole Mac.
     @ObservationIgnored var onSlingshot: () -> Void = {}
+    /// Closes the menu bar dropdown panel when opening a window or Slingshot.
+    @ObservationIgnored var onCloseMenuBar: () -> Void = {}
 
     /// A window and what it is for.
     final class Shown {
@@ -53,6 +55,7 @@ final class Desk: NSObject {
     /// The main window, made when it is not there. A session of its own stays where it is.
     @discardableResult
     func openMain(showing id: String? = nil) -> WindowModel {
+        onCloseMenuBar()
         if let shown = find(.main), let model = shown.model {
             if let id { model.show(id) }
             front(shown)
@@ -70,6 +73,7 @@ final class Desk: NSObject {
 
     /// Shows a session where it is open already, otherwise in the main window.
     func show(_ id: String) {
+        onCloseMenuBar()
         if let shown = find(.session(id)) {
             front(shown)
         } else {
@@ -134,6 +138,7 @@ final class Desk: NSObject {
     func showProject(_ path: String) { openMain().showProject(path) }
 
     func openPairing() {
+        onCloseMenuBar()
         openFixed(.pair, Copy.Screen.labelPairAPhone, PairView { [weak self] in self?.find(.pair)?.window.close() })
     }
 

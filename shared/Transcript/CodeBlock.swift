@@ -11,7 +11,7 @@ extension View {
 }
 
 /// Code the model wrote, with its language and a way to copy it.
-struct CodeBlock: View {
+struct CodeBlock: View, Equatable {
     let language: String
     let code: String
 

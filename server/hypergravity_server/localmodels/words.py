@@ -25,12 +25,12 @@ READY = "Fits in memory"
 MEMORY_NOTE = "Activity Monitor counts this full amount in Wired Memory. Individual process rows show less."
 # On the disk and fits into this Mac, but only when other apps give memory back.
 READY_TIGHT = "Fits if you close other apps"
-# The weights and a short conversation need more than this Mac can ever give.
-TOO_LARGE = "Too large for your Mac’s memory"
+# The weights and a short conversation need more than this computer can ever give.
+TOO_LARGE = "Too large for your computer’s memory"
 # Files are missing: another app stopped downloading it, or a file was taken away.
 INCOMPLETE = "Download stopped, missing files"
-# macOS does not let Hypergravity read the folder it is in.
-NO_ACCESS = "macOS doesn’t allow access to its folder"
+# The system does not let Hypergravity read the folder it is in.
+NO_ACCESS = "Permission required to access this folder"
 # Its family is not known to any engine in this version.
 UNSUPPORTED = "Not supported in this version"
 # It has no template for conversations. It was made to continue texts, not to answer.
@@ -81,7 +81,7 @@ def from_app(name: str) -> str:
 
 # --- A folder where models are looked for, 45 characters ---------------------------------------
 
-PLACE_NO_ACCESS = "macOS doesn’t allow access to this folder."
+PLACE_NO_ACCESS = "Permission required to access this folder."
 # A path was given that is no folder on this Mac, or on a drive that is not connected.
 PLACE_NOT_A_FOLDER = "Folder not found."
 # The folder to forget was never added, or it belongs to another app.
@@ -131,9 +131,9 @@ UNLOADED = "Unloaded"
 # --- When something does not work, one or two sentences, 160 characters ------------------------
 
 
-# A session or the list asks for a model that is not on this Mac any more.
+# A session or the list asks for a model that is not on this computer any more.
 def not_found(name: str) -> str:
-    return f"{name} is no longer on your Mac. Choose another model."
+    return f"{name} is no longer on your computer. Choose another model."
 
 
 # The files are there, but it can't be loaded: `line` is its line from above.
@@ -141,11 +141,11 @@ def not_usable(name: str, line: str) -> str:
     return f"{name} can’t be loaded. {line}."
 
 
-# The weights and the shortest useful conversation need more than this Mac can give.
+# The weights and the shortest useful conversation need more than this computer can give.
 def does_not_fit(name: str, needed: float, limit: float) -> str:
     return (
         f"{name} needs {gb(needed)} GB of memory. "
-        f"Your Mac gives models at most {gb(limit)} GB."
+        f"Your computer gives models at most {gb(limit)} GB."
     )
 
 
@@ -214,7 +214,7 @@ def conversation_too_long(length: int, can_be_longer: bool) -> str:
     )
     if can_be_longer:
         return f"{line}. Choose a longer length, or send less."
-    return f"{line}, the maximum on this Mac. Send a shorter message, or include less."
+    return f"{line}, the maximum on this computer. Send a shorter message, or include less."
 
 
 # The engine refused a message for a reason that has no words of its own, or its answer made no
@@ -317,13 +317,13 @@ def nothing_found(words: str) -> str:
     return f"No models found for “{words}”"
 
 
-# Models were found, but none that runs on this Mac.
+# Models were found, but none that runs on this computer.
 def nothing_fits(words: str) -> str:
-    return f"All models for “{words}” are too large for your Mac"
+    return f"All models for “{words}” are too large for your computer"
 
 
-# This Mac has too little memory for any of the models we suggest.
-NOTHING_TO_SUGGEST = "Not enough memory on your Mac for suggested models"
+# This computer has too little memory for any of the models we suggest.
+NOTHING_TO_SUGGEST = "Not enough memory on your computer for suggested models"
 # What a suggested model is good at, one short sentence, 70 characters.
 SUGGESTED = {
     # The strongest at work on code that fits, but it takes its time.
@@ -334,8 +334,8 @@ SUGGESTED = {
     "all_round": "Good for coding and conversation. Can read images.",
     # Leaves most of the memory to other apps.
     "small": "Uses little memory. Good for smaller tasks.",
-    # Runs on Macs with 8 GB.
-    "tiny": "Fits on 8 GB Macs. Good for questions and small changes.",
+    # Runs on computers with 8 GB.
+    "tiny": "Fits on 8 GB computers. Good for questions and small changes.",
 }
 
 # huggingface.co can't be reached at all, or answers with an error.

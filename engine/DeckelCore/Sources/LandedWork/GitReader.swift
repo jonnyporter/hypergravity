@@ -147,15 +147,23 @@ struct GitReader: Sendable {
         let output = try await data(
             ["cat-file", "--batch"], stdin: Data((unique.joined(separator: "\n") + "\n").utf8), maxBytes: 192 * 1024 * 1024
         )
+        return Self.parseBatchOutput(output, names: unique)
+    }
+
+    static func parseBatchOutput(_ output: Data, names: [String]) -> [String: Data] {
         var result: [String: Data] = [:]
         var position = output.startIndex
-        for name in unique {
-            guard let end = output[position...].firstIndex(of: 0x0A) else { break }
+        for name in names {
+            guard position < output.endIndex,
+                  let end = output[position...].firstIndex(of: 0x0A) else { break }
             // <oid> <type> <size>, or <name> missing
             let header = String(decoding: output[position..<end], as: UTF8.self)
             position = output.index(after: end)
             let fields = header.split(separator: " ")
-            guard !header.hasSuffix(" missing"), !header.hasSuffix(" ambiguous"), fields.count == 3, let size = Int(fields[2]) else { continue }
+            guard !header.hasSuffix(" missing"), !header.hasSuffix(" ambiguous"), fields.count == 3 else { continue }
+            guard let size = Int(fields[2]),
+                  size >= 0,
+                  output.distance(from: position, to: output.endIndex) > size else { break }
             let stop = output.index(position, offsetBy: size)
             if fields[1] == "blob" { result[name] = Data(output[position..<stop]) }
             position = output.index(after: stop)

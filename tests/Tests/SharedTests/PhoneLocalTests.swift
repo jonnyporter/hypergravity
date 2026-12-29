@@ -782,8 +782,8 @@ struct AppleModelAndViewStateTests {
             ready.copyBanner
                 == .ready(
                     count: 2,
-                    message: "2 iPhone conversations ready to copy to your Mac",
-                    buttonTitle: "Copy to Mac"
+                    message: "2 iPhone conversations ready to copy to your computer",
+                    buttonTitle: "Copy to computer"
                 )
         )
         #expect(!ready.shouldAutoCopy)
@@ -824,7 +824,7 @@ struct AppleModelAndViewStateTests {
         )
         #expect(
             failed.copyBanner
-                == .failed(count: 1, message: Copy.PhoneLocal.copyFailedNote, buttonTitle: "Copy to Mac")
+                == .failed(count: 1, message: Copy.PhoneLocal.copyFailedNote, buttonTitle: "Copy to computer")
         )
         #expect(!failed.shouldAutoCopy)
         #expect(failed.statusLabel(for: deleted) == Copy.PhoneLocal.deletedOnMac)
@@ -867,8 +867,8 @@ struct AppleModelAndViewStateTests {
             localUnsyncedState.copyBanner
                 == .ready(
                     count: 1,
-                    message: "1 iPhone conversation ready to copy to your Mac",
-                    buttonTitle: "Copy to Mac"
+                    message: "1 iPhone conversation ready to copy to your computer",
+                    buttonTitle: "Copy to computer"
                 )
         )
         #expect(localUnsyncedState.shouldAutoCopy)

@@ -28,11 +28,16 @@ struct MemoryShare: Equatable, Sendable {
         guard let status, status.hasMemoryTelemetry else { return nil }
         let loaded = models.filter { $0.loaded || status.loadedModels.contains($0.id) }
         let size = loaded.reduce(0) { $0 + $1.sizeGB }
-        // The Mac's own figure is the better one. It leaves out models that are read straight
+        // The host's own figure is the better one. It leaves out models that are read straight
         // from their file, and is far below the file's size then.
         if let measured = status.modelMemoryGB, measured > 0, measured >= size * 0.5 {
             let moved = min(max(status.modelMovedOutGB ?? 0, 0), measured)
             self.init(total: status.memoryTotalGB, model: measured - moved, modelOnDisk: moved, free: status.memoryAvailableGB)
+        } else if status.hardware?.memoryUnified == false {
+            // On PCs with discrete GPUs, loaded models live in dedicated GPU VRAM rather than system RAM.
+            // Do not subtract the model's disk/VRAM footprint from system RAM when host RAM measurement is absent or small.
+            let hostModelRAM = max(0, status.modelMemoryGB ?? 0)
+            self.init(total: status.memoryTotalGB, model: hostModelRAM, free: status.memoryAvailableGB, isModelKnown: true)
         } else {
             self.init(
                 total: status.memoryTotalGB, model: size, free: status.memoryAvailableGB,

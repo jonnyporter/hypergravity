@@ -762,8 +762,8 @@ struct NotificationPolicyTests {
         #expect(NotificationCopy.liveNeedsYou(1) == "1 needs you")
         #expect(NotificationCopy.liveNeedsYou(200) == "200 need you")
         #expect(NotificationCopy.liveWorking(3) == "3 working")
-        #expect(NotificationCopy.liveStale == "Can’t reach your Mac")
-        #expect(NotificationCopy.relayOff == "Turn on “Reach this Mac from anywhere” on your Mac for alerts while the app is closed.")
+        #expect(NotificationCopy.liveStale == "Can’t reach your computer")
+        #expect(NotificationCopy.relayOff == "Turn on “Reach this computer from anywhere” on your computer for alerts while the app is closed.")
         #expect(NotificationCopy.title == "Notifications")
         #expect(NotificationCopy.openSettings == "Open Settings")
     }

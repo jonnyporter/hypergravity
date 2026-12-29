@@ -31,6 +31,7 @@ struct LandedSurvey {
     /// The target's own line of commits, newest first.
     var mainline: [(oid: String, parents: [String])] = []
     private var claimedMerges: Set<String> = []
+    private var targetReflogTips: [String]?
 
     private static let maxMainlineCommits = 300
     private static let maxFormerCommits = 300
@@ -243,14 +244,21 @@ struct LandedSurvey {
     }
 
     /// The merge on the target's own line that made this commit part of it. Nil when the commit is on that line itself.
-    func mergeThatBrought(_ commit: String) async throws -> HistoryCommit? {
+    mutating func mergeThatBrought(_ commit: String) async throws -> HistoryCommit? {
         guard !mainline.contains(where: { $0.oid == commit }) else { return nil }
         let after = Set(try await git.lines(["rev-list", "--ancestry-path", "\(commit)..\(target.oid)"]))
         guard let first = mainline.last(where: { after.contains($0.oid) }), first.parents.count > 1 else { return nil }
         // A later fast-forward to a copy that merged the target can put all of the
         // earlier target history on a second parent. Prefer its recorded landing.
-        let log = try await git.run(["rev-list", "--walk-reflogs", "--max-count=1000", targetName, "--"])
-        let tips = log.stdoutString.split(separator: "\n").map(String.init)
+        let tips: [String]
+        if let cached = targetReflogTips {
+            tips = cached
+        } else {
+            let log = try await git.run(["rev-list", "--walk-reflogs", "--max-count=1000", targetName, "--"])
+            let parsed = log.stdoutString.split(separator: "\n").map(String.init)
+            targetReflogTips = parsed
+            tips = parsed
+        }
         if let previous = tips.firstIndex(where: { $0 != commit && !after.contains($0) }), previous > 0 {
             let landed = tips[previous - 1]
             if landed == commit { return nil }

@@ -47,7 +47,7 @@ struct WidgetConnectionCredentials: Codable, Equatable, Sendable, CustomStringCo
         serverID: String? = nil,
         loopbackPort: Int? = nil
     ) {
-        self.macName = Self.clean(macName) ?? "My Mac"
+        self.macName = Self.clean(macName) ?? "My computer"
         self.lanURL = Self.validatedBaseURL(lanURL) ?? ""
         self.tailscaleURL = tailscaleURL.flatMap(Self.validatedBaseURL)
         self.wormholeURL = wormholeURL.flatMap(Self.validatedWormholeRelayURL)

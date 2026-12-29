@@ -228,10 +228,26 @@ public enum DiffParser {
 
     /// Old text files are not always UTF-8. One letter for each byte loses nothing then, and two different lines stay different.
     public static func text(_ line: some Collection<UInt8>) -> String {
-        if line.allSatisfy({ $0 < 0x80 }) || String(data: Data(line), encoding: .utf8) != nil { return String(decoding: line, as: UTF8.self) }
-        var result = String.UnicodeScalarView()
-        for byte in line { result.append(Unicode.Scalar(byte)) }
-        return String(result)
+        if line.allSatisfy({ $0 < 0x80 }) {
+            return String(decoding: line, as: UTF8.self)
+        }
+        var iterator = line.makeIterator()
+        var decoder = UTF8()
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(line.count)
+        while true {
+            switch decoder.decode(&iterator) {
+            case .scalarValue(let scalar):
+                scalars.append(scalar)
+            case .emptyInput:
+                return String(scalars)
+            case .error:
+                var fallback = String.UnicodeScalarView()
+                fallback.reserveCapacity(line.count)
+                for byte in line { fallback.append(Unicode.Scalar(byte)) }
+                return String(fallback)
+            }
+        }
     }
 
     /// Builds a valid single-hunk unified diff patch suitable for `git apply --cached` or `git apply -R`.
@@ -314,8 +330,8 @@ public enum DiffParser {
             )
         }
 
-        let rawLines = splitLines(data).map { String(decoding: $0, as: UTF8.self) }
-        let cappedLines = Array(rawLines.prefix(400))
+        let (rawPrefix, hasMoreLines) = splitLines(data, limit: 400)
+        let cappedLines = rawPrefix.map { String(decoding: $0, as: UTF8.self) }
         let diffLines = cappedLines.enumerated().map { idx, line in
             DiffLine(
                 id: "untracked-\(relativePath)-\(idx)",
@@ -363,7 +379,7 @@ public enum DiffParser {
             oldBlobOID: oldBlob,
             newBlobOID: newBlob,
             isBinary: false,
-            isLarge: rawLines.count > 400,
+            isLarge: hasMoreLines,
             isLockfile: isLockfile(path: relativePath),
             headerLines: [
                 "diff --git a/\(relativePath) b/\(relativePath)",
@@ -382,6 +398,25 @@ public enum DiffParser {
         var lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
         if lines.last?.isEmpty == true { lines.removeLast() }
         return lines
+    }
+
+    private static func splitLines(_ data: Data, limit: Int) -> (lines: [Data], hasMore: Bool) {
+        var lines: [Data] = []
+        lines.reserveCapacity(min(limit, 64))
+        var start = data.startIndex
+        while start < data.endIndex {
+            if lines.count == limit {
+                return (lines, true)
+            }
+            if let newline = data[start...].firstIndex(of: UInt8(ascii: "\n")) {
+                lines.append(data[start..<newline])
+                start = data.index(after: newline)
+            } else {
+                lines.append(data[start..<data.endIndex])
+                return (lines, false)
+            }
+        }
+        return (lines, false)
     }
 
     /// The name in a `---` or `+++` line. Git ends a name that contains spaces with a tab.

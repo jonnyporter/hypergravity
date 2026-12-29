@@ -49,19 +49,29 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             let chosen = SettingsPage.allCases.contains(page) ? page : .general
-            ScrollViewReader { reader in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(SettingsPage.allCases) { item in
-                            PageRow(title: item.title, isChosen: item == chosen) { page = item }
-                                .id(item)
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollViewReader { reader in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(SettingsPage.allCases) { item in
+                                PageRow(title: item.title, isChosen: item == chosen) { page = item }
+                                    .id(item)
+                            }
                         }
+                        .padding(12)
                     }
-                    .padding(12)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onAppear { reader.scrollTo(chosen) }
+                    .onChange(of: chosen) { _, next in reader.scrollTo(next) }
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .onAppear { reader.scrollTo(chosen) }
-                .onChange(of: chosen) { _, next in reader.scrollTo(next) }
+                if !AboutView.version.isEmpty {
+                    Text(Copy.Screen.labelVersion(AboutView.version))
+                        .type(.macNote)
+                        .foregroundStyle(HG.dim)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 10)
+                }
             }
             .frame(width: 216)
             HG.rule.frame(width: 1)
@@ -1735,7 +1745,6 @@ private struct KeyboardPage: View {
         for binding in keymap.reservedDefaults {
             guard let key = binding.displayText else { continue }
             switch binding.command {
-            case "agreed": all.append((Copy.Agreed.label, key))
             case "whyLine": all.append((Copy.WhyLine.menuItem, key))
             default: break
             }

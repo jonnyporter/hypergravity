@@ -1,11 +1,18 @@
+import Darwin
 import Foundation
 import XCTest
 @testable import Phone
 
 /// The helper of the Mac in a process and a folder of its own. Phones reach it at [::1], so nobody else finds it.
 final class RealHelper {
+    private static func realPath(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
     let port: Int
-    let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory())
+    let folder = URL(fileURLWithPath: RealHelper.realPath(ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory()))
         .appendingPathComponent("hg-phone-\(UUID().uuidString)")
     var project: URL { folder.appendingPathComponent("project") }
     private let process = Process()

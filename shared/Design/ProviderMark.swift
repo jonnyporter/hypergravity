@@ -10,19 +10,21 @@ struct ProviderMark: View {
               !value.isEmpty else {
             return ""
         }
-        if value.contains("antigravity") || value.contains("gemini") || value == "agy" {
+        switch value {
+        case "antigravity", "agy":
             return "antigravity"
-        }
-        if value.contains("claude") || value.contains("anthropic") {
+        case "claude", "claude-code", "anthropic":
             return "claude"
-        }
-        if value.contains("codex") || value.contains("openai") || value.contains("gpt") {
+        case "codex":
             return "codex"
-        }
-        if value == "local" || value.hasPrefix("mlx") || value.hasPrefix("llama") {
+        case "local":
             return "local"
+        default:
+            if value.hasPrefix("mlx") || value.hasPrefix("llama") {
+                return "local"
+            }
+            return value
         }
-        return value
     }
 
     static func displayName(for raw: String?) -> String {

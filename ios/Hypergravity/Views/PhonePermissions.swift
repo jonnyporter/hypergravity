@@ -61,8 +61,8 @@ struct PhonePermissionSheet: View {
     var body: some View {
         PermissionSheet(guide: guide, mac: report, interacted: interacted, review: review) { dismiss() }
             .task { await guide.refresh() }
-            .task(id: "\(app.networkGeneration)-\(review || guide.remaining.isEmpty)") {
-                guard review || guide.remaining.isEmpty else { return }
+            .task(id: "\(app.networkGeneration)-\(app.activeComputerIsMac)-\(review || guide.remaining.isEmpty)") {
+                guard app.activeComputerIsMac, review || guide.remaining.isEmpty else { report = AccessReport(); return }
                 let next = try? await app.apiClient?.macPermissions()
                 if !Task.isCancelled { report = next ?? AccessReport() }
             }
@@ -80,8 +80,9 @@ struct MacPermissionCheck: View {
 
     var body: some View {
         VStack { MacPermissionNote(report: report) }
-            .task(id: "\(phase)-\(app.pairingGeneration)-\(app.networkGeneration)") {
+            .task(id: "\(phase)-\(app.pairingGeneration)-\(app.networkGeneration)-\(app.activeComputerIsMac)") {
                 report = AccessReport()
+                guard app.activeComputerIsMac else { return }
                 while phase == .active && !Task.isCancelled {
                     guard let next = try? await app.apiClient?.macPermissions(), !Task.isCancelled else { return }
                     report = next

@@ -36,12 +36,15 @@
     {"command": "env", "key": "5", "modifiers": ["command", "option"], "when": "everywhere"},
     {"command": "agreed", "key": "6", "modifiers": ["command", "option"], "when": "everywhere"},
     {"command": "preview", "key": "7", "modifiers": ["command", "option"], "when": "everywhere"},
+    {"command": "agents", "key": "a", "modifiers": ["command", "control"], "when": "everywhere"},
+    {"command": "request", "key": "b", "modifiers": ["command", "control"], "when": "everywhere"},
     {"command": "terminal", "key": "`", "modifiers": ["control"], "when": "everywhere"},
     {"command": "whyLine", "key": "y", "modifiers": ["command", "option"], "when": "everywhere"},
     {"command": "rules", "key": "r", "modifiers": ["command", "control"], "when": "everywhere"},
     {"command": "decisions", "key": "j", "modifiers": ["command", "option"], "when": "everywhere"},
     {"command": "dictate", "key": "m", "modifiers": ["command", "option"], "when": "everywhere"},
     {"command": "readAloud", "key": "l", "modifiers": ["command", "control"], "when": "everywhere"},
+    {"command": "copyLastAnswer", "key": "c", "modifiers": ["command", "control"], "when": "everywhere"},
     {"command": "pair", "key": "p", "modifiers": ["command", "shift"], "when": "everywhere"},
     {"command": "keyboard", "key": "/", "modifiers": ["command"], "when": "everywhere"}
   ]

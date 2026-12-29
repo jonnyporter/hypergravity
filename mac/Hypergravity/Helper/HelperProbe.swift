@@ -16,13 +16,14 @@ protocol PortAsking: Sendable {
 struct HelperProbe: PortAsking {
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 3
+        configuration.timeoutIntervalForRequest = 1.5
         configuration.connectionProxyDictionary = [:]
         return URLSession(configuration: configuration)
     }()
 
     func ask(port: Int) async -> PortAnswer {
-        guard Self.isListening(port), let url = URL(string: "http://127.0.0.1:\(port)/health") else {
+        let listening = await Task.detached(priority: .userInitiated) { Self.isListening(port) }.value
+        guard listening, let url = URL(string: "http://127.0.0.1:\(port)/health") else {
             return .nobody
         }
         guard let (data, _) = try? await Self.session.data(from: url),
@@ -35,7 +36,9 @@ struct HelperProbe: PortAsking {
 
     func freePort(after port: Int) async -> Int? {
         guard port < 65535 else { return nil }
-        return ((port + 1)...min(port + 50, 65535)).first { !Self.isListening($0) }
+        return await Task.detached(priority: .userInitiated) {
+            ((port + 1)...min(port + 50, 65535)).first { !Self.isListening($0) }
+        }.value
     }
 
     /// Connecting to this Mac is answered at once, so this does not hold anything up.

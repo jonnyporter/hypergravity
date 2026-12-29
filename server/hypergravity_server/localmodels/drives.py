@@ -9,16 +9,21 @@ thread comes back or the drive was plugged in again.
 from __future__ import annotations
 
 import ctypes
-import fcntl
 import logging
 import os
 import random
+import sys
 import threading
 import time
 import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 
 from . import words
 
@@ -57,6 +62,8 @@ def _folded(name: str) -> str:
 def connected(*, exact: bool = False) -> dict[str, bytes]:
     """The drives that macOS lists, and what tells each from another one of the same name. It asks
     none of them, so nobody has to wait."""
+    if sys.platform != "darwin":
+        return {}
     lib = ctypes.CDLL(None)
     ask = getattr(lib, "getfsstat$INODE64", None) or lib.getfsstat
     room = ctypes.create_string_buffer(_SIZE * (max(0, ask(None, 0, _NOWAIT)) + 8))
@@ -203,8 +210,14 @@ def read_a_little(file: Path | str) -> None:
 
     def read() -> None:
         with open(file, "rb", buffering=0) as there:
-            fcntl.fcntl(there, fcntl.F_NOCACHE, 1)
+            if fcntl is not None and hasattr(fcntl, "F_NOCACHE"):
+                fcntl.fcntl(there, fcntl.F_NOCACHE, 1)
             pages = os.fstat(there.fileno()).st_size // 4096
-            os.pread(there.fileno(), 4096, random.randrange(max(1, pages)) * 4096)
+            offset = random.randrange(max(1, pages)) * 4096
+            if hasattr(os, "pread"):
+                os.pread(there.fileno(), 4096, offset)
+            else:
+                there.seek(offset)
+                there.read(4096)
 
     ask(file, read)

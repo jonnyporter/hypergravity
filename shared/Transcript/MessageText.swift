@@ -534,6 +534,13 @@ struct MarkdownTable: Equatable, Sendable {
 
 /// Thin lines between the rows. Up to four columns share the width, more of them scroll sideways.
 private struct MarkdownTableView: View {
+    private static let cellCache: NSCache<NSString, AttributedStringCacheEntry> = {
+        let cache = NSCache<NSString, AttributedStringCacheEntry>()
+        cache.countLimit = 512
+        cache.totalCostLimit = 2 * 1024 * 1024
+        return cache
+    }()
+
     let table: MarkdownTable
 
     var body: some View {
@@ -560,8 +567,19 @@ private struct MarkdownTableView: View {
     }
 
     private func cell(_ text: String, color: Color) -> some View {
-        let inline = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return Text((try? AttributedString(markdown: text, options: inline)) ?? AttributedString(text))
+        let key = text as NSString
+        let attributed: AttributedString
+        if let cached = Self.cellCache.object(forKey: key) {
+            attributed = cached.value
+        } else {
+            let inline = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            let parsed = (try? AttributedString(markdown: text, options: inline)) ?? AttributedString(text)
+            if text.utf8.count <= 4096 {
+                Self.cellCache.setObject(AttributedStringCacheEntry(parsed), forKey: key, cost: text.utf8.count)
+            }
+            attributed = parsed
+        }
+        return Text(attributed)
             .type(Sized.row)
             .foregroundStyle(color)
             .textSelection(.enabled)

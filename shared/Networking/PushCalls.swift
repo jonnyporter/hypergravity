@@ -353,7 +353,7 @@ enum DeepLink: Equatable, Sendable {
 enum DeepLinkRouter {
     static func route(for url: URL) -> DeepLink {
         guard let scheme = url.scheme?.lowercased(),
-              scheme == "hypergravity" || scheme == "museremote",
+              scheme == "hypergravity",
               let host = url.host?.lowercased() else {
             return .ignore
         }

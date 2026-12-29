@@ -7,7 +7,10 @@ import inspect
 import os
 import posixpath
 import re
-from collections.abc import Collection, Iterable
+import time
+import weakref
+from collections.abc import AsyncIterator, Collection, Iterable
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote, urlsplit
 
@@ -15,7 +18,7 @@ import httpx
 import websockets.asyncio.client
 import websockets.exceptions
 from fastapi import Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from websockets.typing import Subprotocol
 
 from ..config import is_local_lm_studio_url
@@ -25,8 +28,44 @@ if TYPE_CHECKING:
 
 MAX_PROXY_BYTES = 8 * 1024 * 1024
 PROXY_TIMEOUT_SECONDS = 30.0
+PORT_CACHE_TTL_SECONDS = 1.5
 WS_OPEN_TIMEOUT_SECONDS = 10.0
 WS_CLOSE_TIMEOUT_SECONDS = 1.0
+
+_PORT_CACHE: weakref.WeakKeyDictionary[Any, dict[tuple[str, str, int], float]] = weakref.WeakKeyDictionary()
+
+
+def create_proxy_client(*, timeout: float = PROXY_TIMEOUT_SECONDS) -> httpx.AsyncClient:
+    """Shared keep-alive client for loopback preview proxy requests."""
+    return httpx.AsyncClient(
+        follow_redirects=False,
+        trust_env=False,
+        timeout=timeout,
+        limits=httpx.Limits(max_connections=64, max_keepalive_connections=32),
+    )
+
+
+def invalidate_port_cache(
+    projects: Any,
+    *,
+    project: str | None = None,
+    port: int | None = None,
+) -> None:
+    """Drops cached port authorizations when project processes change or upstream fails."""
+    try:
+        cache = _PORT_CACHE.get(projects)
+    except TypeError:
+        return
+    if not cache:
+        return
+    if project is None and port is None:
+        cache.clear()
+        return
+    resolved = os.path.realpath(project) if project is not None else None
+    for key in list(cache):
+        cached_project, _, cached_port = key
+        if (resolved is None or cached_project == resolved) and (port is None or cached_port == port):
+            cache.pop(key, None)
 
 ALLOWED_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"})
 _REDIRECT_STATUSES = frozenset({300, 301, 302, 303, 307, 308})
@@ -160,9 +199,32 @@ async def ensure_project_port(
     denied = {p for p in blocked if _is_valid_port(p)}
     if port in denied:
         raise ProxyRefused(403, PORT_REFUSED)
+    resolved = os.path.realpath(project)
+    now = time.monotonic()
+    cache: dict[tuple[str, str, int], float] | None = None
+    try:
+        cache = _PORT_CACHE.get(projects)
+        if cache is None:
+            cache = {}
+            _PORT_CACHE[projects] = cache
+    except TypeError:
+        cache = None
+    key = (resolved, session_id, port)
+    if cache is not None and cache.get(key, 0.0) > now:
+        return
     allowed = await project_ports(projects, project, session_id=session_id, blocked=denied)
     if port not in allowed:
+        if cache is not None:
+            cache.pop(key, None)
         raise ProxyRefused(403, PORT_REFUSED)
+    if cache is not None:
+        expires = time.monotonic() + PORT_CACHE_TTL_SECONDS
+        for allowed_port in allowed:
+            cache[(resolved, session_id, allowed_port)] = expires
+        if len(cache) > 256:
+            cutoff = time.monotonic()
+            for stale_key in [k for k, exp in cache.items() if exp <= cutoff]:
+                cache.pop(stale_key, None)
 
 
 def _has_control_chars(text: str) -> bool:
@@ -443,6 +505,7 @@ async def proxy_http(
     blocked: Collection[int] = (),
     proxy_prefix: str | None = None,
     timeout: float = PROXY_TIMEOUT_SECONDS,
+    client: httpx.AsyncClient | None = None,
 ) -> Response:
     """Proxy an HTTP request strictly to `127.0.0.1:<port>` for a running project port."""
     method = request.method.upper()
@@ -481,59 +544,114 @@ async def proxy_http(
             req_chunks.append(chunk)
         body = b"".join(req_chunks) if req_chunks else None
 
-    try:
-        async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=timeout) as client:
-            upstream_req = client.build_request(
-                method,
-                target,
-                headers=req_headers,
-                content=body if body else None,
-            )
-            upstream = await client.send(upstream_req, stream=True)
-            try:
-                status = upstream.status_code
-                raw_items = list(upstream.headers.multi_items())
-                locations = [value for name, value in raw_items if name.lower() == "location"]
-                rewritten_location: str | None = None
-                if status in _REDIRECT_STATUSES and locations:
-                    if len(locations) > 1:
-                        return _json_error(403, REDIRECT_REFUSED)
-                    rewritten_location = rewrite_location(
-                        locations[0],
-                        port=port,
-                        proxy_prefix=prefix,
-                        current_path=safe_path,
-                    )
-                    if rewritten_location is None:
-                        return _json_error(403, REDIRECT_REFUSED)
-                elif locations:
-                    rewritten_location = rewrite_location(
-                        locations[0],
-                        port=port,
-                        proxy_prefix=prefix,
-                        current_path=safe_path,
-                    )
+    owned_client: httpx.AsyncClient | None = None
+    active_client = client
+    if active_client is None:
+        app = request.scope.get("app")
+        shared = getattr(getattr(app, "state", None), "preview_proxy_client", None)
+        if isinstance(shared, httpx.AsyncClient) and not shared.is_closed:
+            active_client = shared
+    if active_client is None:
+        owned_client = httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=timeout)
+        active_client = owned_client
 
-                is_head = method == "HEAD"
-                no_body = is_head or status in _NO_BODY_STATUSES
-                if not no_body:
-                    declared = _parse_content_length(upstream.headers.get("content-length"))
-                    if declared is not None and declared > MAX_PROXY_BYTES:
-                        return _json_error(413, TOO_LARGE)
-                    chunks: list[bytes] = []
-                    total = 0
-                    async for chunk in upstream.aiter_raw():
-                        total += len(chunk)
-                        if total > MAX_PROXY_BYTES:
-                            return _json_error(413, TOO_LARGE)
-                        chunks.append(chunk)
-                    payload = b"".join(chunks)
-                else:
-                    payload = b""
-            finally:
-                await upstream.aclose()
+    accept_header = request.headers.get("accept", "").lower()
+    req_timeout: float | httpx.Timeout = (
+        httpx.Timeout(connect=timeout, read=None, write=timeout, pool=timeout)
+        if "text/event-stream" in accept_header
+        else timeout
+    )
+
+    upstream: httpx.Response | None = None
+    hand_off = False
+    try:
+        upstream_req = active_client.build_request(
+            method,
+            target,
+            headers=req_headers,
+            content=body if body else None,
+            timeout=req_timeout,
+        )
+        upstream = await active_client.send(upstream_req, stream=True)
+        status = upstream.status_code
+        raw_items = list(upstream.headers.multi_items())
+        locations = [value for name, value in raw_items if name.lower() == "location"]
+        rewritten_location: str | None = None
+        if status in _REDIRECT_STATUSES and locations:
+            if len(locations) > 1:
+                return _json_error(403, REDIRECT_REFUSED)
+            rewritten_location = rewrite_location(
+                locations[0],
+                port=port,
+                proxy_prefix=prefix,
+                current_path=safe_path,
+            )
+            if rewritten_location is None:
+                return _json_error(403, REDIRECT_REFUSED)
+        elif locations:
+            rewritten_location = rewrite_location(
+                locations[0],
+                port=port,
+                proxy_prefix=prefix,
+                current_path=safe_path,
+            )
+
+        is_head = method == "HEAD"
+        no_body = is_head or status in _NO_BODY_STATUSES
+        content_type = upstream.headers.get("content-type", "")
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        if not no_body and media_type == "text/event-stream":
+            sse_headers = _filter_response_headers(raw_items, keep_content_length=False)
+            if rewritten_location is not None:
+                sse_headers.append(("location", rewritten_location))
+            stream_upstream = upstream
+            stream_owned_client = owned_client
+            hand_off = True
+
+            async def _stream_sse() -> AsyncIterator[bytes]:
+                try:
+                    async for chunk in stream_upstream.aiter_raw():
+                        if chunk:
+                            yield chunk
+                except (httpx.HTTPError, OSError, TimeoutError, asyncio.CancelledError):
+                    return
+                finally:
+                    with suppress(Exception):
+                        await stream_upstream.aclose()
+                    if stream_owned_client is not None:
+                        with suppress(Exception):
+                            await stream_owned_client.aclose()
+
+            response = StreamingResponse(_stream_sse(), status_code=status)
+            for name, value in sse_headers:
+                response.headers.append(name, value)
+            return response
+
+        if not no_body:
+            declared = _parse_content_length(upstream.headers.get("content-length"))
+            if declared is not None and declared > MAX_PROXY_BYTES:
+                return _json_error(413, TOO_LARGE)
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in upstream.aiter_raw():
+                total += len(chunk)
+                if total > MAX_PROXY_BYTES:
+                    return _json_error(413, TOO_LARGE)
+                chunks.append(chunk)
+            payload = b"".join(chunks)
+        else:
+            payload = b""
     except (httpx.HTTPError, OSError, TimeoutError):
+        invalidate_port_cache(projects, project=project, port=port)
         return _json_error(502, UNREACHABLE)
+    finally:
+        if not hand_off:
+            if upstream is not None:
+                with suppress(Exception):
+                    await upstream.aclose()
+            if owned_client is not None:
+                with suppress(Exception):
+                    await owned_client.aclose()
 
     keep_length = is_head and _parse_content_length(upstream.headers.get("content-length")) is not None
     out_headers = _filter_response_headers(raw_items, keep_content_length=keep_length)
@@ -723,4 +841,5 @@ async def proxy_websocket(
     except (WebSocketDisconnect, websockets.exceptions.ConnectionClosed):
         pass
     except (OSError, TimeoutError, websockets.exceptions.WebSocketException):
+        invalidate_port_cache(projects, project=project, port=port)
         await _close_downstream(websocket, 4502, UNREACHABLE)

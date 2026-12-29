@@ -9,8 +9,12 @@ public struct AppInfo: Codable, Sendable, Equatable {
     public var isFront: Bool
     /// A window of it can be seen right now.
     public var isOnScreen = false
+    /// The person's pointer sits over a window of this app right now.
+    public var isHovered = false
 
-    enum CodingKeys: String, CodingKey { case id, name, pid, isRunning = "is_running", isFront = "is_front", isOnScreen = "is_on_screen" }
+    enum CodingKeys: String, CodingKey {
+        case id, name, pid, isRunning = "is_running", isFront = "is_front", isOnScreen = "is_on_screen", isHovered = "is_hovered"
+    }
 }
 
 /// Which apps there are. Those that are never offered are left out here already.
@@ -46,7 +50,7 @@ struct Apps: Sendable {
     }
 
     /// The app with the nearest window first, then those without one on this screen, in the order in which they came.
-    static func nearest(_ apps: [AppInfo], windows: [ScreenWindow]) -> [AppInfo] {
+    static func nearest(_ apps: [AppInfo], windows: [ScreenWindow], hovered: pid_t? = nil) -> [AppInfo] {
         var place: [pid_t: Int] = [:]
         for (index, window) in windows.enumerated() where window.level == 0 && window.frame.width > 80 && window.frame.height > 80 {
             if place[window.pid] == nil { place[window.pid] = index }
@@ -55,9 +59,15 @@ struct Apps: Sendable {
             guard let pid = app.pid, let index = place[pid] else { return nil }
             var app = app
             app.isOnScreen = true
+            app.isHovered = hovered != nil && pid == hovered
             return (index, app)
         }
-        return shown.sorted { $0.0 < $1.0 }.map(\.1) + apps.filter { app in !shown.contains { $0.1.pid == app.pid } }
+        let rest = apps.filter { app in !shown.contains { $0.1.pid == app.pid } }.map { app -> AppInfo in
+            var app = app
+            app.isHovered = hovered != nil && app.pid == hovered
+            return app
+        }
+        return shown.sorted { $0.0 < $1.0 }.map(\.1) + rest
     }
 
     /// By a part of the name, or by the whole name that macOS has for it.
@@ -86,24 +96,80 @@ struct Apps: Sendable {
             return app
         }
         let same = NSWorkspace.shared.runningApplications.filter { Self.id(of: $0)?.lowercased() == id.lowercased() && !$0.isTerminated }
-        return same.first(where: isOffered) ?? same.first
+        return same.first(where: { isOffered($0) && $0.isActive }) ?? same.first(where: isOffered) ?? same.first
     }
 
     /// Programs without a bundle have no name of their own. Their path stands for them.
     static func id(of app: NSRunningApplication) -> String? { app.bundleIdentifier ?? app.executableURL?.path }
 
-    /// Starts an app without bringing it to the front, with a file if there is one.
-    func open(_ id: String, file: String?, inFront: Bool = false) async throws -> NSRunningApplication {
-        guard let place = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { throw Trouble(.noApp, "There is no app \(id) on this Mac.") }
+    /// Validates an `http` or `https` web address.
+    static func webURL(_ raw: String) throws -> URL {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = URL(string: trimmed),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = parsed.host, !host.isEmpty else {
+            throw Trouble(.never, "Only http and https addresses can be opened.")
+        }
+        return parsed
+    }
+
+    /// Starts an app or brings it to the front, optionally opening a file or http/https URL.
+    @MainActor
+    func open(_ id: String, pid: pid_t? = nil, file: String?, url: String? = nil, inFront: Bool = false) async throws -> NSRunningApplication {
+        let existing = find(id, pid: pid)
+        if file == nil, url == nil, inFront, let existing, AXIsProcessTrusted() {
+            let axApp = Element.app(existing.processIdentifier)
+            if !axApp.elements(kAXWindowsAttribute).isEmpty {
+                Self.bringToFront(existing)
+                return existing
+            }
+        }
+        guard let place = existing?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
+            throw Trouble(.noApp, "There is no app \(id) on this Mac.")
+        }
+        let web = try url.map(Self.webURL)
         let settings = NSWorkspace.OpenConfiguration()
         settings.activates = inFront
         settings.addsToRecentItems = false
         settings.promptsUserIfNeeded = false
+        let opened: NSRunningApplication
         do {
-            guard let file else { return try await NSWorkspace.shared.openApplication(at: place, configuration: settings) }
-            return try await NSWorkspace.shared.open([URL(fileURLWithPath: file)], withApplicationAt: place, configuration: settings)
+            if let web {
+                opened = try await NSWorkspace.shared.open([web], withApplicationAt: place, configuration: settings)
+            } else if let file {
+                opened = try await NSWorkspace.shared.open([URL(fileURLWithPath: file)], withApplicationAt: place, configuration: settings)
+            } else {
+                opened = try await NSWorkspace.shared.openApplication(at: place, configuration: settings)
+            }
         } catch {
             throw Trouble(.noApp, error.localizedDescription)
         }
+        if inFront {
+            Self.bringToFront(opened)
+        }
+        return opened
+    }
+
+    /// Unhides, unminimizes and raises the main or first window, then activates all windows.
+    @MainActor
+    static func bringToFront(_ app: NSRunningApplication) {
+        app.unhide()
+        if AXIsProcessTrusted() {
+            let axApp = Element.app(app.processIdentifier)
+            let windows = axApp.elements(kAXWindowsAttribute)
+            let target = axApp.element(kAXFocusedWindowAttribute)
+                ?? axApp.element(kAXMainWindowAttribute)
+                ?? windows.first
+            if let target {
+                if target.flag(kAXMinimizedAttribute) {
+                    target.set(kAXMinimizedAttribute, false)
+                }
+                target.set(kAXMainAttribute, true)
+                target.perform(kAXRaiseAction)
+            }
+            axApp.set(kAXFrontmostAttribute, true)
+        }
+        app.activate(options: [.activateAllWindows])
     }
 }

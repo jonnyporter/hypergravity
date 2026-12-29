@@ -202,18 +202,18 @@ struct FirstStartTests {
         #expect(sixGB.minMinutes == 2)
         #expect(sixGB.maxMinutes == 10)
         #expect(!sixGB.isUnderOneMinute)
-        #expect(sixGB.subtitle(on: .mac) == "Free model on this Mac, 6.0 GB, about 2 to 10 min")
-        #expect(sixGB.subtitle(on: .phone) == "Free model on your Mac, 6.0 GB, about 2 to 10 min")
+        #expect(sixGB.subtitle(on: .mac) == "Free model on this computer, 6.0 GB, about 2 to 10 min")
+        #expect(sixGB.subtitle(on: .phone) == "Free model on your computer, 6.0 GB, about 2 to 10 min")
 
         let tiny = DownloadEstimate(bytes: 500_000_000)
         #expect(tiny.isUnderOneMinute)
         #expect(tiny.minMinutes == nil && tiny.maxMinutes == nil)
-        #expect(tiny.subtitle(on: .mac) == "Free model on this Mac, 0.5 GB, under 1 min")
-        #expect(tiny.subtitle(on: .phone) == "Free model on your Mac, 0.5 GB, under 1 min")
+        #expect(tiny.subtitle(on: .mac) == "Free model on this computer, 0.5 GB, under 1 min")
+        #expect(tiny.subtitle(on: .phone) == "Free model on your computer, 0.5 GB, under 1 min")
 
         let singleMinute = DownloadEstimate(bytes: 600_000_000)
         #expect(singleMinute.minMinutes == 1 && singleMinute.maxMinutes == 1)
-        #expect(singleMinute.subtitle == "Free model on this Mac, 0.6 GB, about 1 min")
+        #expect(singleMinute.subtitle == "Free model on this computer, 0.6 GB, about 1 min")
 
         let zero = DownloadEstimate(bytes: 0)
         #expect(zero.subtitle == "")
@@ -244,7 +244,7 @@ struct FirstStartTests {
         ])
         #expect(SuggestedModelRow.make(offers: [wrongSize, fitting]) == SuggestedModelRow.make(offers: [fitting]))
         #expect(name == "Qwen3.5 9B")
-        #expect(subtitle == "Free model on this Mac, 6.0 GB, about 2 to 10 min")
+        #expect(subtitle == "Free model on this computer, 6.0 GB, about 2 to 10 min")
         #expect(estimate.sizeText == "6.0 GB")
         #expect(action == .get(repo: "org/qwen-9b", variant: "qwen-9b-4bit"))
 
@@ -291,11 +291,11 @@ struct FirstStartTests {
         )
         #expect(
             SuggestedModelRow.make(offers: [], line: nil, device: .mac)
-                == .unavailable(line: "No suggested models fit this Mac.")
+                == .unavailable(line: "No suggested models fit this computer.")
         )
         #expect(
             SuggestedModelRow.make(offers: [], line: nil, device: .phone)
-                == .unavailable(line: "No suggested models fit your Mac.")
+                == .unavailable(line: "No suggested models fit your computer.")
         )
 
         let engineError = APIError.serverError(statusCode: 409, message: "Required component isn’t installed")
@@ -307,17 +307,17 @@ struct FirstStartTests {
         )
         #expect(
             SuggestedModelRow.make(offers: [], error: APIError.serverError(statusCode: 409, message: ""), device: .mac)
-                == .unavailable(line: "Models on this Mac aren’t available yet.")
+                == .unavailable(line: "Models on this computer aren’t available yet.")
         )
         #expect(
             SuggestedModelRow.make(offers: [], error: APIError.serverError(statusCode: 409, message: ""), device: .phone)
-                == .unavailable(line: "Models on your Mac aren’t available yet.")
+                == .unavailable(line: "Models on your computer aren’t available yet.")
         )
         guard case let .offer(_, _, phoneSub, _, _) = SuggestedModelRow.make(offers: [fitting], device: .phone) else {
             Issue.record("expected phone offer row")
             return
         }
-        #expect(phoneSub == "Free model on your Mac, 6.0 GB, about 2 to 10 min")
+        #expect(phoneSub == "Free model on your computer, 6.0 GB, about 2 to 10 min")
     }
 
     // MARK: - QueuedStart lifecycle
@@ -539,7 +539,7 @@ struct FirstStartTests {
         #expect(empty.sidebarSubtitle == "Not set up yet")
         #expect(empty.pairRow == .init(
             title: "No agent or model ready",
-            note: "Sign in to an agent or download a model on your Mac.",
+            note: "Sign in to an agent or download a model on your computer.",
             isReady: false
         ))
 
@@ -566,7 +566,7 @@ struct FirstStartTests {
         #expect(PermissionHint.macDrives.text == "macOS may ask for drive access so Hypergravity can read projects or models there.")
         #expect(PermissionHint.macLocalNetwork.text == "macOS may ask for local network access so your iPhone can connect on Wi-Fi.")
         #expect(PermissionHint.iosCamera.text == "Your camera is only used to scan the QR code.")
-        #expect(PermissionHint.iosLocalNetwork.text == "iOS may ask for local network access to reach your Mac on Wi-Fi.")
+        #expect(PermissionHint.iosLocalNetwork.text == "iOS may ask for local network access to reach your computer on Wi-Fi.")
     }
 
     // MARK: - Folders, starters, decoding, and 404 fallbacks

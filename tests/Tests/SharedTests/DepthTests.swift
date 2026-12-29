@@ -15,7 +15,7 @@ struct DepthTests {
     @Test func noGracePeriodAtRest() {
         #expect(Depth.pace(.init()) == .still)
         #expect(Depth.pace(.init(isWorking: true)).perSecond == 30)
-        #expect(Depth.pace(.init(isWorking: true, isTouched: true)).minimumInterval == nil)
+        #expect(Depth.pace(.init(isWorking: true, isTouched: true)).minimumInterval == 1.0 / 60)
         #expect(Depth.pace(.init(isTouched: true, isAsleep: true)) == .touched)
     }
 

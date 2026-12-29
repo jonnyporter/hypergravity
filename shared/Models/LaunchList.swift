@@ -39,33 +39,57 @@ struct LaunchList: Codable, Equatable, Sendable {
 
 @MainActor
 final class LaunchListStore {
-    private let file: URL
-    private var saved: LaunchList?
+    private let folder: URL
+    private let legacyFile: URL
+    private var savedByServer: [String: LaunchList] = [:]
     private var purged: Set<String> = []
 
     func forget(_ id: String) {
         purged.insert(id)
-        if saved?.rows.contains(where: { $0.id == id }) == true { clear() }
+        for (serverID, list) in savedByServer where list.rows.contains(where: { $0.id == id }) {
+            clear(serverID: serverID)
+        }
     }
 
     init(folder: URL = URL.applicationSupportDirectory.appending(path: "Hypergravity")) {
-        file = folder.appending(path: "launch.json")
+        self.folder = folder
+        self.legacyFile = folder.appending(path: "launch.json")
+    }
+
+    private func file(for serverID: String) -> URL {
+        let safe = serverID.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" ? String($0) : "_" }.joined()
+        guard !safe.isEmpty else { return legacyFile }
+        return folder.appending(path: "launch-\(safe).json")
     }
 
     func read(serverID: String?) -> LaunchList? {
-        guard let serverID, !serverID.isEmpty,
-              let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+        guard let serverID, !serverID.isEmpty else { return nil }
+        let scoped = file(for: serverID)
+        if let list = readValidated(from: scoped, serverID: serverID) {
+            savedByServer[serverID] = list
+            return list
+        }
+        if FileManager.default.fileExists(atPath: scoped.path) {
+            clear(serverID: serverID)
+        }
+        if let list = readValidated(from: legacyFile, serverID: serverID) {
+            savedByServer[serverID] = list
+            return list
+        }
+        return nil
+    }
+
+    private func readValidated(from target: URL, serverID: String) -> LaunchList? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: target.path),
               attributes[.type] as? FileAttributeType == .typeRegular,
               attributes[.posixPermissions] as? Int == 0o600,
               (attributes[.size] as? Int ?? Int.max) <= 262144,
-              let data = try? Data(contentsOf: file),
+              let data = try? Data(contentsOf: target),
               let list = try? JSONDecoder().decode(LaunchList.self, from: data),
               list.version == 1, list.serverID == serverID, list.rows.count <= 80,
               Set(list.rows.map(\.id)).count == list.rows.count else {
-            clear()
             return nil
         }
-        saved = list
         return list
     }
 
@@ -74,8 +98,8 @@ final class LaunchListStore {
         guard !list.serverID.isEmpty else { return clear() }
         purged.formIntersection(list.rows.map(\.id))
         guard purged.isEmpty else { return }
-        guard saved != list else { return }
-        let folder = file.deletingLastPathComponent()
+        guard savedByServer[list.serverID] != list else { return }
+        let target = file(for: list.serverID)
         let temporary = folder.appending(path: UUID().uuidString)
         do {
             let data = try JSONEncoder().encode(list)
@@ -83,18 +107,31 @@ final class LaunchListStore {
                                                     attributes: [.posixPermissions: 0o700])
             guard data.count <= 262144, FileManager.default.createFile(
                 atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]
-            ) else { return clear() }
+            ) else { return clear(serverID: list.serverID) }
             defer { unlink(temporary.path) }
             try data.write(to: temporary)
-            guard rename(temporary.path, file.path) == 0 else { return clear() }
-            saved = list
+            guard rename(temporary.path, target.path) == 0 else { return clear(serverID: list.serverID) }
+            savedByServer[list.serverID] = list
         } catch {
-            clear()
+            clear(serverID: list.serverID)
         }
     }
 
-    func clear() {
-        saved = nil
-        unlink(file.path)
+    func clear(serverID: String? = nil) {
+        if let serverID, !serverID.isEmpty {
+            savedByServer.removeValue(forKey: serverID)
+            unlink(file(for: serverID).path)
+            if readValidated(from: legacyFile, serverID: serverID) != nil {
+                unlink(legacyFile.path)
+            }
+            return
+        }
+        savedByServer.removeAll()
+        unlink(legacyFile.path)
+        if let items = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+            for item in items where item.lastPathComponent.hasPrefix("launch-") && item.pathExtension == "json" {
+                unlink(item.path)
+            }
+        }
     }
 }

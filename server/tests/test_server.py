@@ -305,7 +305,7 @@ def test_memory_telemetry_parsers_and_status(tmp_path: Path, workspace: Path) ->
         assert health.status_code == 200
         assert health.json()["status"] == "ok"
         assert health.json()["app"] == "Hypergravity"
-        assert health.json()["version"] == "2.0.0"
+        assert health.json()["version"] == "0.1.0"
 
         # Unauthorized rejected
         assert client.get("/api/status").status_code == 401

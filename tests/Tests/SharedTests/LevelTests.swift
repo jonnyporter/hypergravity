@@ -553,7 +553,7 @@ struct LevelTests {
         // `drive_silent`: shows line + permission help; Mac also gets the Privacy & Security setting button.
         let silentPhone = ModelListNotice.make(modelsCount: 0, places: [there, silent], usesLMStudio: true, lmStudioOnline: false, device: .phone)
         #expect(silentPhone.placeLines == ["Drive not responding, Media"])
-        #expect(silentPhone.accessHelp?.contains("Mac’s screen") == true)
+        #expect(silentPhone.accessHelp?.contains("computer’s screen") == true)
         #expect(!silentPhone.showsOpenSetting)
         #expect(silentPhone.emptyLine == nil)
 

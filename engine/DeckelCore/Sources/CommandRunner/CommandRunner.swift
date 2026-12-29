@@ -17,8 +17,15 @@ private struct Locked<Value: Sendable>: Sendable {
 // MARK: - Process Registry for Cancellation
 
 public final class ActiveProcessHandle: Sendable {
+    private struct ProcessStartTime: Sendable, Equatable {
+        let sec: Int
+        let usec: Int32
+    }
+
     private struct State: Sendable {
         var pid: pid_t?
+        var startTime: ProcessStartTime?
+        var generation: UInt64 = 0
         var cancelled = false
     }
 
@@ -31,27 +38,109 @@ public final class ActiveProcessHandle: Sendable {
     }
 
     func setPID(_ pid: pid_t?) {
-        let cancelledBeforeStart = state.withLock { s in
+        let startTime = pid.flatMap(Self.readStartTime(pid:))
+        let cancelTarget: (pid: pid_t, startTime: ProcessStartTime, generation: UInt64)? = state.withLock { s in
+            s.generation &+= 1
             s.pid = pid
-            return s.cancelled
+            s.startTime = startTime
+            guard s.cancelled, let pid, let startTime else { return nil }
+            return (pid, startTime, s.generation)
         }
-        if cancelledBeforeStart, let pid { Self.stopGroup(pid) }
+        if let cancelTarget {
+            stopGroup(pid: cancelTarget.pid, expectedStartTime: cancelTarget.startTime, generation: cancelTarget.generation)
+        }
     }
 
     public func terminateProcessGroup() {
-        let pid = state.withLock { s in
+        let cancelTarget: (pid: pid_t, startTime: ProcessStartTime, generation: UInt64)? = state.withLock { s in
             s.cancelled = true
-            return s.pid
+            guard let pid = s.pid, let startTime = s.startTime else { return nil }
+            return (pid, startTime, s.generation)
         }
-        if let pid { Self.stopGroup(pid) }
+        if let cancelTarget {
+            stopGroup(pid: cancelTarget.pid, expectedStartTime: cancelTarget.startTime, generation: cancelTarget.generation)
+        }
     }
 
-    private static func stopGroup(_ pid: pid_t) {
-        guard pid > 0 else { return }
+    private func stopGroup(pid: pid_t, expectedStartTime: ProcessStartTime, generation: UInt64) {
+        guard pid > 0, Self.readStartTime(pid: pid) == expectedStartTime else { return }
         _ = Darwin.kill(-pid, SIGTERM)
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.35) {
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self else { return }
+            let stillActive = self.state.withLock { $0.generation == generation && $0.pid == pid && $0.startTime == expectedStartTime }
+            guard stillActive, Self.readStartTime(pid: pid) == expectedStartTime else { return }
             _ = Darwin.kill(-pid, SIGKILL)
         }
+    }
+
+    private static func readStartTime(pid: pid_t) -> ProcessStartTime? {
+        guard pid > 0 else { return nil }
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        let rc = mib.withUnsafeMutableBufferPointer { ptr in
+            Darwin.sysctl(ptr.baseAddress, UInt32(ptr.count), &info, &size, nil, 0)
+        }
+        guard rc == 0, size > 0, info.kp_proc.p_stat != CChar(SZOMB) else { return nil }
+        let start = info.kp_proc.p_un.__p_starttime
+        return ProcessStartTime(sec: start.tv_sec, usec: start.tv_usec)
+    }
+}
+
+/// Decodes streaming UTF-8 byte chunks without corrupting multi-byte scalars split across read boundaries.
+struct UTF8StreamDecoder: Sendable {
+    private var pending: [UInt8] = []
+
+    mutating func decode(_ bytes: ArraySlice<UInt8>) -> String {
+        guard !bytes.isEmpty else { return "" }
+        let combined: [UInt8]
+        if pending.isEmpty {
+            combined = Array(bytes)
+        } else {
+            var merged = pending
+            merged.append(contentsOf: bytes)
+            pending.removeAll(keepingCapacity: true)
+            combined = merged
+        }
+        let split = Self.completePrefixEnd(in: combined)
+        if split < combined.count {
+            pending.append(contentsOf: combined[split...])
+        }
+        return split > 0 ? String(decoding: combined[0..<split], as: UTF8.self) : ""
+    }
+
+    mutating func flush() -> String {
+        guard !pending.isEmpty else { return "" }
+        defer { pending.removeAll(keepingCapacity: false) }
+        return String(decoding: pending, as: UTF8.self)
+    }
+
+    private static func completePrefixEnd(in bytes: [UInt8]) -> Int {
+        let count = bytes.count
+        guard count > 0 else { return 0 }
+        let minCheck = max(0, count - 3)
+        var i = count - 1
+        while i >= minCheck {
+            let b = bytes[i]
+            if (b & 0b1100_0000) == 0b1000_0000 {
+                i -= 1
+                continue
+            }
+            let expectedLength: Int
+            if b < 0x80 {
+                return count
+            } else if b >= 0xC2 && b <= 0xDF {
+                expectedLength = 2
+            } else if b >= 0xE0 && b <= 0xEF {
+                expectedLength = 3
+            } else if b >= 0xF0 && b <= 0xF4 {
+                expectedLength = 4
+            } else {
+                return count
+            }
+            return (count - i) < expectedLength ? i : count
+        }
+        return count
     }
 }
 
@@ -441,7 +530,9 @@ extension CommandRunner {
         var exitedAt: Double?
         var inputFD = stdinFD
         var written = 0
-        var open = outputs
+        var open: [(fd: Int32, accumulator: LockedOutputAccumulator, decoder: UTF8StreamDecoder)] = outputs.map {
+            ($0.fd, $0.accumulator, UTF8StreamDecoder())
+        }
         var buffer = [UInt8](repeating: 0, count: 65536)
 
         for fd in [stdinFD] + outputs.map(\.fd) where fd >= 0 {
@@ -475,14 +566,21 @@ extension CommandRunner {
                     let count = Darwin.read(output.fd, &buffer, buffer.count)
                     if count > 0 {
                         buffer.withUnsafeBytes { output.accumulator.append(UnsafeRawBufferPointer(rebasing: $0[0..<count])) }
-                        onOutput?(String(decoding: buffer[0..<count], as: UTF8.self))
+                        if let onOutput {
+                            let chunk = open[index].decoder.decode(buffer[0..<count])
+                            if !chunk.isEmpty { onOutput(chunk) }
+                        }
                     } else if count == 0 || (errno != EAGAIN && errno != EINTR) {
+                        if let onOutput {
+                            let tail = open[index].decoder.flush()
+                            if !tail.isEmpty { onOutput(tail) }
+                        }
                         Darwin.close(output.fd)
                         open.remove(at: index)
                     }
                 }
             }
-            if ready <= 0 || open.isEmpty { checkExit() }
+            checkExit()
 
             let time = now()
             if exitedAt == nil {
@@ -494,14 +592,20 @@ extension CommandRunner {
                     _ = Darwin.kill(-pid, SIGKILL)
                     forceAt = .infinity
                 }
-            } else if let exitedAt, !open.isEmpty, stopsLeftoverProcesses || time - exitedAt > 1 {
-                // The command is done, but something it left in the background holds the pipes open.
+            } else if let exitedAt, !open.isEmpty, (ready <= 0 && stopsLeftoverProcesses) || time - exitedAt > 1 {
+                // The command is done, and pipes are idle (or held open past grace) by a leftover child.
                 stopGroup(pid)
                 if time - exitedAt > 2 { break }
             }
         }
         closeInput()
-        for output in open { Darwin.close(output.fd) }
+        for index in open.indices {
+            if let onOutput {
+                let tail = open[index].decoder.flush()
+                if !tail.isEmpty { onOutput(tail) }
+            }
+            Darwin.close(open[index].fd)
+        }
         if stopsLeftoverProcesses { stopGroup(pid) }
         return (status, timedOut)
     }

@@ -9,9 +9,24 @@ import UserNotifications
 import WidgetKit
 #endif
 
+enum PairingLimitError: LocalizedError, Sendable {
+    case limitReached(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case let .limitReached(max):
+            return Copy.Pairing.computerLimitReached(max)
+        }
+    }
+}
+
 @MainActor
 final class AppState: ObservableObject {
+    static let maxPairedComputers = ConnectionConfigStore.maxPairedComputers
+
     @Published var connectionConfig: ConnectionConfig?
+    /// All paired computers stored on this phone (up to `maxPairedComputers`).
+    @Published private(set) var pairedComputers: [ConnectionConfig] = []
     @Published var serverStatus: ServerStatus?
     @Published var models: [ModelInfo] = []
     @Published private(set) var modelPlaces: [ListedPlace] = []
@@ -217,6 +232,9 @@ final class AppState: ObservableObject {
         static let lastHeard = "connection.lastHeard"
         static let pairedAt = "connection.pairedAt"
         static let listOrder = "sessions.listOrder"
+
+        static func lastHeard(for key: String) -> String { "connection.lastHeard.\(key)" }
+        static func pairedAt(for key: String) -> String { "connection.pairedAt.\(key)" }
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -233,35 +251,42 @@ final class AppState: ObservableObject {
         #endif
         self.pushPrefs = store
         self.notificationChoice = store.choice
-        lastHeardAt = defaults.object(forKey: Key.lastHeard) as? Date
-        if let saved = ConnectionConfigStore.load() {
-            if saved.isConfigured {
-                #if os(iOS)
-                if let keys = saved.keys {
-                    try? PushKeyStore.save(keys)
-                }
-                try? WidgetConnectionStore.save(saved.widgetCredentials)
-                #endif
-                let client = APIClient(config: saved)
-                let work = ModelsWork(client, device: .phone)
-                self.connectionConfig = saved
-                launchList = launchStore.read(serverID: saved.serverID)
-                self.apiClient = client
-                self.modelsWork = work
-                observeModelsWork(work)
-            } else {
-                #if os(iOS)
-                try? PushKeyStore.clear()
-                try? WidgetConnectionStore.clear()
-                GlanceSnapshotCoordinator.clear()
-                SpotlightIndex.clear()
-                #endif
-                self.macBefore = MacBefore(name: saved.macName, address: saved.normalizedLANURL, token: saved.token)
-            }
+        let stored = ConnectionConfigStore.loadState()
+        let configured = stored.computers.filter(\.isConfigured)
+        if let saved = stored.active, saved.isConfigured {
+            let client = APIClient(config: saved)
+            let work = ModelsWork(client, device: .phone)
+            self.pairedComputers = configured
+            self.connectionConfig = saved
+            #if os(iOS)
+            syncPushKeyStore()
+            try? WidgetConnectionStore.save(saved.widgetCredentials)
+            PhoneFiles.setActiveComputer(key: saved.computerKey)
+            #endif
+            MessageDrafts.shared.switchComputer(
+                to: saved.computerKey,
+                allowLegacyMigration: configured.count <= 1
+            )
+            self.lastHeardAt = defaults.object(forKey: Key.lastHeard(for: saved.computerKey)) as? Date
+                ?? defaults.object(forKey: Key.lastHeard) as? Date
+            launchList = launchStore.read(serverID: saved.serverID)
+            self.apiClient = client
+            self.modelsWork = work
+            observeModelsWork(work)
+        } else if let legacy = stored.active {
+            #if os(iOS)
+            try? PushKeyStore.clear()
+            try? WidgetConnectionStore.clear()
+            GlanceSnapshotCoordinator.clear()
+            SpotlightIndex.clear()
+            #endif
+            self.lastHeardAt = defaults.object(forKey: Key.lastHeard) as? Date
+            self.macBefore = MacBefore(name: legacy.macName, address: legacy.normalizedLANURL, token: legacy.token)
         } else {
             #if os(iOS)
             try? WidgetConnectionStore.clear()
             #endif
+            self.lastHeardAt = defaults.object(forKey: Key.lastHeard) as? Date
         }
         #if os(iOS)
         liveActivity.onPushToken = { [weak self] token in
@@ -332,9 +357,7 @@ final class AppState: ObservableObject {
         isAppActive = true
         #if os(iOS)
         if let config = connectionConfig, config.isConfigured {
-            if let keys = config.keys, PushKeyStore.load() != keys {
-                try? PushKeyStore.save(keys)
-            }
+            syncPushKeyStore()
             let creds = config.widgetCredentials
             if WidgetConnectionStore.load() != creds {
                 try? WidgetConnectionStore.save(creds)
@@ -411,6 +434,9 @@ final class AppState: ObservableObject {
         if savedHeardAt.map({ now.timeIntervalSince($0) > 60 }) ?? true {
             savedHeardAt = now
             defaults.set(now, forKey: Key.lastHeard)
+            if let key = connectionConfig?.computerKey {
+                defaults.set(now, forKey: Key.lastHeard(for: key))
+            }
         }
         lastHeardAt = now
         missedAnswers = 0
@@ -425,7 +451,45 @@ final class AppState: ObservableObject {
     }
 
     /// When this pairing was made. Not known for one from an older version of the app.
-    var pairedAt: Date? { defaults.object(forKey: Key.pairedAt) as? Date }
+    var pairedAt: Date? { pairedAt(for: connectionConfig) }
+
+    func pairedAt(for config: ConnectionConfig?) -> Date? {
+        guard let config else { return nil }
+        if let specific = defaults.object(forKey: Key.pairedAt(for: config.computerKey)) as? Date {
+            return specific
+        }
+        if config.matchesComputer(connectionConfig ?? config) {
+            return defaults.object(forKey: Key.pairedAt) as? Date
+        }
+        return nil
+    }
+
+    var canPairMoreComputers: Bool {
+        pairedComputers.count < Self.maxPairedComputers
+    }
+
+    var activeComputerOS: String? {
+        connectionConfig?.hostOS ?? serverStatus?.os
+    }
+
+    /// False when the active paired computer reports Windows or Linux, so Mac-only features stay hidden.
+    var activeComputerIsMac: Bool {
+        if let os = activeComputerOS?.lowercased() {
+            return os == "darwin"
+        }
+        let plain = (connectionConfig?.macName ?? "").lowercased().filter(\.isLetter)
+        return ["macbook", "macmini", "macstudio", "macpro", "imac"].contains { plain.contains($0) }
+    }
+
+    /// Display name for the active paired computer.
+    var activeComputerTitle: String {
+        guard let config = connectionConfig else { return Copy.Screen.labelYourMac }
+        let name = config.displayName
+        if name != Copy.Screen.labelYourMac {
+            return name
+        }
+        return Copy.List.yourMac(MacWords.kind(config.macName, os: activeComputerOS))
+    }
 
     private func requestFailed(_ error: Error) {
         guard !error.isCancellation else { return }
@@ -681,7 +745,7 @@ final class AppState: ObservableObject {
 
     func handleIncomingURL(_ url: URL) {
         let scheme = url.scheme?.lowercased()
-        guard scheme == "hypergravity" || scheme == "museremote" else {
+        guard scheme == "hypergravity" else {
             return
         }
         guard let parsed = ConnectionConfig.parsePairingURI(url.absoluteString) else {
@@ -712,23 +776,43 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func reviewPairing(with next: ConnectionConfig?) async throws -> Sure.Decision? {
-        let current = connectionConfig
-        let replacing = current != nil && next != nil
-            && (current?.token != next?.token || current?.serverID != next?.serverID)
-        let title = next == nil ? Copy.Sure.forget : Copy.Sure.pairTitle
-        let action = next == nil ? Copy.Screen.labelUnpair2 : Copy.Screen.labelPair
+    private func reviewPairing(with next: ConnectionConfig?, removing target: ConnectionConfig? = nil) async throws -> Sure.Decision? {
+        let isUnpairing = next == nil
+        let existing = next.flatMap { candidate in pairedComputers.first { $0.matchesComputer(candidate) } }
+        let replacing = existing != nil && next != nil
+            && (existing?.token != next?.token || existing?.serverID != next?.serverID)
+        let addingAnother = !isUnpairing && existing == nil && !pairedComputers.isEmpty
+        let subject = isUnpairing ? (target ?? connectionConfig) : existing
+        let title = isUnpairing ? Copy.Sure.forget : Copy.Sure.pairTitle
+        let action = isUnpairing ? Copy.Screen.labelUnpair2 : Copy.Screen.labelPair
         let host = next?.preferredBaseURL.flatMap { URL(string: $0)?.host }
-        var facts = [current?.macName, next?.macName, host].compactMap { $0 }.filter { !$0.isEmpty }
-        if replacing { facts.append(Copy.Sure.replaceMac) }
-        if next == nil { facts.append(Copy.Screen.labelThisDeviceForgetsYourMacAndIts) }
-        let undo = next == nil || replacing ? Copy.Sure.pairAgain : Copy.Sure.pairUndo
+        var facts: [String] = []
+        if isUnpairing {
+            if let name = subject?.displayName, !name.isEmpty { facts.append(name) }
+            facts.append(Copy.Screen.labelThisDeviceForgetsYourMacAndIts)
+        } else if replacing {
+            facts.append(contentsOf: [subject?.displayName, next?.displayName, host].compactMap { $0 }.filter { !$0.isEmpty })
+            facts.append(Copy.Sure.replaceMac)
+        } else {
+            facts.append(contentsOf: [next?.displayName, host].compactMap { $0 }.filter { !$0.isEmpty })
+            if addingAnother { facts.append(Copy.Sure.addComputer) }
+        }
+        let undo = isUnpairing || replacing ? Copy.Sure.pairAgain : Copy.Sure.pairUndo
         let question = Sure(title: title, action: action, facts: facts, undo: undo,
-                            reversible: false, destructive: replacing || next == nil)
+                            reversible: false, destructive: replacing || isUnpairing)
         let departure = Departure()
         let prompt: SurePrompt
-        if let apiClient, current?.keys != nil, current?.token != next?.token {
-            prompt = SurePrompt(question) { try await departure.load(question, on: apiClient) }
+        let needsDeparture = (isUnpairing || replacing) && subject?.keys != nil && subject?.token != next?.token
+        if needsDeparture, let subject {
+            if let apiClient, connectionConfig?.matchesComputer(subject) == true {
+                prompt = SurePrompt(question) { try await departure.load(question, on: apiClient) }
+            } else {
+                let transient = APIClient(config: subject)
+                prompt = SurePrompt(question) {
+                    defer { Task { await transient.disconnect() } }
+                    return try await departure.load(question, on: transient)
+                }
+            }
         } else {
             prompt = SurePrompt(question)
         }
@@ -737,14 +821,117 @@ final class AppState: ObservableObject {
         return departure.decision
     }
 
-    func requestUnpair() async {
+    func requestUnpair(_ target: ConnectionConfig? = nil) async {
+        let computer = target ?? connectionConfig
+        guard let computer else { return }
         let before = pairingGeneration
         do {
-            let departure = try await reviewPairing(with: nil)
+            let departure = try await reviewPairing(with: nil, removing: computer)
             guard pairingGeneration == before else { return }
-            Sure.$approval.withValue(departure) { disconnectAndUnpair() }
+            if pairedComputers.count <= 1 {
+                Sure.$approval.withValue(departure) { disconnectAndUnpair() }
+            } else {
+                Sure.$approval.withValue(departure) { disconnectAndUnpair(computer) }
+            }
         } catch {
             requestFailed(error)
+        }
+    }
+
+    /// Mirrors all paired computers' push keys into the shared Keychain Access Group so the
+    /// notification extension can decrypt pushes from any paired computer, not only the active one.
+    private func syncPushKeyStore() {
+        #if os(iOS)
+        let entries = pairedComputers.compactMap { cfg -> PushKeyEntry? in
+            guard cfg.keys != nil else { return nil }
+            return PushKeyEntry(computerKey: cfg.computerKey, serverID: cfg.serverID, token: cfg.token)
+        }
+        if entries.isEmpty {
+            try? PushKeyStore.clear()
+        } else {
+            try? PushKeyStore.saveAll(entries, activeToken: connectionConfig?.token)
+        }
+        #endif
+    }
+
+    /// Switches active computer if a tapped notification originated from another paired computer.
+    func switchComputerForNotification(serverID: String?, computerKey: String?) {
+        let target = pairedComputers.first { cfg in
+            if let computerKey, !computerKey.isEmpty, cfg.computerKey == computerKey { return true }
+            if let serverID, !serverID.isEmpty, cfg.serverID == serverID { return true }
+            return false
+        }
+        if let target, connectionConfig?.matchesComputer(target) != true {
+            switchComputer(to: target)
+        }
+    }
+
+    /// Switches the active computer on this iPhone without affecting any other paired computer's keys, drafts, or waiting messages.
+    func switchComputer(to target: ConnectionConfig) {
+        guard let matched = pairedComputers.first(where: { $0.matchesComputer(target) }) else { return }
+        guard connectionConfig?.matchesComputer(matched) != true else { return }
+
+        try? ConnectionConfigStore.saveAll(pairedComputers, activeKey: matched.computerKey)
+        self.connectionConfig = matched
+        #if os(iOS)
+        syncPushKeyStore()
+        try? WidgetConnectionStore.save(matched.widgetCredentials)
+        GlanceSnapshotCoordinator.clear()
+        SpotlightIndex.clear()
+        WidgetCenter.shared.reloadAllTimelines()
+        liveActivity.stop()
+        Task { await liveActivity.end() }
+        Task { try? await UNUserNotificationCenter.current().setBadgeCount(0) }
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        PhoneFiles.reset()
+        PhoneFiles.setActiveComputer(key: matched.computerKey)
+        #endif
+
+        refreshTask?.cancel()
+        refreshTask = nil
+        deepLinkTask?.cancel()
+        deepLinkTask = nil
+        pairingGeneration += 1
+
+        let previousClient = self.apiClient
+        let client = APIClient(config: matched)
+        let work = ModelsWork(client, device: .phone)
+        self.apiClient = client
+        self.modelsWork = work
+        observeModelsWork(work)
+        self.macBefore = nil
+        MessageDrafts.shared.switchComputer(
+            to: matched.computerKey,
+            allowLegacyMigration: pairedComputers.count <= 1
+        )
+        self.launchList = launchStore.read(serverID: matched.serverID)
+        self.lastHeardAt = defaults.object(forKey: Key.lastHeard(for: matched.computerKey)) as? Date
+        self.savedHeardAt = nil
+        self.isConnected = false
+        self.connectionIssue = nil
+        self.lastError = nil
+        self.deepLinkBanner = nil
+        resetActiveComputerSessionState()
+        #if os(iOS)
+        liveActivity.start()
+        #endif
+
+        if let previousClient, previousClient !== client {
+            Task { await previousClient.disconnect() }
+        }
+
+        let expectedGeneration = pairingGeneration
+        Task { [weak self] in
+            guard let self else { return }
+            await self.refreshAll()
+            guard self.pairingGeneration == expectedGeneration, self.apiClient === client else { return }
+            await self.refreshNotificationPermission()
+            guard self.pairingGeneration == expectedGeneration, self.apiClient === client else { return }
+            await self.syncPushRegistration(fullSnapshot: true)
+            guard self.pairingGeneration == expectedGeneration, self.apiClient === client else { return }
+            if self.isAppActive {
+                self.reportPresence(active: true, sessionID: self.activeSessionID, force: true)
+            }
         }
     }
 
@@ -755,22 +942,30 @@ final class AppState: ObservableObject {
             do {
                 try await self.pair(with: config, incomingLink: true)
                 guard !Task.isCancelled else { return }
-                self.deepLinkBanner = Copy.Screen.labelPairedWith("\(self.connectionConfig?.macName ?? config.macName)")
+                self.deepLinkBanner = Copy.Screen.labelPairedWith("\(self.connectionConfig?.displayName ?? config.displayName)")
             } catch {
                 self.lastError = self.pairingMessage(for: error, with: config) ?? self.lastError
             }
         }
     }
 
-    /// Pairing errors concern the address being tried, not the Mac that is already paired.
+    /// Pairing errors concern the computer being tried, not another computer that is already paired.
     func pairingMessage(for error: Error, with config: ConnectionConfig) -> String? {
         guard !error.isCancellation else { return nil }
+        if let limitError = error as? PairingLimitError {
+            return limitError.localizedDescription
+        }
         guard let apiError = error as? APIError else { return error.localizedDescription }
         switch apiError {
         case .networkError:
             return Copy.Pairing.noAnswer(
                 isOnline: network?.isOnline ?? true, isNear: network?.hasLocalLink ?? true, hasRelay: config.hasValidWormhole
             )
+        case .relay(.macNotThere):
+            if !config.normalizedLANURL.isEmpty && (network?.hasLocalLink ?? true) {
+                return Copy.Pairing.noAnswerDirectOrRelay
+            }
+            return apiError.localizedDescription
         case .unauthorized:
             return Copy.Screen.labelYourMacRejectedTheKeyScanA
         default:
@@ -783,9 +978,14 @@ final class AppState: ObservableObject {
             throw APIError.notConfigured
         }
 
+        let existing = pairedComputers.first { $0.matchesComputer(config) }
+        if existing == nil, pairedComputers.count >= Self.maxPairedComputers {
+            throw PairingLimitError.limitReached(Self.maxPairedComputers)
+        }
+
         let startGeneration = pairingGeneration
         let departure: Sure.Decision?
-        if !incomingLink, connectionConfig?.token == config.token, connectionConfig?.serverID == config.serverID {
+        if !incomingLink, existing?.token == config.token, existing?.serverID == config.serverID {
             departure = nil
         } else {
             departure = try await reviewPairing(with: config)
@@ -795,9 +995,10 @@ final class AppState: ObservableObject {
         let client = APIClient(config: updated)
 
         let status: ServerStatus
+        var nextComputers: [ConnectionConfig]
         do {
-            // 1. Verify Hypergravity server identity on /health BEFORE sending bearer token (C02)
-            let (route, health) = try await client.probeFastestRoute(timeout: 3.5)
+            // 1. Verify Hypergravity server identity on /health BEFORE sending credentials (C02)
+            let (route, health) = try await client.probeFastestRoute(timeout: 5.0)
             guard startGeneration == pairingGeneration, !Task.isCancelled else {
                 throw CancellationError()
             }
@@ -805,6 +1006,9 @@ final class AppState: ObservableObject {
             updated.activeRoute = route
             if !health.hostname.isEmpty {
                 updated.macName = health.hostname
+            }
+            if let os = health.os, !os.isEmpty {
+                updated.hostOS = os
             }
             if let verifiedServerID = health.serverID {
                 if let expectedID = updated.serverID, expectedID != verifiedServerID {
@@ -833,13 +1037,19 @@ final class AppState: ObservableObject {
             if !fetchedStatus.hostname.isEmpty {
                 updated.macName = fetchedStatus.hostname
             }
+            if let os = fetchedStatus.os, !os.isEmpty {
+                updated.hostOS = os
+            }
+            if let summary = HardwareWords.savedSummary(for: fetchedStatus.hardware) {
+                updated.hardwareSummary = summary
+            }
             if let ts = fetchedStatus.tailscaleURL,
-               let validTS = ConnectionConfig.validatedBaseURL(ts),
+               let validTS = ConnectionConfig.validatedRemoteBaseURL(ts),
                updated.normalizedTailscaleURL == nil {
                 updated.tailscaleURL = validTS
             }
             if let lan = fetchedStatus.lanURL,
-               let validLAN = ConnectionConfig.validatedBaseURL(lan),
+               let validLAN = ConnectionConfig.validatedRemoteBaseURL(lan),
                updated.normalizedLANURL.isEmpty {
                 updated.lanURL = validLAN
             }
@@ -850,12 +1060,24 @@ final class AppState: ObservableObject {
                 throw CancellationError()
             }
 
-            // 3. Persist securely as ONE atomic Keychain record BEFORE committing active state
-            try ConnectionConfigStore.save(updated)
-            #if os(iOS)
-            if let keys = updated.keys {
-                try? PushKeyStore.save(keys)
+            // Recompute list after serverID/hostname are verified from /health and /api/status.
+            nextComputers = pairedComputers
+            if let existingIndex = nextComputers.firstIndex(where: { $0.matchesComputer(updated) }) {
+                nextComputers[existingIndex] = updated
+            } else if nextComputers.count < Self.maxPairedComputers {
+                nextComputers.append(updated)
+            } else {
+                throw PairingLimitError.limitReached(Self.maxPairedComputers)
             }
+
+            // 3. Persist securely as ONE atomic Keychain record BEFORE committing active state
+            try ConnectionConfigStore.saveAll(nextComputers, activeKey: updated.computerKey)
+            #if os(iOS)
+            let pushEntries = nextComputers.compactMap { cfg -> PushKeyEntry? in
+                guard cfg.keys != nil else { return nil }
+                return PushKeyEntry(computerKey: cfg.computerKey, serverID: cfg.serverID, token: cfg.token)
+            }
+            try? PushKeyStore.saveAll(pushEntries, activeToken: updated.token)
             try? WidgetConnectionStore.save(updated.widgetCredentials)
             #endif
             status = fetchedStatus
@@ -864,26 +1086,93 @@ final class AppState: ObservableObject {
             throw error
         }
 
-        // 4. Advance generation, cancel stale refresh work, and disconnect any previous Mac client.
+        // 4. Advance generation, cancel stale refresh work, and disconnect any previous client.
         refreshTask?.cancel()
         refreshTask = nil
         pairingGeneration += 1
 
         let previousClient = self.apiClient
+        let previousActive = self.connectionConfig
+        let replacedSameComputer = existing != nil && existing?.token != updated.token
         let work = ModelsWork(client, device: .phone)
         self.apiClient = client
         self.modelsWork = work
         observeModelsWork(work)
-        if let previous = self.connectionConfig, previous.serverID != updated.serverID || previous.token != updated.token {
-            MessageDrafts.shared.erase()
+        if replacedSameComputer, let previous = existing, previous.computerKey != updated.computerKey {
             bypassDefault = nil
-            launchStore.clear()
+            MessageDrafts.shared.eraseComputer(previous.computerKey)
+            if previous.serverID != nil, previous.serverID != previous.computerKey {
+                MessageDrafts.shared.eraseComputer(previous.serverID)
+            }
+            #if os(iOS)
+            PhoneFiles.reset(erasing: previous.computerKey)
+            #endif
+            launchStore.clear(serverID: previous.serverID)
             launchList = nil
             Outbox.shared.forget(serverID: previous.serverID)
+        } else {
+            launchList = launchStore.read(serverID: updated.serverID)
         }
+        #if os(iOS)
+        if previousActive?.matchesComputer(updated) != true {
+            GlanceSnapshotCoordinator.clear()
+            SpotlightIndex.clear()
+            WidgetCenter.shared.reloadAllTimelines()
+            PhoneFiles.reset()
+        }
+        PhoneFiles.setActiveComputer(key: updated.computerKey)
+        #endif
+        MessageDrafts.shared.switchComputer(
+            to: updated.computerKey,
+            allowLegacyMigration: nextComputers.count <= 1
+        )
+        self.pairedComputers = nextComputers
         self.connectionConfig = updated
         self.macBefore = nil
         self.serverStatus = status
+        resetActiveComputerSessionState()
+        let now = Date()
+        defaults.set(now, forKey: Key.pairedAt)
+        defaults.set(now, forKey: Key.pairedAt(for: updated.computerKey))
+        connectionSucceeded()
+        self.lastError = nil
+        #if os(iOS)
+        liveActivity.start()
+        #endif
+
+        // Only revoke the old device entry on the host when replacing keys for that same computer.
+        // Adding a 2nd or 3rd computer leaves the previously active computer paired on its host.
+        if let previousClient, previousClient !== client {
+            let shouldLeavePrevious = replacedSameComputer && previousActive?.matchesComputer(updated) == true
+            Task { [updated] in
+                if shouldLeavePrevious, let departure {
+                    await Sure.$approval.withValue(departure) { await previousClient.leave(for: updated) }
+                } else {
+                    await previousClient.disconnect()
+                }
+            }
+        } else if replacedSameComputer, let oldConfig = existing, let departure {
+            let transient = APIClient(config: oldConfig)
+            Task { [updated] in
+                await Sure.$approval.withValue(departure) { await transient.leave(for: updated) }
+            }
+        }
+
+        await refreshAll()
+        let expectedGeneration = pairingGeneration
+        Task {
+            await refreshNotificationPermission()
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return }
+            await syncPushRegistration(fullSnapshot: true)
+            guard pairingGeneration == expectedGeneration, apiClient === client else { return }
+            if isAppActive {
+                reportPresence(active: true, sessionID: activeSessionID, force: true)
+            }
+        }
+    }
+
+    private func resetActiveComputerSessionState() {
+        self.serverStatus = self.serverStatus?.serverID == self.connectionConfig?.serverID ? self.serverStatus : nil
         self.models = []
         self.modelPlaces = []
         self.modelEngines = [:]
@@ -903,6 +1192,7 @@ final class AppState: ObservableObject {
         self.registeredAPNSToken = nil
         self.pushUnsupported = false
         self.pushError = nil
+        self.isSyncingPush = false
         self.glanceUnsupported = false
         self.widgetsUnsupported = false
         self.agentWidgets = []
@@ -963,43 +1253,142 @@ final class AppState: ObservableObject {
         self.trackersGeneration &+= 1
         self.resetPhoneLocalCopyState()
         forgetLoad()
-        defaults.set(Date(), forKey: Key.pairedAt)
-        connectionSucceeded()
-        self.lastError = nil
-        #if os(iOS)
-        liveActivity.start()
-        #endif
+    }
 
-        // The keys from before are over when new ones came with a new code.
-        if let previousClient, previousClient !== client {
-            Task { [updated] in
-                if let departure {
-                    await Sure.$approval.withValue(departure) { await previousClient.leave(for: updated) }
+    private func disconnectAndUnpair(_ target: ConnectionConfig) {
+        let remaining = pairedComputers.filter { !$0.matchesComputer(target) }
+        if remaining.isEmpty {
+            disconnectAndUnpair()
+            return
+        }
+        let removingActive = connectionConfig.map { target.matchesComputer($0) } ?? true
+
+        Outbox.shared.forget(serverID: target.serverID)
+        MessageDrafts.shared.eraseComputer(target.computerKey)
+        if target.serverID != nil, target.serverID != target.computerKey {
+            MessageDrafts.shared.eraseComputer(target.serverID)
+        }
+        #if os(iOS)
+        PhoneFiles.reset(erasing: target.computerKey)
+        #endif
+        launchStore.clear(serverID: target.serverID)
+        defaults.removeObject(forKey: Key.lastHeard(for: target.computerKey))
+        defaults.removeObject(forKey: Key.pairedAt(for: target.computerKey))
+
+        if !removingActive {
+            pairedComputers = remaining
+            try? ConnectionConfigStore.saveAll(remaining, activeKey: connectionConfig?.computerKey)
+            syncPushKeyStore()
+            #if os(iOS)
+            PhoneFiles.setActiveComputer(key: connectionConfig?.computerKey)
+            #endif
+            let transient = APIClient(config: target)
+            Task {
+                if Sure.approval != nil {
+                    await transient.leave()
                 } else {
-                    await previousClient.disconnect()
+                    await transient.disconnect()
                 }
             }
+            return
         }
 
-        await refreshAll()
-        let expectedGeneration = pairingGeneration
-        Task {
-            await refreshNotificationPermission()
-            guard pairingGeneration == expectedGeneration, apiClient === client else { return }
-            await syncPushRegistration(fullSnapshot: true)
-            guard pairingGeneration == expectedGeneration, apiClient === client else { return }
-            if isAppActive {
-                reportPresence(active: true, sessionID: activeSessionID, force: true)
+        if let next = remaining.first {
+            // Unpairing the active computer while another paired computer remains: leave the removed host and switch cleanly.
+            let previousClient = apiClient
+            pairedComputers = remaining
+            connectionConfig = next
+            try? ConnectionConfigStore.saveAll(remaining, activeKey: next.computerKey)
+            #if os(iOS)
+            syncPushKeyStore()
+            try? WidgetConnectionStore.save(next.widgetCredentials)
+            GlanceSnapshotCoordinator.clear()
+            SpotlightIndex.clear()
+            WidgetCenter.shared.reloadAllTimelines()
+            liveActivity.stop()
+            Task { await liveActivity.end() }
+            Task { try? await UNUserNotificationCenter.current().setBadgeCount(0) }
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            PhoneFiles.setActiveComputer(key: next.computerKey)
+            #endif
+
+            if bypassDefault == target.serverID { bypassDefault = nil }
+            MessageDrafts.shared.switchComputer(
+                to: next.computerKey,
+                allowLegacyMigration: remaining.count <= 1
+            )
+            launchList = launchStore.read(serverID: next.serverID)
+            pairingGeneration += 1
+            refreshTask?.cancel()
+            refreshTask = nil
+            deepLinkTask?.cancel()
+            deepLinkTask = nil
+
+            let client = APIClient(config: next)
+            let work = ModelsWork(client, device: .phone)
+            apiClient = client
+            modelsWork = work
+            observeModelsWork(work)
+            macBefore = nil
+            serverStatus = nil
+            resetActiveComputerSessionState()
+            lastHeardAt = defaults.object(forKey: Key.lastHeard(for: next.computerKey)) as? Date
+            savedHeardAt = nil
+            isConnected = false
+            isRefreshing = false
+            connectionIssue = nil
+            lastError = nil
+            deepLinkBanner = nil
+            #if os(iOS)
+            liveActivity.start()
+            #endif
+
+            if let previousClient {
+                Task {
+                    if Sure.approval != nil {
+                        await previousClient.leave()
+                    } else {
+                        await previousClient.disconnect()
+                    }
+                }
             }
+
+            let expectedGeneration = pairingGeneration
+            Task { [weak self] in
+                guard let self else { return }
+                await self.refreshAll()
+                guard self.pairingGeneration == expectedGeneration, self.apiClient === client else { return }
+                await self.refreshNotificationPermission()
+                guard self.pairingGeneration == expectedGeneration, self.apiClient === client else { return }
+                await self.syncPushRegistration(fullSnapshot: true)
+                guard self.pairingGeneration == expectedGeneration, self.apiClient === client else { return }
+                if self.isAppActive {
+                    self.reportPresence(active: true, sessionID: self.activeSessionID, force: true)
+                }
+            }
+            return
         }
     }
 
     private func disconnectAndUnpair() {
+        if let removed = connectionConfig {
+            Outbox.shared.forget(serverID: removed.serverID)
+            MessageDrafts.shared.eraseComputer(removed.computerKey)
+            if removed.serverID != nil, removed.serverID != removed.computerKey {
+                MessageDrafts.shared.eraseComputer(removed.serverID)
+            }
+            #if os(iOS)
+            PhoneFiles.reset(erasing: removed.computerKey)
+            #endif
+            launchStore.clear(serverID: removed.serverID)
+            defaults.removeObject(forKey: Key.lastHeard(for: removed.computerKey))
+            defaults.removeObject(forKey: Key.pairedAt(for: removed.computerKey))
+        }
+        // Unpairing the last computer clears everything and returns to the pairing screen.
         MessageDrafts.shared.erase()
         bypassDefault = nil
         launchStore.clear()
         launchList = nil
-        Outbox.shared.forget(serverID: connectionConfig?.serverID)
         pairingGeneration += 1
         refreshTask?.cancel()
         refreshTask = nil
@@ -1007,6 +1396,7 @@ final class AppState: ObservableObject {
         deepLinkTask = nil
 
         let previousClient = apiClient
+        pairedComputers = []
         ConnectionConfigStore.clear()
         #if os(iOS)
         try? PushKeyStore.clear()
@@ -1029,31 +1419,7 @@ final class AppState: ObservableObject {
         }
         presenceLoopTask?.cancel()
         presenceLoopTask = nil
-        presenceTask?.cancel()
-        presenceTask = nil
-        presenceSequencer.reset()
-        notificationChoiceGeneration &+= 1
-        notificationChoiceTask?.cancel()
-        notificationChoiceTask = nil
-        liveActivitySyncTask?.cancel()
-        liveActivitySyncTask = nil
-        pushSyncTask?.cancel()
-        pushSyncTask = nil
-        pushStatus = nil
-        registeredAPNSToken = nil
-        pushUnsupported = false
-        pushError = nil
-        isSyncingPush = false
-        glanceUnsupported = false
-        widgetsUnsupported = false
-        agentWidgets = []
-        pendingRuleDetailID = nil
-        lastSupportsPinLater = false
-        glanceRefreshTask?.cancel()
-        glanceRefreshTask = nil
         activeSessionID = nil
-        lastLiveState = nil
-        needsReconcileDelivered = false
         #if os(iOS)
         liveActivity.stop()
         Task { await liveActivity.end() }
@@ -1063,62 +1429,7 @@ final class AppState: ObservableObject {
         connectionConfig = nil
         macBefore = nil
         serverStatus = nil
-        models = []
-        modelPlaces = []
-        modelEngines = [:]
-        modelEfforts = [:]
-        modelRunWith = nil
-        hasLoadedModels = false
-        isLookingForModels = false
-        modelLoadWatchTask?.cancel()
-        modelLoadWatchTask = nil
-        modelLoadWatchID = nil
-        workLoadToken = nil
-        modelSettingsTask?.cancel()
-        modelSettingsTask = nil
-        modelSettingsGeneration &+= 1
-        modelSettingsUnsupported = false
-        loadedContexts.reset()
-        agents = []
-        agentsGeneration &+= 1
-        agentsUnsupported = false
-        workers = nil
-        places = []
-        placesGeneration &+= 1
-        placesSupport = .unknown
-        isLoadingPlaces = false
-        placesProblem = nil
-        deviceIdentity = nil
-        deviceIdentityGeneration &+= 1
-        deviceIdentityUnsupported = false
-        isLoadingDeviceIdentity = false
-        deviceIdentityProblem = nil
-        guestLinks = []
-        guestsGeneration &+= 1
-        guestsSupport = .unknown
-        isLoadingGuests = false
-        guestsProblem = nil
-        self.confirmedSessions = []
-        sessions = []
-        hasLoadedSessions = false
-        resetOrganizationState()
-        needs = [:]
-        externalRequests = []
-        sameInProject = [:]
-        projects = []
-        supportsProjects = true
-        terminalSupport = .unknown
-        projectWorks = [:]
-        projectActionsModels = [:]
-        shouldResetProjectCapabilities = false
-        rulesSupport.reset()
-        rulesGeneration &+= 1
-        importsSupport.reset()
-        importsGeneration &+= 1
-        trackersSupport.reset()
-        trackersGeneration &+= 1
-        resetPhoneLocalCopyState()
-        forgetLoad()
+        resetActiveComputerSessionState()
         lastHeardAt = nil
         savedHeardAt = nil
         defaults.removeObject(forKey: Key.lastHeard)
@@ -1128,6 +1439,35 @@ final class AppState: ObservableObject {
         connectionIssue = nil
         lastError = nil
         deepLinkBanner = nil
+    }
+
+    private func persistUpdatedActiveConfig(_ cfg: ConnectionConfig) {
+        let oldKey = connectionConfig?.computerKey
+        connectionConfig = cfg
+        if let index = pairedComputers.firstIndex(where: { $0.matchesComputer(cfg) }) {
+            pairedComputers[index] = cfg
+        } else if pairedComputers.count < Self.maxPairedComputers {
+            pairedComputers.append(cfg)
+        }
+        if let oldKey, oldKey != cfg.computerKey {
+            if let oldPaired = defaults.object(forKey: Key.pairedAt(for: oldKey)) as? Date {
+                defaults.set(oldPaired, forKey: Key.pairedAt(for: cfg.computerKey))
+                defaults.removeObject(forKey: Key.pairedAt(for: oldKey))
+            }
+            if let oldHeard = defaults.object(forKey: Key.lastHeard(for: oldKey)) as? Date {
+                defaults.set(oldHeard, forKey: Key.lastHeard(for: cfg.computerKey))
+                defaults.removeObject(forKey: Key.lastHeard(for: oldKey))
+            }
+            MessageDrafts.shared.switchComputer(
+                to: cfg.computerKey,
+                allowLegacyMigration: pairedComputers.count <= 1
+            )
+            #if os(iOS)
+            PhoneFiles.setActiveComputer(key: cfg.computerKey)
+            #endif
+        }
+        try? ConnectionConfigStore.saveAll(pairedComputers, activeKey: cfg.computerKey)
+        syncPushKeyStore()
     }
 
     // MARK: - Refresh & CRUD
@@ -1168,6 +1508,10 @@ final class AppState: ObservableObject {
                         cfg.serverID = discoveredID
                         metaChanged = true
                     }
+                    if let os = health.os, !os.isEmpty, cfg.hostOS != os {
+                        cfg.hostOS = os
+                        metaChanged = true
+                    }
                     if metaChanged {
                         await client.updateConfig(cfg)
                         guard !Task.isCancelled,
@@ -1176,8 +1520,7 @@ final class AppState: ObservableObject {
                               self.apiClient === client else {
                             return
                         }
-                        self.connectionConfig = cfg
-                        try? ConnectionConfigStore.save(cfg)
+                        self.persistUpdatedActiveConfig(cfg)
                         #if os(iOS)
                         try? WidgetConnectionStore.save(cfg.widgetCredentials)
                         #endif
@@ -1251,8 +1594,17 @@ final class AppState: ObservableObject {
                         cfg.macName = status.hostname
                         changed = true
                     }
+                    if let os = status.os, !os.isEmpty, cfg.hostOS != os {
+                        cfg.hostOS = os
+                        changed = true
+                    }
+                    if let summary = HardwareWords.savedSummary(for: status.hardware),
+                       cfg.hardwareSummary != summary {
+                        cfg.hardwareSummary = summary
+                        changed = true
+                    }
                     if let ts = status.tailscaleURL,
-                       let validTS = ConnectionConfig.validatedBaseURL(ts),
+                       let validTS = ConnectionConfig.validatedRemoteBaseURL(ts),
                        cfg.normalizedTailscaleURL == nil {
                         cfg.tailscaleURL = validTS
                         changed = true
@@ -1269,8 +1621,7 @@ final class AppState: ObservableObject {
                               self.apiClient === client else {
                             return
                         }
-                        self.connectionConfig = cfg
-                        try? ConnectionConfigStore.save(cfg)
+                        self.persistUpdatedActiveConfig(cfg)
                         #if os(iOS)
                         try? WidgetConnectionStore.save(cfg.widgetCredentials)
                         #endif
@@ -1302,10 +1653,10 @@ final class AppState: ObservableObject {
         guard (config.activeRoute == .tailscale || config.activeRoute == .wormhole),
               let pinnedID = config.serverID,
               status.serverID == pinnedID,
-              let advertised = status.lanURL.flatMap(ConnectionConfig.validatedBaseURL),
+              let advertised = status.lanURL.flatMap(ConnectionConfig.validatedRemoteBaseURL),
               advertised != config.normalizedLANURL,
               isPrivateIPv4(advertised),
-              isPrivateIPv4(config.normalizedLANURL) else {
+              config.normalizedLANURL.isEmpty || isPrivateIPv4(config.normalizedLANURL) else {
             return nil
         }
         return advertised
@@ -1381,6 +1732,10 @@ final class AppState: ObservableObject {
                         cfg.serverID = discoveredID
                         metaChanged = true
                     }
+                    if let os = health.os, !os.isEmpty, cfg.hostOS != os {
+                        cfg.hostOS = os
+                        metaChanged = true
+                    }
                     if metaChanged {
                         await client.updateConfig(cfg)
                         guard !Task.isCancelled,
@@ -1389,8 +1744,7 @@ final class AppState: ObservableObject {
                               !isRefreshing else {
                             return
                         }
-                        connectionConfig = cfg
-                        try? ConnectionConfigStore.save(cfg)
+                        persistUpdatedActiveConfig(cfg)
                         #if os(iOS)
                         try? WidgetConnectionStore.save(cfg.widgetCredentials)
                         #endif

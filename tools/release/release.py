@@ -19,7 +19,7 @@ from pathlib import Path
 
 from seal import APPLE, BUNDLE, HERE, ROOT, require, run, verify
 
-VERSION = re.compile(r"[1-9][0-9]{0,4}(?:\.(?:0|[1-9][0-9]{0,4})){2}")
+VERSION = re.compile(r"(?!0\.0\.0$)(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}")
 WAIT = 1900
 ARCHIVE = ROOT / "build/releases"
 
@@ -141,7 +141,7 @@ def publish_files(final: Path, archive: Path, release: dict) -> None:
 
   url "{base}/Hypergravity-#{{version}}.dmg"
   name "Hypergravity"
-  desc "Work with AI agents on Mac"
+  desc "Work with coding agents on Mac"
   homepage "https://{base.split('/')[2]}/"
 
   auto_updates true
@@ -294,7 +294,7 @@ def prepare(version: str, now: dt.datetime, stage: Path, spare: Path | None, wit
 
 
 def main(version: str, spare: Path | None = None, withdraw: bool = False) -> None:
-    require(VERSION.fullmatch(version) is not None, "Use a version like 2.1.0")
+    require(VERSION.fullmatch(version) is not None, "Use a version like 0.2.0 or 2.1.0")
     require(not output("git", "status", "--porcelain", "--untracked-files=normal"), "Commit your changes first")
     require(withdraw or not output("git", "tag", "--list", version, "v" + version), "Version already tagged")
     preflight(withdraw)

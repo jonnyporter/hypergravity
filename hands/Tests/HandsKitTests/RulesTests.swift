@@ -85,7 +85,70 @@ import Testing
     @Test func aFieldWithDotsIsSecretWithoutAName() {
         #expect(Rules.isSecret(role: kAXTextFieldRole, subrole: kAXSecureTextFieldSubrole, name: ""))
         #expect(Rules.isSecret(role: kAXTextFieldRole, subrole: "", name: "Password"))
+        #expect(Rules.isSecret(role: kAXTextFieldRole, subrole: "", name: "", roleDescription: "secure text field"))
+        #expect(Rules.isSecret(role: kAXTextFieldRole, subrole: "", name: "apiKey"))
         // A text that only talks about passwords can be read.
         #expect(!Rules.isSecret(role: kAXStaticTextRole, subrole: "", name: "Password"))
+    }
+
+    private static let secretSamples: [String] = [
+        ("sk_", "live_1234567890abcdef"),
+        ("sk_", "test_1234567890abcdef"),
+        ("rk_", "live_1234567890abcdef"),
+        ("sk-", "proj-1234567890abcdef1234"),
+        ("ghp", "_1234567890abcdef"),
+        ("gho", "_1234567890abcdef"),
+        ("ghs", "_1234567890abcdef"),
+        ("ghu", "_1234567890abcdef"),
+        ("github_", "pat_11abcdef123456"),
+        ("glpat", "-abcdef123456"),
+        ("xoxb", "-1234567890-abcdef"),
+        ("xoxp", "-1234567890-abcdef"),
+        ("AKIA", "IOSFODNN7EXAMPLE"),
+        ("whsec", "_1234567890abcdef"),
+        ("npm_", "1234567890abcdef"),
+        ("-----BEGIN ", "RSA PRIVATE KEY-----"),
+        ("-----BEGIN ", "OPENSSH PRIVATE KEY-----"),
+        ("eyJ", "hbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N"),
+        ("4111 1111 ", "1111 1111"),
+        ("4242-4242-", "4242-4242"),
+        ("3782 822463 ", "10005"),
+        ("41111111", "11111111"),
+        ("Card: 4242 4242 ", "4242 4242"),
+    ].map { $0.0 + $0.1 }
+
+    private static let ordinarySamples: [String] = [
+        ("", ""),
+        ("Save ", "changes"),
+        ("desk-lamp-12345678", "90abcdef"),
+        ("sk-", "123"),
+        ("AKIA", "12345"),
+        ("4111 1111 ", "1111 1112"),
+        ("0000 0000 ", "0000 0000"),
+        ("1 2 3 4 5 6 7 ", "8 9 0 1 2 3"),
+        ("2026-12-28 ", "14:30:00"),
+        ("Order #", "123456789012"),
+        ("eyJshort.", "eyJshort.sig"),
+    ].map { $0.0 + $0.1 }
+
+    @Test(arguments: secretSamples)
+    func detectsSecretValues(_ text: String) {
+        #expect(Rules.isSecretValue(text))
+    }
+
+    @Test(arguments: ordinarySamples)
+    func ignoresOrdinaryValues(_ text: String) {
+        #expect(!Rules.isSecretValue(text))
+    }
+
+    @Test func scrubsSecretTableCells() {
+        let label = Reader.scrubRowCell("API Key", after: "")
+        #expect(label.shown == "API Key" && !label.isSecret && label.nextLabel == "API Key")
+        let secretByLabel = Reader.scrubRowCell("hunter2", after: label.nextLabel)
+        #expect(secretByLabel.shown == "(hidden)" && secretByLabel.isSecret && secretByLabel.nextLabel.isEmpty)
+        let secretByValue = Reader.scrubRowCell("sk_" + "live_1234567890abcdef", after: "Stripe")
+        #expect(secretByValue.shown == "(hidden)" && secretByValue.isSecret && secretByValue.nextLabel.isEmpty)
+        let plain = Reader.scrubRowCell("Active", after: "Status")
+        #expect(plain.shown == "Active" && !plain.isSecret && plain.nextLabel == "Active")
     }
 }

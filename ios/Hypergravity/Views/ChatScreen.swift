@@ -34,6 +34,8 @@ struct ChatScreen: View {
     @State private var showsPlan = false
     @State private var showsShareSheet = false
     @State private var showsMoveSheet = false
+    @State private var showsAgentsSheet = false
+    @State private var selectedAgentID: String?
     @State private var setupStrip = SetupStripState()
     @State private var isRetryingSetup = false
     @State private var setupError: String?
@@ -42,7 +44,7 @@ struct ChatScreen: View {
     private var isOnTop: Bool { navigator.path.last == .chat(chat) }
 
     private var showsComposer: Bool {
-        isOnTop && isWritableHere && !showsTip && !showsShareSheet && !showsMoveSheet && !showsReach
+        isOnTop && isWritableHere && !showsTip && !showsShareSheet && !showsMoveSheet && !showsAgentsSheet && !showsReach
             && !isResettingCare && navigator.workersSheet == nil && presentedTerminal.wrappedValue == nil
     }
 
@@ -217,6 +219,8 @@ struct ChatScreen: View {
             forkProblem = nil
             showsShareSheet = false
             showsMoveSheet = false
+            showsAgentsSheet = false
+            selectedAgentID = nil
         }
         // A sheet does not always inherit these, and would crash without them.
         .sheet(item: $chat.sideQuestion) { side in
@@ -245,6 +249,12 @@ struct ChatScreen: View {
                 Task { await refreshSessionDetailExtras() }
             }
             .environmentObject(appState)
+        }
+        .sheet(isPresented: $showsAgentsSheet) {
+            AgentsSheet(chat: chat, selectedID: $selectedAgentID)
+                .environmentObject(appState)
+                .environmentObject(tipJar)
+                .environmentObject(navigator)
         }
         .sheet(item: presentedWorkersSheet) { target in
             WorkersSheetHost(target: target, chat: chat)
@@ -493,6 +503,10 @@ struct ChatScreen: View {
                 }
             }
             Conversation(chat: chat, write: { isTyping = true }, onResetCare: { Task { await resetCare() } })
+                .environment(\.openAgentsPanel) { toolID in
+                    selectedAgentID = toolID
+                    showsAgentsSheet = true
+                }
         }
     }
 

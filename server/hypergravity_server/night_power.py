@@ -143,10 +143,15 @@ def statvfs_free_gb(path: str | Path) -> float | None:
             if parent == current or parent == _VOLUMES_ROOT:
                 return None
             current = parent
-        stat = os.statvfs(current)
-        if stat.f_frsize <= 0 or stat.f_bavail < 0:
+        if hasattr(os, "statvfs"):
+            stat = os.statvfs(current)
+            if stat.f_frsize <= 0 or stat.f_bavail < 0:
+                return None
+            return (stat.f_bavail * stat.f_frsize) / float(GIB)
+        usage = shutil.disk_usage(current)
+        if usage.total <= 0 or usage.free < 0:
             return None
-        return (stat.f_bavail * stat.f_frsize) / float(GIB)
+        return usage.free / float(GIB)
     except OSError:
         return None
 

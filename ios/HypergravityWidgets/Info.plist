@@ -26,6 +26,6 @@
 		<string>com.apple.widgetkit-extension</string>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Hypergravity talks to your Mac over your Wi-Fi.</string>
+	<string>Hypergravity talks to your computer over your Wi-Fi.</string>
 </dict>
 </plist>

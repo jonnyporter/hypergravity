@@ -41,6 +41,18 @@ final class PairingModel: ObservableObject {
         filled = config
     }
 
+    /// Clears any filled addresses, relay fields, and keys (for unpair, computer switch, or adding a new computer).
+    func reset() {
+        task?.cancel()
+        task = nil
+        phase = .ready
+        macName = ""
+        address = ""
+        relay = ""
+        room = ""
+        filled = nil
+    }
+
     func forgetProblem() {
         if problem != nil { phase = .ready }
     }
@@ -74,7 +86,7 @@ final class PairingModel: ObservableObject {
         }
         var lan = ""
         if !address.isEmpty {
-            guard let valid = ConnectionConfig.validatedBaseURL(address) else {
+            guard let valid = ConnectionConfig.validatedRemoteBaseURL(address) else {
                 phase = .problem(Copy.Screen.labelInvalidAddressUseAFormatLike)
                 return
             }

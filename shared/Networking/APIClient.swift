@@ -338,7 +338,7 @@ actor APIClient {
             throw APIError.untrustedServer("The other side isn’t running Hypergravity.")
         }
         if let expected = config.serverID, !expected.isEmpty, health.serverID != expected {
-            throw APIError.untrustedServer("The other side isn’t your paired Mac.")
+            throw APIError.untrustedServer("The other side isn’t your paired computer.")
         }
         if config.isThisMac { isVerifiedHere = true }
         return health
@@ -354,8 +354,8 @@ actor APIClient {
             // Nobody waits long for a way when there is another one.
             let patience: TimeInterval = switch route {
             case .wormhole: max(timeout, 6)
-            case .lan: route == routes.last ? timeout : min(timeout, 1.8)
-            case .tailscale: route == routes.last ? timeout : min(timeout, 2)
+            case .lan: route == routes.last ? timeout : min(timeout, 2.5)
+            case .tailscale: route == routes.last ? timeout : min(timeout, 2.5)
             }
             do {
                 let health = try await health(route, timeout: patience)

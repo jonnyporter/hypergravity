@@ -19,6 +19,7 @@ final class FakeSenses: Senses, @unchecked Sendable {
         var isLocked = false
         var isSecureInput = false
         var front: pid_t?
+        var focusedApp: pid_t?
         var windows: [ScreenWindow] = []
     }
 
@@ -46,6 +47,7 @@ final class FakeSenses: Senses, @unchecked Sendable {
     var isLocked: Bool { now.isLocked }
     var isSecureInput: Bool { now.isSecureInput }
     var front: pid_t? { now.front }
+    var focusedApp: pid_t? { now.focusedApp ?? now.front }
     var windows: [ScreenWindow] { now.windows }
 }
 

@@ -18,14 +18,14 @@ struct BlackHolePace: Equatable, Sendable {
     /// Below this many points it is a small copy in a list or beside a title, and never moves.
     static let smallest: CGFloat = 72
     /// So many seconds without news it goes on moving, and in so many it comes to a stand.
-    static let restsAfter = 120.0, stopsIn = 5.0
+    static let restsAfter = 30.0, stopsIn = 5.0
     /// Without a finger it swings back and loses its speed, for so many seconds.
     static let settlesIn = 2.5
 
     var interval: Double { perSecond > 0 ? 1 / perSecond : 1 }
 
-    /// During a gesture let the display set the rate, including on ProMotion.
-    var minimumInterval: Double? { self == .touched ? nil : interval }
+    /// Cap gestures at 60 fps instead of uncapped ProMotion rates.
+    var minimumInterval: Double? { interval }
 
     /// Everything that counts for the pace.
     struct Situation {

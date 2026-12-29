@@ -16,8 +16,13 @@ import select
 import shutil
 import signal
 import sys
-import termios
-import tty
+
+try:
+    import termios
+    import tty
+except ImportError:  # pragma: no cover - Windows
+    termios = None  # type: ignore[assignment]
+    tty = None  # type: ignore[assignment]
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote

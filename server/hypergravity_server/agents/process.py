@@ -154,7 +154,7 @@ class AgentProcess:
                 continue
         # What it started may still run, a server for instance.
         self._signal_group(signal.SIGTERM)
-        CommandRegistry.shared().finished(self._process.pid)
+        await asyncio.to_thread(CommandRegistry.shared().finished, self._process.pid)
         self._error_task.cancel()
         await asyncio.gather(self._error_task, return_exceptions=True)
 

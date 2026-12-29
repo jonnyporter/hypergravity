@@ -197,7 +197,7 @@ final class SessionSocket: ObservableObject {
     @Published private(set) var submittingApprovalIDs: Set<String> = []
     @Published private(set) var submittingQuestionIDs: Set<String> = []
     @Published private(set) var cancellingSteerIDs: Set<String> = []
-    @Published private(set) var streamRevision: Int = 0
+    private(set) var streamRevision: Int = 0
     @Published private(set) var isLoadingHistory: Bool = false
     @Published private(set) var activityStartedAt: Date?
     /// How the last run ended. `nil` while it works, and where the Mac did not say.
@@ -881,9 +881,9 @@ final class SessionSocket: ObservableObject {
         }
 
         if merged != messages {
+            streamRevision += 1
             messages = merged
             rebuildOwnershipMaps(from: messages)
-            streamRevision += 1
         } else {
             rebuildOwnershipMaps(from: messages)
         }
@@ -1399,13 +1399,33 @@ final class SessionSocket: ObservableObject {
         }
     }
 
+    nonisolated static func jitteredBackoff(
+        attempt: Int,
+        cap: TimeInterval = 15.0,
+        randomFactor: Double = Double.random(in: 0.75...1.25)
+    ) -> TimeInterval {
+        let base = min(pow(2.0, Double(max(0, attempt - 1))), cap)
+        return base * randomFactor
+    }
+
+    nonisolated static func utf8Prefix(_ string: String, maxBytes: Int) -> String {
+        guard maxBytes > 0 else { return "" }
+        if string.utf8.count <= maxBytes { return string }
+        let utf8 = string.utf8
+        var end = utf8.index(utf8.startIndex, offsetBy: maxBytes)
+        while end > utf8.startIndex, end.samePosition(in: string) == nil {
+            end = utf8.index(before: end)
+        }
+        return String(string[..<end])
+    }
+
     private func scheduleReconnect(generation: Int) {
         guard backgroundedAt == nil else { return }
         guard shouldStayConnected, generation == connectionGeneration else { return }
         reconnectTask?.cancel()
         reconnectAttempt += 1
         connectionState = .reconnecting(attempt: reconnectAttempt)
-        let delaySeconds = min(pow(2.0, Double(reconnectAttempt - 1)), 15.0)
+        let delaySeconds = Self.jitteredBackoff(attempt: reconnectAttempt)
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
@@ -1966,7 +1986,7 @@ final class SessionSocket: ObservableObject {
         }
     }
 
-    private func flushPendingDeltas() {
+    func flushPendingDeltas() {
         deltaFlushTask?.cancel()
         deltaFlushTask = nil
 
@@ -2002,8 +2022,11 @@ final class SessionSocket: ObservableObject {
         for messageID in reasoningOrder {
             guard let delta = reasoningDeltas[messageID], !delta.isEmpty else { continue }
             let idx = indexEnsuringAssistantMessage(id: messageID)
-            let existing = updatedMessages[idx].reasoningContent ?? ""
-            updatedMessages[idx].reasoningContent = existing + delta
+            if updatedMessages[idx].reasoningContent != nil {
+                updatedMessages[idx].reasoningContent?.append(delta)
+            } else {
+                updatedMessages[idx].reasoningContent = delta
+            }
         }
 
         for (messageID, seconds) in thinkingSeconds {
@@ -2016,27 +2039,31 @@ final class SessionSocket: ObservableObject {
         for messageID in contentOrder {
             guard let delta = contentDeltas[messageID], !delta.isEmpty else { continue }
             let idx = indexEnsuringAssistantMessage(id: messageID)
-            updatedMessages[idx].content += delta
+            updatedMessages[idx].content.append(delta)
         }
 
         for key in toolOrder {
             guard let delta = toolDeltas[key], !delta.isEmpty else { continue }
             let idx = indexEnsuringAssistantMessage(id: key.messageID)
             if let callIdx = updatedMessages[idx].toolCalls.firstIndex(where: { $0.id == key.toolCallID }) {
-                let existing = updatedMessages[idx].toolCalls[callIdx].output ?? ""
-                guard existing.count < Self.maxToolOutputCharacters else { continue }
-                let remaining = Self.maxToolOutputCharacters - existing.count
-                if delta.count <= remaining {
-                    updatedMessages[idx].toolCalls[callIdx].output = existing + delta
+                if updatedMessages[idx].toolCalls[callIdx].output == nil {
+                    updatedMessages[idx].toolCalls[callIdx].output = ""
+                }
+                let currentBytes = updatedMessages[idx].toolCalls[callIdx].output?.utf8.count ?? 0
+                guard currentBytes < Self.maxToolOutputCharacters else { continue }
+                let remaining = Self.maxToolOutputCharacters - currentBytes
+                if delta.utf8.count <= remaining {
+                    updatedMessages[idx].toolCalls[callIdx].output?.append(delta)
                 } else {
-                    let truncated = String(delta.prefix(remaining))
-                    updatedMessages[idx].toolCalls[callIdx].output = existing + truncated + Copy.Socket.outputShortened
+                    let truncated = Self.utf8Prefix(delta, maxBytes: remaining)
+                    updatedMessages[idx].toolCalls[callIdx].output?.append(truncated)
+                    updatedMessages[idx].toolCalls[callIdx].output?.append(Copy.Socket.outputShortened)
                 }
             }
         }
 
-        messages = updatedMessages
         streamRevision += 1
+        messages = updatedMessages
     }
 
     // MARK: - Event Handling
@@ -2151,10 +2178,10 @@ final class SessionSocket: ObservableObject {
         case let .steerApplied(steerID, message):
             flushPendingDeltas()
             eventClock += 1
+            streamRevision += 1
             queuedSteers.removeAll { $0.id == steerID }
             cancellingSteerIDs.remove(steerID)
             upsertMessage(message)
-            streamRevision += 1
 
         case let .steerCancelled(steerID):
             eventClock += 1
@@ -2165,8 +2192,8 @@ final class SessionSocket: ObservableObject {
             flushPendingDeltas()
             if message.role == .user { modelSpeed = nil }
             eventClock += 1
-            upsertMessage(message)
             streamRevision += 1
+            upsertMessage(message)
 
         case let .reasoningDelta(messageID, delta):
             if modelReading != nil { modelReading = nil }
@@ -2197,6 +2224,7 @@ final class SessionSocket: ObservableObject {
             toolDraft = nil
             flushPendingDeltas()
             eventClock += 1
+            streamRevision += 1
             ensureAssistantMessageExists(id: messageID)
             if let started = reasoningStartedAtByMessageID.removeValue(forKey: messageID),
                let idx = messages.firstIndex(where: { $0.id == messageID }),
@@ -2204,7 +2232,6 @@ final class SessionSocket: ObservableObject {
                 messages[idx].thinkingSeconds = max(0.1, Date().timeIntervalSince(started))
             }
             upsertToolCall(toolCall, inMessageID: messageID)
-            streamRevision += 1
 
         case let .toolOutputDelta(messageID, toolCallID, delta):
             eventClock += 1
@@ -2218,6 +2245,7 @@ final class SessionSocket: ObservableObject {
         case let .approvalRequired(messageID, approval):
             flushPendingDeltas()
             eventClock += 1
+            streamRevision += 1
             ensureAssistantMessageExists(id: messageID)
             if !pendingApprovals.contains(where: { $0.id == approval.id }) {
                 pendingApprovals.append(approval)
@@ -2230,20 +2258,20 @@ final class SessionSocket: ObservableObject {
                 activityStartedAt = Date()
             }
             onPendingApprovalsChanged?(true)
-            streamRevision += 1
 
         case let .approvalCancelled(approvalID, toolCallID):
             flushPendingDeltas()
             eventClock += 1
+            streamRevision += 1
             pendingApprovals.removeAll { $0.id == approvalID }
             let ownerMessageID = approvalMessageIDs.removeValue(forKey: approvalID)
             markApprovalCancelled(approvalID: approvalID, toolCallID: toolCallID, ownerMessageID: ownerMessageID)
             onPendingApprovalsChanged?(!pendingApprovals.isEmpty)
-            streamRevision += 1
 
         case let .questionRequired(messageID, question):
             flushPendingDeltas()
             eventClock += 1
+            streamRevision += 1
             ensureAssistantMessageExists(id: messageID)
             if !pendingQuestions.contains(where: { $0.id == question.id }) {
                 pendingQuestions.append(question)
@@ -2256,11 +2284,10 @@ final class SessionSocket: ObservableObject {
                 activityStartedAt = Date()
             }
             onPendingQuestionsChanged?(true)
-            streamRevision += 1
 
         case let .secretRequired(new):
-            secret = new
             streamRevision += 1
+            secret = new
 
         case let .secretCancelled(id):
             if secret?.id == id { secret = nil }
@@ -2268,15 +2295,16 @@ final class SessionSocket: ObservableObject {
         case let .questionCancelled(questionID, toolCallID):
             flushPendingDeltas()
             eventClock += 1
+            streamRevision += 1
             pendingQuestions.removeAll { $0.id == questionID }
             let ownerMessageID = questionMessageIDs.removeValue(forKey: questionID)
             markQuestionCancelled(questionID: questionID, toolCallID: toolCallID, ownerMessageID: ownerMessageID)
             onPendingQuestionsChanged?(!pendingQuestions.isEmpty)
-            streamRevision += 1
 
         case let .toolCallUpdated(messageID, toolCall):
             flushPendingDeltas()
             eventClock += 1
+            streamRevision += 1
             ensureAssistantMessageExists(id: messageID)
             upsertToolCall(toolCall, inMessageID: messageID)
             if toolCall.status != .pendingApproval {
@@ -2305,13 +2333,13 @@ final class SessionSocket: ObservableObject {
                 }
                 onPendingQuestionsChanged?(!pendingQuestions.isEmpty)
             }
-            streamRevision += 1
 
         case let .turnCompleted(message, outcome):
             // Treat turn_completed strictly as a message replacement; derive agentState from
             // authoritative `status` events and `SessionDetail.activeState` (H15).
             flushPendingDeltas()
             eventClock += 1
+            streamRevision += 1
             var finalMessage = message
             let started = reasoningStartedAtByMessageID.removeValue(forKey: message.id)
             if finalMessage.thinkingSeconds == nil {
@@ -2323,7 +2351,6 @@ final class SessionSocket: ObservableObject {
             }
             upsertMessage(finalMessage)
             onTurnCompleted?(finalMessage, outcome)
-            streamRevision += 1
 
         case let .sessionPurged(notice):
             onSessionPurged?(notice)
@@ -2372,8 +2399,8 @@ final class SessionSocket: ObservableObject {
             computer.take(state)
 
         case let .computerStep(step):
-            computer.take(step)
             streamRevision += 1
+            computer.take(step)
 
         case let .computerPicture(_, name):
             computer.arrived(name)
@@ -2895,7 +2922,7 @@ final class EventsSocket: ObservableObject {
         webSocketTask = nil
         closeChannel()
         reconnectAttempt = min(reconnectAttempt + 1, 5)
-        let delaySeconds = min(pow(2.0, Double(reconnectAttempt - 1)), 15.0)
+        let delaySeconds = SessionSocket.jitteredBackoff(attempt: reconnectAttempt)
         mode = .connecting
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delaySeconds))

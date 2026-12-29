@@ -11,9 +11,13 @@ import argparse
 import asyncio
 import contextlib
 import errno
-import fcntl
 import json
 import os
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 import shlex
 import subprocess
 import unicodedata

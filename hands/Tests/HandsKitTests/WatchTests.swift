@@ -293,6 +293,21 @@ import Testing
         #expect(throws: Trouble(.person, "The person works in this window.")) { try watch.check("a") }
     }
 
+    @Test func typingInANonActivatingPanelDoesNotInterruptTheFrontApp() throws {
+        watch.begin("a", live: true)
+        senses.set { $0.front = 2; $0.focusedApp = 99; $0.idle = 0.05 }
+        watch.work(at: Watch.Place(session: "a", app: "two", pid: 2, window: 1, ids: [20]), isTimed: false)
+        try watch.check("a")
+        try watch.checkLive("a")
+        press(at: 0.2)
+        #expect(heard.all.isEmpty)
+        try watch.check("a")
+        // Once focus returns to the target app, typing still pauses work there.
+        senses.set { $0.focusedApp = 2 }
+        press(at: 0.4)
+        #expect(heard.all == [.person(session: "a", app: "two", window: 1)])
+    }
+
     @Test func aClickBetweenTicksAlsoStopsALivePress() throws {
         watch.begin("a", live: true)
         try watch.checkLive("a")

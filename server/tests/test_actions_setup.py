@@ -213,7 +213,7 @@ async def test_phone_known_project_and_terminal_gates(
                 json={"path": str(project), "name": "Hi", "command": "echo hi"},
             )
             assert add_res.status == 403
-            assert add_res.json()["detail"] == "This can only be done on your Mac."
+            assert add_res.json()["detail"] == "This can only be done on your computer."
 
             # Revoked phone gets TERMINAL_NOT_ALLOWED on run, clear, and setup retry.
             await mac.patch(f"/api/devices/{keys_all.id}", json={"allow_terminal": False})

@@ -41,9 +41,8 @@ struct GlanceLinkParserTests {
 
     @Test func parsesPairLinksAndRejectsMalformedOnes() {
         let modern = "hypergravity://pair?lan=http%3A%2F%2F127.0.0.1%3A8765&mac=abc&invite=def"
-        let legacyScheme = "museremote://pair?lan=http://127.0.0.1:8765&mac=abc&invite=def"
         let oldMac = "hypergravity://pair?lan=http://127.0.0.1:8765&token=legacy"
-        for raw in [modern, legacyScheme, oldMac, "HYPERGRAVITY://PAIR/?mac=abc&invite=def"] {
+        for raw in [modern, oldMac, "HYPERGRAVITY://PAIR/?mac=abc&invite=def"] {
             guard case let .pair(url)? = GlanceDeepLink.parse(raw) else {
                 Issue.record("Expected pair link for \(raw)")
                 continue
@@ -62,10 +61,11 @@ struct GlanceLinkParserTests {
             "hypergravity://pair:8080?mac=abc",
             "hypergravity://pair?mac=abc%00",
             "hypergravity://pair?mac=abc%E2%80%AE",
-            "museremote://session/s1",
-            "museremote://project?path=%2FUsers%2Fsam%2Fapp",
-            "museremote://new?prompt=hi",
-            "museremote://decisions",
+            "otherapp://pair?lan=http://127.0.0.1:8765&mac=abc&invite=def",
+            "otherapp://session/s1",
+            "otherapp://project?path=%2FUsers%2Fsam%2Fapp",
+            "otherapp://new?prompt=hi",
+            "otherapp://decisions",
         ]
         for raw in rejected {
             #expect(GlanceDeepLink.parse(raw) == nil, "Expected nil for \(raw)")

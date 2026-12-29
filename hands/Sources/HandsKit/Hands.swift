@@ -94,7 +94,12 @@ public final class Hands: Sendable {
             done(question)
         case "apps":
             Task { @MainActor in
-                let running = Apps.nearest(apps.running(), windows: watch.senses.windows), search = question.search ?? ""
+                let windows = watch.senses.windows
+                let pointer = watch.senses.pointer
+                let hovered = watch.senses.app(at: pointer) ?? windows.first {
+                    $0.level == 0 && $0.frame.width > 80 && $0.frame.height > 80 && $0.frame.contains(pointer)
+                }?.pid
+                let running = Apps.nearest(apps.running(), windows: windows, hovered: hovered), search = question.search ?? ""
                 let known = Set(running.map(\.id))
                 let more = apps.installed(matching: search).filter { !known.contains($0.id) }
                 voice.answer(question.id, .success(AppsAnswer(apps: running.filter { search.isEmpty || Apps.fits(search, id: $0.id, name: $0.name) } + more)))
@@ -135,23 +140,33 @@ public final class Hands: Sendable {
             try watch.mustBeWatched(session)
             try watch.check(session)
             if let file = question.file, !Rules.mayOpen(file) { throw Trouble(.never, "This file is not opened.") }
+            if let url = question.url { _ = try Apps.webURL(url) }
             Task { @MainActor in
                 let before = stage.now(), inFront = watch.way(session).worksInFront
                 watch.beginOpening()
                 do {
-                    let opened = try await apps.open(app, file: question.file, inFront: inFront)
+                    let opened = try await apps.open(app, pid: question.pid, file: question.file, url: question.url, inFront: inFront)
                     watch.work(at: Watch.Place(session: session, app: app, pid: opened.processIdentifier, window: 0, ids: []))
                     watch.endOpening()
                     // Its windows come a moment later, and some apps come to the front whatever they were told.
                     var notes: Set<StepAnswer.Note> = []
-                    for _ in 0..<12 {
-                        try? await Task.sleep(for: .milliseconds(60))
-                        if inFront, let now = Optional(stage.now()), now.front == opened.processIdentifier, now.top != nil { break }
-                        if inFront { continue }
-                        notes.formUnion(stage.putBack(opened.processIdentifier, since: before))
+                    if inFront {
+                        for _ in 0..<20 {
+                            let now = stage.now()
+                            if now.front == opened.processIdentifier, now.top != nil { break }
+                            try? await Task.sleep(for: .milliseconds(20))
+                        }
+                    } else {
+                        for _ in 0..<12 {
+                            try? await Task.sleep(for: .milliseconds(60))
+                            notes.formUnion(stage.putBack(opened.processIdentifier, since: before))
+                        }
                     }
                     voice.answer(question.id, .success(OpenAnswer(
-                        app: AppInfo(id: app, name: opened.localizedName ?? app, pid: opened.processIdentifier, isRunning: true, isFront: false),
+                        app: AppInfo(
+                            id: app, name: opened.localizedName ?? app, pid: opened.processIdentifier,
+                            isRunning: true, isFront: stage.now().front == opened.processIdentifier
+                        ),
                         notes: notes.sorted { $0.rawValue < $1.rawValue }
                     )))
                 } catch {
@@ -277,9 +292,11 @@ public final class Hands: Sendable {
 
     @MainActor
     private func permissions(_ ask: String?) -> PermissionsAnswer {
-        // Only when the person pressed a button for it. macOS then shows its own question.
-        if ask == "accessibility" { _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
-        if ask == "screen" { CGRequestScreenCaptureAccess() }
+        // Only when the person pressed a button for it, and only from a real app bundle so bare binaries never register in Settings.
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            if ask == "accessibility" { _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
+            if ask == "screen" { CGRequestScreenCaptureAccess() }
+        }
         let version = ProcessInfo.processInfo.operatingSystemVersion
         return PermissionsAnswer(
             accessibility: AXIsProcessTrusted(), screen: CGPreflightScreenCaptureAccess(), isOwn: Own.isResponsible,

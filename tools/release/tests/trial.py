@@ -88,6 +88,16 @@ def trial(root: Path) -> None:
     sys.path.insert(0, str(tools))
     import release
 
+    for valid in ("0.0.1", "0.1.0", "0.12.3", "1.0.0", "2.1.0"):
+        assert release.VERSION.fullmatch(valid), f"Rejected valid version {valid}"
+    for invalid in ("0.0.0", "00.1.0", "0.01.0", "1.0", "1.0.0-beta"):
+        assert not release.VERSION.fullmatch(invalid), f"Accepted invalid version {invalid}"
+    zero = subprocess.run(
+        [sys.executable, "-E", "-s", "-B", "-c", "import release; release.main('0.0.0')"],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert zero.returncode and "0.2.0" in zero.stderr, zero.stderr
+
     check = Path(os.environ["UPDATE_CHECK"])
     stamp = (root / "build/Version.xcconfig").read_text().split()[-1]
     for build in (stamp, "1"):

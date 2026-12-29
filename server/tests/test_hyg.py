@@ -1297,7 +1297,7 @@ async def test_choose_worker_handles_old_helper_without_agents() -> None:
             return httpx.Response(200, json={"models": [{"id": "coder-8b", "loaded": False, "fits_in_memory": True}]})
         if request.url.path == "/api/settings":
             seen_timeouts["settings"] = request.extensions.get("timeout", {}).get("read")
-            return httpx.Response(403, json={"detail": "This can only be done on your Mac."})
+            return httpx.Response(403, json={"detail": "This can only be done on your computer."})
         raise AssertionError(f"Unexpected path: {request.url.path}")
 
     async with make_mac(old_helper) as mac:

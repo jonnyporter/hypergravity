@@ -262,7 +262,7 @@ struct PlacesDecodingTests {
         let studio = decoded.places[1]
         #expect(studio.kind == .mac)
         #expect(studio.isReady)
-        #expect(studio.routeSummary == "Paired Mac, Via relay")
+        #expect(studio.routeSummary == "Paired computer, Via relay")
         #expect(studio.freeDiskGB == 22.4)
         #expect(studio.models.count == 1)
         #expect(studio.models[0].isLoaded)

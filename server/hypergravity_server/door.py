@@ -9,6 +9,7 @@ import asyncio
 import json
 import socket
 from collections import Counter
+from collections.abc import Sequence
 from contextlib import suppress
 from http import HTTPStatus
 
@@ -58,15 +59,23 @@ class _Socket:
 class Door:
     def __init__(self, app: ASGIApp, devices: Devices, before: Before) -> None:
         self._app, self._devices, self._before = app, devices, before
-        self._server: asyncio.Server | None = None
+        self._servers: list[asyncio.Server] = []
         self._waiting: list[Phone] = []
 
-    async def open(self, listener: socket.socket) -> None:
-        self._server = await asyncio.start_server(self._visit, sock=listener, limit=_READ_AHEAD, backlog=128)
+    @property
+    def _server(self) -> asyncio.Server | None:
+        return self._servers[0] if self._servers else None
+
+    async def open(self, listener: socket.socket | Sequence[socket.socket]) -> None:
+        sockets = [listener] if isinstance(listener, socket.socket) else list(listener)
+        for sock in sockets:
+            server = await asyncio.start_server(self._visit, sock=sock, limit=_READ_AHEAD, backlog=128)
+            self._servers.append(server)
 
     def close(self) -> None:
-        if self._server is not None:
-            self._server.close()
+        for server in self._servers:
+            server.close()
+        self._servers.clear()
         for phone in list(self._waiting):
             phone.end()
 

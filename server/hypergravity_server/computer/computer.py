@@ -56,6 +56,7 @@ class Computer:
         self._is_unlocked = asyncio.Event()
         self._is_unlocked.set()
         self._can_photograph = True
+        self._permissions_lock = asyncio.Lock()
         self._work: set[asyncio.Task[Any]] = set()
         self._resting: asyncio.TimerHandle | None = None
 
@@ -102,14 +103,14 @@ class Computer:
     def is_in_front(self, session: str) -> bool:
         return session in self.in_front and self.is_on(session)
 
-    def take_over(self, session: str, app: str | None, *, live: bool = False) -> None:
+    def take_over(self, session: str, app: str | None, *, live: bool = False, idle: bool = True) -> None:
         """A shortcut points once. In a live conversation the hands report the app afresh with each message."""
         if app is not None and live:
             if self.is_on(session) and session not in self.live:
                 self.live.add(session)
                 self.in_front[session] = ""
                 self._rest_later()
-                self.desk(session).start_live()
+                self.desk(session).start_live(idle=idle)
                 self.changed(session)
             return
         if session in self.live:
@@ -268,14 +269,21 @@ class Computer:
     async def mac_check(self) -> dict[str, Any]:
         return await self._ask("mac_check", limit=3)
 
-    async def permissions(self, ask: str | None = None) -> dict[str, bool]:
+    async def permissions(self, ask: str | None = None, *, need: str | None = None) -> dict[str, bool]:
         """What macOS allows the hands. With `ask` it brings up its own question for the person."""
-        if not self._can_photograph and not self._owners and not self.live:
-            # macOS tells a program only when it starts that it may take pictures now.
-            await self.hands.rest()
-        answer = await self._ask("permissions", ask=ask)
-        self._can_photograph = bool(answer["screen"])
-        return {name: bool(answer[name]) for name in words.PERMISSIONS}
+        async with self._permissions_lock:
+            if (
+                not self._can_photograph
+                and ask != "accessibility"
+                and need != "accessibility"
+                and not self._owners
+                and not self.live
+            ):
+                # macOS tells a program only when it starts that it may take pictures now.
+                await self.hands.rest_if_idle()
+            answer = await self._ask("permissions", ask=ask)
+            self._can_photograph = bool(answer["screen"])
+            return {name: bool(answer[name]) for name in words.PERMISSIONS}
 
     async def _ask(self, what: str, **given: Any) -> dict[str, Any]:
         """Something that belongs to no work in an app."""
@@ -304,7 +312,7 @@ class Computer:
 
     async def _rest(self) -> None:
         if not self._owners and not self.live:
-            await self.hands.rest()
+            await self.hands.rest_if_idle()
 
     def _hear(self, event: dict[str, Any]) -> None:
         """What the hands say by themselves."""

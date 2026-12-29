@@ -932,7 +932,7 @@ class ClaudeCode:
         if await self._turn.may(id, command=command, why=str(given.get("description") or ""),
                                 folder=folder, review=review):
             return allowed
-        if self._turn.session.agent_mode in ("ask", "plan"):
+        if (await self._turn.session_now()).agent_mode in ("ask", "plan"):
             return no(_LOOK_ONLY)
         return no("The person said no to this step. Ask what they want instead, or go on without it.")
 

@@ -44,6 +44,9 @@ _PROGRAM = Path(__file__).parent / "mlx_worker" / "start.py"
 # Seconds without a word before it counts as stuck. When it works it says something all the time.
 SILENCE = 600.0
 _FIGURES = ("kept", "read", "read_seconds", "written", "write_seconds", "guessed")
+_DRAFT_THROTTLE_AFTER_BYTES = 256
+_DRAFT_EMIT_BYTES = 1024
+_DRAFT_EMIT_SECONDS = 0.1
 
 Event = dict[str, Any]
 
@@ -150,10 +153,18 @@ class MlxEngine(Engine):
                 queue.put_nowait(None)
 
     async def stop(self) -> None:
+        tasks: list[asyncio.Task[None]] = list(self._hints)
+        self._hints.clear()
+        for task in tasks:
+            task.cancel()
         if self.child is not None:
             await self.child.end()
         if self._listening is not None:
             self._listening.cancel()
+            tasks.append(self._listening)
+            self._listening = None
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     # --- Orders ---
 
@@ -238,6 +249,10 @@ class MlxEngine(Engine):
         effort: str = "",
     ) -> AsyncIterator[StreamEvent]:
         calls: list[dict[str, str]] = []
+        arg_chunks: list[list[str]] = []
+        arg_lens: list[int] = []
+        draft_emitted_len: list[int] = []
+        draft_emitted_at: list[float] = []
         end: Event = {}
         project = self._conversation_project.get(conversation, "")
         extra = {"project": project} if project and project in self._projects_sent else {}
@@ -257,12 +272,41 @@ class MlxEngine(Engine):
                         yield StreamEvent(kind="content_delta", text=event["text"])
                     case "call":
                         calls.append({"id": "", "name": event["name"], "arguments": ""})
+                        arg_chunks.append([])
+                        arg_lens.append(0)
+                        draft_emitted_len.append(0)
+                        draft_emitted_at.append(time.monotonic())
                         yield StreamEvent(kind="tool_draft", tool_name=event["name"])
                     case "arguments":
-                        call = calls[event["index"]]
-                        call["arguments"] += event["text"]
-                        yield StreamEvent(kind="tool_draft", tool_name=call["name"], text=call["arguments"])
+                        idx = event["index"]
+                        call = calls[idx]
+                        chunk = event["text"]
+                        arg_chunks[idx].append(chunk)
+                        arg_lens[idx] += len(chunk)
+                        now = time.monotonic()
+                        if (
+                            arg_lens[idx] <= _DRAFT_THROTTLE_AFTER_BYTES
+                            or arg_lens[idx] - draft_emitted_len[idx] >= _DRAFT_EMIT_BYTES
+                            or now - draft_emitted_at[idx] >= _DRAFT_EMIT_SECONDS
+                        ):
+                            draft_emitted_len[idx] = arg_lens[idx]
+                            draft_emitted_at[idx] = now
+                            yield StreamEvent(
+                                kind="tool_draft",
+                                tool_name=call["name"],
+                                text="".join(arg_chunks[idx]),
+                            )
                     case "end":
+                        for idx, call in enumerate(calls):
+                            joined = "".join(arg_chunks[idx])
+                            call["arguments"] = joined
+                            if arg_lens[idx] > draft_emitted_len[idx]:
+                                draft_emitted_len[idx] = arg_lens[idx]
+                                yield StreamEvent(
+                                    kind="tool_draft",
+                                    tool_name=call["name"],
+                                    text=joined,
+                                )
                         end = event
         why = end["why"]
         if why == "too_long":
@@ -279,9 +323,13 @@ class MlxEngine(Engine):
         yield StreamEvent(kind="done", finish_reason=reason)
 
     def hint(self, conversation: str, path: str, text: str) -> None:
-        task = asyncio.create_task(self._send(do="hint", conversation=conversation, path=path, text=text))
+        task = asyncio.create_task(self._send_hint(conversation, path, text))
         self._hints.add(task)
         task.add_done_callback(self._hints.discard)
+
+    async def _send_hint(self, conversation: str, path: str, text: str) -> None:
+        with suppress(EngineError):
+            await self._send(do="hint", conversation=conversation, path=path, text=text)
 
     def set_project(self, conversation: str, project: str, files: list[tuple[str, str]]) -> None:
         if not project or not files or not self.alive:

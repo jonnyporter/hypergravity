@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from ..config import GIB, get_memory_telemetry, get_total_memory_bytes
+from ..hardware import get_hardware_telemetry
 from .find import Found
 
 MIB = 1024 * 1024
@@ -222,46 +223,116 @@ print(send(m.MTLCreateSystemDefaultDevice(), o.sel_registerName(b"recommendedMax
 _limit: int | None = None
 
 
+def clear_limit_cache() -> None:
+    """Clear the cached graphics working-set limit."""
+    global _limit
+    _limit = None
+
+
 def graphics_limit() -> int:
-    """How much memory macOS lets the graphics chip keep. Asked once, in a process of its own."""
+    """How much memory the system lets the graphics chip keep (Metal working set, discrete GPU VRAM, or RAM share)."""
     global _limit
     if _limit is None:
         total = get_total_memory_bytes()
-        try:
-            out = subprocess.run(
-                [sys.executable, "-I", "-B", "-c", _ASK_METAL],
-                capture_output=True, text=True, timeout=10, check=True,
-            ).stdout
-            _limit = int(out.strip())
-        except (OSError, ValueError, subprocess.SubprocessError):
-            _limit = 0
-        if not total // 4 <= _limit <= total:
-            # macOS gives two thirds on small Macs and three quarters on large ones.
-            _limit = int(total * (0.66 if total < 36 * GIB else 0.75))
+        if sys.platform == "darwin":
+            try:
+                out = subprocess.run(
+                    [sys.executable, "-I", "-B", "-c", _ASK_METAL],
+                    capture_output=True, text=True, timeout=10, check=True,
+                ).stdout
+                _limit = int(out.strip())
+            except (OSError, ValueError, subprocess.SubprocessError):
+                _limit = 0
+            if not total // 4 <= _limit <= total:
+                # macOS gives two thirds on small Macs and three quarters on large ones.
+                _limit = int(total * (0.66 if total < 36 * GIB else 0.75))
+        else:
+            hw = get_hardware_telemetry()
+            vram_gb = hw.get("gpu_memory_total_gb")
+            if not hw.get("memory_unified") and isinstance(vram_gb, (int, float)) and vram_gb >= 2.0:
+                _limit = int(vram_gb * GIB * 0.90)
+            else:
+                fallback = int(total * 0.75)
+                # If a discrete GPU is present without VRAM telemetry yet (e.g. cold wake timeout),
+                # return the fallback without caching it permanently.
+                has_unmeasured_gpu = any(
+                    not g.get("unified") and g.get("memory_total_gb") is None
+                    for g in (hw.get("gpus") or ())
+                )
+                if has_unmeasured_gpu:
+                    return fallback
+                _limit = fallback
     return _limit
 
 
 def is_plugged_in() -> bool:
-    """Whether this Mac runs on mains power. A Mac without a battery always does."""
-    try:
-        power = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
-        power.IOPSGetTimeRemainingEstimate.restype = ctypes.c_double
-        return bool(power.IOPSGetTimeRemainingEstimate() == -2.0)
-    except (OSError, AttributeError):
-        return False
+    """Whether this computer runs on mains power. A desktop without a battery always does."""
+    if sys.platform == "darwin":
+        try:
+            power = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+            power.IOPSGetTimeRemainingEstimate.restype = ctypes.c_double
+            return bool(power.IOPSGetTimeRemainingEstimate() == -2.0)
+        except (OSError, AttributeError):
+            return False
+    if sys.platform == "win32":
+        try:
+            class _SystemPowerStatus(ctypes.Structure):
+                _fields_ = [
+                    ("ACLineStatus", ctypes.c_byte),
+                    ("BatteryFlag", ctypes.c_byte),
+                    ("BatteryLifePercent", ctypes.c_byte),
+                    ("SystemStatusFlag", ctypes.c_byte),
+                    ("BatteryLifeTime", ctypes.c_ulong),
+                    ("BatteryFullLifeTime", ctypes.c_ulong),
+                ]
+
+            status = _SystemPowerStatus()
+            if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):  # type: ignore[attr-defined]
+                return status.ACLineStatus == 1 or (status.BatteryFlag & 128) != 0
+        except (AttributeError, OSError):
+            return True
+        return True
+    if sys.platform.startswith("linux"):
+        from pathlib import Path
+
+        supply = Path("/sys/class/power_supply")
+        if not supply.is_dir():
+            return True
+        try:
+            entries = list(supply.iterdir())
+        except OSError:
+            return True
+        has_battery = False
+        for entry in entries:
+            try:
+                kind = (entry / "type").read_text(encoding="utf-8", errors="replace").strip().lower()
+                if kind == "battery":
+                    has_battery = True
+                elif kind == "mains":
+                    if (entry / "online").read_text(encoding="utf-8", errors="replace").strip() == "1":
+                        return True
+            except OSError:
+                continue
+        return not has_battery
+    return True
 
 
 def is_memory_critical() -> bool:
-    """Whether macOS is about to end programs because there is no memory left."""
-    level, size = ctypes.c_int(0), ctypes.c_size_t(4)
-    asked = ctypes.CDLL(None).sysctlbyname(
-        b"kern.memorystatus_vm_pressure_level", ctypes.byref(level), ctypes.byref(size), None, 0
-    )
-    return asked == 0 and level.value >= 4
+    """Whether the OS is about to end programs because there is no memory left."""
+    if sys.platform == "darwin":
+        level, size = ctypes.c_int(0), ctypes.c_size_t(4)
+        asked = ctypes.CDLL(None).sysctlbyname(
+            b"kern.memorystatus_vm_pressure_level", ctypes.byref(level), ctypes.byref(size), None, 0
+        )
+        return asked == 0 and level.value >= 4
+    seen = get_memory_telemetry()
+    total = seen.get("memory_total_gb") or 0.0
+    avail = seen.get("memory_available_gb") or 0.0
+    return total > 0 and avail < min(1.0, total * 0.05)
 
 
 def room_usual() -> Room:
-    """What a model has on this Mac when only a few apps are open. For choosing one to fetch."""
+    """What a model has on this computer when only a few apps are open. For choosing one to fetch."""
     limit = graphics_limit()
     return Room(limit=limit, free=limit * 9 // 10)
 
@@ -270,6 +341,13 @@ def room_now(given_back: int = 0) -> Room:
     """`given_back` is what a loaded model of ours takes, which goes before the next one comes."""
     limit = graphics_limit()
     seen = get_memory_telemetry()
+    if sys.platform != "darwin":
+        hw = get_hardware_telemetry(mem=seen)
+        vram_avail = hw.get("gpu_memory_available_gb")
+        if not hw.get("memory_unified") and isinstance(vram_avail, (int, float)) and vram_avail >= 0:
+            vram_reserve = 256 * MIB
+            free = int(vram_avail * GIB) - vram_reserve + given_back
+            return Room(limit, max(0, min(limit, free)), 0)
     free = int(seen["memory_available_gb"] * GIB) - _RESERVE + given_back
     others = int(seen["memory_used_gb"] * GIB) - given_back
     return Room(limit, max(0, min(limit, free)), max(0, int(others * _GIVEN_BACK)))

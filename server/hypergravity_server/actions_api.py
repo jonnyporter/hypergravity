@@ -448,6 +448,9 @@ def register_actions_routes(
                 pid=proc.pid,
                 started_at=started_at,
             )
+            from .preview.proxy import invalidate_port_cache
+
+            invalidate_port_cache(request.app.state.work.projects, project=root)
             return {
                 "id": action.id,
                 "status": "running",

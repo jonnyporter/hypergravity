@@ -200,6 +200,19 @@ import Testing
         pointer.hide("a")
     }
 
+    @Test func workDoesNotRestartBreathAnimation() {
+        let canvas = CALayer()
+        canvas.frame = main
+        let art = PointerArt(on: canvas, scale: 2)
+        art.work(reduced: false)
+        let first = art.glow.animation(forKey: "breath")
+        #expect(first != nil)
+        art.writing.isHidden = false
+        art.work(reduced: false)
+        #expect(art.glow.animation(forKey: "breath") === first)
+        #expect(art.writing.isHidden)
+    }
+
     /// Set POINTER_PICTURES to a directory to keep every pose and a contact sheet at each scale.
     @Test func pictures() throws {
         let folder = ProcessInfo.processInfo.environment["POINTER_PICTURES"].map { URL(fileURLWithPath: $0) }

@@ -1,6 +1,6 @@
 # The relay
 
-Away from home a phone and the Mac meet at a relay. Both call it, so nothing has to be opened at home. It passes on
+Away from home a phone and your computer meet at a relay. Both call it, so nothing has to be opened at home. It passes on
 texts and can read none of them: what is in them is the same channel as at home, see [CHANNEL.md](CHANNEL.md).
 
 The relay is the Worker in `relay/`. Its public address, `https://oovra-relay.pages.dev`, belongs to a small Pages
@@ -10,24 +10,24 @@ same rooms. In the code and in the relay's own words it is still called *wormhol
 
 ## A room
 
-Each Mac has one room, `wss://<relay>/v1/wormhole/<room>`. Its name is random (`wormhole_room_id` in the settings file).
+Each computer has one room, `wss://<relay>/v1/wormhole/<room>`. Its name is random (`wormhole_room_id` in the settings file).
 Redirects are not followed, so what opens a room goes nowhere else.
 
 | | Header | What it is |
 |---|---|---|
-| Mac | `X-Wormhole-Role: host` | |
-| | `X-Wormhole-Host-Auth` | HKDF-SHA256(`wormhole_host_secret`, info `hypergravity-wormhole-host-v1:<room>`), never leaves the Mac but for this |
+| Host | `X-Wormhole-Role: host` | |
+| | `X-Wormhole-Host-Auth` | HKDF-SHA256(`wormhole_host_secret`, info `hypergravity-wormhole-host-v1:<room>`), never leaves the host except for this |
 | | `X-Wormhole-Client-Auth` | The proof that phones will show |
 | Phone | `X-Wormhole-Role: client` | |
 | | `X-Wormhole-Auth` | The same proof, `proof` in the pairing code |
 
-- Proofs are 32 bytes in base64url without padding. The relay keeps their SHA-256 with the first call of the Mac. A
-  Mac with other ones gets 403, a phone 403, and a phone in a room without a Mac 503.
-- The proof only opens the room. It is worth nothing on the Mac, where every phone needs keys of its own.
-- A second Mac with the right proofs takes the place of the first, which is told so with the code 4009 and does not
+- Proofs are 32 bytes in base64url without padding. The relay keeps their SHA-256 with the first call of the host. A
+  host with other ones gets 403, a phone 403, and a phone in a room without a host 503.
+- The proof only opens the room. It is worth nothing on the host, where every phone needs keys of its own.
+- A second host with the right proofs takes the place of the first, which is told so with the code 4009 and does not
   try again. All phones are sent away with 1012 then, and come back.
-- At most 4 phones are in a room. A fifth takes the place of the one that was quiet for longest.
-- A room without a Mac for 30 days is forgotten.
+- At most 16 phones are in a room. A seventeenth takes the place of the one that was quiet for longest.
+- A room without a host for 30 days is forgotten.
 
 ## What goes through it
 

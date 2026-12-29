@@ -661,7 +661,7 @@ def _head(**about: Any) -> bytes:
     [(b"H", 1, _head(body=True))] + [(b"D", 1, bytes(CHUNK))] * (WINDOW // CHUNK + 2),
     [(b"H", 1, _head(body=True))] + [(b"D", 1, b"")] * (WINDOW // FRAME + 1),
     [(b"H", 1, b"no json")], [(b"H", 1, b"[]")], [(b"H", 1, _head(path="no slash"))],
-    [(b"H", 1, _head(path="/\u00e4"))], [(b"H", 1, _head(headers={"a": "\u20ac"}))], [(b"H", 1, _head(headers=[1]))],
+    [(b"H", 1, _head(headers={"a": "\u20ac"}))], [(b"H", 1, _head(headers=[1]))],
     [(b"H", 1, b"[" * 60_000)],
     [(b"W", 1, b"/\xff")],
     [(b"W", 1, b"/"), (b"D", 1, b"")],
@@ -828,3 +828,41 @@ def test_places_at_the_door_are_shared_fairly(monkeypatch: pytest.MonkeyPatch) -
     assert not far.ended and sum(not one.ended for one in many) == 20
     # Not even somebody with the same address pushes out a phone whose greeting was right.
     assert not greeted.ended
+
+
+async def test_http_non_ascii_path_and_query_keep_phone_alive() -> None:
+    seen: dict[str, Any] = {}
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        seen.update(scope)
+        await _answer(send, b"ok")
+
+    async with serving(app) as mac:
+        phone = await mac.phone()
+        reply = await phone.request("GET", "/caf\u00e9?q=\u65e5\u672c\u8a9e")
+        assert reply.status == 200 and reply.body == b"ok"
+        assert seen["path"] == "/caf\u00e9"
+        assert seen["raw_path"] == "/caf\u00e9".encode("utf-8")
+        assert seen["query_string"] == "q=\u65e5\u672c\u8a9e".encode("utf-8")
+        # Channel remains healthy for subsequent requests.
+        assert (await phone.request("GET", "/after")).status == 200
+
+
+async def test_unencodable_surrogate_path_or_query_closes_only_that_stream() -> None:
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        await _answer(send, b"alive")
+
+    async with serving(app) as mac:
+        phone = await mac.phone()
+        bad_http_path = phone.open(b"H", b'{"method":"GET","path":"/\\ud800"}')
+        with pytest.raises(Left):
+            await bad_http_path.head()
+        bad_http_query = phone.open(b"H", b'{"method":"GET","path":"/ok?q=\\ud800"}')
+        with pytest.raises(Left):
+            await bad_http_query.head()
+        bad_ws = phone.open(b"W", b'{"path":"/\\ud800"}')
+        with pytest.raises(Left):
+            await bad_ws.next()
+        assert not phone.ended.is_set()
+        reply = await phone.request("GET", "/still-here")
+        assert reply.status == 200 and reply.body == b"alive"

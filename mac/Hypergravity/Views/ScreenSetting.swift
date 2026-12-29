@@ -6,7 +6,6 @@ struct ScreenSetting: View {
     @Environment(\.scenePhase) private var phase
     let device: String
     @State private var permissions: [ComputerPermission] = []
-    @State private var asked: Set<String> = []
     @State private var access: ScreenAccess?
     @State private var busy = false
     @State private var failed = false
@@ -20,7 +19,10 @@ struct ScreenSetting: View {
         .task(id: "\(phase == .active)-\(access?.mode ?? "off")") {
             guard phase == .active, let mode = access?.mode, mode != "off", let client = app.client else { return }
             let about = try? await client.fetchComputerAbout()
-            if !Task.isCancelled, client === app.client { permissions = about?.permissions ?? [] }
+            if !Task.isCancelled, client === app.client {
+                permissions = about?.permissions ?? []
+                if about != nil { failed = false }
+            }
         }
         .task(id: app.isConnected) {
             while !Task.isCancelled, app.isConnected, let client = app.client {
@@ -39,10 +41,18 @@ struct ScreenSetting: View {
 
     private func ask(_ name: String) {
         guard let client = app.client else { return }
-        guard asked.insert(name).inserted else { return Outside.openComputerPermission(name) }
+        failed = false
         Task {
-            do { permissions = try await client.askForComputerPermission(name).permissions }
-            catch { failed = true }
+            do {
+                let result = try await client.askForComputerPermission(name).permissions
+                guard client === app.client else { return }
+                permissions = result
+                if !result.contains(where: { $0.name == name && $0.isGiven }) {
+                    Outside.openComputerPermission(name)
+                }
+            } catch {
+                failed = true
+            }
         }
     }
 

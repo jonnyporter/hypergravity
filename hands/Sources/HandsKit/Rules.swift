@@ -112,9 +112,46 @@ public enum Rules {
 
     // MARK: Passwords
 
-    static func isSecret(role: String, subrole: String, name: String) -> Bool {
+    static func isSecret(role: String, subrole: String, name: String, roleDescription: String = "") -> Bool {
         if subrole == kAXSecureTextFieldSubrole { return true }
+        if roleDescription.localizedCaseInsensitiveContains("secure") { return true }
         return [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) && isSecretName(name)
+    }
+
+    private static let secretToken = try! NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9_-])(?:(?:sk_live_|sk_test_|rk_live_|github_pat_|glpat-|whsec_|npm_|gh[opsu]_|xox[abepr]-)[A-Za-z0-9_-]{6,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}(?![0-9A-Z])|eyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,})|-----BEGIN [A-Z0-9 ]*PRIVATE KEY"#
+    )
+    private static let cardCandidate = try! NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9])\d(?:[ -]?\d){12,18}(?![A-Za-z0-9])"#
+    )
+
+    /// High-precision check for credential tokens, private keys, JWTs, and Luhn-valid payment card numbers.
+    public static func isSecretValue(_ text: String) -> Bool {
+        guard text.count >= 10 else { return false }
+        let range = NSRange(text.startIndex..., in: text)
+        if secretToken.firstMatch(in: text, range: range) != nil { return true }
+        return text.count >= 13 && hasCardNumber(text, range: range)
+    }
+
+    private static func hasCardNumber(_ text: String, range: NSRange) -> Bool {
+        for match in cardCandidate.matches(in: text, range: range) {
+            guard let swiftRange = Range(match.range, in: text) else { continue }
+            let slice = text[swiftRange]
+            let groups = slice.split { $0 == " " || $0 == "-" }
+            guard groups.count <= 5, groups.allSatisfy({ $0.count >= 3 }) else { continue }
+            let digits = slice.compactMap { $0.asciiValue.flatMap { (48...57).contains($0) ? Int($0 - 48) : nil } }
+            guard (13...19).contains(digits.count), !digits.allSatisfy({ $0 == 0 }) else { continue }
+            var sum = 0
+            var double = false
+            for digit in digits.reversed() {
+                var value = double ? digit * 2 : digit
+                if value > 9 { value -= 9 }
+                sum += value
+                double.toggle()
+            }
+            if sum.isMultiple(of: 10) { return true }
+        }
+        return false
     }
 
     /// Some fields show what is in them and are still about a secret, as when somebody asked to see the password.

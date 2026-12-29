@@ -87,6 +87,15 @@ struct SlingshotView: View {
         .accessibilityLabel(Copy.Slingshot.name)
     }
 
+    private var liveStatus: String? {
+        guard sling.approval == nil, sling.isWorking || !sling.action.isEmpty else { return nil }
+        if !sling.action.isEmpty { return sling.action }
+        if !sling.thinking.isEmpty { return sling.thinking }
+        // Avoid duplicating "Thinking…" when the header already shows it.
+        if status == Copy.Slingshot.thinking { return nil }
+        return Copy.Slingshot.thinking
+    }
+
     private var surface: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -104,12 +113,17 @@ struct SlingshotView: View {
             } else {
                 history
             }
-            if sling.approval == nil && !sling.action.isEmpty {
-                Text(verbatim: sling.action)
-                    .type(large ? .macBar : .macNote).foregroundStyle(HG.muted)
-                    .lineLimit(1).truncationMode(.middle)
-                    .padding(.bottom, 12).padding(.horizontal, 18)
-                    .accessibilityLabel(sling.action)
+            if let liveStatus {
+                HStack(spacing: 7) {
+                    SlingshotPulseDot(animate: !still && !reduceMotion)
+                    Text(verbatim: liveStatus)
+                        .type(large ? .macBar : .macNote).foregroundStyle(HG.muted)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                .padding(.bottom, 12).padding(.horizontal, 18)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(liveStatus)
+                .accessibilityIdentifier("slingshot.status")
             }
             controls
         }
@@ -348,6 +362,25 @@ struct SlingshotView: View {
         .help(on ? Copy.Slingshot.mute : Copy.Slingshot.micOn)
         .accessibilityLabel(on ? Copy.Slingshot.mute : Copy.Slingshot.micOn)
         .accessibilityIdentifier("slingshot.mic")
+    }
+}
+
+private struct SlingshotPulseDot: View {
+    let animate: Bool
+    @State private var dim = false
+
+    var body: some View {
+        Circle()
+            .fill(HG.accentText)
+            .frame(width: 7, height: 7)
+            .opacity(animate && dim ? 0.3 : 1)
+            .accessibilityHidden(true)
+            .onAppear {
+                guard animate else { return }
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                    dim = true
+                }
+            }
     }
 }
 

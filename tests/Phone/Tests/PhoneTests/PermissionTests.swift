@@ -81,7 +81,7 @@ final class PermissionTests: XCTestCase {
         let source = SamplePermissions()
         source.report[.desktop] = true
         XCTAssertEqual(source.report.remoteMissing, [.documents, .downloads, .drives, .accessibility, .screen, .network, .login, .awake])
-        XCTAssertEqual(MacPermissionNote(report: source.report).summary, "Your Mac still needs Documents, Downloads and 6 more.")
+        XCTAssertEqual(MacPermissionNote(report: source.report).summary, "Your computer still needs Documents, Downloads and 6 more.")
     }
 
     func testClosingCancelsQueuedQuestions() async {

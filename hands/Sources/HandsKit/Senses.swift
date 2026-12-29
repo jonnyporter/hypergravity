@@ -23,10 +23,16 @@ protocol Senses: Sendable {
     var isSecureInput: Bool { get }
     /// The app in front.
     var front: pid_t? { get }
+    /// The app whose control currently holds keyboard focus (may differ from `front` when a non-activating panel is key).
+    var focusedApp: pid_t? { get }
     /// The windows on the screen, from the front to the back.
     var windows: [ScreenWindow] { get }
     /// The app that a click at this place of the screen reaches. `nil` when macOS doesn't say.
     func app(at point: CGPoint) -> pid_t?
+}
+
+extension Senses {
+    var focusedApp: pid_t? { front }
 }
 
 /// What the window server knows about a window. Its title and what is in it are never asked for.
@@ -68,6 +74,11 @@ struct RealSenses: Senses {
 
     var isSecureInput: Bool { IsSecureEventInputEnabled() }
     var front: pid_t? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+
+    var focusedApp: pid_t? {
+        guard let focused = Element(ref: AXUIElementCreateSystemWide()).element(kAXFocusedUIElementAttribute) else { return front }
+        return focused.element(kAXWindowAttribute)?.pid ?? focused.pid ?? front
+    }
 
     var windows: [ScreenWindow] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []

@@ -73,8 +73,8 @@ struct DeepLinkRouterTests {
         let pairURL = try #require(URL(string: "hypergravity://pair?mac=abc&invite=def&lan=http://192.168.1.2:8765"))
         #expect(DeepLinkRouter.route(for: pairURL) == .pair(pairURL))
 
-        let legacyPairURL = try #require(URL(string: "museremote://PAIR?mac=abc&invite=def"))
-        #expect(DeepLinkRouter.route(for: legacyPairURL) == .pair(legacyPairURL))
+        let upperPairURL = try #require(URL(string: "HYPERGRAVITY://PAIR?mac=abc&invite=def"))
+        #expect(DeepLinkRouter.route(for: upperPairURL) == .pair(upperPairURL))
 
         let sessionURL = try #require(URL(string: "hypergravity://session/550e8400-e29b-41d4-a716-446655440000"))
         #expect(DeepLinkRouter.route(for: sessionURL) == .session(id: "550e8400-e29b-41d4-a716-446655440000"))

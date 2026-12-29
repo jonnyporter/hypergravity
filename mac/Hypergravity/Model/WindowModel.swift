@@ -110,7 +110,9 @@ final class WindowModel {
             case .files: return AppCommand.files.keys
             case .env: return AppCommand.env.keys
             case .plan: return AppCommand.plan.keys
-            case .clash, .main, .request, .race, .workList, .agents: return nil
+            case .request: return AppCommand.request.keys
+            case .agents: return AppCommand.agents.keys
+            case .clash, .main, .race, .workList: return nil
             }
         }
 

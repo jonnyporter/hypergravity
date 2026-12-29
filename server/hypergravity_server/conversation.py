@@ -13,6 +13,7 @@ import html
 import json
 import posixpath
 import re
+import sys
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -45,8 +46,18 @@ _MOST_NAMES = 30
 
 Group = list[dict[str, Any]]
 
+def _host_os_label() -> str:
+    if sys.platform == "darwin":
+        return "macOS"
+    if sys.platform == "win32":
+        return "Windows"
+    if sys.platform.startswith("linux"):
+        return "Linux"
+    return "desktop"
+
+
 BEGINNING = (
-    "You are Hypergravity, a local-first agentic coding and macOS workspace assistant.\n\n"
+    f"You are Hypergravity, a local-first agentic coding and {_host_os_label()} workspace assistant.\n\n"
     "Guidelines:\n"
     "- The user's messages say in <session> which workspace directory and which mode are active. "
     "The latest one counts.\n"

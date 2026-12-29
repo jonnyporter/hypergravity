@@ -371,9 +371,13 @@ class Files:
             if os.path.islink(spot.full):
                 return _Deleted(place, spot, None, led_to=os.readlink(spot.full), version=version, inside=inside)
             is_folder = os.path.isdir(spot.full)
-            how = os.O_EVTONLY if is_folder else os.O_RDONLY
+            if os.name == "nt":
+                return _Deleted(place, spot, None, is_folder, version=version, inside=inside)
+            how = getattr(os, "O_EVTONLY", os.O_RDONLY) if is_folder else os.O_RDONLY
             try:
-                file = os.open(spot.full, how | os.O_NONBLOCK | os.O_NOFOLLOW)
+                file = os.open(
+                    spot.full, how | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+                )
                 return _Deleted(place, spot, file, is_folder, version=version, inside=inside)
             except OSError as exc:
                 raise Refused(403, words.FILE_NOT_ALLOWED) from exc

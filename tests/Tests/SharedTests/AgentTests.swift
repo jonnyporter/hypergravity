@@ -98,8 +98,8 @@ struct AgentInfoTests {
 struct GitWordsTests {
     @Test func saysWhatIsOnlyHere() throws {
         #expect(try git([:]).unpushedWords == nil)
-        #expect(try git(["unpushed": 1]).unpushedWords == "1 commit is only on your Mac.")
-        #expect(try git(["unpushed": 3]).unpushedWords == "3 commits are only on your Mac.")
+        #expect(try git(["unpushed": 1]).unpushedWords == "1 commit is only on your computer.")
+        #expect(try git(["unpushed": 3]).unpushedWords == "3 commits are only on your computer.")
         #expect(try git(["unpushed": 3, "remote": NSNull()]).unpushedWords == nil)
     }
 
@@ -202,7 +202,7 @@ struct AgentSetupTests {
         // The sentence is about a code that only the phone shows.
         #expect(waiting.signInWords(on: .phone) == "Type this code.")
         #expect(waiting.signInWords(on: .mac) == Copy.Agents.elsewhere(from: .mac))
-        #expect(Copy.Agents.elsewhere(from: .mac).contains("iPhone") && Copy.Agents.elsewhere(from: .phone).contains("Mac"))
+        #expect(Copy.Agents.elsewhere(from: .mac).contains("iPhone") && Copy.Agents.elsewhere(from: .phone).contains("computer"))
         // Why it failed is worth knowing on both.
         let failed = try agent(["state": "signed_out", "sign_in": ["state": "failed", "on": "phone", "line": "The code ran out."]])
         #expect(failed.signInWords(on: .mac) == "The code ran out.")

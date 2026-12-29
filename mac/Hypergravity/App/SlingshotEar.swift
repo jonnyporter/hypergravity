@@ -17,7 +17,8 @@ enum SlingshotPause: Equatable {
     }
 
     static func decide(
-        _ text: String, pause: TimeInterval, rms: Float, language: String, still: TimeInterval = 0, final: Bool = false
+        _ text: String, pause: TimeInterval, rms: Float, language: String,
+        still: TimeInterval = 0, final: Bool = false, wordsPause: TimeInterval? = nil
     ) -> Self {
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let phrase = words(raw)
@@ -29,7 +30,16 @@ enum SlingshotPause: Equatable {
             return final || still >= 0.5 || (pause >= 0.16 && rms < voice) ? .stop : .listening
         }
         let quiet = max(rms < voice ? pause : 0, still - 1.1)
-        guard quiet >= 0.7 else { return .listening }
+        let ready: Bool
+        if let wordsPause {
+            let voiceQuiet = rms < voice ? pause : 0
+            let settled = voiceQuiet >= 0.65 && wordsPause >= 0.25
+            let finalized = final && voiceQuiet >= 0.35
+            ready = settled || finalized || (still - 1.1) >= 0.7
+        } else {
+            ready = quiet >= 0.7
+        }
+        guard ready else { return .listening }
         if quiet >= 1.5 { return .send }
         let tail = String(phrase.split(separator: " ").last ?? "")
         let hanging = ["ja", "ko", "zh"].contains(language)
@@ -114,9 +124,12 @@ final class SlingshotEar {
     private let now: () -> TimeInterval
     private var language = "en"
     @ObservationIgnored private var phrase = LivePhrase()
-    @ObservationIgnored private var lastActivity = 0.0
+    @ObservationIgnored private var lastVoice = 0.0
     @ObservationIgnored private var lastWords = 0.0
     @ObservationIgnored private var lastBuffer = 0.0
+    @ObservationIgnored private var lastRms: Float = 0
+    @ObservationIgnored private var hasVoice = false
+    @ObservationIgnored private var isFinal = false
     @ObservationIgnored private var started = 0.0
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var listening: Task<Void, Never>?
@@ -167,6 +180,9 @@ final class SlingshotEar {
         isListening = false
         phrase = LivePhrase()
         partial = ""
+        hasVoice = false
+        isFinal = false
+        lastRms = 0
     }
 
     private func listen(after delay: Duration = .zero, retry: Int = 0) {
@@ -236,7 +252,7 @@ final class SlingshotEar {
             restart(keepWords: input.error == nil)
         } else if time - lastBuffer > 3 {
             restart()
-        } else if !SpeechInput.prefersSpeechAnalyzer, partial.isEmpty, time - started > 45, time - lastActivity > 2 {
+        } else if !SpeechInput.prefersSpeechAnalyzer, partial.isEmpty, time - started > 45, time - max(lastVoice, lastWords) > 2 {
             restart()
         }
     }
@@ -245,11 +261,15 @@ final class SlingshotEar {
         guard isOn else { return }
         let previous = phrase
         let words = partial
+        let wasFinal = isFinal
+        let hadVoice = hasVoice
         reset()
         if keepWords {
             phrase = previous
             phrase.newRequest()
             partial = words
+            isFinal = wasFinal
+            hasVoice = hadVoice
         }
         input.cancelListening()
         listen(after: .milliseconds(150))
@@ -261,52 +281,84 @@ final class SlingshotEar {
         if phrase.overflow {
             error = .messageTooLarge
             partial = ""
-            lastActivity = now()
-            lastWords = lastActivity
+            let current = now()
+            lastVoice = current
+            lastWords = current
             return
         }
         let decision = SlingshotPause.decide(words, pause: 0, rms: 0, language: language, final: final)
         if decision == .ignore || (decision != .stop && isEcho(words)) {
             partial = ""
+            isFinal = false
             if final { phrase.take(language: language) }
             return
         }
+        let first = partial.isEmpty
+        let current = now()
+        if first, current - lastVoice > 1.5 {
+            hasVoice = false
+        }
         if SlingshotPause.words(words) != SlingshotPause.words(partial) {
-            lastActivity = now()
-            lastWords = lastActivity
+            lastWords = current
             talks()
         }
-        let first = partial.isEmpty
         partial = words
-        if decision == .stop { finish(.stop) }
-        else if first { began() }
+        isFinal = final
+        if decision == .stop {
+            finish(.stop)
+            return
+        }
+        if first { began() }
+        if final, hasVoice, lastRms < SlingshotPause.voice {
+            let voicePause = current - lastVoice
+            let wordsPause = current - lastWords
+            if SlingshotPause.decide(
+                words, pause: voicePause, rms: lastRms, language: language,
+                still: wordsPause, final: true, wordsPause: wordsPause
+            ) == .send {
+                finish(.send)
+            }
+        }
     }
 
     private func level(_ rms: Float) {
         lastBuffer = now()
+        lastRms = rms
         // A sound alone never silences the reading: it can be the reading itself, a fan or the keyboard.
-        if rms >= SlingshotPause.voice { lastActivity = lastBuffer }
-        let pause = lastBuffer - lastActivity
-        if phrase.overflow, max(pause, lastBuffer - lastWords - 1.1) >= 1.5 { return restart() }
+        if rms >= SlingshotPause.voice {
+            lastVoice = lastBuffer
+            hasVoice = true
+        }
+        let activity = hasVoice ? max(lastVoice, lastWords) : lastWords
+        if phrase.overflow, max(lastBuffer - activity, lastBuffer - lastWords - 1.1) >= 1.5 { return restart() }
         guard !partial.isEmpty else { return }
-        let still = lastBuffer - lastWords
-        let decision = SlingshotPause.decide(partial, pause: pause, rms: rms, language: language, still: still)
+        let wordsPause = lastBuffer - lastWords
+        let voicePause = hasVoice ? (lastBuffer - lastVoice) : wordsPause
+        let decision = SlingshotPause.decide(
+            partial, pause: voicePause, rms: rms, language: language,
+            still: wordsPause, final: isFinal, wordsPause: wordsPause
+        )
         if decision == .send || decision == .stop { finish(decision) }
     }
 
     /// Last detected activity, before the pause that triggered Send.
-    var speechEnd: TimeInterval { Date().timeIntervalSince1970 - max(0, now() - lastActivity) }
+    var speechEnd: TimeInterval {
+        let last = hasVoice ? lastVoice : lastWords
+        return Date().timeIntervalSince1970 - max(0, now() - last)
+    }
 
     private func finish(_ decision: SlingshotPause) {
         let words = partial
         phrase.take(language: language)
         partial = ""
+        isFinal = false
         finishing?.cancel()
         finishing = Task { [input] in
             if !Task.isCancelled { await input.finishSegment() }
         }
         if decision == .stop { stopped() }
         else { sent(words) }
+        hasVoice = false
     }
 
     deinit {

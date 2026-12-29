@@ -146,7 +146,7 @@ Nothing is started, sent, removed, allowed, denied, or merged by a widget tap or
 - **Freshness limits**: `notifications.py:682-683` suppresses alerts while `is_mac_active()` is true, and sends no pushes for `working` transitions, limit changes, or `PUT /api/widgets/{slot}`. Thus `widgets[]` and `limits` update on app open, intent run, or alert pushes carrying `limits`. After 15 min without news, widgets show neutral `As of 2:14 PM` (never claiming the Mac is unreachable without a failed fetch). iOS budgets roughly 40 to 70 reloads/day (timeline entries every 15 min active, 30 to 60 min idle, plus the 15 min age entry).
 
 ### Exact `hypergravity://` link grammar (single reader owned by `g8-1b`)
-- `hypergravity://pair?...` (and `museremote://pair?...`): existing pairing flow (unchanged).
+- `hypergravity://pair?...`: existing pairing flow (unchanged).
 - `hypergravity://project?path=<pct-encoded>`: project page (`p2-5`).
 - `hypergravity://session` or `hypergravity://session/{id}`: session (or list if empty).
 - `hypergravity://session/{id}?message={msg_id}`: session scrolled to `msg_id`.

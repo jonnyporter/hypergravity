@@ -170,7 +170,7 @@ def but_clashes(passed: Line, title: str) -> Line:
 # It worked right on main. Everything is committed, but the commits are not on the server (GitHub)
 # yet. The button is "Push".
 def only_on_this_mac(commits: int) -> Line:
-    return _i.t("only_on_this_mac.2", "{count} {value} only on your Mac", count=count(commits, 'commit'), value=_i.tn("only_on_this_mac", commits, {"one": "is", "other": "are"}))
+    return _i.t("only_on_this_mac.2", "{count} {value} only on your computer", count=count(commits, 'commit'), value=_i.tn("only_on_this_mac", commits, {"one": "is", "other": "are"}))
 
 
 # The work is finished: it was merged, and every line it added was found in main. `lines` can be 0
@@ -361,7 +361,7 @@ def too_many_turns(turns: str) -> Line:
 CUT_OFF: Line = _i.Word("CUT_OFF", "Answer cut off, too long")
 
 # Hypergravity was closed, or the Mac was turned off, while it was working.
-INTERRUPTED: Line = _i.Word("INTERRUPTED", "Cut off when Hypergravity closed on your Mac")
+INTERRUPTED: Line = _i.Word("INTERRUPTED", "Cut off when Hypergravity closed on your computer")
 
 # It ended without saying or changing anything.
 WITHOUT_ANSWER: Line = _i.Word("WITHOUT_ANSWER", "Stopped without an answer")
@@ -1067,7 +1067,7 @@ OTHER_TAKES_IT_IN: Note = _i.Word("OTHER_TAKES_IT_IN", "Leaves a clash for the o
 
 # Its program is not on this Mac. The button opens the page of the maker, where one gets it.
 def not_on_this_mac(name: str) -> Sentence:
-    return _i.t("not_on_this_mac", "{name} isn’t installed on your Mac.", name=name)
+    return _i.t("not_on_this_mac", "{name} isn’t installed on your computer.", name=name)
 
 
 # Its program is there, but nobody is signed in to it. The button "Sign in" stands next to it.
@@ -1078,7 +1078,7 @@ def not_signed_in(name: str, typed: str) -> Sentence:
 # The same for one that a person can only sign in to on the Mac (Antigravity). The iPhone shows this
 # too, and has no button there.
 def not_signed_in_mac_only(name: str, typed: str) -> Sentence:
-    return _i.t("not_signed_in_mac_only", "{name} isn’t signed in. Sign in on your Mac, or run `{typed}` in Terminal.", name=name, typed=typed)
+    return _i.t("not_signed_in_mac_only", "{name} isn’t signed in. Sign in on your computer, or run `{typed}` in Terminal.", name=name, typed=typed)
 
 
 # The same. The program is part of an app of the maker (`app`, such as ChatGPT), and whoever signs in
@@ -1101,7 +1101,7 @@ def too_old(name: str, version: str, typed: str) -> Sentence:
 # The same. The program is part of an app of the maker, so a newer app is needed. The button opens
 # the page where one gets it.
 def too_old_app(app: str) -> Sentence:
-    return _i.t("too_old_app", "The {app} app on your Mac is too old for Hypergravity. Update to the latest version.", app=app)
+    return _i.t("too_old_app", "The {app} app on your computer is too old for Hypergravity. Update to the latest version.", app=app)
 
 
 # The program is there but does not start. `cause` is what it said last, without a period. It can be
@@ -1209,7 +1209,7 @@ def not_a_page_of(maker: str) -> Sentence:
 # that on, or sign in on the Mac, where no code is needed.
 NO_CODES_ALLOWED: Sentence = (
     _i.Word("NO_CODES_ALLOWED", "Your ChatGPT account doesn’t allow device code sign-in yet. "
-    "Turn it on in ChatGPT security settings, or sign in on your Mac.")
+    "Turn it on in ChatGPT security settings, or sign in on your computer.")
 )
 
 # Google wants a plan that contains Antigravity.
@@ -1218,7 +1218,7 @@ NEEDS_A_PLAN: Sentence = _i.Word("NEEDS_A_PLAN", "This Google account doesn’t 
 
 # Someone asked for a code, but this agent can only be signed in to with a page on the Mac.
 def only_on_the_mac(name: str) -> Sentence:
-    return _i.t("only_on_the_mac", "Sign in to {name} on your Mac.", name=name)
+    return _i.t("only_on_the_mac", "Sign in to {name} on your computer.", name=name)
 
 
 # Someone pressed "Sign in" on a screen that was not up to date. Nothing was done.
@@ -1567,10 +1567,10 @@ ENGINE_SAYS: dict[str, Sentence] = {
 # A person has a file open, or makes, renames or deletes one. Each of these is the answer when that was not
 # done, and stands on the page of the file. Nothing was written then, and what they typed is still there.
 
-PATH_TROUBLE: Sentence = _i.Word("PATH_TROUBLE", "The Mac couldn’t access the file or folder.")  # words: draft
-PATH_GONE: Sentence = _i.Word("PATH_GONE", "The Mac couldn’t find the file, folder or program.")  # words: draft
-DRIVE_UNAVAILABLE: Sentence = _i.Word("DRIVE_UNAVAILABLE", "The Mac lost access to the drive. Check its connection.")  # words: draft
-PATH_DENIED: Sentence = _i.Word("PATH_DENIED", "The Mac denied access to the file or folder.")  # words: draft
+PATH_TROUBLE: Sentence = _i.Word("PATH_TROUBLE", "The computer couldn’t access the file or folder.")  # words: draft
+PATH_GONE: Sentence = _i.Word("PATH_GONE", "The computer couldn’t find the file, folder or program.")  # words: draft
+DRIVE_UNAVAILABLE: Sentence = _i.Word("DRIVE_UNAVAILABLE", "The computer lost access to the drive. Check its connection.")  # words: draft
+PATH_DENIED: Sentence = _i.Word("PATH_DENIED", "The computer denied access to the file or folder.")  # words: draft
 
 # There is no such file. Somebody has deleted or renamed it, or the name leads nowhere.
 # words: draft
@@ -1602,7 +1602,7 @@ def given_gone(name: str) -> Sentence:
 # The only limit there is. {size} and {room} are such as "3.4 GB".
 def given_no_room(name: str, size: int, room: int) -> Sentence:
     return _i.t(
-        "given_no_room", "{name} is {size}, and your Mac has {room} of free disk space. Free up disk space and try again.",  # words: draft
+        "given_no_room", "{name} is {size}, and your computer has {room} of free disk space. Free up disk space and try again.",  # words: draft
         name=name, size=file_size(size), room=file_size(room),
     )
 
@@ -1644,7 +1644,7 @@ SOMEBODY_ELSE_WRITES: Sentence = _i.Word("SOMEBODY_ELSE_WRITES", "Not saved, ano
 
 # The iPhone asked for a file with keys or sent one, on a way that others in the same network could listen to.
 # words: draft
-KEYS_NEED_A_SAFE_WAY: Sentence = _i.Word("KEYS_NEED_A_SAFE_WAY", "Keys are only shown or changed on your Mac, or over an encrypted connection.")
+KEYS_NEED_A_SAFE_WAY: Sentence = _i.Word("KEYS_NEED_A_SAFE_WAY", "Keys are only shown or changed on your computer, or over an encrypted connection.")
 
 # The iPhone asked for a file outside of all projects. Also when somebody looks for files there.
 # words: draft
@@ -1765,11 +1765,11 @@ BAD_FILE_PATH: Sentence = _i.Word("BAD_FILE_PATH", "This path isn’t valid in t
 
 # No ready agent is available to run a second-agent review.
 # words: draft
-NO_REVIEW_AGENT: Sentence = _i.Word("NO_REVIEW_AGENT", "No agent ready on this Mac to review these changes.")
+NO_REVIEW_AGENT: Sentence = _i.Word("NO_REVIEW_AGENT", "No agent ready on this computer to review these changes.")
 
 # No local model is available when reviewing locally.
 # words: draft
-NO_LOCAL_MODEL: Sentence = _i.Word("NO_LOCAL_MODEL", "No model on this Mac is ready to review these changes.")
+NO_LOCAL_MODEL: Sentence = _i.Word("NO_LOCAL_MODEL", "No model on this computer is ready to review these changes.")
 
 # The session has no non-secret changes for a reviewer to inspect.
 # words: draft
@@ -1805,7 +1805,7 @@ ASKED_UNREADABLE: Sentence = _i.Word("ASKED_UNREADABLE", "Couldn’t read the ch
 
 # A custom endpoint address does not use https:// and is not on this Mac.
 # words: draft
-ENDPOINT_NEEDS_HTTPS: Sentence = _i.Word("ENDPOINT_NEEDS_HTTPS", "Endpoint address must use https:// unless it’s on this Mac.")
+ENDPOINT_NEEDS_HTTPS: Sentence = _i.Word("ENDPOINT_NEEDS_HTTPS", "Endpoint address must use https:// unless it’s on this computer.")
 
 # A custom endpoint address is missing, malformed, or contains unsafe characters.
 # words: draft
@@ -1845,7 +1845,7 @@ ENDPOINT_NOT_READY: Sentence = _i.Word("ENDPOINT_NOT_READY", "Custom endpoints a
 
 # A custom endpoint record is missing its protocol or address.
 # words: draft
-ENDPOINT_NOT_CONFIGURED: Sentence = _i.Word("ENDPOINT_NOT_CONFIGURED", "This endpoint isn’t set up completely. Check its settings on your Mac.")
+ENDPOINT_NOT_CONFIGURED: Sentence = _i.Word("ENDPOINT_NOT_CONFIGURED", "This endpoint isn’t set up completely. Check its settings on your computer.")
 
 # A custom endpoint session has no model configured.
 # words: draft
@@ -1924,7 +1924,7 @@ ACP_NO_RELATIVE_COMMAND: Sentence = _i.Word("ACP_NO_RELATIVE_COMMAND", "Use the 
 
 # Someone gave a custom ACP path that is missing or not executable.
 # words: draft
-ACP_NOT_EXECUTABLE: Sentence = _i.Word("ACP_NOT_EXECUTABLE", "That command isn’t an executable file on your Mac.")
+ACP_NOT_EXECUTABLE: Sentence = _i.Word("ACP_NOT_EXECUTABLE", "That command isn’t an executable file on your computer.")
 
 # Someone gave an ACP argument that is too long or contains a null byte.
 # words: draft
@@ -1976,7 +1976,7 @@ ENDPOINT_NOT_FOUND: Sentence = _i.Word("ENDPOINT_NOT_FOUND", "Endpoint not found
 
 # Keychain could not be opened on this Mac.
 # words: draft
-KEYCHAIN_UNAVAILABLE: Sentence = _i.Word("KEYCHAIN_UNAVAILABLE", "Couldn’t access your Mac’s Keychain.")
+KEYCHAIN_UNAVAILABLE: Sentence = _i.Word("KEYCHAIN_UNAVAILABLE", "Couldn’t access your computer’s Keychain.")
 
 # Reasons shown when testing a custom endpoint fails.
 # words: draft
@@ -2144,7 +2144,7 @@ def host_not_signed_in(name: str, typed: str) -> Sentence:
 
 # words: draft
 def host_not_installed(name: str, cli: str) -> Sentence:
-    return _i.t("host_not_installed", "{name} CLI `{cli}` isn’t installed on your Mac.", name=name, cli=cli)
+    return _i.t("host_not_installed", "{name} CLI `{cli}` isn’t installed on your computer.", name=name, cli=cli)
 
 
 # words: draft
@@ -2467,7 +2467,7 @@ RESET_CARE_NOTE: Sentence = _i.Word("RESET_CARE_NOTE", "Commands and sends follo
 
 # Shown when a web tool is called while web access is disabled.
 # words: draft
-WEB_DISABLED: Sentence = _i.Word("WEB_DISABLED", "Web access is turned off. Turn it on under This Mac, Tools.")
+WEB_DISABLED: Sentence = _i.Word("WEB_DISABLED", "Web access is turned off. Turn it on under This computer, Tools.")
 
 # Shown when a web tool is blocked in Ask or Plan mode.
 # words: draft
@@ -2475,7 +2475,7 @@ WEB_READ_ONLY: Sentence = _i.Word("WEB_READ_ONLY", "Web access isn’t allowed i
 
 # Shown when connected to an older Mac helper without Tools routes.
 # words: draft
-UPDATE_FOR_TOOLS: Sentence = _i.Word("UPDATE_FOR_TOOLS", "Update Hypergravity on your Mac to manage web access, MCP servers, and skills.")
+UPDATE_FOR_TOOLS: Sentence = _i.Word("UPDATE_FOR_TOOLS", "Update Hypergravity on your computer to manage web access, MCP servers, and skills.")
 
 
 # Error line when one MCP server fails to start while others remain usable.
@@ -2545,20 +2545,20 @@ NIGHT_DISK_UNREADABLE: Sentence = _i.Word("NIGHT_DISK_UNREADABLE", "Can’t chec
 NIGHT_POWER_UNKNOWN: Sentence = _i.Word("NIGHT_POWER_UNKNOWN", "Can’t confirm AC power, running 1 task at a time.")
 
 # words: draft
-NIGHT_THERMAL_CRITICAL: Sentence = _i.Word("NIGHT_THERMAL_CRITICAL", "Mac too warm, waiting to cool down.")
+NIGHT_THERMAL_CRITICAL: Sentence = _i.Word("NIGHT_THERMAL_CRITICAL", "Computer too warm, waiting to cool down.")
 
 # words: draft
-NIGHT_THERMAL_SERIOUS: Sentence = _i.Word("NIGHT_THERMAL_SERIOUS", "Mac is warm, running 1 task at a time.")
+NIGHT_THERMAL_SERIOUS: Sentence = _i.Word("NIGHT_THERMAL_SERIOUS", "Computer is warm, running 1 task at a time.")
 
 # words: draft
-NIGHT_THERMAL_UNKNOWN: Sentence = _i.Word("NIGHT_THERMAL_UNKNOWN", "Can’t read Mac heat level, running 1 task at a time.")
+NIGHT_THERMAL_UNKNOWN: Sentence = _i.Word("NIGHT_THERMAL_UNKNOWN", "Can’t read computer heat level, running 1 task at a time.")
 
 # words: draft
 NIGHT_LOW_MEMORY: Sentence = _i.Word("NIGHT_LOW_MEMORY", "Low memory, waiting to start the next task.")
 
 # words: draft
 NIGHT_LOW_MEMORY_LOCAL_PAUSED: Sentence = (
-    _i.Word("NIGHT_LOW_MEMORY_LOCAL_PAUSED", "Low memory, pausing models on this Mac and running 1 task at a time.")
+    _i.Word("NIGHT_LOW_MEMORY_LOCAL_PAUSED", "Low memory, pausing models on this computer and running 1 task at a time.")
 )
 
 # words: draft
@@ -2568,16 +2568,16 @@ NIGHT_MEMORY_TIGHT: Sentence = _i.Word("NIGHT_MEMORY_TIGHT", "Low memory, runnin
 NIGHT_MEMORY_UNKNOWN: Sentence = _i.Word("NIGHT_MEMORY_UNKNOWN", "Can’t read memory usage, running 1 task at a time.")
 
 # words: draft
-NIGHT_MAC_IN_USE: Sentence = _i.Word("NIGHT_MAC_IN_USE", "Mac is in use, waiting until idle.")
+NIGHT_MAC_IN_USE: Sentence = _i.Word("NIGHT_MAC_IN_USE", "Computer is in use, waiting until idle.")
 
 # words: draft
-NIGHT_MAC_IN_USE_ONE: Sentence = _i.Word("NIGHT_MAC_IN_USE_ONE", "Mac is in use, running 1 task at a time.")
+NIGHT_MAC_IN_USE_ONE: Sentence = _i.Word("NIGHT_MAC_IN_USE_ONE", "Computer is in use, running 1 task at a time.")
 
 # words: draft
-NIGHT_IDLE_UNREADABLE: Sentence = _i.Word("NIGHT_IDLE_UNREADABLE", "Can’t check Mac activity, waiting until idle.")
+NIGHT_IDLE_UNREADABLE: Sentence = _i.Word("NIGHT_IDLE_UNREADABLE", "Can’t check computer activity, waiting until idle.")
 
 # words: draft
-NIGHT_IDLE_UNKNOWN: Sentence = _i.Word("NIGHT_IDLE_UNKNOWN", "Can’t check Mac activity, running 1 task at a time.")
+NIGHT_IDLE_UNKNOWN: Sentence = _i.Word("NIGHT_IDLE_UNKNOWN", "Can’t check computer activity, running 1 task at a time.")
 
 # words: draft
 NIGHT_ACTIVITY_IN_USE: Part = _i.Word("NIGHT_ACTIVITY_IN_USE", "in use")
@@ -2615,8 +2615,8 @@ def night_disk_low(free_gb: float, floor_gb: float) -> Sentence:
 # words: draft
 def night_on_battery(percent: int | None) -> Sentence:
     if percent is None:
-        return _i.t("night_on_battery", "Mac unplugged, running on battery.")
-    return _i.t("night_on_battery.2", "Mac unplugged, battery at {percent}%.", percent=percent)
+        return _i.t("night_on_battery", "Computer unplugged, running on battery.")
+    return _i.t("night_on_battery.2", "Computer unplugged, battery at {percent}%.", percent=percent)
 
 
 # words: draft
@@ -2668,7 +2668,7 @@ NIGHT_NOT_TOUCHED: tuple[str, ...] = (
 )
 
 # words: draft
-NIGHT_FIT_FREE: Part = _i.Word("NIGHT_FIT_FREE", "Free on this Mac")
+NIGHT_FIT_FREE: Part = _i.Word("NIGHT_FIT_FREE", "Free on this computer")
 
 # words: draft
 NIGHT_FIT_UNKNOWN: Part = _i.Word("NIGHT_FIT_UNKNOWN", "Fits, limit unknown")
@@ -2811,7 +2811,7 @@ def night_task_stopped(
     if outcome == "stopped":
         return _i.t("night_task_stopped.5", "Stopped before finishing.")
     if outcome == "interrupted":
-        return _i.t("night_task_stopped.6", "Cut off when Hypergravity closed on your Mac.")
+        return _i.t("night_task_stopped.6", "Cut off when Hypergravity closed on your computer.")
     if outcome == "empty":
         return _i.t("night_task_stopped.7", "Stopped without an answer.")
     if cleaned:
@@ -2909,7 +2909,7 @@ GROUP_PART_LAND_BLOCKED: Sentence = _i.Word("GROUP_PART_LAND_BLOCKED", "Merge th
 
 # Tried to start a split plan using a local model while no local engine is running.
 # words: draft
-GROUP_NO_LOCAL_ENGINE: Sentence = _i.Word("GROUP_NO_LOCAL_ENGINE", "The model runner on this Mac isn’t running.")
+GROUP_NO_LOCAL_ENGINE: Sentence = _i.Word("GROUP_NO_LOCAL_ENGINE", "The model runner on this computer isn’t running.")
 
 # Tried to save or start a split plan with a secret in a part ID or target branch name.
 # words: draft
@@ -2984,7 +2984,7 @@ DOC_UNREADABLE: Sentence = _i.Word("DOC_UNREADABLE", "Couldn’t open this file.
 
 # An archive uses a format that Hypergravity does not list, such as .7z or .rar.
 # words: draft
-ARCHIVE_UNSUPPORTED: Sentence = _i.Word("ARCHIVE_UNSUPPORTED", "Can’t read this archive format. Open it on your Mac.")
+ARCHIVE_UNSUPPORTED: Sentence = _i.Word("ARCHIVE_UNSUPPORTED", "Can’t read this archive format. Open it on your computer.")
 
 # An archive could not be parsed because it is damaged or uses an unsupported method.
 # words: draft
@@ -3160,7 +3160,7 @@ def simulator_already_booted(name: str) -> Sentence:
 
 # No iOS simulator or simctl tool is available on this Mac.
 # words: draft
-NO_SIMULATOR: Sentence = _i.Word("NO_SIMULATOR", "No iOS simulator is available on this Mac.")
+NO_SIMULATOR: Sentence = _i.Word("NO_SIMULATOR", "No iOS simulator is available on this computer.")
 
 # Accessibility permission is missing when dispatching simulator taps or typing.
 # words: draft
@@ -3239,7 +3239,7 @@ def signed_in_look(origin: str | None = None) -> Line:
 
 # Error when browser tools are called with no Mac Preview view attached.
 # words: draft
-OPEN_MAC_VIEW: Sentence = _i.Word("OPEN_MAC_VIEW", "Open Preview on your Mac to use the browser.")
+OPEN_MAC_VIEW: Sentence = _i.Word("OPEN_MAC_VIEW", "Open Preview on your computer to use the browser.")
 
 # Error when an attached Mac Preview view does not answer a browser_command in time.
 # words: draft
@@ -3255,7 +3255,7 @@ PREVIEW_READ_ONLY: Sentence = _i.Word("PREVIEW_READ_ONLY", "This browser action 
 
 # Shown when a paired phone tries to fetch a proof captured while signed in.
 # words: draft
-PROOF_MAC_ONLY: Sentence = _i.Word("PROOF_MAC_ONLY", "Captured while signed in. View it on your Mac.")
+PROOF_MAC_ONLY: Sentence = _i.Word("PROOF_MAC_ONLY", "Captured while signed in. View it on your computer.")
 
 # Error when an external browser_look is attempted in Ask or Plan mode.
 # words: draft
@@ -3286,14 +3286,14 @@ TYPES_IN_SIMULATOR: Line = _i.Word("TYPES_IN_SIMULATOR", "Typing in simulator")
 
 # A paired device tried an action beyond its allowed rights.
 # words: draft
-INSUFFICIENT_RIGHTS: Sentence = _i.Word("INSUFFICIENT_RIGHTS", "This device doesn’t have permission for that. Change rights on your Mac.")
+INSUFFICIENT_RIGHTS: Sentence = _i.Word("INSUFFICIENT_RIGHTS", "This device doesn’t have permission for that. Change rights on your computer.")
 
 # A guest tried an action outside its shared session.
 # words: draft
 GUEST_NO_ACCESS: Sentence = _i.Word("GUEST_NO_ACCESS", "Guest links only allow viewing and suggesting in that session.")
 
 # An action is only available directly on the Mac running Hypergravity.
-MAC_ONLY: Sentence = _i.Word("MAC_ONLY", "This can only be done on your Mac.")
+MAC_ONLY: Sentence = _i.Word("MAC_ONLY", "This can only be done on your computer.")
 
 
 # -------------------------------------------------------- several repositories
@@ -3804,7 +3804,7 @@ DECISION_MUST_READ_QUESTION_MISSING: Sentence = _i.Word("DECISION_MUST_READ_QUES
 DECISION_SANDBOX_NOTE: Sentence = _i.Word("DECISION_SANDBOX_NOTE", "Can only write inside this folder and build caches.")
 
 # words: draft
-DECISION_UNSANDBOXED_NOTE: Sentence = _i.Word("DECISION_UNSANDBOXED_NOTE", "Can write anywhere on your Mac.")
+DECISION_UNSANDBOXED_NOTE: Sentence = _i.Word("DECISION_UNSANDBOXED_NOTE", "Can write anywhere on your computer.")
 
 
 # ------------------------------------------------------------- glance
@@ -3926,7 +3926,7 @@ def key_clash(command: str, context: str) -> Sentence:
 
 # Only a paired iPhone may import phone-only sessions.
 # words: draft
-PHONE_IMPORT_ONLY: Sentence = _i.Word("PHONE_IMPORT_ONLY", "Only a paired iPhone can copy sessions to your Mac.")
+PHONE_IMPORT_ONLY: Sentence = _i.Word("PHONE_IMPORT_ONLY", "Only a paired iPhone can copy sessions to your computer.")
 
 # Tried to send a message to an imported iPhone session before switching agents.
 # words: draft
@@ -3937,7 +3937,7 @@ PHONE_SESSION_READ_ONLY: Sentence = _i.Word("PHONE_SESSION_READ_ONLY", "Copied f
 
 # Creating or rotating a web message secret when Keychain cannot provide the encryption key.
 # words: draft
-RULE_KEY_UNAVAILABLE: Sentence = _i.Word("RULE_KEY_UNAVAILABLE", "Couldn’t access your Mac’s Keychain to save the web message secret.")
+RULE_KEY_UNAVAILABLE: Sentence = _i.Word("RULE_KEY_UNAVAILABLE", "Couldn’t access your computer’s Keychain to save the web message secret.")
 
 # Saving a rule file or instruction file whose contents moved since it was reviewed.
 # words: draft
@@ -4011,7 +4011,7 @@ RULE_DECISION_CONFLICT: Sentence = _i.Word("RULE_DECISION_CONFLICT", "This step 
 
 # Shown when macOS Seatbelt cannot sandbox a rule command.
 # words: draft
-RULE_SANDBOX_UNAVAILABLE: Sentence = _i.Word("RULE_SANDBOX_UNAVAILABLE", "Command didn’t run because this Mac can’t restrict rule commands.")
+RULE_SANDBOX_UNAVAILABLE: Sentence = _i.Word("RULE_SANDBOX_UNAVAILABLE", "Command didn’t run because this computer can’t restrict rule commands.")
 
 
 # Shown when a rule stops after a configured consecutive failure count.
@@ -4065,11 +4065,11 @@ RULE_SECRET_FOUND: Sentence = _i.Word("RULE_SECRET_FOUND", "Remove secret values
 
 # Shown when a phone tries to enable or run an unapproved rule.
 # words: draft
-RULE_APPROVE_ON_MAC: Sentence = _i.Word("RULE_APPROVE_ON_MAC", "Review and turn on this rule on your Mac.")
+RULE_APPROVE_ON_MAC: Sentence = _i.Word("RULE_APPROVE_ON_MAC", "Review and turn on this rule on your computer.")
 
 # Shown when a phone tries to create or rotate a web message secret.
 # words: draft
-RULE_MAC_ONLY_HOOK: Sentence = _i.Word("RULE_MAC_ONLY_HOOK", "Create or rotate web message secrets on your Mac.")
+RULE_MAC_ONLY_HOOK: Sentence = _i.Word("RULE_MAC_ONLY_HOOK", "Create or rotate web message secrets on your computer.")
 
 # Shown when a web message rule is saved while no relay hook endpoint is connected.
 # words: draft
@@ -4136,7 +4136,7 @@ WEEK_REWORK: Part = _i.Word("WEEK_REWORK", "Rework by agent")
 WEEK_SPENT: Part = _i.Word("WEEK_SPENT", "Spent")
 
 # words: draft
-WEEK_LOCAL_AGENT: Part = _i.Word("WEEK_LOCAL_AGENT", "This Mac")
+WEEK_LOCAL_AGENT: Part = _i.Word("WEEK_LOCAL_AGENT", "This computer")
 
 
 # words: draft
@@ -4264,7 +4264,7 @@ def week_item_spend(read_label: str | None, cost_label: str | None) -> Note:
 
 # Label for the computer running this helper.
 # words: draft
-THIS_MAC: Part = _i.Word("THIS_MAC", "This Mac")
+THIS_MAC: Part = _i.Word("THIS_MAC", "This computer")
 
 # A requested place ID does not exist.
 # words: draft
@@ -4272,7 +4272,7 @@ PLACE_NOT_FOUND: Sentence = _i.Word("PLACE_NOT_FOUND", "That computer wasn’t f
 
 # Tried to remove this Mac from Places.
 # words: draft
-CANNOT_FORGET_THIS_MAC: Sentence = _i.Word("CANNOT_FORGET_THIS_MAC", "This Mac can’t be removed from Places.")
+CANNOT_FORGET_THIS_MAC: Sentence = _i.Word("CANNOT_FORGET_THIS_MAC", "This computer can’t be removed from Places.")
 
 # An action that requires an SSH computer was called on another kind.
 # words: draft
@@ -4324,7 +4324,7 @@ def tunnel_unreachable(port: int, place_name: str | None = None) -> Sentence:
 
 # Keychain key is unavailable when creating a guest link.
 # words: draft
-GUEST_KEYCHAIN_UNAVAILABLE: Sentence = _i.Word("GUEST_KEYCHAIN_UNAVAILABLE", "Couldn’t access your Mac’s Keychain to create a guest link.")
+GUEST_KEYCHAIN_UNAVAILABLE: Sentence = _i.Word("GUEST_KEYCHAIN_UNAVAILABLE", "Couldn’t access your computer’s Keychain to create a guest link.")
 
 # Relay is turned off when creating a guest link.
 # words: draft
@@ -4499,12 +4499,12 @@ MULTI_LINK_FAILED = _i.Word("MULTI_LINK_FAILED", "Opened, couldn’t link the ot
 
 def disk_full(free: int | None) -> str:
     if free is None:
-        return _i.t("disk_full", "Free up disk space on your Mac to keep working.")  # words: draft
-    return _i.t("disk_full.2", "Your Mac has {megabytes} MB of free disk space and needs more to keep working.",  # words: draft
+        return _i.t("disk_full", "Free up disk space on your computer to keep working.")  # words: draft
+    return _i.t("disk_full.2", "Your computer has {megabytes} MB of free disk space and needs more to keep working.",  # words: draft
                 megabytes=_i.number(free // 1_000_000))
 
 
-DISK_PAUSED = _i.Word("DISK_PAUSED", "Stopped because your Mac ran out of disk space")  # words: draft
+DISK_PAUSED = _i.Word("DISK_PAUSED", "Stopped because your computer ran out of disk space")  # words: draft
 
 
 def joined_clash(path: str, start: int, ours: int, theirs: int, sha: str, undone: bool) -> str:
@@ -4517,11 +4517,11 @@ def joined_clash(path: str, start: int, ours: int, theirs: int, sha: str, undone
 
 
 SURE_MODE = _i.Word("SURE_MODE", "Commands and sends will follow your session mode again.")  # words: draft
-CLAUDE_UNVERIFIED = _i.Word("CLAUDE_UNVERIFIED", "Your Mac couldn’t verify Claude Code’s signature. Try updating the Claude app.")  # words: draft
+CLAUDE_UNVERIFIED = _i.Word("CLAUDE_UNVERIFIED", "Your computer couldn’t verify Claude Code’s signature. Try updating the Claude app.")  # words: draft
 
-SURE_LOCAL_MODEL = _i.Word("SURE_LOCAL_MODEL", "A model on this Mac")  # words: draft
-SURE_BYPASS = _i.Word("SURE_BYPASS", "The agent can read what you can read on this Mac and change files outside this folder without asking.")  # words: draft
-SURE_SEE = _i.Word("SURE_SEE", "It can see everything on the main screen while this Mac is unlocked.")  # words: draft
+SURE_LOCAL_MODEL = _i.Word("SURE_LOCAL_MODEL", "A model on this computer")  # words: draft
+SURE_BYPASS = _i.Word("SURE_BYPASS", "The agent can read what you can read on this computer and change files outside this folder without asking.")  # words: draft
+SURE_SEE = _i.Word("SURE_SEE", "It can see everything on the main screen while this computer is unlocked.")  # words: draft
 SURE_CONTROL = _i.Word("SURE_CONTROL", "It can see your screen, type and click as you, including in Terminal.")  # words: draft
 SURE_SCREEN_END = _i.Word("SURE_SCREEN_END", "Turn access off here at any time.")  # words: draft
 SURE_ACTIONS = {
@@ -4654,8 +4654,8 @@ SURE_CLASH = _i.Word("SURE_CLASH", "Other work changed the same files.")  # word
 SURE_MOVED = _i.Word("SURE_MOVED", "The target branch changed. Review the new details.")  # words: draft
 SURE_LOST = _i.Word("SURE_LOST", "Some lines would be lost.")  # words: draft
 SURE_AFTER_COPY = _i.Word("SURE_AFTER_COPY", "Removes the copy, and its branch if merged")  # words: draft
-SURE_ON_MAC = _i.Word("SURE_ON_MAC", "Stays on this Mac. Nothing is pushed.")  # words: draft
-SURE_ELSEWHERE = _i.Word("SURE_ELSEWHERE", "Sends work outside this Mac")  # words: draft
+SURE_ON_MAC = _i.Word("SURE_ON_MAC", "Stays on this computer. Nothing is pushed.")  # words: draft
+SURE_ELSEWHERE = _i.Word("SURE_ELSEWHERE", "Sends work outside this computer")  # words: draft
 SURE_CHECK_WARNING = {
     "none": _i.Word("sure.check_warning.none", "No checks have run on this version."),  # words: draft
     "waiting": _i.Word("sure.check_warning.waiting", "This version is waiting for checks."),  # words: draft
@@ -4722,11 +4722,11 @@ SOLVE_WAITING = _i.Word("SOLVE_WAITING", "Undo paused. Review the changes in the
 
 
 CLONE_ADDRESS = _i.Word("CLONE_ADDRESS", "Enter owner/name or a Git address using HTTPS or SSH.")  # words: draft
-CLONE_FAILED = _i.Word("CLONE_FAILED", "Git couldn’t fetch this project. Check the address and your Git sign-in on your Mac.")  # words: draft
+CLONE_FAILED = _i.Word("CLONE_FAILED", "Git couldn’t fetch this project. Check the address and your Git sign-in on your computer.")  # words: draft
 CLONE_TAKEN = _i.Word("CLONE_TAKEN", "That folder already exists. Choose another location.")  # words: draft
 CLONE_STOPPED = _i.Word("CLONE_STOPPED", "Stopped fetching the project.")  # words: draft
 CHECKPOINT_IGNORED: Sentence = _i.Word("CHECKPOINT_IGNORED", "Choose individual ignored files inside this project. Leave out links and private files.")  # words: draft
-CHECKPOINT_MISSING: Sentence = _i.Word("CHECKPOINT_MISSING", "Couldn’t save all chosen files. Check the files, or update Hypergravity on your Mac.")  # words: draft
+CHECKPOINT_MISSING: Sentence = _i.Word("CHECKPOINT_MISSING", "Couldn’t save all chosen files. Check the files, or update Hypergravity on your computer.")  # words: draft
 CHECKPOINT_LIMIT: Sentence = _i.Word("CHECKPOINT_LIMIT", "Private files and ignored files outside the checkpoint can’t be restored.")  # words: draft
 CHECKPOINT_SKIPPED: Sentence = _i.Word("CHECKPOINT_SKIPPED", "Can’t restore these ignored files.")  # words: draft
 
@@ -4828,7 +4828,7 @@ def page_words() -> dict[str, str]:
         "folded_limit_other": _i.t("page.folded_limit_other", "{n} files folded over the 20,000-line limit.", n="{n}"),  # words: draft
         "folded_not_text": _i.t("page.folded_not_text", "not text"),  # words: draft
         "folded_reason": _i.t("page.folded_reason", "Folded, {reason}", reason="{reason}"),  # words: draft
-        "folded_secret": _i.t("page.folded_secret", "kept on your Mac"),  # words: draft
+        "folded_secret": _i.t("page.folded_secret", "kept on your computer"),  # words: draft
         "folder_one": _i.t("page.folder_one", "{n} folder", n="{n}"),  # words: draft
         "folder_other": _i.t("page.folder_other", "{n} folders", n="{n}"),  # words: draft
         "footer_keys": _i.t("page.footer_keys", "Press slash to search, arrow keys during walk, Escape to leave walk"),  # words: draft
@@ -4975,11 +4975,11 @@ KEEP_CHECKPOINTS = _i.Word("KEEP_CHECKPOINTS", "All checkpoints stay available."
 
 LEFT_COMMANDS = _i.Word("LEFT_COMMANDS", "Only commands left running from an earlier run of Hypergravity will stop. Unsaved work may be lost.")  # words: draft
 
-DOCTOR_HELPER = _i.Word("doctor.helper", "Hypergravity on this Mac is responding.")  # words: draft
+DOCTOR_HELPER = _i.Word("doctor.helper", "Hypergravity on this computer is responding.")  # words: draft
 
 DOCTOR_DATABASE = _i.Word("doctor.database", "Conversations passed the storage check.")  # words: draft
 
-DOCTOR_WAIT = _i.Word("doctor.wait", "The storage check needs more time. Try again when this Mac is less busy.")  # words: draft
+DOCTOR_WAIT = _i.Word("doctor.wait", "The storage check needs more time. Try again when this computer is less busy.")  # words: draft
 
 DOCTOR_DATABASE_BAD = _i.Word("doctor.databaseBad", "Couldn’t check conversations. Keep a backup and restart Hypergravity.")  # words: draft
 
@@ -5005,9 +5005,9 @@ DOCTOR_AGENTS_WAIT = _i.Word("doctor.agentsWait", "Agent checks haven’t finish
 
 DOCTOR_PHONE_UNUSED = _i.Word("doctor.phoneUnused", "No devices are paired.")  # words: draft
 
-DOCTOR_PHONE = _i.Word("doctor.phone", "This Mac has an address for paired devices.")  # words: draft
+DOCTOR_PHONE = _i.Word("doctor.phone", "This computer has an address for paired devices.")  # words: draft
 
-DOCTOR_PHONE_BAD = _i.Word("doctor.phoneBad", "Paired devices can’t reach this Mac. Connect to the same Wi-Fi.")  # words: draft
+DOCTOR_PHONE_BAD = _i.Word("doctor.phoneBad", "Paired devices can’t reach this computer. Connect to the same Wi-Fi.")  # words: draft
 
 DOCTOR_OFF = _i.Word("doctor.off", "The relay is off.")  # words: draft
 
@@ -5017,15 +5017,15 @@ DOCTOR_RELAY_BAD = _i.Word("doctor.relayBad", "The relay is disconnected. Check 
 
 DOCTOR_DRIVE = _i.Word("doctor.drive", "A model folder isn’t available. Reconnect its drive, or check Settings, Models.")  # words: draft
 
-DOCTOR_MODELS_BAD = _i.Word("doctor.modelsBad", "A model can’t run on this Mac. Review it in Settings, Models.")  # words: draft
+DOCTOR_MODELS_BAD = _i.Word("doctor.modelsBad", "A model can’t run on this computer. Review it in Settings, Models.")  # words: draft
 
 DOCTOR_MODELS = _i.Word("doctor.models", "Model folders are available.")  # words: draft
 
-DOCTOR_EXTERNAL = _i.Word("doctor.external", "Models on this Mac use LM Studio.")  # words: draft
+DOCTOR_EXTERNAL = _i.Word("doctor.external", "Models on this computer use LM Studio.")  # words: draft
 
 DOCTOR_NO_DISK = _i.Word("doctor.noDisk", "Couldn’t measure free disk space. Check Storage in System Settings.")  # words: draft
 
-DOCTOR_DISK_BAD = _i.Word("doctor.diskBad", "Not enough free disk space for new messages. Free up disk space in Settings, This Mac.")  # words: draft
+DOCTOR_DISK_BAD = _i.Word("doctor.diskBad", "Not enough free disk space for new messages. Free up disk space in Settings, This computer.")  # words: draft
 
 DOCTOR_DISK = _i.Word("doctor.disk", "Enough free disk space to save messages.")  # words: draft
 
@@ -5039,7 +5039,7 @@ DOCTOR_LEFT = _i.Word("doctor.left", "Commands are still running after a restart
 
 DOCTOR_PROCESSES = _i.Word("doctor.processes", "No commands were left running from an earlier run of Hypergravity.")  # words: draft
 
-DOCTOR_NO_MODELS = _i.Word("doctor.empty", "No models are set up on this Mac.")  # words: draft
+DOCTOR_NO_MODELS = _i.Word("doctor.empty", "No models are set up on this computer.")  # words: draft
 
 
 def other_processes(ids: str) -> str:

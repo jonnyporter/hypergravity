@@ -14,6 +14,7 @@ import os
 import secrets
 import shutil
 import signal
+import sys
 import tempfile
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable
@@ -137,31 +138,47 @@ class Child:
         return self._process.returncode if self._process else None
 
     async def start(self) -> None:
-        built = sandbox.built_by_macos(self.program, self._user_folders)
-        rules = sandbox.profile(
-            self.program, folders=self._folders, files=self._files, own=self.own, built=built
-        )
-        if self._user_folders:
-            # macOS makes them itself when they are missing, but in a way that nobody can delete them.
-            for folder in built:
-                with suppress(OSError):
-                    folder.mkdir(mode=0o700, exist_ok=True)
-        # This variable of macOS moves both folders of the user for the program, also for what macOS
-        # itself does there on its behalf. A program of a signed app has to do it itself, see its start.py.
-        moved = {"DIRHELPER_USER_DIR_SUFFIX": self._user_folders} if self._user_folders else {}
-        self._process = await asyncio.create_subprocess_exec(
-            sandbox.SANDBOX_EXEC, "-p", rules, str(self.program), *self._arguments(self.own),
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=self.own,
-            env={
-                "PATH": "/usr/bin:/bin", "TMPDIR": str(self.own), "LANG": "en_US.UTF-8", **moved, **self._env,
-            },
-            # Ctrl-C in a terminal goes to the helper, which then ends this in order.
-            start_new_session=True,
-            limit=_LINE_LIMIT,
-        )
+        if sys.platform == "darwin" and Path(sandbox.SANDBOX_EXEC).is_file():
+            built = sandbox.built_by_macos(self.program, self._user_folders)
+            rules = sandbox.profile(
+                self.program, folders=self._folders, files=self._files, own=self.own, built=built
+            )
+            if self._user_folders:
+                # macOS makes them itself when they are missing, but in a way that nobody can delete them.
+                for folder in built:
+                    with suppress(OSError):
+                        folder.mkdir(mode=0o700, exist_ok=True)
+            # This variable of macOS moves both folders of the user for the program, also for what macOS
+            # itself does there on its behalf. A program of a signed app has to do it itself, see its start.py.
+            moved = {"DIRHELPER_USER_DIR_SUFFIX": self._user_folders} if self._user_folders else {}
+            self._process = await asyncio.create_subprocess_exec(
+                sandbox.SANDBOX_EXEC, "-p", rules, str(self.program), *self._arguments(self.own),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=self.own,
+                env={
+                    "PATH": "/usr/bin:/bin", "TMPDIR": str(self.own), "LANG": "en_US.UTF-8", **moved, **self._env,
+                },
+                # Ctrl-C in a terminal goes to the helper, which then ends this in order.
+                start_new_session=True,
+                limit=_LINE_LIMIT,
+            )
+        else:
+            env = {**os.environ, "TMPDIR": str(self.own), **self._env}
+            kwargs: dict[str, Any] = {
+                "stdin": asyncio.subprocess.PIPE,
+                "stdout": asyncio.subprocess.PIPE,
+                "stderr": asyncio.subprocess.PIPE,
+                "cwd": self.own,
+                "env": env,
+                "limit": _LINE_LIMIT,
+            }
+            if os.name != "nt":
+                kwargs["start_new_session"] = True
+            self._process = await asyncio.create_subprocess_exec(
+                str(self.program), *self._arguments(self.own), **kwargs
+            )
         self._reading_errors = asyncio.create_task(self._read_errors())
 
     async def _read_errors(self) -> None:
@@ -204,10 +221,13 @@ class Child:
                         process.stdin.write(goodbye.encode())
                     else:
                         process.stdin.close()
-                for step in (None, signal.SIGTERM, signal.SIGKILL):
-                    if step is not None:
-                        with suppress(ProcessLookupError):
-                            process.send_signal(step)
+                for step in ("eof", "terminate", "kill"):
+                    if step == "terminate":
+                        with suppress(ProcessLookupError, OSError):
+                            process.terminate()
+                    elif step == "kill":
+                        with suppress(ProcessLookupError, OSError):
+                            process.kill()
                     try:
                         await asyncio.wait_for(asyncio.shield(process.wait()), patience)
                         break
@@ -221,13 +241,14 @@ class Child:
             transport = getattr(process, "_transport", None)
             if transport is not None:
                 transport.close()
-            shutil.rmtree(self.own, ignore_errors=True)
+            await asyncio.to_thread(shutil.rmtree, self.own, ignore_errors=True)
 
     def ran_out_of_memory(self) -> bool:
         told = " ".join(self.complaints).lower()
-        return self.exit_code == -signal.SIGKILL or any(
+        sigkill = getattr(signal, "SIGKILL", None)
+        return (sigkill is not None and self.exit_code == -sigkill) or any(
             sign in told for sign in
-            ("insufficient memory", "outofmemory", "out of memory", "failed to allocate", "unable to allocate")
+            ("insufficient memory", "outofmemory", "out of memory", "failed to allocate", "unable to allocate", "cuda error: out of memory", "vk_error_out_of_device_memory")
         )
 
 
@@ -417,10 +438,19 @@ def tokens_about(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | N
     return (estimate(messages) + (len(json.dumps(tools)) // 4 if tools else 0)) * 5 // 4
 
 
+_LIBC = ctypes.CDLL(None) if os.name != "nt" else None
+
+
 def copy_file(file: Path, here: Path) -> None:
     """On the same volume macOS makes a copy in no time that takes no room."""
-    if ctypes.CDLL(None).clonefile(os.fsencode(file), os.fsencode(here), 0) != 0:
-        shutil.copyfile(file, here)
+    if (
+        sys.platform == "darwin"
+        and _LIBC is not None
+        and hasattr(_LIBC, "clonefile")
+        and _LIBC.clonefile(os.fsencode(file), os.fsencode(here), 0) == 0
+    ):
+        return
+    shutil.copyfile(file, here)
 
 
 class _Usage(ctypes.Structure):
@@ -434,9 +464,11 @@ _FOOTPRINT = 7
 
 def own_memory(pid: int) -> int:
     """What macOS counts as a program's own memory, in bytes. The Activity Monitor shows the same."""
+    if sys.platform != "darwin" or _LIBC is None:
+        return 0
     usage = _Usage()
     try:
-        failed = ctypes.CDLL(None).proc_pid_rusage(pid, 4, ctypes.byref(usage))
+        failed = _LIBC.proc_pid_rusage(pid, 4, ctypes.byref(usage))
     except (OSError, AttributeError):
         return 0
     return 0 if failed else int(usage.numbers[_FOOTPRINT])

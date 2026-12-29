@@ -40,7 +40,11 @@ struct ChooserSheet: View {
             }
         }
         .sheet(item: $asked) { model in
-            TooLargeSheet(model: model, macName: appState.connectionConfig?.macName ?? "") { onTake(Worker(modelID: model.id)) }
+            TooLargeSheet(
+                model: model,
+                macName: appState.connectionConfig?.macName ?? "",
+                hostOS: appState.activeComputerOS
+            ) { onTake(Worker(modelID: model.id)) }
         }
     }
 
@@ -78,12 +82,13 @@ struct ChooserSheet: View {
 private struct TooLargeSheet: View {
     let model: ModelInfo
     let macName: String
+    let hostOS: String?
     let onUse: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let mac = MacWords.kind(macName)
+        let mac = MacWords.kind(macName, os: hostOS)
         BottomSheet(title: Copy.Screen.labelWonTFit("\(model.displayName)")) {
             // Not all of the memory is there for a model, so the Mac's own size would only confuse.
             SheetText(Copy.Screen.labelThisModelNeedsOfMemoryMoreThan("\(model.sizeText)", "\(mac)", "\(mac)"))

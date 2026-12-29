@@ -93,16 +93,22 @@ def _update_device_atomic(
             "rights": target_rights,
             "allow_terminal": new_terminal,
         }
+        cleared_screen = False
+        if target_rights != ALL or old_rights != ALL:
+            cleared_screen = updated.pop("screen_epoch", None) is not None
         changed = (
             (rights is not None and record.get("rights") != target_rights)
             or (rights is not None and "kind" not in record)
             or record.get("allow_terminal") is not new_terminal
+            or cleared_screen
         )
     if changed:
         devices._keep({**devices._config.devices, device_id: updated}, at_once=True)
     if rights is not None and (old_rights is None or RIGHTS_RANK[rights] < RIGHTS_RANK[old_rights]):
-        # Downgrading rights aborts the whole phone channel immediately (client sees 1006);
+        # Downgrading rights revokes screen access and aborts the phone channel immediately (client sees 1006);
         # only revoking allow_terminal on its own keeps the channel open and sends 4403.
+        if hasattr(devices, "on_screen_revoke"):
+            devices.on_screen_revoke(device_id)
         devices._end(device_id)
     if rights == "look" and old_rights != "look":
         devices.on_rights_downgraded(device_id)
@@ -115,7 +121,7 @@ def _update_device_atomic(
 
 async def require_this_mac(request: Request) -> None:
     if "phone" in request.scope or not is_this_mac(request.client.host if request.client else None):
-        raise HTTPException(status_code=403, detail="This can only be done on your Mac.")
+        raise HTTPException(status_code=403, detail=words.MAC_ONLY)
 
 
 def _checked_model_server_url(raw: str) -> str:
@@ -387,7 +393,11 @@ def register_overview_routes(
             if session is None:
                 raise HTTPException(404, "Session not found")
             return {"state": await agent.get_ready(session)}
-        folder = Path(body.workspace_path).expanduser() if body.workspace_path.startswith(("/", "~")) else None
+        folder = (
+            Path(body.workspace_path).expanduser()
+            if (body.workspace_path.startswith(("/", "~")) or os.path.isabs(body.workspace_path))
+            else None
+        )
         if folder is not None and not await asyncio.to_thread(folder.is_dir):
             return {"state": ""}
         lm: LMStudioClient = request.app.state.lmstudio

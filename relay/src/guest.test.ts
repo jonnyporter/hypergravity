@@ -11,7 +11,9 @@ import {
   MAX_GUEST_PROOFS_PER_ROOM,
   MAX_GUEST_TTL_SECONDS,
   MAX_GUESTS_PER_ROOM,
+  MAX_PENDING_GUESTS_PER_ROOM,
   readGuestRegisterRequest,
+  utf8ByteLength,
 } from "./guest.ts";
 import worker, { WormholeRoom } from "./index.ts";
 import type { Env } from "./index.ts";
@@ -1251,5 +1253,60 @@ describe("relay guest pool, auth, and viewer", () => {
     assert.equal(reconnected.statusEl.textContent, "Connection closed");
     assert.ok(reconnected.noteEl.textContent.includes("original link"));
     assert.ok(reconnected.noteEl.textContent.includes("reconnected"));
+  });
+
+  test("unauthenticated pending guest sockets cannot lock out legitimate guests", async () => {
+    const harness = makeHarness();
+    await bindHost(harness);
+    const room = harness.rooms.get(ROOM_A)!;
+
+    const hash = await sha256Hex(GUEST_PROOF_1);
+    assert.equal((await registerGuestProof(harness, ROOM_A, { proof_hash: hash })).status, 200);
+
+    const pending: FakeWebSocket[] = [];
+    for (let i = 0; i < MAX_PENDING_GUESTS_PER_ROOM; i++) {
+      const conn = await connectGuest(harness);
+      assert.equal(conn.status, 101, `pending guest ${i + 1}`);
+      pending.push(conn.ws!);
+    }
+    assert.equal(openSockets(harness, ROOM_A, "role:guest").length, MAX_PENDING_GUESTS_PER_ROOM);
+
+    // One more pending connection evicts only the oldest unauthenticated socket.
+    const legit = await connectGuest(harness);
+    assert.equal(legit.status, 101);
+    assert.equal(pending[0].closeCode, 1012);
+    assert.equal(openSockets(harness, ROOM_A, "role:guest").length, MAX_PENDING_GUESTS_PER_ROOM);
+
+    // Legitimate guest still authenticates cleanly because MAX_GUESTS_PER_ROOM counts authenticated guests only.
+    await room.webSocketMessage(
+      legit.ws! as unknown as WebSocket,
+      JSON.stringify({ type: "guest_auth", guest_proof: GUEST_PROOF_1 })
+    );
+    assert.equal(legit.ws!.readyState, FakeWebSocket.OPEN);
+    assert.ok(legit.ws!.sent.some((frame) => frame.includes('"wormhole_auth"')));
+  });
+
+  test("utf8ByteLength matches TextEncoder across ASCII, BMP, surrogate pairs, and lone surrogates", () => {
+    const encoder = new TextEncoder();
+    const samples = [
+      "",
+      "hello, world!",
+      "café résumé naïve",
+      "日本語テスト 中文 한국어",
+      "€£¥₹",
+      "🚀🎉👨‍👩‍👧‍👦🔥",
+      "mix: a + é + 中 + 😀 + \u007f + \u0080 + \u07ff + \u0800 + \uffff",
+      "lone high: \ud800",
+      "lone high then ascii: \ud83da",
+      "lone low: \udc00",
+      "reversed pair: \udc00\ud800",
+    ];
+    for (const sample of samples) {
+      assert.equal(
+        utf8ByteLength(sample),
+        encoder.encode(sample).byteLength,
+        `mismatch for ${JSON.stringify(sample)}`
+      );
+    }
   });
 });

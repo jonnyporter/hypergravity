@@ -20,12 +20,14 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     @MainActor private var onDeviceToken: ((String) -> Void)?
     @MainActor private var onSilentPush: ((PushPayload) async -> Void)?
     @MainActor private var onNavigate: ((NotificationNavigationTarget) -> Void)?
+    @MainActor private var onSelectComputer: ((String?, String?) -> Void)?
     @MainActor private var onRuleDetail: ((String) -> Void)?
     @MainActor private var onDecisionCompleted: (() -> Void)?
     @MainActor private var clientProvider: (() -> APIClient?)?
+    @MainActor private var activeComputerProvider: (() -> ConnectionConfig?)?
     @MainActor private var activeSessionIDProvider: (() -> String?)?
     @MainActor private var bufferedToken: String?
-    @MainActor private var pendingNavigation: NotificationNavigationTarget?
+    @MainActor private var pendingNavigation: (target: NotificationNavigationTarget, serverID: String?, computerKey: String?)?
     @MainActor private var pendingRuleDetailID: String?
 
     func application(
@@ -54,6 +56,9 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
             await appState?.handleSilentPush(payload)
         }
         onNavigate = openTarget
+        onSelectComputer = { [weak appState] serverID, computerKey in
+            appState?.switchComputerForNotification(serverID: serverID, computerKey: computerKey)
+        }
         onRuleDetail = { [weak appState] ruleID in
             appState?.pendingRuleDetailID = ruleID
         }
@@ -62,6 +67,9 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         }
         clientProvider = { [weak appState] in
             appState?.apiClient
+        }
+        activeComputerProvider = { [weak appState] in
+            appState?.connectionConfig
         }
         activeSessionIDProvider = { [weak appState] in
             appState?.currentActiveSessionID
@@ -73,7 +81,11 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         }
         if let pendingNavigation {
             self.pendingNavigation = nil
-            openTarget(pendingNavigation)
+            appState.switchComputerForNotification(
+                serverID: pendingNavigation.serverID,
+                computerKey: pendingNavigation.computerKey
+            )
+            openTarget(pendingNavigation.target)
         }
         if let pendingRuleDetailID {
             self.pendingRuleDetailID = nil
@@ -123,7 +135,7 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
-        let decrypted = NotificationDecrypter.decrypt(userInfo: userInfo, keys: PushKeyStore.load())
+        let decrypted = NotificationDecrypter.decrypt(userInfo: userInfo, keyStore: PushKeyStore.shared)
         guard decrypted.didDecrypt else {
             completionHandler(.noData)
             return
@@ -210,6 +222,8 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         )
         let asksID = userInfo[NotificationDecrypter.asksIDKey] as? String
         let eventID = userInfo[NotificationDecrypter.eventIDKey] as? String
+        let serverID = userInfo[NotificationDecrypter.serverIDKey] as? String
+        let computerKey = userInfo[NotificationDecrypter.computerKeyKey] as? String
 
         switch outcome {
         case let .sendDecision(decision, resolvedAsksID, sessionID):
@@ -218,14 +232,16 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
                     decision: decision,
                     asksID: resolvedAsksID,
                     sessionID: sessionID,
-                    eventID: eventID
+                    eventID: eventID,
+                    serverID: serverID,
+                    computerKey: computerKey
                 )
                 completionHandler()
             }
         case .openApproval, .openSession:
             if let target = NotificationActionDispatcher.navigationTarget(for: outcome, asksID: asksID) {
                 Task { @MainActor [weak self] in
-                    self?.deliverNavigation(target)
+                    self?.deliverNavigation(target, serverID: serverID, computerKey: computerKey)
                     completionHandler()
                 }
             } else {
@@ -237,11 +253,16 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     }
 
     @MainActor
-    private func deliverNavigation(_ target: NotificationNavigationTarget) {
+    private func deliverNavigation(
+        _ target: NotificationNavigationTarget,
+        serverID: String? = nil,
+        computerKey: String? = nil
+    ) {
         if let onNavigate {
+            onSelectComputer?(serverID, computerKey)
             onNavigate(target)
         } else {
-            pendingNavigation = target
+            pendingNavigation = (target, serverID, computerKey)
         }
     }
 
@@ -282,7 +303,9 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         decision: String,
         asksID: String,
         sessionID: String,
-        eventID: String?
+        eventID: String?,
+        serverID: String? = nil,
+        computerKey: String? = nil
     ) async {
         if decision == "always_allow" {
             // A cold launch can deliver the tap before the first scene is ready.
@@ -291,25 +314,50 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
                 try? await Task.sleep(for: .milliseconds(50))
             }
             guard UIApplication.shared.applicationState == .active, clientProvider?() != nil else {
-                deliverNavigation(.approvalByID(sessionID: sessionID, asksID: asksID, requiresFaceID: false))
+                deliverNavigation(
+                    .approvalByID(sessionID: sessionID, asksID: asksID, requiresFaceID: false),
+                    serverID: serverID,
+                    computerKey: computerKey
+                )
                 return
             }
         }
         let assertion = BackgroundAssertion(name: "net.oovra.hypergravity.bannerAction")
         defer { assertion.end() }
 
+        let activeConfig = activeComputerProvider?()
+        let matchesActive: Bool = {
+            guard let activeConfig else { return false }
+            if let computerKey, !computerKey.isEmpty {
+                return activeConfig.computerKey == computerKey
+            }
+            if let serverID, !serverID.isEmpty {
+                return activeConfig.serverID == serverID
+            }
+            return true
+        }()
+
         let client: APIClient?
         let transientClient: APIClient?
-        if let existing = clientProvider?() {
+        if matchesActive, let existing = clientProvider?() {
             client = existing
             transientClient = nil
-        } else if let saved = ConnectionConfigStore.load(), saved.isConfigured {
-            let made = APIClient(config: saved)
-            client = made
-            transientClient = made
         } else {
-            client = nil
-            transientClient = nil
+            let stored = ConnectionConfigStore.loadState()
+            let matchedConfig = stored.computers.first(where: { cfg in
+                guard cfg.isConfigured else { return false }
+                if let computerKey, !computerKey.isEmpty, cfg.computerKey == computerKey { return true }
+                if let serverID, !serverID.isEmpty, cfg.serverID == serverID { return true }
+                return false
+            }) ?? (serverID == nil && computerKey == nil ? stored.active : nil)
+            if let saved = matchedConfig, saved.isConfigured {
+                let made = APIClient(config: saved)
+                client = made
+                transientClient = made
+            } else {
+                client = nil
+                transientClient = nil
+            }
         }
 
         guard let client else {

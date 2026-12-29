@@ -1068,7 +1068,7 @@ struct LimitsTests {
         #expect(HandOverTranscriptLine.shouldShowStandaloneBanner(messages: [plain], handover: handover))
 
         let localHandover = Work.Handover(fromAgent: "claude", toAgent: Worker.local, clean: true)
-        #expect(HandOverTranscriptLine.bannerLine(handover: localHandover, agents: agents, device: .phone) == "Started clean with Your Mac, kept agreed goal")
+        #expect(HandOverTranscriptLine.bannerLine(handover: localHandover, agents: agents, device: .phone) == "Started clean with Your computer, kept agreed goal")
         let emptyTarget = Work.Handover(fromAgent: "claude", toAgent: "")
         #expect(HandOverTranscriptLine.bannerLine(handover: emptyTarget, agents: agents, device: .phone) == Copy.Asked.handOver)
 
@@ -1138,8 +1138,8 @@ struct LimitsTests {
         #expect(RaceViewState.removableLoser(in: decided) == nil)
 
         let displayAgents = [AgentInfo(id: "codex", name: "Codex")]
-        #expect(RaceViewState.displayName(for: Worker.local, in: displayAgents, device: .phone) == "Your Mac")
-        #expect(RaceViewState.displayName(for: Worker.local, in: displayAgents, device: .mac) == "This Mac")
+        #expect(RaceViewState.displayName(for: Worker.local, in: displayAgents, device: .phone) == "Your computer")
+        #expect(RaceViewState.displayName(for: Worker.local, in: displayAgents, device: .mac) == "This computer")
         #expect(RaceViewState.displayName(for: "codex", in: displayAgents, device: .phone) == "Codex")
 
         let draft = GroupSummary(id: "g1", state: "draft", parts: [.init(id: "p1", title: "Parse"), .init(id: "p2", title: "Wire", after: ["p1"])])

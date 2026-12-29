@@ -71,6 +71,8 @@ final class Desk: @unchecked Sendable {
         var scroller: Element?
         /// Parts that will probably say more in a moment.
         var silent: [Reader.Silent]
+        /// All silent parts found in this walk, including ones cached from earlier reads, for picture redaction.
+        var allSilent: [Reader.Silent] = []
 
         /// The window and what lies over it.
         var ids: Set<CGWindowID> { Set([window.id, id].compactMap { $0 }) }
@@ -171,7 +173,7 @@ final class Desk: @unchecked Sendable {
         // A busy app is quicker the second time. Without all of its fields a window would be judged wrongly.
         if reader.isSlow { reader = Reader(top, frame: frame, title: window.title, patience: .seconds(4)) }
         var found = reader.found
-        if let canvas = canvas(in: window, frame, reader) { found.append(canvas) }
+        if found.count < 8, reader.page == nil, let canvas = canvas(in: window, frame, reader) { found.append(canvas) }
 
         let numbers = self.numbers[window.number, default: Numbers(room.things)].number(found.map(sign), isWhole: reader.isComplete)
         let byElement = Dictionary(zip(found.map(\.element), numbers)) { first, _ in first }
@@ -179,13 +181,19 @@ final class Desk: @unchecked Sendable {
         things[window.number, default: [:]].merge(known) { _, new in new }
         if things[window.number, default: [:]].count > 4_000 { things[window.number] = known }
 
-        let isHidden = element.flag(kAXHiddenAttribute), onScreen = Set(room.watch.senses.windows.map(\.id))
+        guard let id = top.windowID ?? window.id else { throw Trouble(.noWindow, "macOS does not know this window.") }
+        let screenWindows = room.watch.senses.windows
+        let isHidden = element.flag(kAXHiddenAttribute), onScreen = Set(screenWindows.map(\.id))
         func states(_ window: Windows.Window) -> [String] {
             if window.isMinimised { return ["minimised"] }
             if isHidden { return ["hidden"] }
             guard let id = window.id, onScreen.contains(id) else { return ["elsewhere"] }
             return window.isMain && room.watch.senses.front == pid ? ["front"] : []
         }
+        let pointerState = hover(
+            in: window, topID: id, isHidden: isHidden, windows: screenWindows,
+            byElement: byElement, found: known, secrets: reader.secrets
+        )
         // A window that is asked for by its number, although another one has to be answered first, says so in the list.
         let isModal = window.isModal ? ["modal"] : []
         let buttons = top.read([kAXDefaultButtonAttribute, kAXCancelButtonAttribute])
@@ -194,17 +202,17 @@ final class Desk: @unchecked Sendable {
             size: [Int(window.frame.width), Int(window.frame.height)],
             states: states(window) + isModal + (reader.isLoading ? ["loading"] : []) + (reader.isComplete ? [] : ["incomplete"]), over: over,
             things: zip(numbers, found).map { number, thing in describe(number, thing, in: window.frame, byElement) },
-            more: reader.more, focused: focus(byElement),
+            more: reader.more, focused: focus(byElement), hovered: pointerState.hovered, pointer: pointerState.pointer,
             default: buttons.element(kAXDefaultButtonAttribute).flatMap { byElement[$0] },
             cancel: buttons.element(kAXCancelButtonAttribute).flatMap { byElement[$0] },
             scroll: reader.scroller?.percent,
             others: all.filter { $0.number != window.number }.map { OtherWindow(window: $0.number, title: $0.title, states: states($0), isModal: $0.isModal) }
         )
         state.mark = state.makeMark(besides: restless)
-        guard let id = top.windowID ?? window.id else { throw Trouble(.noWindow, "macOS does not know this window.") }
         return View(
             window: window, top: top, topFrame: frame, id: id, state: state, found: known, secrets: reader.secrets,
-            scroller: reader.scroller?.element, silent: reader.silent.filter { !silent.contains($0.element) }
+            scroller: reader.scroller?.element, silent: reader.silent.filter { !silent.contains($0.element) },
+            allSilent: reader.silent
         )
     }
 
@@ -244,6 +252,57 @@ final class Desk: @unchecked Sendable {
             place = here.element(kAXParentAttribute)
         }
         return nil
+    }
+
+    /// The thing under the person's pointer in this window, and its window-relative coordinates.
+    private func hover(
+        in window: Windows.Window, topID: CGWindowID, isHidden: Bool, windows screenWindows: [ScreenWindow],
+        byElement: [Element: Int], found: [Int: Reader.Found], secrets: [CGRect]
+    ) -> (hovered: Int?, pointer: [Int]?) {
+        let pointer = room.watch.senses.pointer
+        guard !window.isMinimised, !isHidden, window.frame.contains(pointer),
+              !Stage.isCovered(topID, at: pointer, in: screenWindows, app: room.watch.senses.app(at:)) else {
+            return (nil, nil)
+        }
+        return Self.resolveHover(
+            pointer: pointer, windowFrame: window.frame, byElement: byElement, found: found, secrets: secrets
+        ) { point in
+            var raw: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(element.ref, Float(point.x), Float(point.y), &raw) == .success,
+                  let raw else { return nil }
+            return Element(ref: raw)
+        }
+    }
+
+    static func resolveHover(
+        pointer: CGPoint, windowFrame: CGRect, byElement: [Element: Int], found: [Int: Reader.Found],
+        secrets: [CGRect], hit: (CGPoint) -> Element?
+    ) -> (hovered: Int?, pointer: [Int]?) {
+        guard !secrets.contains(where: { $0.contains(pointer) }) else { return (nil, nil) }
+        var matched: Int?
+        if var place = hit(pointer) {
+            for _ in 0..<4 {
+                if place.role == kAXWindowRole { break }
+                if let number = byElement[place] {
+                    matched = number
+                    break
+                }
+                guard let parent = place.element(kAXParentAttribute) else { break }
+                place = parent
+            }
+        }
+        if matched == nil {
+            matched = found.compactMap { number, thing -> (Int, CGFloat)? in
+                guard !thing.frame.isNull, thing.frame.width > 0, thing.frame.height > 0,
+                      thing.frame.contains(pointer) else { return nil }
+                return (number, thing.frame.width * thing.frame.height)
+            }.min { $0.1 < $1.1 }?.0
+        }
+        if let matched, found[matched]?.isSecret == true {
+            return (nil, nil)
+        }
+        let rel = [Int((pointer.x - windowFrame.minX).rounded()), Int((pointer.y - windowFrame.minY).rounded())]
+        return (matched, rel)
     }
 
     /// The largest part without words, if something is drawn there.

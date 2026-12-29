@@ -6,6 +6,12 @@ enum Main {
 
     @MainActor
     static func main() {
+        #if !HG_TESTING
+        // Begin launching the bundled helper before AppKit finishes initializing.
+        if Bundle.main.object(forInfoDictionaryKey: "HGUpdateKeys") == nil {
+            Desk.shared.app.start()
+        }
+        #endif
         SurePrompt.install()
         let application = NSApplication.shared
         application.delegate = delegate

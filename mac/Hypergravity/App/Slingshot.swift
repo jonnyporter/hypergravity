@@ -29,6 +29,7 @@ final class Slingshot {
     private(set) var messages: [ChatMessage] = []
     private(set) var working = false
     private(set) var action = ""
+    private(set) var thinking = ""
     private(set) var failure: String?
     private(set) var maxHeight: CGFloat = 560
     private(set) var width: CGFloat = 340
@@ -38,11 +39,12 @@ final class Slingshot {
     @ObservationIgnored private var pointedAt = ""
     @ObservationIgnored private let reader = SlingshotReader()
     @ObservationIgnored private let playback: SpeechPlayback
-    @ObservationIgnored private var asked = Set<String>()
     @ObservationIgnored private var watching = false
     @ObservationIgnored private let readyClient: (any ReadyClient)?
+    @ObservationIgnored private let openPermission: @MainActor (String) -> Void
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var observing: AnyCancellable?
+    @ObservationIgnored private var activeObserver: AnyCancellable?
     @ObservationIgnored private var panel: SlingshotPanel?
     @ObservationIgnored private var spokenApproval: ApprovalRequest?
     @ObservationIgnored private var approvalSince = ContinuousClock.now
@@ -57,10 +59,12 @@ final class Slingshot {
 
     init(
         app: AppModel, input: SlingshotInput? = nil, service: SlingshotService? = nil, playback: SpeechPlayback? = nil,
-        readyClient: (any ReadyClient)? = nil, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        readyClient: (any ReadyClient)? = nil, openPermission: (@MainActor (String) -> Void)? = nil,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.app = app
         self.readyClient = readyClient
+        self.openPermission = openPermission ?? { Outside.openComputerPermission($0) }
         self.playback = playback ?? .shared
         ear = SlingshotEar(input: input ?? SpeechInput(), now: now)
         session = SlingshotSession(service: service ?? app)
@@ -145,7 +149,20 @@ final class Slingshot {
         readyID = UUID().uuidString
         notice = nil
         session.problem = nil
+        observeActive()
         if connected { prepareInput() }
+    }
+
+    private func observeActive() {
+        guard activeObserver == nil else { return }
+        activeObserver = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, active, !paused, ready, wantsMic, let error = ear.error,
+                          error.recoveryAction == .openSettings else { return }
+                    await ear.recover()
+                }
+            }
     }
 
     private func watchHelper() {
@@ -191,6 +208,7 @@ final class Slingshot {
 
     private func suspend() {
         looking?.cancel()
+        activeObserver = nil
         preparation.close()
         reader.forget()
         ear.stop()
@@ -201,24 +219,37 @@ final class Slingshot {
         session.halt(release: true)
         working = false
         action = ""
+        thinking = ""
     }
 
     private func prepareInput() {
         guard active, !paused else { return }
-        if wantsMic && ready { ear.start() }
-        prepare()
+        observeActive()
+        if app.client == nil || about != nil {
+            if wantsMic && ready { ear.start() }
+            prepare()
+        }
         guard app.client != nil else { return }
         looking?.cancel()
         looking = Task { [weak self] in await self?.lookUntilReady() }
     }
 
     private func lookUntilReady() async {
+        var pollError: String?
         while active, !paused, !Task.isCancelled {
+            let wasReady = about != nil && ready
             do {
-                let found = try await app.client?.fetchComputerAbout()
+                let found = try await app.client?.fetchComputerAbout(need: "accessibility")
                 guard !Task.isCancelled, active, !paused else { return }
                 about = found
+                if pollError != nil && session.problem == pollError {
+                    session.problem = nil
+                }
+                pollError = nil
                 if ready {
+                    if !wasReady && session.id == nil && !session.sending {
+                        session.problem = nil
+                    }
                     if wantsMic && !ear.isOn && ear.error == nil { ear.start() }
                     prepare()
                     return
@@ -226,17 +257,27 @@ final class Slingshot {
                 preparation.close()
                 ear.stop()
             } catch {
-                if !Task.isCancelled { session.problem = error.localizedDescription }
+                if !Task.isCancelled {
+                    pollError = error.localizedDescription
+                    session.problem = pollError
+                }
             }
             try? await Task.sleep(for: .seconds(1))
         }
     }
 
     func allow(_ permission: ComputerPermission) {
-        guard asked.insert(permission.name).inserted else { return Outside.openComputerPermission(permission.name) }
+        session.problem = nil
         Task {
-            do { about = try await app.client?.askForComputerPermission(permission.name) ?? about }
-            catch { session.problem = error.localizedDescription }
+            do {
+                let found = try await app.client?.askForComputerPermission(permission.name)
+                if let found { about = found }
+                guard active else { return }
+                let given = (found ?? about)?.permissions.contains { $0.name == permission.name && $0.isGiven } == true
+                if !given { openPermission(permission.name) }
+            } catch {
+                session.problem = error.localizedDescription
+            }
         }
     }
 
@@ -409,9 +450,11 @@ final class Slingshot {
         if confirmed, socket.computer.state?.live == false { return stop() }
 
         let last = socket.messages.last
+        let assistant = socket.messages.last(where: { $0.role == .assistant })
         working = socket.agentState.isActive
         if working { lastRun = nil }
         action = working ? socket.computer.state?.now ?? "" : ""
+        thinking = working && action.isEmpty ? Self.thinkingLine(for: assistant, socket: socket) : ""
         messages = socket.messages
         session.shown(messages)
         failure = socket.problem ?? (socket.lastRun?.outcome == .error ? socket.lastRun?.detail : nil)
@@ -448,6 +491,7 @@ final class Slingshot {
         active = false
         app.slingshotIsOn = false
         looking?.cancel()
+        activeObserver = nil
         preparation.close()
         ear.stop()
         reader.forget()
@@ -460,16 +504,15 @@ final class Slingshot {
         text = ""
         drafts.removeAll()
         wantsMic = false
-        asked.removeAll()
         pointedAt = ""
         messages = []
         working = false
         action = ""
+        thinking = ""
         failure = nil
         spokenApproval = nil
         approval = nil
         hasQuestion = false
-        about = nil
     }
 
     func openInWindow() {
@@ -490,13 +533,49 @@ final class Slingshot {
         }
     }
 
+    static func thinkingLine(for message: ChatMessage?, socket: SessionSocket? = nil) -> String {
+        if let active = message?.toolCalls.last(where: { $0.status == .running }) {
+            let label = StepWords.describe(active).plain.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !label.isEmpty { return label }
+        }
+        if let load = socket?.modelLoadProgress, let detail = load.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
+            return detail
+        }
+        if let draft = socket?.toolDraft, !draft.toolName.isEmpty {
+            let synthetic = ToolCallItem(id: "", name: draft.toolName, argumentsJSON: "", status: .running)
+            let label = StepWords.describe(synthetic).plain.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !label.isEmpty { return label }
+        }
+        if let detail = socket?.statusDetail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
+            return detail
+        }
+        guard let message, message.role == .assistant else { return "" }
+        // Once visible answer text starts streaming, stop displaying stale reasoning lines.
+        guard message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+        guard let reasoning = message.reasoningContent, !reasoning.isEmpty else { return "" }
+        for raw in reasoning.split(whereSeparator: \.isNewline).reversed() {
+            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("<"), let first = trimmed.dropFirst().first, first == "/" || first.isLetter {
+                if trimmed.hasSuffix(">") || !trimmed.contains(" ") { continue }
+            }
+            let cleaned = trimmed
+                .replacingOccurrences(of: "**", with: "")
+                .replacingOccurrences(of: "`", with: "")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "#>*- ").union(.whitespaces))
+            guard cleaned.contains(where: \.isLetter) else { continue }
+            return cleaned.count > 120 ? String(cleaned.prefix(119)).trimmingCharacters(in: .whitespaces) + "…" : cleaned
+        }
+        return ""
+    }
+
     #if HG_TESTING
-    func show(_ about: ComputerAbout?, isStarting: Bool = false, action: String = "", messages: [ChatMessage] = [],
+    func show(_ about: ComputerAbout?, isStarting: Bool = false, action: String = "", thinking: String = "", messages: [ChatMessage] = [],
               question: ApprovalRequest? = nil, in conversation: Conversation? = nil, error: String? = nil) {
         self.active = true
         self.about = about
         self.working = isStarting
         self.action = action
+        self.thinking = thinking
         self.messages = messages
         self.approval = question
         self.conversation = conversation

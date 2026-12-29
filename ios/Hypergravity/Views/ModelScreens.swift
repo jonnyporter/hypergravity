@@ -93,7 +93,7 @@ struct ModelPageScreen: View {
     @State private var trackedRepo: String?
     @State private var trackedFolder: String?
 
-    private var mac: String { MacWords.kind(appState.connectionConfig?.macName ?? "") }
+    private var mac: String { MacWords.kind(appState.connectionConfig?.macName ?? "", os: appState.activeComputerOS) }
     private var work: ModelsWork? { appState.modelsWork }
     private var isOnTop: Bool { navigator.path.last == .model(modelID) }
 

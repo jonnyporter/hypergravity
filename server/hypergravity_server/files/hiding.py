@@ -175,8 +175,12 @@ def _password_in(value: str) -> str:
     return (found[1] or found[2]) if found else ""
 
 
+_DARWIN_TEMP_PREFIX = re.compile(r"(?:^|/)(?:private/)?var/folders/[A-Za-z0-9_+-]{2}/[A-Za-z0-9_+-]{20,40}/")
+
+
 def _looks_random(value: str) -> bool:
-    parts = re.split(r"[^A-Za-z0-9+=]+", value)
+    cleaned = _DARWIN_TEMP_PREFIX.sub("/", value)
+    parts = re.split(r"[^A-Za-z0-9+=]+", cleaned)
     return any(len(part) >= 20 and re.search(r"\d", part) and re.search(r"[A-Za-z]", part) for part in parts)
 
 

@@ -2,6 +2,7 @@ import CryptoKit
 import DeckelAgentKit
 import DeckelCore
 import Foundation
+@testable import LandedWork
 import Testing
 
 @Suite("Landed check: safety, limits and interfaces")
@@ -261,5 +262,29 @@ struct LandedCheckTests {
         for bad in [#"{}"#, #"{"path":"\#(setup.repository.path)","into":"nope"}"#, #"{"path":"\#(setup.repository.path)","timeout_seconds":0}"#] {
             #expect(try await call(bad).isError, "\(bad)")
         }
+    }
+
+    @Test("GitReader cat-file batch parser handles short and malformed output safely")
+    func parseBatchOutputSafety() {
+        // Valid blob, missing object, then another valid blob.
+        let good = Data("aaa blob 5\nhello\nbbb missing\nccc blob 3\nbye\n".utf8)
+        let parsed = GitReader.parseBatchOutput(good, names: ["a", "b", "c"])
+        #expect(parsed == ["a": Data("hello".utf8), "c": Data("bye".utf8)])
+
+        // Truncated body shorter than declared size stops safely without crashing.
+        let shortBody = Data("aaa blob 100\nhello\n".utf8)
+        #expect(GitReader.parseBatchOutput(shortBody, names: ["a"]).isEmpty)
+
+        // Missing trailing newline after body (distance == size) stops safely without crashing.
+        let noTrailingLF = Data("aaa blob 5\nhello".utf8)
+        #expect(GitReader.parseBatchOutput(noTrailingLF, names: ["a"]).isEmpty)
+
+        // Negative size stops safely without crashing.
+        let negativeSize = Data("aaa blob -3\n".utf8)
+        #expect(GitReader.parseBatchOutput(negativeSize, names: ["a"]).isEmpty)
+
+        // Truncated header without newline stops safely.
+        let shortHeader = Data("aaa blob 5".utf8)
+        #expect(GitReader.parseBatchOutput(shortHeader, names: ["a"]).isEmpty)
     }
 }

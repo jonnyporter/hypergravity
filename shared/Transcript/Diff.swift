@@ -215,14 +215,17 @@ struct FileDiff: Equatable, Sendable {
     private static let cache: NSCache<NSString, Entry> = {
         let cache = NSCache<NSString, Entry>()
         cache.countLimit = 64
+        cache.totalCostLimit = 16 * 1024 * 1024
         return cache
     }()
+
+    static var cacheTotalCostLimit: Int { cache.totalCostLimit }
 
     static func cached(_ diff: String) -> FileDiff {
         let key = diff as NSString
         if let entry = cache.object(forKey: key) { return entry.value }
         let value = FileDiff(diff)
-        cache.setObject(Entry(value), forKey: key)
+        cache.setObject(Entry(value), forKey: key, cost: diff.utf8.count)
         return value
     }
 }
@@ -617,9 +620,9 @@ struct DiffLines: View {
         }
         let numbers = Self.numberWidth(rows.compactMap { $0?.number }.max() ?? 0, at: numberWidth)
 
-        return Sideways {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(blocks) { block in
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(blocks) { block in
+                Sideways {
                     DiffBlock(lines: Array(block.lines), pitch: pitch, numberWidth: numbers, signWidth: signWidth, minWidth: width, language: language)
                 }
             }
@@ -947,11 +950,52 @@ struct DiffBlock: View {
         }
     }
 
+    private final class LinesCacheEntry: NSObject {
+        let value: [AttributedString]
+        init(_ value: [AttributedString]) { self.value = value }
+    }
+
+    private static let maxCachedBytes = 256 * 1024
+    private static let linesCache: NSCache<NSString, LinesCacheEntry> = {
+        let cache = NSCache<NSString, LinesCacheEntry>()
+        cache.countLimit = 128
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+
     /// What changed is in colour, what stands around it is quiet. Each side is read for itself.
     private var code: [AttributedString] {
+        var byteCount = 0
+        for line in lines { byteCount += (line?.text.utf8.count ?? 0) + 2 }
+        let shouldCache = byteCount <= Self.maxCachedBytes
+        let cacheKey: NSString?
+        if shouldCache {
+            var key = "\(language?.name ?? "")\u{1F}\(CodeText.themeKey)\u{1F}"
+            key.reserveCapacity(key.utf8.count + byteCount)
+            for line in lines {
+                switch line?.kind {
+                case .added: key.append("+")
+                case .removed: key.append("-")
+                case .context: key.append(" ")
+                case .note: key.append("~")
+                case nil: key.append("|")
+                }
+                if let text = line?.text { key.append(text) }
+                key.append("\u{1E}")
+            }
+            let nsKey = key as NSString
+            if let cached = Self.linesCache.object(forKey: nsKey) {
+                return cached.value
+            }
+            cacheKey = nsKey
+        } else {
+            cacheKey = nil
+        }
+
         let ink = HG.ink, muted = HG.muted, dim = HG.dim
         var old = CodeText(language, isOnColor: true), new = CodeText(language, isOnColor: true)
         var result = [AttributedString]()
+        result.reserveCapacity(lines.count)
         for line in lines {
             let text = line?.text.replacingOccurrences(of: "\t", with: "    ") ?? ""
             var piece: AttributedString
@@ -966,6 +1010,9 @@ struct DiffBlock: View {
             }
             if text.isEmpty { piece = AttributedString(" ") }
             result.append(piece)
+        }
+        if let cacheKey {
+            Self.linesCache.setObject(LinesCacheEntry(result), forKey: cacheKey, cost: byteCount)
         }
         return result
     }

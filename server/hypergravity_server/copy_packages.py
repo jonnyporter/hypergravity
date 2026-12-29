@@ -31,8 +31,10 @@ _UNSAFE = project_text._SECRET_FOLDERS | {
     ".git", ".build", "deriveddata", "cmakecache.txt", "cmakefiles", "build.db", "xcbuilddata",
     "modulecache.noindex", ".envrc", ".config",
 }
-_LIB = ctypes.CDLL(None, use_errno=True)
-_NOFOLLOW = getattr(os, "O_NOFOLLOW_ANY", os.O_NOFOLLOW)
+_LIB = ctypes.CDLL(None, use_errno=True) if os.name != "nt" else None
+_NOFOLLOW = getattr(os, "O_NOFOLLOW_ANY", getattr(os, "O_NOFOLLOW", 0))
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _CLONE_NOFOLLOW = 1
 _RENAME_EXCL = 4
 
@@ -57,7 +59,7 @@ def allowed(path: str) -> bool:
 
 @contextmanager
 def _directory(path: Path) -> Iterator[int]:
-    fd = os.open(path, os.O_DIRECTORY | _NOFOLLOW)
+    fd = os.open(path, _O_DIRECTORY | _NOFOLLOW)
     try:
         yield fd
     finally:
@@ -70,7 +72,14 @@ def _check(ok: bool) -> None:
 
 
 def _read(path: Path, limit: int = 16 << 20) -> bytes:
-    fd = os.open(path, _NOFOLLOW | os.O_NONBLOCK)
+    if os.name == "nt":
+        _check(not path.is_symlink())
+        with open(path, "rb") as stream:
+            _check(stat.S_ISREG(os.fstat(stream.fileno()).st_mode))
+            data = stream.read(limit + 1)
+            _check(len(data) <= limit)
+            return data
+    fd = os.open(path, _NOFOLLOW | _O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         _check(stat.S_ISREG(os.fstat(fd).st_mode))
         data = stream.read(limit + 1)
@@ -217,7 +226,7 @@ def _clone(source: Path, copy: Path, folder: str, stop: threading.Event) -> None
 
 
 async def prepare(project: str, worktree: str, chosen: Sequence[str]) -> list[str]:
-    if not all(hasattr(_LIB, call) for call in ("clonefileat", "fclonefileat", "renameatx_np")):
+    if _LIB is None or not all(hasattr(_LIB, call) for call in ("clonefileat", "fclonefileat", "renameatx_np")):
         return []
     source, copy = Path(project), Path(worktree)
     brought: list[str] = []

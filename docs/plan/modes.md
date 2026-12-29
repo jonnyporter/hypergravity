@@ -1,8 +1,6 @@
 # Modes: Auto like the agents' own, and Bypass
 
-The owner on December 26, 2026: "auto mode shouldn't be annoying on hypergravity. You acted like blocking actions over t3 code was a perk but that's actually bad in my opinion. It shouldn't be different from auto modes of today. A bypass mode might also be necessary if t3 code also offers it."
-
-T3 Code offers Supervised, Auto-accept edits, Auto and Full access, and starts new threads in Full access. This contract replaces every older line in `docs/plan/` that lets Hypergravity ask in Auto (`computer.md` keeps its rules for the app tools, `asking-first.md` for buttons that a person presses).
+Auto mode follows each agent's own automatic review without adding extra confirmation prompts on top, and Bypass provides full unsupervised access when explicitly enabled. This contract replaces older lines in `docs/plan/` that let Hypergravity prompt in Auto (`computer.md` keeps its rules for the app tools, `asking-first.md` for destructive UI confirmations).
 
 ## 1. The five stops
 
@@ -48,7 +46,7 @@ Tried on December 26 with the real programs on their smallest models, in a proje
 **Codex**
 - Auto: `approvalPolicy: "on-request"`, `approvalsReviewer: "auto_review"`, sandbox `workspaceWrite`, also after outside text and with `unrestricted`. The new start after outside text falls away. What still arrives goes to the person.
 - `item/autoApprovalReview/completed` with a review that isn't `approved`: the step shows that Codex's own review stopped it, with `rationale`. `approved` is shown nowhere. `guardianWarning` is no message for the person.
-- Bypass: `dangerFullAccess` with the granular policy that T3 Code uses (`given-t3/CodexAdapter.ts`, `codexRuntimeModeTurnDefaults`), because `never` also swallows the questions of its app tools.
+- Bypass: `dangerFullAccess` with a granular approval policy (`codexRuntimeModeTurnDefaults`), because `never` also swallows the questions of its app tools.
 
 **Antigravity and other ACP agents**
 - Seen on December 26 in its own `auto`: its sandbox first stopped a commit and `curl`, it then ran both again outside of it, and nothing of that was handed to us.
@@ -56,7 +54,7 @@ Tried on December 26 with the real programs on their smallest models, in a proje
 - It calls the tools of every connected server through one of its own: `call_mcp_tool`, kind `execute`, with `ServerName`, `ToolName` and `Arguments`. We take that apart first, so that our own tools are known as ours and another server's tool never passes for a command.
 - Without `auto`: `accept-edits` or `default`, and our own review answers.
 - Bypass: the first they offer of `yolo`, `full-access`, `always-proceed`, `full`; otherwise their Auto, and we answer every request with yes.
-- fx: `auto` in Auto and `full-access` in Bypass from the version that has it, as in `given-t3`. Muse Code as in `given-t3`. Pi has no permissions; say so where its limits are shown.
+- fx: `auto` in Auto and `full-access` in Bypass when supported. Muse Code maps Auto and Bypass to its native permission flags. Pi has no permissions; say so where its limits are shown.
 
 **Our own engine (models on this Mac and endpoints)**
 - Auto: the wall the person chose ("Where commands can write"), no question besides section 4a. A command that fails at the wall says so to the model.

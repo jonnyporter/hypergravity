@@ -6,6 +6,7 @@ import ctypes
 import mmap
 import os
 import shutil
+import sys
 from ctypes import POINTER, byref, c_bool, c_char_p, c_int, c_longlong, c_size_t, c_void_p
 from pathlib import Path
 from typing import Any
@@ -45,7 +46,16 @@ class _Foundation:
 
 
 def move_to_trash(path: Path) -> bool:
-    """As the Finder does it, so that it can be put back."""
+    """As the Finder does it on macOS, or removes the item directly on other platforms."""
+    if sys.platform != "darwin":
+        try:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            return True
+        except OSError:
+            return False
     with _Foundation() as mac:
         files = mac.send("NSFileManager", "defaultManager")
         return bool(mac.send(
@@ -60,6 +70,8 @@ def free_on_disk(path: Path) -> int:
     while not path.exists() and path != path.parent:
         path = path.parent
     free = shutil.disk_usage(path).free
+    if sys.platform != "darwin":
+        return free
     try:
         with _Foundation() as mac:
             value = c_void_p()
@@ -89,6 +101,11 @@ def in_memory(file: Path) -> int:
 def look_at(file: Path) -> tuple[int, bytes]:
     """The size of a file, and for many places in it, always the same ones, 1 when they are in memory
     and 0 when they are not. That takes no longer for a large file, and reads nothing from the disk."""
+    if os.name == "nt" or not hasattr(mmap, "PROT_READ"):
+        try:
+            return os.stat(file).st_size, b""
+        except OSError:
+            return 0, b""
     lib = ctypes.CDLL(None)
     lib.mmap.restype = c_void_p
     lib.mmap.argtypes = [c_void_p, c_size_t, c_int, c_int, c_int, c_longlong]

@@ -51,7 +51,11 @@ final class ChatModel: ObservableObject, Hashable {
     /// Lines added and removed in the folder since the last commit, once known.
     @Published private(set) var changes: (added: Int, removed: Int)?
     /// Full changes answer including read-first data, guard findings, review, comments, and parts.
-    @Published private(set) var changesResponse: WorkspaceChangesResponse?
+    @Published private(set) var changesResponse: WorkspaceChangesResponse? {
+        didSet { changesRevision &+= 1 }
+    }
+    /// Monotonic counter incremented whenever `changesResponse` changes so views can memoize sorted/filtered lists cheaply.
+    private(set) var changesRevision: UInt64 = 0
     @Published private(set) var changesUpdatedAt: Date?
     @Published private(set) var ignoreSpace = false
     @Published private(set) var isLoadingChanges = false
@@ -133,6 +137,7 @@ final class ChatModel: ObservableObject, Hashable {
         didSet { if isWatched, !oldValue { refreshScreen() } }
     }
     private var lastSeen: Glance?
+    private var lastGlance: Glance?
     private var watchers: Set<AnyCancellable> = []
     private var stepStarts: [String: Date] = [:]
     /// Steps that were under way when the session was opened. When they began is not known.
@@ -215,34 +220,38 @@ final class ChatModel: ObservableObject, Hashable {
         socket.disconnect()
     }
 
+    private var isCurrentClient: Bool { appState.apiClient === client }
+
     private func listen() {
         socket.onSessionUpdated = { [weak self] updated in
-            self?.take(updated)
-            self?.appState.upsertLocalSession(updated)
+            guard let self, self.isCurrentClient else { return }
+            self.take(updated)
+            self.appState.upsertLocalSession(updated)
         }
         socket.onTurnCompleted = { [weak self] message, outcome in
-            self?.turnEnded(message, outcome: outcome)
+            guard let self, self.isCurrentClient else { return }
+            self.turnEnded(message, outcome: outcome)
         }
         socket.onRunInterruptedOrFailed = { [weak self] in self?.forgetTip() }
         socket.onAutoApproveEnabled = { [weak self] in
-            guard let self else { return }
+            guard let self, self.isCurrentClient else { return }
             change { $0.autoApprove = true }
             appState.upsertLocalSession(confirmed)
         }
         socket.onPendingApprovalsChanged = { [weak self] hasPending in
-            guard let self else { return }
+            guard let self, self.isCurrentClient else { return }
             change { $0.hasPendingApproval = hasPending }
             appState.setPendingApprovalFlag(sessionID: session.id, hasPending: hasPending)
             tellHome()
         }
         socket.onPendingQuestionsChanged = { [weak self] hasPending in
-            guard let self else { return }
+            guard let self, self.isCurrentClient else { return }
             change { $0.hasPendingQuestion = hasPending }
             appState.setPendingQuestionFlag(sessionID: session.id, hasPending: hasPending)
             tellHome()
         }
         socket.onWorkUpdated = { [weak self] work in
-            guard let self else { return }
+            guard let self, self.isCurrentClient else { return }
             let hadChanges = confirmed.work?.changes
             let hadChecks = confirmed.work?.checks
             let hadWhy = confirmed.work?.why
@@ -252,27 +261,30 @@ final class ChatModel: ObservableObject, Hashable {
             if work.checks != hadChecks || work.why != hadWhy { Task { await self.agreed.look() } }
         }
         socket.onReviewUpdated = { [weak self] review in
-            self?.applyReview(review)
+            guard let self, self.isCurrentClient else { return }
+            self.applyReview(review)
         }
-        socket.onModelLoaded = { [weak self] _ in self?.modelLoaded() }
+        socket.onModelLoaded = { [weak self] _ in
+            guard let self, self.isCurrentClient else { return }
+            self.modelLoaded()
+        }
         socket.onDownloadUpdated = { [weak self] download in
-            self?.appState.take(download)
+            guard let self, self.isCurrentClient else { return }
+            self.appState.take(download)
         }
 
         // The connection changes with every word that arrives. The screens hear of it a few
         // times a second at most.
         socket.objectWillChange
             .throttle(for: .milliseconds(60), scheduler: DispatchQueue.main, latest: true)
-            // The change is announced before it happens.
+            // The change is announced before it happens, so the hop ensures leading-edge events read updated state.
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.connectionChanged() }
             .store(in: &watchers)
         steps.objectWillChange
-            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &watchers)
         agreed.objectWillChange
-            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &watchers)
         socket.$agentState
@@ -300,18 +312,30 @@ final class ChatModel: ObservableObject, Hashable {
         let work: Work?
         let review: ChangeReview?
         let isSettling: Bool
+        let statusDetail: String?
+        let lastRun: LastRun?
+        let hasConnectionError: Bool
+        let firstWords: FirstWords?
+        let currentFocus: String?
+    }
+
+    private func currentGlance() -> Glance {
+        Glance(
+            state: socket.agentState, connection: socket.connectionState,
+            approvals: socket.pendingApprovals, questions: socket.pendingQuestions,
+            submitting: socket.submittingApprovalIDs.union(socket.submittingQuestionIDs),
+            plan: socket.planSteps, load: socket.modelLoadProgress, notice: socket.notice,
+            hasHistory: socket.hasHistory, work: socket.work, review: socket.review, isSettling: socket.isSettling,
+            statusDetail: socket.statusDetail, lastRun: socket.lastRun,
+            hasConnectionError: socket.connectionError != nil, firstWords: socket.firstWords,
+            currentFocus: socket.currentFocus
+        )
     }
 
     private func connectionChanged() {
         reconcileConfirmedUserMessages()
         guard isWatched else {
-            let now = Glance(
-                state: socket.agentState, connection: socket.connectionState,
-                approvals: socket.pendingApprovals, questions: socket.pendingQuestions,
-                submitting: socket.submittingApprovalIDs.union(socket.submittingQuestionIDs),
-                plan: socket.planSteps, load: socket.modelLoadProgress, notice: socket.notice,
-                hasHistory: socket.hasHistory, work: socket.work, review: socket.review, isSettling: socket.isSettling
-            )
+            let now = currentGlance()
             guard now != lastSeen else { return }
             lastSeen = now
             return refreshScreen()
@@ -320,8 +344,13 @@ final class ChatModel: ObservableObject, Hashable {
     }
 
     private func refreshScreen() {
-        rebuild()
-        objectWillChange.send()
+        let itemsChanged = rebuild()
+        let glance = currentGlance()
+        if glance != lastGlance { lastGlance = glance }
+        // Assigning `items` already triggers `@Published`'s `objectWillChange`.
+        if !itemsChanged {
+            objectWillChange.send()
+        }
     }
 
     /// The Mac's word on the session. Choices it has not heard of yet stay as they are.
@@ -336,11 +365,15 @@ final class ChatModel: ObservableObject, Hashable {
         take(confirmed)
     }
 
-    private func tellHome() { appState.setNeed(need, sessionID: session.id) }
+    private func tellHome() {
+        guard isCurrentClient else { return }
+        appState.setNeed(need, sessionID: session.id)
+    }
 
     // MARK: - The conversation
 
-    private func rebuild() {
+    @discardableResult
+    private func rebuild() -> Bool {
         let next = Transcript.items(
             from: socket.messages,
             state: socket.agentState,
@@ -355,7 +388,11 @@ final class ChatModel: ObservableObject, Hashable {
         )
         timeSteps(next)
         let timed = next.map(withOwnClock)
-        if timed != items { items = timed }
+        if timed != items {
+            items = timed
+            return true
+        }
+        return false
     }
 
     /// What it does now or how it ended, for the line above the message field.
@@ -1142,7 +1179,7 @@ final class ChatModel: ObservableObject, Hashable {
             } else {
                 arrived = await socket.sendMessage(content: words, images: sentPictures, pins: sentPins, audio: audio, worker: worker)
             }
-            guard arrived else { return }
+            guard arrived, isCurrentClient else { return }
             if socket.turnWorker?.id == worker?.id { socket.turnWorker = nil }
             appState.requestNotificationPermissionIfNeededForFirstMessage()
             if linkSource == source {
@@ -1218,13 +1255,18 @@ final class ChatModel: ObservableObject, Hashable {
     }
 
     private func modelLoaded() {
+        guard isCurrentClient else { return }
         appState.noteExternalModelLoad()
-        Task { await appState.refreshModelsAndStatus() }
+        Task {
+            guard self.isCurrentClient else { return }
+            await self.appState.refreshModelsAndStatus()
+        }
     }
 
     // MARK: - After a turn
 
     private func turnEnded(_ message: ChatMessage, outcome: String?) {
+        guard isCurrentClient else { return }
         if outcome == nil || outcome == "completed" {
             if message.id != countedMessageID {
                 isTipDue = true
@@ -1235,10 +1277,12 @@ final class ChatModel: ObservableObject, Hashable {
             forgetTip()
         }
         Task {
+            guard self.isCurrentClient else { return }
             await refreshChanges()
             await agreed.look()
+            guard self.isCurrentClient else { return }
             await appState.refreshSessions()
-            if let fresh = appState.session(id: session.id) { take(fresh) }
+            if self.isCurrentClient, let fresh = appState.session(id: session.id) { take(fresh) }
         }
     }
 

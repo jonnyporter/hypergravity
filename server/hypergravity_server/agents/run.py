@@ -475,7 +475,7 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
     early = getattr(runner, "early", None)
     first = not before and not ref and not seen
     turn.use_prepared = bool(early and early.pending(session_id) and new and not has_imported
-                             and (first or (turn.live and ref)) and not session.worker and not session.copy_of and not session.helper_of)
+                             and (first or turn.live) and not session.worker and not session.copy_of and not session.helper_of)
     watch = bool(new and turn.apps_note())
     looking = FirstLook(runner, session, new[-1:]) if watch and (turn.use_prepared or turn.live) else None
     try:
