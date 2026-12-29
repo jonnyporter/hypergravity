@@ -30,6 +30,14 @@ struct MacFacts: Decodable, Sendable {
 
     var canControl: Bool { canSee && accessibility == true && mode == "control" }
 
+    func allows(_ request: String) -> Bool {
+        switch request {
+        case "see": canSee
+        case "control": canControl
+        default: false
+        }
+    }
+
     var canPrepare: Bool { locked == false && prepared != true }
 
     var hint: String? {

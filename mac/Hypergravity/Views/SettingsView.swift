@@ -162,6 +162,7 @@ private struct VoiceSettingsPage: View {
 
     var body: some View {
         PageScroll {
+            DictationSettings()
             if app.isConnected, app.client != nil {
                 VoicesPage(voices: voices)
                 VoicesFoot(voices: voices).padding(.top, 26)

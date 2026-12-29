@@ -324,6 +324,7 @@ struct ComposerBar: View {
                 context: Binding(get: { chat.session.contextLength }, set: { chat.choose(SessionChanges(context: $0)) }),
                 isFast: Binding(get: { chat.session.fast }, set: { chat.choose(SessionChanges(fast: $0)) }),
                 onShowModels: { navigator.open(.mac) },
+                onBrowseModels: { navigator.open(.getModel) },
                 onCleanHandOver: appState.workers == nil ? nil : { worker in Task { await chat.cleanHandOver(to: worker) } }
             ) { chat.choose(SessionChanges(worker: $0)) }
         }

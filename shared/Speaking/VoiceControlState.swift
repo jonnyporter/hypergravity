@@ -98,6 +98,9 @@ enum VoiceControlError: Equatable, Sendable {
     case messageTooLarge
     case recordingFailed
     case dictationFailed
+    case offlineSpeechUnavailable
+    case offlinePhraseTooLong
+    case offlineSpeechInterrupted
     case noVoiceAvailable
 
     var message: String {
@@ -112,6 +115,12 @@ enum VoiceControlError: Equatable, Sendable {
         case .messageTooLarge: return Copy.Speaking.messageTooLarge
         case .recordingFailed: return Copy.Speaking.recordingFailed
         case .dictationFailed: return Copy.Speaking.dictationFailed
+        case .offlineSpeechUnavailable:
+            return tr("Dictation.unavailable", "Couldn’t load Whisper. Check the language and model in Voice settings, or select Apple.")
+        case .offlinePhraseTooLong:
+            return tr("Dictation.tooLong", "That phrase was too long. Nothing was sent. Pause between shorter phrases.")
+        case .offlineSpeechInterrupted:
+            return tr("Dictation.interrupted", "Dictation was interrupted. Nothing was sent. Check your microphone and try again.")
         case .noVoiceAvailable: return Copy.Speaking.noVoiceAvailable
         }
     }
@@ -123,7 +132,8 @@ enum VoiceControlError: Equatable, Sendable {
         case let .missingLanguage(_, identifier):
             return .downloadLanguage(identifier: identifier)
         case .speechUnavailable, .audioUnsupported, .audioTooLarge, .audioTooLong,
-             .messageTooLarge, .recordingFailed, .dictationFailed, .noVoiceAvailable:
+             .messageTooLarge, .recordingFailed, .dictationFailed, .noVoiceAvailable,
+             .offlineSpeechUnavailable, .offlinePhraseTooLong, .offlineSpeechInterrupted:
             return .dismiss
         }
     }

@@ -63,6 +63,8 @@ struct ChooserDesk {
     var extras: (ModelChoices.Who) -> [Extra] = { _ in [] }
     /// A quiet line below everybody.
     var below: Extra?
+    /// Explicit handoff only. Typing in this picker stays local.
+    var browse: ((String) -> Void)?
 }
 
 #if os(macOS)
@@ -169,6 +171,12 @@ struct ModelChooser: View {
             if !state.query.isEmpty {
                 IconButton(.close, Copy.Agents.pickerClearSearch, size: Sized.iconSmall) { state.type("", choices) }
                     .atEdge(.trailing, of: Sized.iconSmall)
+            }
+            if let browse = desk.browse {
+                Button(Copy.Chooser.hub) { browse(state.query) }
+                    .buttonStyle(.chooserQuiet(look))
+                    .help(Copy.Models.searchHubLabel)
+                    .accessibilityIdentifier("models.searchHub")
             }
         }
         .padding(.horizontal, look.side + 2)

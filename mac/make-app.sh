@@ -32,7 +32,7 @@ slice="$VENDOR/ghostty-vt.xcframework/macos-arm64_x86_64"
 
 command -v uv >/dev/null || stop "uv is needed to build the app (not to run it)."
 command -v xcodegen >/dev/null || stop "xcodegen is needed to build the app."
-[[ "$ENGINES" == none || -x "$ENGINES/llama-server" && -d "$ENGINES/mlx" ]] \
+[[ "$ENGINES" == none || -x "$ENGINES/hypergravity-speech" && -x "$ENGINES/llama-server" && -d "$ENGINES/mlx" ]] \
   || stop "The engines for local models are missing. Make them once with: mac/engines/build.sh"
 [[ "$ENGINES" == none ]] || "$MAC/engines/build.sh" check "$ENGINES" \
   || stop "The engines for local models are older than their sources. Make them again with: mac/engines/build.sh"
@@ -79,7 +79,7 @@ engines=()
 if [[ "$ENGINES" != none ]]; then
   # MLX has a folder of its own, so that the helper itself never loads anything from it.
   mkdir "$HELPER/engines"
-  rsync -a --exclude __pycache__ "$ENGINES/llama-server" "$ENGINES/mlx" "$HELPER/engines/"
+  rsync -a --exclude __pycache__ "$ENGINES/llama-server" "$ENGINES/hypergravity-speech" "$ENGINES/mlx" "$HELPER/engines/"
   engines=("$ENGINES/licenses" "$HELPER/engines/mlx")
 fi
 

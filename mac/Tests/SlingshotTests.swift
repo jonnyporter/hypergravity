@@ -56,11 +56,14 @@ final class SlingshotTests: XCTestCase {
         }
     }
 
-    private func make(_ mic: TestMicrophone, _ helper: Helper, listen: Bool = true) throws -> Slingshot {
+    private func make(
+        _ mic: TestMicrophone, _ helper: Helper, listen: Bool = true,
+        openMain: @escaping @MainActor () -> Void = { XCTFail("Unexpected window request") }
+    ) throws -> Slingshot {
         let preferences = Preferences(defaults: try TestDefaults.make(in: self))
         preferences.listensSlingshot = listen
         let app = AppModel(preferences: preferences)
-        let sling = Slingshot(app: app, input: mic, service: helper, now: { mic.time })
+        let sling = Slingshot(app: app, input: mic, service: helper, openMain: openMain, now: { mic.time })
         sling.begin(connected: true)
         return sling
     }
@@ -83,6 +86,102 @@ final class SlingshotTests: XCTestCase {
             calls.append(message)
             return "ready"
         }
+    }
+
+    func testOnlyStandaloneNativeRequestsMatchOurWindow() {
+        for text in [
+            "Go back to Hypergravity.", "switch back to the Hypergravity app", "return to my Hyper Gravity window",
+            "Back to Hypergravity", "Take me back to Hypergravity, please!", "please bring me back to hyper-gravity",
+            "Open Hypergravity", "Bring Hypergravity to the front", "  FOCUS  on  HyperGravity  ",
+        ] {
+            XCTAssertTrue(Slingshot.opensMainWindow(text), text)
+        }
+        for text in [
+            "go back", "go back to Mail", "go back to Hypergravity?", "How do I go back to Hypergravity?",
+            "don't go back to Hypergravity", "never switch back to Hypergravity", "go back to Hypergravity if it's open",
+            "switch back to the Hypergravity tab", "Go back to Hypergravity in Chrome", "Open Hypergravity on GitHub",
+            "go back to the Hypergravity repo", "open hypergravity.com", "open https://github.com/Hypergravity",
+            "go back to Hypergravity and open Settings", "go back to Hypergravity, actually Mail",
+            "go back to Hypergravity\nclose Chrome", "go back to\nHypergravity", "Type go back to Hypergravity",
+        ] {
+            XCTAssertFalse(Slingshot.opensMainWindow(text), text)
+        }
+    }
+
+    func testSpokenReturnAfterOpeningChromeUsesOurWindowAndProtectsTheNextClose() async throws {
+        let helper = Helper()
+        let mic = TestMicrophone()
+        var openings = 0
+        let sling = try make(mic, helper) { openings += 1 }
+        await mic.ready(sling.ear)
+        sling.text = "Open Chrome"
+        sling.submit()
+        await sling.session.settled()
+        sling.text = "Keep my draft"
+        mic.onSegment?("Go back to Hypergravity.", false)
+        XCTAssertEqual(openings, 0)
+        mic.onSegment?("Go back to Hypergravity.", true)
+        mic.pause(0.8)
+        await sling.session.settled()
+        XCTAssertEqual(openings, 1)
+        XCTAssertEqual(sling.text, "Keep my draft")
+        XCTAssertTrue(mic.isListening && sling.active && sling.session.live)
+        for close in ["close", "Please close it.", "could you quit that app for me?", "exit the last app I opened"] {
+            sling.text = close
+            sling.submit()
+            XCTAssertEqual(sling.notice, Copy.Slingshot.nameAppToClose)
+        }
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations, ["live", "send Open Chrome"])
+        sling.text = "Close Chrome"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertNil(sling.notice)
+        XCTAssertTrue(helper.operations.last?.hasSuffix(" Close Chrome") == true)
+        sling.stop()
+        await sling.session.settled()
+    }
+
+    func testNativeNavigationRespectsQuestionsAndLockAndLeavesTabsToTheHelper() async throws {
+        let helper = Helper()
+        let mic = TestMicrophone()
+        var openings = 0
+        let sling = try make(mic, helper) { openings += 1 }
+        await mic.ready(sling.ear)
+        sling.text = "Switch back to Hypergravity"
+        for body in [
+            #"{"is_there":true,"is_on":false}"#,
+            #"{"is_there":true,"is_on":true,"permissions":[{"name":"accessibility","is_needed":true,"is_given":false}]}"#,
+        ] {
+            sling.show(try JSONDecoder().decode(ComputerAbout.self, from: Data(body.utf8)))
+            sling.submit()
+            XCTAssertEqual(openings, 0)
+            XCTAssertEqual(sling.text, "Switch back to Hypergravity")
+        }
+        sling.show(nil, question: ApprovalRequest(id: "1", sessionID: "room", toolCallID: "2",
+                   toolName: "app_press", summary: "Send?", argumentsJSON: "{}"))
+        sling.submit()
+        mic.onSegment?("Go back to Hypergravity.", true)
+        mic.pause(0.8)
+        XCTAssertEqual(openings, 0)
+        XCTAssertNotNil(sling.approval)
+        XCTAssertEqual(sling.text, "Switch back to Hypergravity")
+        sling.show(nil)
+        sling.screen(locked: true)
+        sling.submit()
+        XCTAssertEqual(openings, 0)
+        sling.screen(locked: false)
+        sling.submit()
+        XCTAssertEqual(openings, 1)
+        XCTAssertNil(sling.session.id)
+        XCTAssertTrue(helper.operations.isEmpty)
+        sling.text = "Go back to the Hypergravity tab in Chrome"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertEqual(openings, 1)
+        XCTAssertEqual(helper.operations, ["live", "send Go back to the Hypergravity tab in Chrome"])
+        sling.stop()
+        await sling.session.settled()
     }
 
     func testOnlyTheFirstTaskPreparesTheModelWhileSpeaking() async throws {

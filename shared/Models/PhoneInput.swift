@@ -46,3 +46,19 @@ struct PhoneHold {
         return cancelled || at == nil ? nil : PhoneInput(kind: "right", at: start)
     }
 }
+
+/// The phone positions a crosshair without sending hover events. Taps, scrolls
+/// and drags use the same normalized coordinates as direct touch.
+struct RemotePointer: Equatable {
+    private(set) var x = 0.5
+    private(set) var y = 0.5
+    var point: [Double] { [x, y] }
+
+    mutating func move(dx: Double, dy: Double, width: Double, height: Double) {
+        guard width > 0, height > 0, [dx, dy, width, height].allSatisfy(\.isFinite) else { return }
+        // Slow strokes make small adjustments. A long swipe can cross the desktop.
+        let gain = min(1.7, 0.42 + hypot(dx, dy) / 10)
+        x = min(1, max(0, x + dx * gain / width))
+        y = min(1, max(0, y + dy * gain / height))
+    }
+}

@@ -5,9 +5,10 @@ import UIKit
 struct PhoneDisplay: UIViewRepresentable {
     let image: CGImage
     let control: Bool
+    let trackpad: Bool
     let send: (PhoneInput) -> Void
 
-    func makeUIView(context: Context) -> Display { Display(control: control, send: send) }
+    func makeUIView(context: Context) -> Display { Display(control: control, trackpad: trackpad, send: send) }
     func updateUIView(_ display: Display, context: Context) {
         display.send = send
         display.show(image)
@@ -22,9 +23,14 @@ struct PhoneDisplay: UIViewRepresentable {
         private var following: Task<Void, Never>?
         private var lastSize = CGSize.zero
         private var ratio = 1.0
+        private let trackpad: Bool
+        private var pointer = RemotePointer()
+        private var previous = CGPoint.zero
+        private let target = UIImageView(image: UIImage(systemName: "scope"))
 
-        init(control: Bool, send: @escaping (PhoneInput) -> Void) {
+        init(control: Bool, trackpad: Bool, send: @escaping (PhoneInput) -> Void) {
             self.send = send
+            self.trackpad = trackpad && control
             super.init(frame: .zero)
             delegate = self
             maximumZoomScale = 8
@@ -41,10 +47,27 @@ struct PhoneDisplay: UIViewRepresentable {
             tap.require(toFail: double)
             let hold = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:)))
             let pan = UIPanGestureRecognizer(target: self, action: #selector(scroll(_:)))
-            pan.maximumNumberOfTouches = 1
+            if trackpad {
+                panGestureRecognizer.isEnabled = false
+                pinchGestureRecognizer?.isEnabled = false
+                pan.minimumNumberOfTouches = 2
+                pan.maximumNumberOfTouches = 2
+                target.tintColor = .white
+                target.bounds.size = CGSize(width: 28, height: 28)
+                target.layer.shadowOpacity = 1
+                target.layer.shadowRadius = 2
+                target.layer.shadowOffset = .zero
+                addSubview(target)
+                let aim = UIPanGestureRecognizer(target: self, action: #selector(aim(_:)))
+                aim.maximumNumberOfTouches = 1
+                aim.require(toFail: hold)
+                addGestureRecognizer(aim)
+            } else {
+                pan.maximumNumberOfTouches = 1
+            }
             pan.require(toFail: hold)
             tap.require(toFail: hold)
-            for gesture in [tap, double, hold, pan] { picture.addGestureRecognizer(gesture) }
+            for gesture in [tap, double, hold, pan] { (trackpad ? self : picture).addGestureRecognizer(gesture) }
         }
 
         required init?(coder: NSCoder) { nil }
@@ -68,11 +91,29 @@ struct PhoneDisplay: UIViewRepresentable {
                 contentSize = picture.bounds.size
             }
             picture.center = CGPoint(x: max(bounds.width, contentSize.width) / 2, y: max(bounds.height, contentSize.height) / 2)
+            if trackpad { positionTarget() }
+        }
+
+        private func positionTarget() {
+            target.center = CGPoint(x: picture.frame.minX + pointer.x * picture.frame.width,
+                                    y: picture.frame.minY + pointer.y * picture.frame.height)
+        }
+
+        private func move(_ delta: CGPoint) {
+            pointer.move(dx: delta.x, dy: delta.y, width: picture.bounds.width, height: picture.bounds.height)
+            positionTarget()
+        }
+
+        @objc private func aim(_ gesture: UIPanGestureRecognizer) {
+            guard gesture.state == .began || gesture.state == .changed else { return }
+            move(gesture.translation(in: self))
+            gesture.setTranslation(.zero, in: self)
         }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
 
         private func location(_ point: CGPoint) -> [Double]? {
+            if trackpad { return pointer.point }
             guard picture.bounds.contains(point) else { return nil }
             return [point.x / picture.bounds.width, point.y / picture.bounds.height]
         }
@@ -84,13 +125,17 @@ struct PhoneDisplay: UIViewRepresentable {
 
         @objc private func hold(_ gesture: UILongPressGestureRecognizer) {
             let point = gesture.location(in: picture)
+            if trackpad, gesture.state == .changed || gesture.state == .ended {
+                move(CGPoint(x: point.x - previous.x, y: point.y - previous.y))
+            }
+            previous = point
             let at = location(point)
             switch gesture.state {
             case .began:
                 if let at { press = PhoneHold(start: at) }
             case .changed:
                 guard let at, let start = press?.start else { return }
-                let distance = hypot(point.x - start[0] * picture.bounds.width, point.y - start[1] * picture.bounds.height)
+                let distance = hypot((at[0] - start[0]) * picture.bounds.width, (at[1] - start[1]) * picture.bounds.height)
                 guard let down = press?.change(at, moved: distance * zoomScale > 8) else { return }
                 send(down)
                 following = Task { [weak self] in

@@ -2170,8 +2170,14 @@ private struct HomeMacCheck: View {
 
     var body: some View {
         if appState.deviceIdentity?.rights == .all, appState.deviceIdentity?.kind == .phone {
-            Button(ScreenWords.check) { navigator.open(.macCheck) }
-                .buttonStyle(.quiet(HG.ink, .smallStrong))
+            Button { navigator.open(.macCheck) } label: {
+                Label(ScreenWords.remote, systemImage: "desktopcomputer")
+                    .type(.smallStrong).foregroundStyle(HG.accentText)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.row)
+            .accessibilityHint(ScreenWords.remoteDetail)
+            .accessibilityIdentifier("home.remoteDesktop")
         }
     }
 }

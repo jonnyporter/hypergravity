@@ -130,6 +130,31 @@ private actor SuggestedControllingModels: ModelsHelper {
 }
 
 struct GetModelTests {
+    @Test @MainActor func pickerOpensCatalogWithTheRequestedRepository() async throws {
+        let helper = SuggestedControllingModels()
+        let offer = try Made.offer("team/model", name: "Example", [:])
+        await helper.setSearchHandler { query in
+            #expect(query == "team/model")
+            return ModelOffersResponse(models: [offer], line: nil)
+        }
+        let work = ModelsWork(helper, searchDelay: .seconds(60))
+        work.browseCatalog("https://huggingface.co/team/model/tree/main?token=sample")
+        work.openOffers()
+        await work.settled()
+        #expect(work.query == "team/model")
+        #expect(work.onOffer == [offer])
+        #expect(!work.isSearching)
+    }
+
+    @Test func catalogHandoffAcceptsNamesAndRepositoryLinksOnly() {
+        #expect(ModelsWork.catalogQuery("   Qwen 2.5  ") == "Qwen 2.5")
+        #expect(ModelsWork.catalogQuery("Team/Example-GGUF") == "Team/Example-GGUF")
+        #expect(ModelsWork.catalogQuery("https://huggingface.co/Team/Model/tree/main?token=sample#file") == "Team/Model")
+        #expect(ModelsWork.catalogQuery("hf.co/Team/Model") == "Team/Model")
+        #expect(ModelsWork.catalogQuery("https://huggingface.co.invalid/a/b") == "")
+        #expect(ModelsWork.catalogQuery("file:///Users/example/Secret") == "")
+        #expect(ModelsWork.catalogQuery(String(repeating: "z", count: 300)).count == 200)
+    }
 
     // MARK: - Page state: suggestions, search, loading, offline
 

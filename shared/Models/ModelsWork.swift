@@ -1348,6 +1348,28 @@ final class ModelsWork {
         performSearch(query, immediate: true)
     }
 
+    /// Only an explicit catalog action leaves the local chooser. Pasted model
+    /// links can contain private query parameters. Only send the repository.
+    nonisolated static func catalogQuery(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        let link = lower.contains("://") || ["hf.co/", "huggingface.co/", "www.huggingface.co/"].contains { lower.hasPrefix($0) }
+        if link {
+            guard let url = URL(string: lower.contains("://") ? trimmed : "https://" + trimmed),
+                  ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+                  ["hf.co", "huggingface.co", "www.huggingface.co"].contains(url.host?.lowercased() ?? ""),
+                  url.user == nil, url.password == nil else { return "" }
+            let pieces = url.path.split(separator: "/")
+            guard pieces.count >= 2 else { return "" }
+            return pieces.prefix(2).joined(separator: "/")
+        }
+        return String(trimmed.prefix(200))
+    }
+
+    func browseCatalog(_ text: String) {
+        performSearch(Self.catalogQuery(text), immediate: true)
+    }
+
     private func performSearch(_ text: String, immediate: Bool) {
         query = text
         searchGeneration &+= 1

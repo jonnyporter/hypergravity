@@ -126,13 +126,13 @@ struct ModelChooserSheet: View {
                 ChooserPageLine(page: page, choices: choices, look: look)
                     .padding(.vertical, 6)
                 Spacer(minLength: 0)
-                if choices.count >= Self.worthASearch {
+                if choices.count >= Self.worthASearch || desk.browse != nil {
                     IconButton(.search, Copy.Chooser.search) { isFinding = true }
                         .atEdge(.trailing)
                 }
             }
             .padding(.horizontal, look.side)
-            .frame(minHeight: page.line == nil && choices.count < Self.worthASearch ? 8 : Self.lineHeight)
+            .frame(minHeight: page.line == nil && choices.count < Self.worthASearch && desk.browse == nil ? 8 : Self.lineHeight)
             ChooserPage(page: page, desk: desk, look: look, state: $state, onTake: take)
                 .chooserRefresh(desk.refresh)
         }
@@ -184,7 +184,17 @@ struct ModelChooserSheet: View {
     private var results: some View {
         let found = choices.search(state.query)
         let columns = ChoiceColumns(found.flatMap(\.choices))
-        return Group {
+        return VStack(alignment: .leading, spacing: 0) {
+            if let browse = desk.browse {
+                Button(Copy.Chooser.hub) {
+                    isTyping = false
+                    browse(state.query)
+                }
+                .buttonStyle(.chooserQuiet(look))
+                .frame(minHeight: 44)
+                .padding(.horizontal, look.side)
+                .accessibilityIdentifier("models.searchHub")
+            }
             if found.isEmpty {
                 if state.isSearching {
                     Text(Copy.Agents.pickerNoMatch).type(look.note).foregroundStyle(HG.muted).padding(look.side)

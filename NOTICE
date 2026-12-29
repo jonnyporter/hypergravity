@@ -22,6 +22,8 @@ The Mac helper
   at https://pypi.org/project/certifi/ and https://github.com/certifi/python-certifi.
 
 Optional model engines
+  whisper.cpp (MIT), https://github.com/ggml-org/whisper.cpp. The pinned
+  source and its license are collected by mac/engines/build.sh.
   MLX, mlx-dspark and mlx-serve (MIT), mac/licenses/mlx*.txt.
   The pinned Python distributions in mac/engines/mlx-packages.txt include
   Jinja2, MarkupSafe, MLX, MLX Metal, mlx-vlm, NumPy, Pillow, safetensors,

@@ -76,6 +76,7 @@
 		2B8822870C18CFF638F4F26E /* VTGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C27621947909BA87985087D /* VTGrid.swift */; };
 		2DA51DDADD9035E7969BAB4B /* Places.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C5BD4DF070A7CFE065ED514 /* Places.swift */; };
 		2DED121D8E62C1AB0B764530 /* AppVersion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FC577BE137EA59BDF675F0B /* AppVersion.swift */; };
+		2DF85183558BD718A2962406 /* OfflineDictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFF97F9245DBC6E73612EE8C /* OfflineDictation.swift */; };
 		2EB5B9DF538245C84B29C141 /* ToolsWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 774FABFF53BDC3E988926B31 /* ToolsWork.swift */; };
 		2F08835FCBD5E34BBF2D1128 /* CodeText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 023D3BF8B890A1BEB246DA9F /* CodeText.swift */; };
 		2FE170B12275214FFDAFF46C /* AppIconLens.icon in Resources */ = {isa = PBXBuildFile; fileRef = 52520971F49E8422B90ED8AB /* AppIconLens.icon */; };
@@ -823,6 +824,7 @@
 		BE0AD8B88792759E7E5E2F41 /* PreviewCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewCalls.swift; sourceTree = "<group>"; };
 		BF36E74D3C893C82C89AFBEB /* BlackHoleShader.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = BlackHoleShader.metal; sourceTree = "<group>"; };
 		BF9BE1BCC8AA144BB6CE29A0 /* MultiRepoCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiRepoCalls.swift; sourceTree = "<group>"; };
+		BFF97F9245DBC6E73612EE8C /* OfflineDictation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineDictation.swift; sourceTree = "<group>"; };
 		C17BE3517F01FCA64CEA9C82 /* SessionSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSocket.swift; sourceTree = "<group>"; };
 		C4772C549AFBC47ECD1D48A7 /* ProjectGraphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectGraphView.swift; sourceTree = "<group>"; };
 		C489A273455C6D3CD4779317 /* WeekReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeekReport.swift; sourceTree = "<group>"; };
@@ -1218,6 +1220,7 @@
 				D2D7C2C230F3254A3ECCED52 /* DictationCleaner.swift */,
 				54AF720B0FCC48FEB0DCFF0D /* HeadphoneAction.swift */,
 				87E7B6D72E887CE63DC3BF2A /* MacVoices.swift */,
+				BFF97F9245DBC6E73612EE8C /* OfflineDictation.swift */,
 				ED3C068ED769D17C08560117 /* SoundPlayer.swift */,
 				46954FFEF4152BD8ED6B7999 /* SpeakingCalls.swift */,
 				A0AC46DE87A04804C285F2CD /* SpeechInput.swift */,
@@ -2051,6 +2054,7 @@
 				5B0EB40C8454C151E935E71D /* NotificationDecrypter.swift in Sources */,
 				D94A06D5B8C23304910F9262 /* NotificationPolicy.swift in Sources */,
 				C91C907486C88B76C885CF06 /* NotificationsScreen.swift in Sources */,
+				2DF85183558BD718A2962406 /* OfflineDictation.swift in Sources */,
 				B75259B8C97523D11DEA399C /* OpenPicture.swift in Sources */,
 				07E9BBD6D98C17689AC7B06C /* Outbox.swift in Sources */,
 				1FBCB53454156C856F566FBD /* Overview.swift in Sources */,

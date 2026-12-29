@@ -1,5 +1,12 @@
 // words: draft
 enum ScreenWords {
+    static var remote: String { tr("MacCheck.remote", "Remote desktop") }
+    static var remoteDetail: String { tr("MacCheck.remoteDetail", "View the screen or control the pointer and keyboard from this phone.") }
+    static var direct: String { tr("MacCheck.direct", "Touch") }
+    static var trackpad: String { tr("MacCheck.trackpad", "Trackpad") }
+    static var padHelp: String { tr("MacCheck.padHelp", "Swipe to aim. Tap to click. Hold for a right-click or drag. Scroll with two fingers.") }
+    static var viewOnly: String { tr("MacCheck.viewOnly", "View only. For control, choose See and control for this phone in Hypergravity’s Connection settings on the Mac.") }
+    static var controlReady: String { tr("MacCheck.controlReady", "Control uses your Mac’s pointer and keyboard. Confirm on this phone each time. Tap Stop to disconnect.") }
     static var checking: String { tr("MacCheck.checking", "Checking the computer…") }
     static var preparing: String { tr("MacCheck.preparing", "Setting up…") }
     static var verifying: String { tr("MacCheck.verifying", "Confirm it’s you on this phone.") }
@@ -19,7 +26,7 @@ enum ScreenWords {
     static var prepare: String { tr("MacCheck.prepare", "Set up viewing") }
     static var setup: String { tr("MacCheck.setup", "Set up this phone first. You’ll choose what it can do on the computer.") }
     static var setupMac: String { tr("MacCheck.setupMac", "Open Hypergravity on the computer. In Settings, open Connection. Choose screen access for this phone.") }
-    static var setupPhone: String { tr("MacCheck.setupPhone", "On this phone, open Computer check and tap Set up viewing.") }
+    static var setupPhone: String { tr("MacCheck.preparePhone", "On this phone, open Remote desktop and tap Set up viewing.") }
     static var untilQuit: String { tr("MacCheck.untilQuit", "Access ends when Hypergravity closes.\nUpdates restart the app. Choose access again here.") }
     static var saved: String { tr("MacCheck.saved", "This computer remembers your choice. You can turn it off here.") }
     static var allowScreen: String { tr("MacCheck.allowScreen", "Allow Screen Recording") }

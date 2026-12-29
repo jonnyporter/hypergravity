@@ -28,6 +28,9 @@ struct MacCheckDetails: View {
                 }
                 if let hint = facts.hint {
                     Text(hint).type(.small).foregroundStyle(HG.ink)
+                } else if facts.canSee {
+                    Text(facts.canControl ? ScreenWords.controlReady : ScreenWords.viewOnly)
+                        .type(.small).foregroundStyle(HG.muted)
                 }
                 if let waiting = facts.waiting, !waiting.isEmpty {
                     VStack(spacing: 0) {
@@ -64,14 +67,15 @@ struct MacCheckActions: View {
         VStack(spacing: 8) {
             if let facts {
                 let first = facts.waiting?.first
-                if let first {
+                if let first, !facts.canControl {
                     Button(ScreenWords.work) { open(first) }.buttonStyle(.pill())
                 }
                 if facts.canSee {
-                    Button(ScreenWords.view) { start("see") }.buttonStyle(.pill(first == nil ? .filled : .outlined))
                     if facts.canControl {
-                        Button(ScreenWords.takeControl) { start("control") }.buttonStyle(.quiet(HG.ink, .body))
+                        Button(ScreenWords.takeControl) { start("control") }.buttonStyle(.pill())
+                            .accessibilityIdentifier("remote.control")
                     }
+                    Button(ScreenWords.view) { start("see") }.buttonStyle(.pill(first == nil && !facts.canControl ? .filled : .outlined))
                 } else if facts.canPrepare {
                     Button(preparing ? ScreenWords.preparing : ScreenWords.prepare, action: prepare)
                         .buttonStyle(.pill(first == nil ? .filled : .outlined)).disabled(preparing)
@@ -105,6 +109,7 @@ struct ScreenControls<Typing: View>: View {
     let notice: String?
     @Binding var keyboard: Bool
     @Binding var tapKeys: Set<String>
+    var trackpad = false
     let stop: () -> Void
     @ViewBuilder let typing: Typing
 
@@ -114,7 +119,7 @@ struct ScreenControls<Typing: View>: View {
                 if let notice {
                     Text(notice).type(.smallStrong).foregroundStyle(HG.ink).padding(.horizontal, Space.side)
                 } else if !keyboard {
-                    Text(control ? ScreenWords.gestures : ScreenWords.viewing)
+                    Text(control ? (trackpad ? ScreenWords.padHelp : ScreenWords.gestures) : ScreenWords.viewing)
                         .type(.label).foregroundStyle(HG.muted).padding(.horizontal, Space.side)
                 }
                 if control && keyboard { typing }

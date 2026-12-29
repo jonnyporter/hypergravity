@@ -115,7 +115,8 @@ import XCTest
             return MessageBox(prompt: "What do you want to work on?", text: .constant(""), pictures: .constant([]), onSend: {}) {
                 ChoiceButton(choice: .mode, title: "Auto", label: "Mode") { _ in EmptyView() }
                 ChoiceButton(choice: .worker, title: "", words: words, label: "Model", isBare: true, request: model.request) { close in
-                    ModelChooser(choices, dials: dials, onTake: { _ in }, onClose: close)
+                    ModelChooser(choices, dials: dials, desk: ChooserDesk(browse: { _ in }),
+                                 onTake: { _ in }, onClose: close)
                         .background(Probe { model.page = $0 })
                         .onAppear { model.close = close }
                 }

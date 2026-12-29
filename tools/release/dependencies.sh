@@ -4,7 +4,7 @@ set -eu
 cd "${0:A:h}/../.."
 errors=()
 engines="${ENGINES:-$PWD/mac/engines/build/ready}"
-if [[ ! -x "$engines/llama-server" || ! -d "$engines/mlx" ]] ||
+if [[ ! -x "$engines/llama-server" || ! -x "$engines/hypergravity-speech" || ! -d "$engines/mlx" ]] ||
    ! mac/engines/build.sh check "$engines" >/dev/null 2>&1; then
   errors+=("Build the local engines with mac/engines/build.sh")
 fi

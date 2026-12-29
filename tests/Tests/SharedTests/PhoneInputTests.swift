@@ -2,6 +2,25 @@ import XCTest
 @testable import Shared
 
 final class PhoneInputTests: XCTestCase {
+    func testTrackpadMapsSmallStrokesAndClampsAtEachScreenEdge() {
+        var cursor = RemotePointer()
+        XCTAssertEqual(cursor.point, [0.5, 0.5])
+        cursor.move(dx: 1, dy: -1, width: 390, height: 200)
+        XCTAssertTrue((0.5...0.503).contains(cursor.x))
+        XCTAssertTrue((0.495..<0.5).contains(cursor.y))
+        cursor.move(dx: 600, dy: -400, width: 390, height: 200)
+        XCTAssertEqual(cursor.point, [1, 0])
+        cursor.move(dx: -600, dy: 400, width: 390, height: 200)
+        XCTAssertEqual(cursor.point, [0, 1])
+        cursor.move(dx: .nan, dy: 20, width: 390, height: 200)
+        cursor.move(dx: 100, dy: 100, width: 0, height: 200)
+        XCTAssertEqual(cursor.point, [0, 1])
+        for i in -300...300 {
+            cursor.move(dx: Double(i % 29), dy: Double(i % 17), width: 160, height: 91)
+            XCTAssertTrue(cursor.point.allSatisfy { (0...1).contains($0) })
+        }
+    }
+
     func testModifiersAreForOneClickOnly() {
         for kind in ["tap", "double", "right"] {
             var keys: Set<String> = ["shift", "cmd"]

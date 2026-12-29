@@ -86,6 +86,15 @@ _PURE_OPEN_BRING = re.compile(
     rf"^(?:bring|put)\s+(?P<app>.+?)\s+{_FRONT_SUFFIX}$",
     re.I,
 )
+_RETURN_TO_APP = re.compile(
+    r"^(?:(?:go|switch|jump|take me|bring me) back to|return (?:back )?to|back to) (?P<app>.+)$",
+    re.I,
+)
+_OTHER_DESTINATION = re.compile(
+    r"\b(?:in|on|via|history|repo(?:sitory)?|project|site|website|webpage|bookmarks?|previous|last)\b"
+    r"|\bgithub\b(?! (?:desktop|app(?:lication)?|window)\b)",
+    re.I,
+)
 
 _SPECULATIVE_LEADING = re.compile(
     rf"^(?:open(?:\s+up)?|launch|start|show(?:\s+me)?|focus(?:\s+on)?|activate|switch\s+to|"
@@ -235,7 +244,7 @@ class OpenedApp:
 def _clean_app_candidate(raw: str) -> str | None:
     candidate = " ".join(raw.strip().strip("\"'").split())
     candidate = re.sub(r"^(?:the|my)\s+", "", candidate, flags=re.I).strip()
-    candidate = re.sub(r"(?:\.app|\s+app|\s+window)$", "", candidate, flags=re.I).strip()
+    candidate = re.sub(r"(?:\.app|\s+app(?:lication)?|\s+window)$", "", candidate, flags=re.I).strip()
     if not candidate or len(candidate) < 2 or len(candidate) > 40:
         return None
     if _URL_OR_PATH.search(candidate):
@@ -259,6 +268,11 @@ def parse_open_app(text: str) -> str | None:
     cleaned = _strip_polite(text)
     if not cleaned:
         return None
+    if returning := _RETURN_TO_APP.fullmatch(cleaned):
+        # A bare "go back" stays a history command. A named tab or site belongs to the browser.
+        if "?" in text or _OTHER_DESTINATION.search(returning["app"]):
+            return None
+        return _clean_app_candidate(returning["app"])
     match = _PURE_OPEN_DIRECT.fullmatch(cleaned) or _PURE_OPEN_BRING.fullmatch(cleaned)
     if not match:
         return None
@@ -500,6 +514,9 @@ async def try_instant(computer: Computer, session_id: str, text: str) -> ReflexR
         if not actions:
             parts = _FOLLOW.split(text, maxsplit=1)
             if len(parts) != 2 or not (query := parse_open_app(parts[0])):
+                return None
+            # Return requests only select an app when the entire utterance is unambiguous.
+            if _RETURN_TO_APP.fullmatch(_strip_polite(parts[0])):
                 return None
             # A correction immediately after the app may be replacing the app itself.
             if _ABORT.match(_strip_polite(parts[1])) or not (actions := _viewport_moves(parts[1])):

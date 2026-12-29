@@ -1,10 +1,11 @@
 #!/bin/zsh
-# Makes the two engines for local models that go into the app, in engines/build/ready:
+# Makes the engines for local models that go into the app, in engines/build/ready:
 #   llama-server  llama.cpp's server as one program, for GGUF files
 #   mlx           what our own program for MLX models needs of MLX and a few packages
+#   whisper       whisper.cpp with a private pipe for speech
 #   licenses      what their makers want said, for the About window
 #
-#   build.sh [llama] [mlx]   both, if none is named
+#   build.sh [llama] [mlx] [whisper]   all, if none is named
 #   build.sh check <folder>  whether the engines in this folder belong to these sources
 #
 # The first needs git, cmake and Xcode, the second uv and Xcode. The internet is needed the first time: the
@@ -20,6 +21,8 @@ WORKER="$HERE/../../server/hypergravity_server/localmodels/mlx_worker"
 
 LLAMA_COMMIT=7b923e60af99239b876f33c192b736623ab573cf # v1.2.0
 LLAMA_MACOS=14.0
+WHISPER_VERSION=1.9.6
+WHISPER_SHA=7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445
 # The build of MLX for macOS 26 knows the new parts of the newest chips. The one for macOS 15 does not.
 MLX_MACOS=26.0
 PYTHON_VERSION=3.13
@@ -31,6 +34,7 @@ stop() { print -r -- "engines: $*" >&2; exit 1; }
 made_from() {
   case "$1" in
     llama) { print -r -- "$LLAMA_COMMIT"; cat "$HERE/llama.patch"; } ;;
+    whisper) { print -r -- "$WHISPER_SHA"; cat "$HERE/whisper/"{CMakeLists.txt,speech.cpp}; } ;;
     mlx) cat "$HERE/mlx-packages.txt" "$HERE/pick-mlx.py" "$HERE"/neural/*(N) ;;
   esac | shasum -a 256 | cut -c1-16
 }
@@ -42,11 +46,35 @@ find_python() {
 
 check() {
   local what python
-  for what in llama mlx; do
+  for what in llama mlx whisper; do
     [[ "$(cat "$1/$what.made-from" 2>/dev/null)" == "$(made_from $what)" ]] || stop "$what in $1 was made from other sources than these."
   done
   # The program may use more of MLX than was picked for an earlier one.
   python="$(find_python)" && "$python" -I -B "$HERE/pick-mlx.py" check "$1/mlx" "$WORKER"
+}
+
+build_whisper() {
+  local archive="$WORK/whisper-$WHISPER_VERSION.tar.gz" source="$WORK/whisper.cpp-$WHISPER_VERSION"
+  say "Whisper for local dictation"
+  if [[ ! -f "$archive" ]]; then
+    curl -fsSL --retry 2 "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v$WHISPER_VERSION" -o "$archive.part"
+    mv "$archive.part" "$archive"
+  fi
+  [[ "$(shasum -a 256 "$archive" | cut -d' ' -f1)" == "$WHISPER_SHA" ]] || stop "Check the whisper.cpp archive at $archive."
+  tar -xzf "$archive" -C "$WORK"
+  local plain="-ffile-prefix-map=$HERE=engines"
+  cmake -S "$HERE/whisper" -B "$WORK/speech" -DSOURCE="$source" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_C_FLAGS="$plain" -DCMAKE_CXX_FLAGS="$plain" -DCMAKE_OBJC_FLAGS="$plain" -DCMAKE_ASM_FLAGS="$plain" \
+    -DGGML_NATIVE=OFF -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_OPENMP=OFF \
+    -DWHISPER_BUILD_IS_DEV=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_BUILD_EXAMPLES=OFF \
+    > "$WORK/whisper-cmake.log" 2>&1 || stop "See $WORK/whisper-cmake.log"
+  nice cmake --build "$WORK/speech" --target hypergravity-speech -j "${JOBS:-6}" > "$WORK/whisper-build.log" 2>&1 \
+    || stop "See $WORK/whisper-build.log"
+  strip -x -o "$READY/hypergravity-speech" "$WORK/speech/hypergravity-speech"
+  chmod 755 "$READY/hypergravity-speech"
+  cp "$source/LICENSE" "$READY/licenses/whisper.cpp.txt"
+  made_from whisper > "$READY/whisper.made-from"
 }
 
 build_llama() {
@@ -120,10 +148,11 @@ if [[ "${1:-}" == check ]]; then
 fi
 
 mkdir -p "$READY/licenses"
-(( $# )) || set -- llama mlx
+(( $# )) || set -- llama mlx whisper
 for what in "$@"; do
   case "$what" in
     llama) build_llama ;;
+    whisper) build_whisper ;;
     mlx) build_mlx ;;
     *) stop "There is no engine named $what." ;;
   esac

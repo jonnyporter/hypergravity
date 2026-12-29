@@ -2,6 +2,24 @@ import XCTest
 @testable import Shared
 
 final class MacCheckTests: XCTestCase {
+    func testViewOnlyAndStaleControlActionsFailClosed() throws {
+        for lock in [true, false] {
+            for recording in [true, false] {
+                for accessibility in [true, false] {
+                    for mode in ["off", "see", "control", "other"] {
+                        let data = try JSONSerialization.data(withJSONObject: [
+                            "locked": lock, "recording": recording, "accessibility": accessibility, "mode": mode,
+                        ] as [String: Any])
+                        let facts = try JSONDecoder().decode(MacFacts.self, from: data)
+                        XCTAssertEqual(facts.allows("see"), !lock && recording && ["see", "control"].contains(mode))
+                        XCTAssertEqual(facts.allows("control"), !lock && recording && accessibility && mode == "control")
+                        XCTAssertFalse(facts.allows("other"))
+                    }
+                }
+            }
+        }
+    }
+
     func testQuietMacAndProblemsInReadingOrder() throws {
         let quiet = #"{"locked":false,"question":false,"battery":false,"lid_closed":false,"low_disk":false,"busy":true}"#
         let alert = #"{"locked":true,"question":true,"battery":true,"lid_closed":true,"low_disk":true}"#

@@ -205,7 +205,8 @@ struct FirstMessage<More: View>: View {
             case .who:
                 ChooserSheet(
                     appState: appState, worker: worker, effort: $draft.effort, context: $draft.context, isFast: $draft.isFast,
-                    onShowModels: { navigator.open(.mac) }
+                    onShowModels: { navigator.open(.mac) },
+                    onBrowseModels: { navigator.open(.getModel) }
                 ) { draft.worker = $0 }
             case .folder:
                 FolderSheet(draft: draft, folder: folder, folders: folders, hasGit: hasGit && !cloud.chosen) { navigator.open(.folder(draft)) }

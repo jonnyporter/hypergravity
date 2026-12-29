@@ -57,6 +57,14 @@ hyg help
 
 See the [architecture](ARCHITECTURE.md) and [security boundaries](SECURITY.md) for details.
 
+## Dictation, models and remote desktop
+
+On Mac, open **Settings > Voice > Dictation**. Apple is the default. Expand **Download and manage Whisper models**, download a model and choose **Use**. Base.en and Small.en are for English. Large v3 Turbo supports multiple languages. Choose the spoken language separately and enter uncommon names separated by commas. **Test dictation** listens to one request without acting on it. Close Slingshot first. A model change takes effect the next time the microphone starts. While using Whisper, confirm permissions by hand. Control-Escape closes Slingshot.
+
+For a model that answers messages, open the model picker and choose **Search Hugging Face**. On iPhone, tap the search icon first. Search by name or paste a repository link. Choose a compatible GGUF or MLX variant and check its size and license before downloading. A download started from the phone goes to the paired computer.
+
+To control your Mac from a paired iPhone with full access, open **Remote desktop** on Home. Tap **Set up viewing**. In **Settings > Connection** on the Mac, choose **See and control** for this phone and follow the permission prompts. Back on iPhone, choose **Control screen** and authenticate. Touch the picture directly or use **Trackpad** to aim a crosshair, then tap to click. Tap **Stop** to disconnect. [Screen access and gestures](docs/plan/screen.md) describes viewing, setup and limits.
+
 ## Build
 
 Use an Apple silicon Mac with Xcode, XcodeGen, uv and CMake. The first setup needs network access.
@@ -68,6 +76,8 @@ uv python install 3.13
 ./mac/engines/build.sh
 ./mac/make-app.sh
 ```
+
+If you previously built only the reply engines, run `./mac/engines/build.sh whisper` once. Packaging uses this verified build offline. Speech models download separately.
 
 For a development build without the local engines, skip the engines step and use
 `ENGINES=none ./mac/make-app.sh`. The result is `mac/build/Hypergravity.app`, signed for this Mac.

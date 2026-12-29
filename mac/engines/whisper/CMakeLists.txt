@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(HypergravitySpeech LANGUAGES C CXX)
+add_subdirectory("${SOURCE}" whisper)
+add_executable(hypergravity-speech speech.cpp)
+target_compile_features(hypergravity-speech PRIVATE cxx_std_17)
+target_link_libraries(hypergravity-speech PRIVATE whisper)

@@ -331,7 +331,10 @@ struct SlingshotView: View {
                 Button(Copy.Speaking.openSettings, action: sling.recoverMic).buttonStyle(.macQuiet(HG.accentText))
             case .downloadLanguage:
                 Button(Copy.Speaking.downloadLanguage, action: sling.recoverMic).buttonStyle(.macQuiet(HG.accentText))
-            default: EmptyView()
+            case .dismiss, .none:
+                if error == .offlineSpeechUnavailable {
+                    Button(Copy.Screen.labelSettings) { Desk.shared.openSettings(.voice) }.buttonStyle(.macQuiet(HG.accentText))
+                }
             }
         }
     }

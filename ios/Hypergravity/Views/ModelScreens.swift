@@ -521,7 +521,9 @@ struct GetModelScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     searchField
                         .padding(.top, 8)
-                        .padding(.bottom, 20)
+                        .padding(.bottom, 8)
+                    Text(Copy.Chooser.phoneCatalog).type(.small).foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true).padding(.bottom, 16)
 
                     if let problem = work?.problem {
                         NoticeLine(text: problem, isProblem: true) {

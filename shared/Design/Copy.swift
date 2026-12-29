@@ -989,6 +989,9 @@ enum Copy {
 
     /// Where somebody chooses an agent and its model.
     enum Chooser {
+        static var hub: String { tr("Chooser.hub", "Search Hugging Face") }
+        static var catalog: String { tr("Chooser.catalog", "Find compatible GGUF and MLX models by name or paste a Hugging Face link. Downloads go to this computer.") }
+        static var phoneCatalog: String { tr("Chooser.phoneCatalog", "Search Hugging Face for GGUF and MLX models. Downloads go to the paired computer.") }
         /// Where: in the empty search field on top. Longest: 24.
         static var search: String { tr("Chooser.search", "Search models") }  // words: draft
         /// Where: first in the list of agents. Shows what was used last. Longest: 12.
@@ -5529,6 +5532,7 @@ enum Copy {
     // MARK: - Work in other apps
 
     enum Slingshot {
+        static var nameAppToClose: String { tr("Slingshot.nameAppToClose", "Which app do you want to close?") }
         // words: draft
         static var scroll: String { tr("Slingshot.scroll", "Scroll to review details") }
         // words: draft

@@ -40,7 +40,9 @@ struct GetModelView: View {
                         .padding(.bottom, 16)
 
                     searchField
-                        .padding(.bottom, 22)
+                        .padding(.bottom, 8)
+                    Text(Copy.Chooser.catalog).type(.macNote).foregroundStyle(HG.muted)
+                        .fixedSize(horizontal: false, vertical: true).padding(.bottom, 16)
 
                     if let problem = work?.problem ?? app.problem {
                         ProblemLine(text: problem) {

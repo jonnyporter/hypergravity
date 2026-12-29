@@ -11,6 +11,7 @@ struct ChooserSheet: View {
     @Binding var isFast: Bool
     /// Leads to the page with all models of the Mac, where one can also be downloaded.
     var onShowModels: (() -> Void)?
+    var onBrowseModels: (() -> Void)?
     /// Goes on with a summary instead of the whole conversation.
     var onCleanHandOver: ((Worker) -> Void)?
     let onTake: (Worker) -> Void
@@ -50,6 +51,13 @@ struct ChooserSheet: View {
 
     private func source(_ choices: ModelChoices) -> ChooserSource {
         var source = appState.chooserSource
+        if let work = appState.modelsWork, work.supportsLocalModels, let onBrowseModels {
+            source.desk.browse = { query in
+                dismiss()
+                work.browseCatalog(query)
+                onBrowseModels()
+            }
+        }
         source.desk.extras = { who in
             var extras: [ChooserDesk.Extra] = []
             if let onCleanHandOver, !rules.isWorking, let target = choices.heir(who) {

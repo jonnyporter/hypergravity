@@ -187,6 +187,8 @@ final class SlingshotEar {
     private(set) var error: VoiceControlError?
     @ObservationIgnored var began: () -> Void = {}
     @ObservationIgnored var sent: (String) -> Void = { _ in }
+    @ObservationIgnored var recognized: (String) -> Void = { _ in }
+    var requiresManualApproval: Bool { (input as? SpeechInput)?.usesDownloadedSpeech == true }
     @ObservationIgnored var stopped: () -> Void = {}
     /// New words of the person, not of the voice that reads aloud.
     @ObservationIgnored var talks: () -> Void = {}
@@ -337,6 +339,11 @@ final class SlingshotEar {
         guard isListening else { return }
         let time = now()
         if !input.isListening {
+            if requiresManualApproval, let problem = input.error {
+                stop()
+                error = problem
+                return
+            }
             restart(keepWords: input.error == nil)
         } else if time - lastBuffer > 3 {
             restart()
@@ -467,6 +474,7 @@ final class SlingshotEar {
 
     private func finish(_ decision: SlingshotPause) {
         let raw = partial
+        recognized(raw)
         // App names are recognition hints. Formatting them as project symbols
         // would wrap names like Google Chrome in backticks and break app lookup.
         let cleaned = decision == .send ? DictationCleaner.clean(raw).cleaned : raw

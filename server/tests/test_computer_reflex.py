@@ -38,6 +38,14 @@ from hypergravity_server.computer.reflex import (
         ("please open the Photos app", "Photos"),
         ("bring my Safari window to the front", "Safari"),
         ("launch Pixelmator Pro", "Pixelmator Pro"),
+        ("Go back to Mail.", "Mail"),
+        ("switch back to the Google Chrome app", "Google Chrome"),
+        ("please return to my Safari window", "Safari"),
+        ("Take me back to Duet please.", "Duet"),
+        ("Bring me back to Visual Studio Code", "Visual Studio Code"),
+        ("Back to Notes", "Notes"),
+        ("Return to the Duet application", "Duet"),
+        ("switch back to GitHub Desktop", "GitHub Desktop"),
     ],
 )
 def test_parse_open_app_matches_pure_focus_requests(text: str, expected: str) -> None:
@@ -70,6 +78,20 @@ def test_parse_open_app_matches_pure_focus_requests(text: str, expected: str) ->
 )
 def test_parse_open_app_rejects_compound_urls_and_actions(text: str) -> None:
     assert parse_open_app(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "go back", "go back to the top", "go back to my previous tab", "go back to the Hypergravity tab",
+    "switch back to Hypergravity in Chrome", "go back to the Hypergravity repo", "return to the Mail website",
+    "go back to Hypergravity on GitHub", "go back to github.com", "return to https://example.org/notes",
+    "go back to GitHub", "go back to Hypergravity GitHub", "go back to the Hypergravity browser tab",
+    "go back to Mail?", "can you go back to Mail?", "how do I return to Mail", "don't go back to Mail",
+    "return to Mail if it is open", "switch back to Mail, actually Notes", "go back to Mail and send",
+    "go back to Mail\nopen Photos",
+])
+def test_return_does_not_force_app_focus(text: str) -> None:
+    assert parse_open_app(text) is None
+    assert parse_speculative_app(text) is None
 
 
 @pytest.mark.parametrize(
@@ -243,17 +265,51 @@ async def test_speculative_focus_starts_sleeping_app_and_sets_in_front(work: Wor
     assert work.stage.asked("open")[-1]["app"] == SLEEPING
 
 
-async def test_live_session_runs_instant_reflex_without_calling_model(begin: Any, stage: Stage) -> None:
+@pytest.mark.parametrize("request_text", ["open Mail", "Go back to Mail", "switch back to Mail"])
+async def test_live_session_runs_instant_reflex_without_calling_model(
+    begin: Any, stage: Stage, request_text: str,
+) -> None:
     session = await begin(ScriptedModel("Should never be called."))
     session.computer.take_over(session.id, "", live=True)
     stage.play("apps", front=TEST_APP)
-    await session.says("open Mail")
+    await session.says(request_text)
     assert await session.done() == "completed"
     # Zero LLM calls: executed directly via the local reflex harness.
     assert session.model.requests == []
     assert stage.asked("open") and stage.asked("open")[-1]["app"] == MAIL
     messages = await session.runner.db.list_messages(session.id)
     assert messages[-1].role == "assistant" and messages[-1].content == "Mail is in front."
+
+
+async def test_return_uses_the_named_app_without_browser_history(work: Work) -> None:
+    computer, sid = work.computer, work.session
+    assert await try_instant(computer, sid, "Go back to Mail") is None
+    computer.take_over(sid, "", live=True)
+    assert await try_instant(computer, sid, "Return to Missing") is None
+    assert not work.stage.asked("allow", "open", "keys")
+    work.stage.play("apps", front=TEST_APP)
+    result = await try_instant(computer, sid, "Go back to Mail.")
+    assert result and result.action == "open" and result.app_id == MAIL
+    assert [item["app"] for item in work.stage.asked("open")] == [MAIL]
+    assert work.stage.asked("allow") and work.stage.asked("forbid")
+    assert not work.stage.asked("keys")
+
+
+async def test_no_partial_return_from_a_question_or_browser_task(work: Work) -> None:
+    computer, sid = work.computer, work.session
+    computer.take_over(sid, "", live=True)
+    for text in [
+        "Go back to Mail?", "Can you go back to Mail and scroll down?",
+        "go back to Mail, actually Notes", "return to Mail and close it", "don't return to Mail",
+        "Switch back to the Mail tab", "go back to Mail in Chrome", "return to the Mail GitHub repo",
+    ]:
+        assert await try_instant(computer, sid, text) is None, text
+        assert not work.stage.asked("allow", "open", "keys", "scroll")
+    work.stage.play("apps", front=TEST_APP)
+    result = await try_instant(computer, sid, "go back")
+    assert result and result.action == "keys" and result.app_id == TEST_APP
+    assert work.stage.asked("keys")[-1]["keys"] == "cmd+["
+    assert not work.stage.asked("open")
 
 
 async def test_prepare_live_hands_releases_app_owner_on_failure(work: Work, monkeypatch: pytest.MonkeyPatch) -> None:

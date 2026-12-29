@@ -405,6 +405,7 @@ final class AppModel {
     @ObservationIgnored private var activityTask: Task<Void, Never>?
     var activeApps: [ComputerActivity] = []
     var slingshotIsOn = false
+    var isTestingDictation = false
     @ObservationIgnored var stopSlingshot: () -> Void = {}
 
     /// The session can be on a phone or in a closed window. Keep Stop through a brief connection loss.

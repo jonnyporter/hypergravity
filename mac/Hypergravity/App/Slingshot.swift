@@ -42,6 +42,8 @@ final class Slingshot {
     @ObservationIgnored private var watching = false
     @ObservationIgnored private let readyClient: (any ReadyClient)?
     @ObservationIgnored private let openPermission: @MainActor (String) -> Void
+    @ObservationIgnored private let openMain: @MainActor () -> Void
+    @ObservationIgnored private var needsNamedClose = false
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var observing: AnyCancellable?
     @ObservationIgnored private var activeObserver: AnyCancellable?
@@ -60,11 +62,13 @@ final class Slingshot {
     init(
         app: AppModel, input: SlingshotInput? = nil, service: SlingshotService? = nil, playback: SpeechPlayback? = nil,
         readyClient: (any ReadyClient)? = nil, openPermission: (@MainActor (String) -> Void)? = nil,
+        openMain: (@MainActor () -> Void)? = nil,
         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.app = app
         self.readyClient = readyClient
         self.openPermission = openPermission ?? { Outside.openComputerPermission($0) }
+        self.openMain = openMain ?? { Desk.shared.openMain() }
         self.playback = playback ?? .shared
         ear = SlingshotEar(input: input ?? SpeechInput(), now: now)
         session = SlingshotSession(service: service ?? app)
@@ -132,7 +136,7 @@ final class Slingshot {
     }
 
     func open() {
-        guard !active, !locked, !asleep else { return }
+        guard !active, !locked, !asleep, !app.isTestingDictation else { return }
         if let other = NSWorkspace.shared.frontmostApplication, other != .current {
             pointedAt = other.bundleIdentifier ?? ""
         }
@@ -417,7 +421,7 @@ final class Slingshot {
     private func heard(_ words: String) {
         guard ready else { return }
         if approval != nil || spokenApproval != nil || hasQuestion {
-            guard let shown = approval, shown == spokenApproval, let question = ComputerQuestion(shown),
+            guard !ear.requiresManualApproval, let shown = approval, shown == spokenApproval, let question = ComputerQuestion(shown),
                   let choice = Self.spokenDecision(words, question: question, language: AppLanguage.current) else {
                 notice = Copy.Slingshot.choose
                 return
@@ -485,11 +489,47 @@ final class Slingshot {
         send(words)
     }
 
+    /// An explicit request for our own window can be handled locally. Keep punctuation
+    /// so a question, correction, second task or browser destination never matches.
+    nonisolated static func opensMainWindow(_ text: String) -> Bool {
+        guard text.utf8.count <= 160, text.rangeOfCharacter(from: .newlines) == nil else { return false }
+        let words = text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let app = #"(?:the |my )?hyper[ -]?gravity(?: (?:app|application|window))?"#
+        let verb = #"(?:(?:go|switch|jump|take me|bring me|return)(?: back)? to|back to|open(?: up)?|launch|show(?: me)?|focus(?: on)?|activate|bring up|pull up|restore)"#
+        let target = #"(?:\#(verb) \#(app)|(?:bring|put) \#(app) (?:back )?(?:up|to (?:the )?front|in front))"#
+        let command = #"^(?:(?:hey|okay|ok|please|just),? )?\#(target)(?:,? (?:please|now|for me))?[.!]?$"#
+        return words.range(of: command, options: .regularExpression) != nil
+    }
+
+    /// A local return is invisible to the helper. Never let "close it" target the
+    /// last app the helper opened before that return.
+    private static func unnamedClose(_ text: String) -> Bool {
+        guard text.utf8.count <= 160 else { return false }
+        let prefix = #"(?:hey|hi|ok|okay|please|just|go ahead and|(?:can|could|would|will) you|i (?:want|need) you to|let s|lets|first)"#
+        let recent = #"the (?:last (?:one|app)(?: (?:i|you|we) (?:just )?opened)?|(?:one|app) (?:i|you|we) (?:just )?opened)"#
+        let close = #"(?:close|quit|exit)(?: (?:it|that|that one|that app|this|this one|this app|the app|\#(recent)))?"#
+        let command = #"^(?:\#(prefix) )*\#(close)(?: (?:please|for me|right now|now|thanks|thank you))*$"#
+        return SlingshotPause.words(text).range(of: command, options: .regularExpression) != nil
+    }
+
     private func send(_ words: String, speech: TimeInterval? = nil) {
         guard ready else { return }
         reader.cancel()
         notice = nil
         failure = nil
+        if Self.opensMainWindow(words) {
+            preparation.close()
+            pointedAt = ""
+            needsNamedClose = true
+            openMain()
+            return
+        }
+        if needsNamedClose && Self.unnamedClose(words) {
+            preparation.close()
+            notice = Copy.Slingshot.nameAppToClose
+            return
+        }
+        needsNamedClose = false
         preparation.sendingMessage()
         var new = NewSession()
         new.text = words
@@ -609,6 +649,7 @@ final class Slingshot {
         drafts.removeAll()
         wantsMic = false
         pointedAt = ""
+        needsNamedClose = false
         messages = []
         working = false
         action = ""

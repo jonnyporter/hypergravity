@@ -58,6 +58,17 @@ struct WorkerChoice: View {
 
     private func desk(_ choices: ModelChoices, _ close: @escaping () -> Void) -> ChooserDesk {
         var desk = app.chooserDesk
+        if let work = app.modelsWork, work.supportsLocalModels {
+            desk.browse = { query in
+                close()
+                work.browseCatalog(query)
+                if window.isSingle || openModels != nil {
+                    Desk.shared.openMain().showMac(.getModel)
+                } else {
+                    window.showMac(.getModel)
+                }
+            }
+        }
         desk.extras = { who in
             var extras: [ChooserDesk.Extra] = []
             if app.workersSupported, let onCleanHandOver, let target = choices.heir(who) {
