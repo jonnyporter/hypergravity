@@ -69,6 +69,8 @@ final class Slingshot {
         ear = SlingshotEar(input: input ?? SpeechInput(), now: now)
         session = SlingshotSession(service: service ?? app)
         reader.connect(ear)
+        ear.dictionaryProvider = { [weak self] in self?.buildLiveDictionary() ?? .empty }
+        ear.voiceProcessingProvider = { [weak self] in self?.app.preferences.readsSlingshot ?? true }
         ear.began = { [weak self] in self?.firstWord() }
         ear.sent = { [weak self] in self?.heard($0) }
         ear.stopped = { [weak self] in self?.stopTask() }
@@ -90,6 +92,8 @@ final class Slingshot {
     var isOff: Bool { about.map { !$0.isThere || $0.isOn == false } ?? false }
     var ready: Bool { active && !paused && !isOff && missing == nil }
     var isWorking: Bool { working || session.sending || !session.pending.isEmpty }
+    var isStrict: Bool { app.preferences.slingshotStrict }
+    var isMuted: Bool { !app.preferences.readsSlingshot }
 
     enum Setup: Equatable {
         case choose, checking, loading(ModelInfo)
@@ -146,6 +150,9 @@ final class Slingshot {
         app.slingshotIsOn = true
         offline = !connected
         wantsMic = app.preferences.listensSlingshot
+        #if !HG_TESTING
+        Self.refreshApplicationNames()
+        #endif
         readyID = UUID().uuidString
         notice = nil
         session.problem = nil
@@ -287,6 +294,82 @@ final class Slingshot {
         if wantsMic { ear.start() } else { ear.stop() }
     }
 
+    func toggleMute() {
+        app.preferences.readsSlingshot.toggle()
+        if !app.preferences.readsSlingshot { reader.cancel() }
+        if ear.isOn, ear.partial.isEmpty { ear.refreshAudioMode() }
+    }
+
+    func toggleStrict() {
+        app.preferences.slingshotStrict.toggle()
+        let strict = app.preferences.slingshotStrict
+        session.updateStrict(strict)
+    }
+
+    private static var installedNames: [String] = []
+    private static var refreshed: ContinuousClock.Instant?
+
+    /// The first utterance must never wait for disk I/O. Running apps are available
+    /// immediately. A later microphone start can use the rest of the installed apps.
+    private static func refreshApplicationNames() {
+        if let refreshed, ContinuousClock.now - refreshed < .seconds(600) { return }
+        refreshed = .now
+        Task {
+            installedNames = await Task.detached(priority: .utility) {
+                applicationNames(in: ["/Applications", NSHomeDirectory() + "/Applications", "/System/Applications"])
+            }.value
+        }
+    }
+
+    nonisolated static func applicationNames(in roots: [String]) -> [String] {
+        let fm = FileManager.default
+        var names: [String] = []
+        for root in roots {
+            let folder = URL(fileURLWithPath: root, isDirectory: true)
+            let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+            let entries = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys),
+                                                      options: [.skipsHiddenFiles])) ?? []
+            for entry in entries {
+                if entry.pathExtension.lowercased() == "app" {
+                    names.append(entry.deletingPathExtension().lastPathComponent)
+                } else if let values = try? entry.resourceValues(forKeys: keys),
+                          values.isDirectory == true, values.isSymbolicLink == false,
+                          let nested = try? fm.contentsOfDirectory(at: entry, includingPropertiesForKeys: nil,
+                                                                  options: [.skipsHiddenFiles]) {
+                    for child in nested where child.pathExtension.lowercased() == "app" {
+                        names.append(child.deletingPathExtension().lastPathComponent)
+                    }
+                }
+            }
+        }
+        return names.sorted()
+    }
+
+    /// Contextual vocabulary of running/installed apps and recent workspaces for on-device recognition.
+    func buildLiveDictionary() -> DictationDictionary {
+        var terms: [String] = ["Hypergravity", "Slingshot"]
+        var seen = Set(terms.map { $0.lowercased() })
+        func add(_ raw: String?) {
+            guard let raw else { return }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.count >= 2, trimmed.count <= 60, seen.insert(trimmed.lowercased()).inserted else { return }
+            terms.append(trimmed)
+        }
+        #if !HG_TESTING
+        for running in NSWorkspace.shared.runningApplications where running.activationPolicy == .regular {
+            add(running.localizedName)
+        }
+        #endif
+        for item in app.sessions.prefix(24) {
+            add(URL(fileURLWithPath: item.effectiveProjectPath).lastPathComponent)
+        }
+        for name in Self.installedNames {
+            if terms.count >= DictationDictionary.speechAnalyzerLimit { break }
+            add(name)
+        }
+        return DictationDictionary(terms: Array(terms.prefix(DictationDictionary.speechAnalyzerLimit)))
+    }
+
     func recoverMic() {
         guard ready, let error = ear.error else { return }
         if error.recoveryAction == .openSettings { return VoiceSystem.openPrivacySettings(for: error) }
@@ -296,7 +379,7 @@ final class Slingshot {
     private func firstWord() {
         reader.interrupt()
         spokenApproval = approval
-        if Copy.Slingshot.spoken[AppLanguage.current]?.stop.contains(SlingshotPause.words(ear.partial)) != true {
+        if !SlingshotPause.isStop(SlingshotPause.words(ear.partial), language: AppLanguage.current) {
             prepare(speaking: true)
         }
     }
@@ -373,6 +456,11 @@ final class Slingshot {
             return
         }
         guard !words.isEmpty else { return }
+        if isWorking, SlingshotPause.isStop(SlingshotPause.words(words), language: AppLanguage.current) {
+            text = ""
+            stopTask()
+            return
+        }
         if approval != nil || hasQuestion {
             notice = Copy.Slingshot.choose
             return

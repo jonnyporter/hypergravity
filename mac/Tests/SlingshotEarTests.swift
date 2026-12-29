@@ -13,11 +13,13 @@ final class TestMicrophone: SlingshotInput {
     var starts = 0
     var finishes = 0
     var time = 0.0
+    var lastDictionary: DictationDictionary = .empty
 
     func startListening(origin: ListeningOrigin, locale: Locale, dictionary: DictationDictionary) async -> Bool {
         XCTAssertEqual(origin, .userSlingshot)
         XCTAssertFalse(isListening)
         starts += 1
+        lastDictionary = dictionary
         isListening = error == nil
         return isListening
     }
@@ -41,6 +43,63 @@ final class TestMicrophone: SlingshotInput {
 
 @MainActor
 final class SlingshotEarTests: XCTestCase {
+    func testOnlyFinishedViewportCorrectionsAndPairsTakeTheShortPause() {
+        for phrase in [
+            "Scroll down 2 pages.", "Scroll half a page down", "Scroll down two pages, no, up a little.",
+            "Scroll down, I mean up.", "Zoom in, actually out.", "Scroll to the top then down half a page",
+            "Scroll down and then zoom in."
+        ] {
+            XCTAssertEqual(SlingshotPause.decide(phrase, pause: 0.4, rms: 0, language: "en", wordsPause: 0.26), .send, phrase)
+            XCTAssertEqual(SlingshotPause.decide(phrase, pause: 0.22, rms: 0, language: "en", final: true, wordsPause: 0.05), .send, phrase)
+            XCTAssertEqual(SlingshotPause.decide(phrase, pause: 0.4, rms: 0, language: "en", wordsPause: 0.1), .listening, phrase)
+        }
+        for phrase in [
+            "Up a little", "Actually, up.", "Scroll down, up", "Turn it up", "Scroll down, no, undo",
+            "Scroll down and send", "Type scroll down then zoom in", "Zoom in then out?",
+            "Open Mail and scroll up", "Scroll down 4 pages", "Scroll up, no, down,",
+            "Scroll down then scroll up then zoom in", "Scroll up; zoom in", "Scroll up, then cancel"
+        ] {
+            XCTAssertEqual(SlingshotPause.decide(phrase, pause: 0.4, rms: 0, language: "en", wordsPause: 0.26), .listening, phrase)
+        }
+        for phrase in ["Scroll down, no", "Scroll down. I mean", "Zoom out, I meant", "Scroll up then"] {
+            XCTAssertEqual(SlingshotPause.decide(phrase, pause: 1, rms: 0, language: "en", final: true, wordsPause: 1), .listening, phrase)
+        }
+    }
+
+    func testSpokenRepairSendsOneCorrectedRequestEvenAfterLateFinal() async {
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var sent: [String] = []
+        ear.sent = { sent.append($0) }
+        await mic.ready(ear)
+        mic.onSegment?("Scroll down two pages", false)
+        mic.pause(0.3)
+        mic.onSegment?("Scroll down two pages, no", false)
+        mic.pause(0.8)
+        XCTAssertTrue(sent.isEmpty)
+        mic.pause(0.1, rms: 0.1)
+        let corrected = "Scroll down two pages, no, up a little."
+        mic.onSegment?(corrected, false)
+        mic.pause(0.41)
+        XCTAssertEqual(sent, [corrected])
+        mic.onSegment?(corrected, true)
+        mic.pause(2)
+        XCTAssertEqual(sent, [corrected])
+        ear.stop()
+    }
+
+    func testOnlyCompleteViewportCommandsTakeTheShortPause() {
+        for phrase in ["Scroll down", "Zoom in.", "Page up", "Scroll to the top"] {
+            XCTAssertEqual(SlingshotPause.decide(phrase, pause: 0.4, rms: 0, language: "en", wordsPause: 0.26), .send)
+            XCTAssertEqual(SlingshotPause.decide(phrase, pause: 0.22, rms: 0, language: "en", final: true, wordsPause: 0.05), .send)
+            XCTAssertEqual(SlingshotPause.decide(phrase, pause: 0.4, rms: 0.04, language: "en", wordsPause: 0.26), .listening)
+            XCTAssertEqual(SlingshotPause.decide(phrase, pause: 0.4, rms: 0, language: "en", wordsPause: 0.1), .listening)
+        }
+        for phrase in ["Scroll up,", "Scroll up and", "Open Mail", "Send that", "Undo", "Yes"] {
+            XCTAssertEqual(SlingshotPause.decide(phrase, pause: 0.4, rms: 0, language: "en", wordsPause: 0.26), .listening)
+        }
+    }
+
     func testEndOfSpeech() {
         let table: [(String, Double, Float, SlingshotPause)] = [
             ("", 20, 0, .ignore), ("   ", 3, 0, .ignore), ("...", 2, 0, .ignore),
@@ -285,6 +344,33 @@ final class SlingshotEarTests: XCTestCase {
         mic.pause(0.36, rms: 0.001)
         mic.onSegment?("Close tab", true)
         XCTAssertEqual(sent, ["Open Notes", "Open Mail and", "Close tab"])
+        ear.stop()
+    }
+
+    func testSlingshotEarPassesContextualDictionaryCleansFillersAndHandlesCompoundRevisions() async {
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        ear.dictionaryProvider = { DictationDictionary(terms: ["Hypergravity", "Claude Duet"]) }
+        var sent: [String] = []
+        ear.sent = { sent.append($0) }
+        await mic.ready(ear)
+
+        XCTAssertEqual(mic.lastDictionary.terms, ["Hypergravity", "Claude Duet"])
+
+        // Trailing command verb waits longer instead of cutting the user off mid-sentence.
+        XCTAssertEqual(SlingshotPause.decide("Open", pause: 0.9, rms: 0, language: "en"), .listening)
+        XCTAssertEqual(SlingshotPause.decide("Open", pause: 1.5, rms: 0, language: "en"), .send)
+
+        // Spoken fillers and stutters are cleaned before sending.
+        mic.onSegment?("Um, open open hyper gravity", false)
+        mic.pause(0.8)
+        XCTAssertEqual(sent, ["Open hyper gravity"])
+
+        // Recognizer merges earlier "hyper gravity" into "Hypergravity" when revising segment.
+        mic.onSegment?("Um, open open Hypergravity check status", false)
+        XCTAssertEqual(ear.partial, "check status")
+        mic.pause(0.8)
+        XCTAssertEqual(sent, ["Open hyper gravity", "check status"])
         ear.stop()
     }
 }

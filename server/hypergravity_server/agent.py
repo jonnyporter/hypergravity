@@ -36,11 +36,13 @@ from .places import answers
 from . import words as app_words
 from .docs.extract import with_ocr_status
 from .agents import AGENT_NAMES, LOCAL_AGENT, AgentCatalog
+from .agents import delegation
 from .agents.early import EarlyStart
 from .agents.helping import Helping
 from .agents.process import AgentProblem
 from .agents.run import run_agent, told_imported
 from .agents.turn import (
+    AgentTurn,
     FileEntry,
     check_post_step_baseline,
     Ending, is_taint_gated,
@@ -2078,6 +2080,13 @@ class AgentRunner:
 
         await self._wait_pending_taint(session.id)
         if command and self.is_always_allowed(session, command):
+            return None
+        if (
+            name in WEB_TOOLS
+            and self.computer is not None
+            and self.computer.is_relaxed(session.id)
+            and not await self.is_rule_session(session.id)
+        ):
             return None
         record = self.keeper.record_of(session.id) if self.keeper else None
         target = record.facts.target if record and record.facts else None
@@ -5111,7 +5120,7 @@ class AgentRunner:
             can_see = await self._is_model_vision_capable(session.model_id)
             preparing_live = bool(live and is_new and self.computer and self.computer.is_on(session.id))
             local_live = preparing_live or bool(self.computer and session.id in self.computer.live)
-            tools = app_definitions(can_see=can_see) if preparing_live else self._definitions(session, can_see)
+            tools = self._live_tools(can_see) if preparing_live else self._definitions(session, can_see)
             messages = conversation.write_out(
                 session, [*history, message], modes=MODE_INSTRUCTIONS, room=self.lmstudio.context_in_use(session.context_length),
                 stretch=1.0 if is_new else self._rt(session.id).stretch,
@@ -5188,6 +5197,12 @@ class AgentRunner:
         can_see = await self._is_model_vision_capable(session.model_id)
         return self._definitions(session, can_see)
 
+    def _live_tools(self, can_see: bool) -> list[dict[str, Any]]:
+        tools = app_definitions(can_see=can_see)
+        if self.tools is not None and self.tools.config.web.enabled:
+            tools = tools + [item for item in TOOL_DEFINITIONS if item["function"]["name"] in WEB_TOOLS]
+        return tools
+
     def _definitions(self, session: SessionSummary, can_see: bool) -> list[dict[str, Any]]:
         definitions = TOOL_DEFINITIONS
         if not self.preview_ready(session.id):
@@ -5195,7 +5210,7 @@ class AgentRunner:
         if self.computer is None or not self.computer.is_on(session.id):
             return definitions
         if session.id in self.computer.live:
-            return app_definitions(can_see=can_see)
+            return self._live_tools(can_see)
         return definitions + self.computer.definitions(session.id, can_see=can_see)
 
     def preview_ready(self, sid: str) -> bool:
@@ -5443,6 +5458,7 @@ class AgentRunner:
         session: SessionSummary | None = None
         current_assistant: ChatMessage | None = None
         observations: dict[str, str] | None = None
+        checked_helpers = False
         empty_replies = 0
         owns_guard = rt.guard is None or rt.guard_run_id != run_id
         try:
@@ -5474,6 +5490,24 @@ class AgentRunner:
 
                 session = session.for_turn(rt.worker)
                 history = await self._model_history(session_id, scrub_text)
+                if not checked_helpers and history and not steers:
+                    checked_helpers = True
+                    # Imported context, file contents and tool output are never dispatch commands.
+                    if history[-1].role == "user" and delegation.interested(history[-1].content):
+                        original = await self.db.last_plain_request(session_id)
+                        if original and delegation.interested(original):
+                            lead = AgentTurn(self, session, run_id)
+                            lead.begins(session)
+                            try:
+                                report = await self.helping.collaborate(lead, original, bridge=False)
+                            except BaseException:
+                                await asyncio.shield(lead.settle("stopped"))
+                                raise
+                            await lead.end_message()
+                            if report:
+                                history[-1] = history[-1].model_copy(update={
+                                    "content": history[-1].content + "\n\n" + lead.scrub_text(report)
+                                })
                 if session.agent_id == LOCAL_AGENT:
                     looking = None
                     if (observations is None or steers) and history:
@@ -5898,25 +5932,14 @@ class AgentRunner:
             or session.agent_mode in ("ask", "plan")
         ):
             return False
-        messages = await self.db.list_messages(session.id)
-        last = messages[-1] if messages else None
-        if (
-            last is None
-            or last.role != "user"
-            or last.image_data_urls
-            or last.audio_clips
-            or last.pins
-            or last.attachments
-            or last.asked is not None
-        ):
+        request = await self.db.last_plain_request(session.id)
+        if not request:
             return False
-        result = await computer_reflex.try_instant(self.computer, session.id, last.content)
+        result = await computer_reflex.try_instant(self.computer, session.id, request)
         if result is None:
             return False
         rt = self._rt(session.id)
         if rt.timeline is not None:
-            rt.timeline.mark("first")
-            rt.timeline.mark("last")
             rt.timeline.mark("word")
         reply = ChatMessage(
             id=str(uuid.uuid4()),

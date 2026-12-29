@@ -60,7 +60,7 @@ import Testing
 
     /// A second copy of the test app stands for the app that the person works in.
     @Test func aWindowThatCameUpGoesBackBehindTheOneOfThePerson() async throws {
-        try await Trial.run(tab: "Board") { trial in
+        try await Trial.run("--raise-on-press", tab: "Board") { trial in
             let other = try Program(Built.testApp, ["--corner", "\(trial.corner + 4)"])
             _ = await other.lines.first { $0["did"] == "ready" }
             Element.app(other.pid).elements(kAXWindowsAttribute).first?.perform(kAXRaiseAction)

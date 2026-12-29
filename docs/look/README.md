@@ -1,5 +1,7 @@
 # How Hypergravity looks
 
+For **0.1.0 (12)** see the [swarm composer](pages/swarm-composer.png), [active team](pages/team-active.png), [disagreement](pages/team-review.png) and [combined review](pages/team-complete.png). These views use synthetic data. The [Windows handoff](../windows-build-12.md) describes the behavior behind them.
+
 **This is the current look, drawn on December 28, 2026 from `main` using 100% synthetic fixture data (Harbor, FieldNotes, Windward, Studio, Workstation).** Pictures in older commits, on other branches, or in copies made before that day show an older design. Fetch `main` first.
 
 For complete feature, protocol, shader, design-token, and Windows adaptation details, see **[docs/FEATURES.md](../FEATURES.md)**. The code decides; these pictures help compare every screen, panel, settings tab, popover, and state across platforms.

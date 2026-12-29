@@ -59,7 +59,7 @@ from ..work import clean_taint_source
 from ..work_details import Guard
 from .owned import other_targets
 from .process import AgentProcess
-from .bridge import HELPING_TOOLS, redact_secrets
+from .bridge import COLLABORATION_TOOLS, redact_secrets
 
 if TYPE_CHECKING:
     from ..agent import AgentRunner
@@ -1959,7 +1959,7 @@ class AgentTurn:
                                            message, tool, arguments)
             await self.end_step(step_id, output=output, worked=not error)
             return output, error
-        if name in HELPING_TOOLS:
+        if name in COLLABORATION_TOOLS:
             return await self._runner.helping.call(self, name, arguments)
         if name == "suggest_rule":
             await self._ensure_nets()

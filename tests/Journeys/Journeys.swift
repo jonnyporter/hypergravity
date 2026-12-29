@@ -5,6 +5,19 @@ final class TipJarManager {
     func recordCompletedUsageTurn() {}
 }
 
+// ChatModel holds a UIKit background task during document upload. These Mac
+// tests keep running in the foreground and do not link the iPhone push delegate.
+@MainActor
+final class BackgroundAssertion {
+    private var active = true
+
+    init(name: String) { XCTAssertFalse(name.isEmpty) }
+    func end() { active = false }
+    deinit {
+        if active { XCTFail("The upload left a background task open") }
+    }
+}
+
 @MainActor
 final class Journeys: XCTestCase {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

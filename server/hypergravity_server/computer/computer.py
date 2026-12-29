@@ -51,6 +51,8 @@ class Computer:
         # Sessions that took over the Mac, with the app that the person had in front.
         self.in_front: dict[str, str] = {}
         self.live: set[str] = set()
+        # Per-session Slingshot strictness override (False = proactive, True = strict, absent = legacy default).
+        self.live_strict: dict[str, bool] = {}
         self._own: dict[str, Own] = {}
         self.began = asyncio.Event()
         self._is_unlocked = asyncio.Event()
@@ -65,6 +67,7 @@ class Computer:
 
     async def close(self) -> None:
         self.live.clear()
+        self.live_strict.clear()
         self.in_front.clear()
         await asyncio.gather(*(desk.close() for desk in self._desks.values()), return_exceptions=True)
         if self._resting is not None:
@@ -103,18 +106,43 @@ class Computer:
     def is_in_front(self, session: str) -> bool:
         return session in self.in_front and self.is_on(session)
 
-    def take_over(self, session: str, app: str | None, *, live: bool = False, idle: bool = True) -> None:
+    def is_relaxed(self, session: str | None) -> bool:
+        """True when a live Slingshot session has Strict permissions turned off."""
+        return bool(session and session in self.live and self.live_strict.get(session) is False)
+
+    async def set_strict(self, session: str, strict: bool) -> None:
+        """Discard proactive grants before acknowledging the stricter mode."""
+        if session not in self.live:
+            return
+        revoke = strict and self.is_relaxed(session)
+        self.live_strict[session] = strict
+        if revoke:
+            try:
+                await self.hands.forbid(session)
+            except (HandsProblem, asyncio.CancelledError):
+                self.take_over(session, None)
+                raise
+        self.changed(session)
+
+    def take_over(
+        self, session: str, app: str | None, *, live: bool = False, idle: bool = True, strict: bool | None = None,
+    ) -> None:
         """A shortcut points once. In a live conversation the hands report the app afresh with each message."""
         if app is not None and live:
+            if strict is not None:
+                self.live_strict[session] = strict
             if self.is_on(session) and session not in self.live:
                 self.live.add(session)
                 self.in_front[session] = ""
                 self._rest_later()
                 self.desk(session).start_live(idle=idle)
                 self.changed(session)
+            elif strict is not None and session in self.live:
+                self.changed(session)
             return
         if session in self.live:
             self.live.remove(session)
+            self.live_strict.pop(session, None)
             self._in_background(self.end_live(session))
             self.in_front.pop(session)
             self.desk(session).end_run(stop_live=True)
@@ -193,6 +221,7 @@ class Computer:
     async def forget(self, session: str) -> None:
         """The session was deleted, and everything it did in apps goes with it."""
         self.in_front.pop(session, None)
+        self.live_strict.pop(session, None)
         if session in self.live:
             self.live.remove(session)
             await self.end_live(session)
@@ -223,6 +252,7 @@ class Computer:
             self.stops += 1
             for session in list(self.live):
                 self.take_over(session, None)
+            self.live_strict.clear()
             self.in_front.clear()
         for session, desk in self._desks.items():
             if (now := self.allowed.is_on(session)) != before[session]:
@@ -262,9 +292,15 @@ class Computer:
 
     # ------------------------------------------------------------ the hands
 
-    async def apps(self, search: str | None = None) -> list[dict[str, Any]]:
+    async def apps(self, search: str | None = None, *, relaxed: bool = False) -> list[dict[str, Any]]:
         """The apps that can be used: those that run, and with a part of a name also others on this Mac."""
-        return list((await self._ask("apps", search=search))["apps"])
+        return list((await self._ask("apps", search=search, relaxed=True if relaxed else None))["apps"])
+
+    async def apps_for(self, session: str, search: str | None = None) -> list[dict[str, Any]]:
+        """Session-aware app lookup that passes relaxed=True only for proactive Slingshot sessions."""
+        if self.is_relaxed(session):
+            return await self.apps(search, relaxed=True)
+        return await self.apps() if search is None else await self.apps(search)
 
     async def mac_check(self) -> dict[str, Any]:
         return await self._ask("mac_check", limit=3)
@@ -347,6 +383,7 @@ class Computer:
             "is_there": self.hands.is_there,
             "is_on": self.allowed.is_on(session),
             "live": session in self.live,
+            **({"strict": self.live_strict[session]} if session in self.live_strict else {}),
             "is_working": desk.is_working,
             "app": desk.app.as_data() if desk.app else None,
             "now": desk.now,

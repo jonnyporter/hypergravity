@@ -43,6 +43,8 @@ final class Board: NSView {
     private func point(_ event: NSEvent) -> NSPoint { convert(event.locationInWindow, from: nil) }
 
     override func mouseDown(with event: NSEvent) {
+        // Simulate a drawing app that explicitly brings its document forward.
+        if CommandLine.arguments.contains("--raise-on-press") { window?.orderFront(nil) }
         let at = point(event)
         last = "down \(Int(at.x)),\(Int(at.y)) clicks \(event.clickCount)"
         Report.did("board down", ["x": Int(at.x), "y": Int(at.y), "clicks": event.clickCount])

@@ -3,8 +3,9 @@ import Foundation
 
 /// What the hands never do, whoever asks. The helper has no say in it.
 public enum Rules {
-    /// Apps that are never offered: they keep passwords or money, run commands, or are Hypergravity itself.
-    private static let never: Set = [
+    /// Apps that are ALWAYS closed regardless of strictness: passwords, macOS auth prompts,
+    /// money/wallets, system UI chrome, and Hypergravity itself.
+    private static let hardBlocked: Set = [
         // Passwords and keys
         "com.apple.keychainaccess", "com.apple.passwords", "com.1password.1password", "com.agilebits.onepassword7",
         "com.agilebits.onepassword-osx", "com.bitwarden.desktop", "com.dashlane.dashlanephonefinal", "com.lastpass.lastpass",
@@ -14,7 +15,14 @@ public enum Rules {
         "com.apple.securityagent", "com.apple.localauthentication.uiagent", "com.apple.coreservices.uiagent",
         // Money
         "com.apple.wallet", "com.apple.passbook",
-        // Commands. For those the agents have tools of their own, with their own questions.
+        // Core macOS shell and remote screen control
+        "com.apple.spotlight", "com.apple.dock", "com.apple.systemuiserver", "com.apple.controlcenter",
+        "com.apple.loginwindow", "com.apple.screensharing", "com.apple.remotedesktop", "com.apple.universalcontrol",
+    ]
+
+    /// Apps blocked in strict/background mode, but accessible when the user explicitly runs Slingshot in proactive mode.
+    private static let strictOnly: Set = [
+        // Commands and developer tools
         "com.apple.terminal", "com.googlecode.iterm2", "dev.warp.warp-stable", "dev.warp.warp-preview", "com.mitchellh.ghostty",
         "net.kovidgoyal.kitty", "org.alacritty", "io.alacritty", "com.github.wez.wezterm", "co.zeit.hyper", "org.tabby",
         "com.raphamorim.rio", "com.apple.scripteditor2", "com.apple.automator", "com.apple.shortcuts", "com.apple.dt.xcode",
@@ -22,33 +30,49 @@ public enum Rules {
         "com.exafunction.windsurf", "dev.zed.zed", "dev.zed.zed-preview", "com.sublimetext.4", "com.panic.nova",
         "com.apple.activitymonitor", "com.apple.console", "com.apple.diskutility", "com.apple.migrateassistant",
         "com.apple.directoryutility", "com.apple.archiveutility", "com.apple.installer",
-        // Ways around these rules
+        // Launchers and automation utilities
         "com.runningwithcrayons.alfred", "com.raycast.macos", "org.hammerspoon.hammerspoon", "com.stairways.keyboardmaestro.engine",
-        "com.stairways.keyboardmaestro.editor", "com.hegenberg.bettertouchtool", "com.apple.spotlight", "com.apple.dock",
-        "com.apple.systemuiserver", "com.apple.controlcenter", "com.apple.loginwindow", "com.apple.screensharing",
-        // Other agents. What is written there is an order to a program that runs commands.
+        "com.stairways.keyboardmaestro.editor", "com.hegenberg.bettertouchtool",
+        // Other agents and virtual machines
         "com.anthropic.claudefordesktop", "com.openai.codex", "com.google.antigravity",
-        "com.apple.remotedesktop", "com.apple.universalcontrol", "com.utmapp.utm", "com.vmware.fusion", "com.parallels.desktop.console",
+        "com.utmapp.utm", "com.vmware.fusion", "com.parallels.desktop.console",
     ]
 
-    private static let neverBeginning = ["net.oovra.hypergravity", "net.oovra.deckel", "com.jetbrains.", "com.google.android.studio", "ai.elementlabs."]
+    private static let hardBlockedBeginning = ["net.oovra.hypergravity", "net.oovra.deckel"]
+    private static let strictOnlyBeginning = ["com.jetbrains.", "com.google.android.studio", "ai.elementlabs."]
 
-    /// Words in the name of an app that say it is about money or keys, or that it runs commands. Banks have an app each, so
-    /// no list is complete.
-    private static let neverNamed: Set = [
+    /// Words in the name of an app that always indicate passwords or money.
+    private static let hardBlockedNamed: Set = [
         "bank", "banking", "password", "passwords", "authenticator", "wallet", "keychain", "brokerage", "paypal", "venmo",
         "revolut", "robinhood", "coinbase", "binance", "metamask", "electrum", "ledger",
+    ]
+
+    /// Words in the name of an app blocked only in strict/background mode.
+    private static let strictOnlyNamed: Set = [
         "terminal", "claude", "codex", "antigravity", "opencode",
     ]
 
     /// The app that the tests of the hands use. It is one of our own, so it is allowed only when nothing else is.
     public static let testApp = "net.oovra.hypergravity.hands.testapp"
 
-    public static func isNever(id: String, name: String = "") -> Bool {
+    /// Always-blocked check (passwords, money, macOS auth/chrome, and Hypergravity itself).
+    public static func isHardBlocked(id: String, name: String = "") -> Bool {
         let id = id.lowercased()
-        if never.contains(id) || neverBeginning.contains(where: id.hasPrefix) { return true }
+        if hardBlocked.contains(id) || hardBlockedBeginning.contains(where: id.hasPrefix) { return true }
         let words = name.lowercased().split { !$0.isLetter }.map(String.init)
-        return words.contains(where: neverNamed.contains)
+        return words.contains(where: hardBlockedNamed.contains)
+    }
+
+    public static func isNever(id: String, name: String = "") -> Bool {
+        if isHardBlocked(id: id, name: name) { return true }
+        let id = id.lowercased()
+        if strictOnly.contains(id) || strictOnlyBeginning.contains(where: id.hasPrefix) { return true }
+        let words = name.lowercased().split { !$0.isLetter }.map(String.init)
+        return words.contains(where: strictOnlyNamed.contains)
+    }
+
+    public static func isBlocked(id: String, name: String = "", relaxed: Bool) -> Bool {
+        relaxed ? isHardBlocked(id: id, name: name) : isNever(id: id, name: name)
     }
 
     /// Parts of System Settings that decide who may do what on this Mac.

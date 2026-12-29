@@ -156,6 +156,7 @@ struct StartView: View {
             onFolder: { window.work(in: $0.path) },
             documents: app.takesDocuments,
             textOnly: start.chosen,
+            helperLead: .init(worker: worker, effort: window.new.effort, mode: onlyAsks ? .ask : window.new.mode),
             coming: !start.chosen && download == nil ? ComingMessage(
                 worker: worker, folder: folder, mode: onlyAsks ? .ask : window.new.mode,
                 effort: window.new.effort, contextLength: window.new.contextLength,
@@ -197,6 +198,7 @@ struct StartView: View {
                 }
             }
             .disabled(start.chosen ? !start.canSend(window.new.text) : !window.canSendFromStart(app: app) && !window.canWait(app))
+            .disabled(!start.chosen && HelperSelection.needsTask(window.new.text))
         }
         .looksForKeys(in: window.new.text, window.keys)
         .disabled(window.isStarting || start.busy)

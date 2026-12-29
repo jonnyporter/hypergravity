@@ -15,6 +15,8 @@ public final class Hands: Sendable {
     private struct State {
         /// The apps that somebody said yes to, by session.
         var allowed: [String: Set<String>] = [:]
+        /// Sessions allowed to access dev/AI apps in proactive (non-strict) Slingshot mode.
+        var relaxed: Set<String> = []
         var desks: [pid_t: Desk] = [:]
         /// Questions about apps that have no answer yet, those that are worked on right now with their session, and those
         /// that nobody waits for any more.
@@ -23,6 +25,7 @@ public final class Hands: Sendable {
         var cancelled: Set<Int> = []
 
         func isAllowed(_ app: String, _ session: String) -> Bool { allowed[session]?.contains(app.lowercased()) == true }
+        func isRelaxed(_ session: String) -> Bool { relaxed.contains(session) }
     }
 
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
@@ -81,27 +84,35 @@ public final class Hands: Sendable {
         case "permissions": Task { @MainActor in voice.answer(question.id, .success(permissions(question.ask))) }
         case "allow":
             let session = try session(question), app = try named(question)
-            guard !apps.isNever(id: app) else { throw Trouble(.never, "This app is never offered.") }
-            state.withLock { _ = $0.allowed[session, default: []].insert(app.lowercased()) }
+            let isRelaxed = question.relaxed == true
+            guard !apps.isNever(id: app, relaxed: isRelaxed) else { throw Trouble(.never, "This app is never offered.") }
+            state.withLock {
+                _ = $0.allowed[session, default: []].insert(app.lowercased())
+                if isRelaxed { $0.relaxed.insert(session) }
+            }
             done(question)
         case "forbid":
             let session = try session(question)
             state.withLock { state in
-                if let app = question.app { state.allowed[session]?.remove(app.lowercased()) } else { state.allowed[session] = nil }
+                if let app = question.app { state.allowed[session]?.remove(app.lowercased()) } else {
+                    state.allowed[session] = nil
+                    state.relaxed.remove(session)
+                }
                 // Also what is under way in this app ends.
                 if state.running.values.contains(where: { $0.session == session && !state.isAllowed($0.app, session) }) { watch.interrupt(session) }
             }
             done(question)
         case "apps":
             Task { @MainActor in
+                let isRelaxed = question.relaxed == true
                 let windows = watch.senses.windows
                 let pointer = watch.senses.pointer
                 let hovered = watch.senses.app(at: pointer) ?? windows.first {
                     $0.level == 0 && $0.frame.width > 80 && $0.frame.height > 80 && $0.frame.contains(pointer)
                 }?.pid
-                let running = Apps.nearest(apps.running(), windows: windows, hovered: hovered), search = question.search ?? ""
+                let running = Apps.nearest(apps.running(relaxed: isRelaxed), windows: windows, hovered: hovered), search = question.search ?? ""
                 let known = Set(running.map(\.id))
-                let more = apps.installed(matching: search).filter { !known.contains($0.id) }
+                let more = apps.installed(matching: search, relaxed: isRelaxed).filter { !known.contains($0.id) }
                 voice.answer(question.id, .success(AppsAnswer(apps: running.filter { search.isEmpty || Apps.fits(search, id: $0.id, name: $0.name) } + more)))
             }
         case "stop":
@@ -196,11 +207,12 @@ public final class Hands: Sendable {
         return app
     }
 
-    /// The app of a question, if somebody said yes to it. The list of what is never offered counts more than any yes.
+    /// The app of a question, if somebody said yes to it. The hard blocklist counts more than any yes.
     private func allowed(_ question: Question, _ session: String) throws -> String {
         let app = try named(question)
-        guard !apps.isNever(id: app) else { throw Trouble(.never, "This app is never offered.") }
-        guard state.withLock({ $0.isAllowed(app, session) }) else { throw Trouble(.notAllowed, "Nobody allowed this app yet.") }
+        let (isAllowed, isRelaxed) = state.withLock { ($0.isAllowed(app, session), $0.isRelaxed(session)) }
+        guard !apps.isNever(id: app, relaxed: isRelaxed) else { throw Trouble(.never, "This app is never offered.") }
+        guard isAllowed else { throw Trouble(.notAllowed, "Nobody allowed this app yet.") }
         return app
     }
 
@@ -210,10 +222,11 @@ public final class Hands: Sendable {
 
     private func desk(_ question: Question) throws -> (Desk, String) {
         let session = try session(question), id = try allowed(question, session)
+        let isRelaxed = state.withLock { $0.isRelaxed(session) }
         guard AXIsProcessTrusted() else { throw Trouble(.noPermission, "macOS does not allow this yet.") }
         guard let app = apps.find(id, pid: question.pid) else { throw Trouble(.noApp, "This app does not run.") }
         let name = app.localizedName ?? id
-        guard !apps.isNever(id: Apps.id(of: app) ?? id, name: name), apps.isOffered(app) else { throw Trouble(.never, "This app is never offered.") }
+        guard !apps.isNever(id: Apps.id(of: app) ?? id, name: name, relaxed: isRelaxed), apps.isOffered(app) else { throw Trouble(.never, "This app is never offered.") }
         let desk = state.withLock { state in
             if let desk = state.desks[app.processIdentifier] { return desk }
             state.desks = state.desks.filter { $0.value.isRunning }

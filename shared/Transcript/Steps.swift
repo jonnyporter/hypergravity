@@ -446,7 +446,14 @@ enum StepWords {
                     return Doing(now: Copy.Helpers.checking, past: Copy.Helpers.checked, plain: Copy.Helpers.check, name: Copy.Helpers.swarmStatus)
                 }
             }
-            if let agent = trimmed(arguments, "agent") {
+            if let agent = helperLabel(tool) {
+                if let phase = trimmed(arguments, "phase"), let owner = intArg(arguments, "owner"),
+                   trimmed(arguments, "team_id") != nil {
+                    let files = arguments["files"] as? [String] ?? []
+                    let summary = (["\(owner) · " + phase] + files.prefix(2)).joined(separator: " · ")
+                    return Doing(now: Copy.Helpers.agents, past: Copy.Helpers.agents, plain: Copy.Helpers.agents,
+                                 link: agent, name: summary, any: agent)
+                }
                 let task = trimmed(arguments, "task").map { task in
                     let line = task.prefix { !$0.isNewline }
                     return String(line) + (line.endIndex == task.endIndex ? "" : " …")
@@ -631,6 +638,15 @@ enum StepWords {
     static func askedTask(_ tool: ToolCallItem) -> String? {
         guard tool.name == "helper" else { return nil }
         return trimmed(tool.parsedArguments, "task") ?? trimmed(tool.parsedArguments, "prompt")
+    }
+
+    /// Keep the exact model visible even when the Agents panel is closed.
+    static func helperLabel(_ tool: ToolCallItem) -> String? {
+        guard tool.name == "helper", !isSwarm(tool),
+              let agent = trimmed(tool.parsedArguments, "agent") else { return nil }
+        guard let model = trimmed(tool.parsedArguments, "model_name"),
+              model != agent else { return agent }
+        return "\(agent) · \(model)"
     }
 
     static func providerID(_ tool: ToolCallItem, fallback: String? = nil) -> String? {

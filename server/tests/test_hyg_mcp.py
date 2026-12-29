@@ -1029,7 +1029,7 @@ async def test_agents_sign_in_handles_older_helper_422(tmp_path: Path) -> None:
 
     for newer in ("codex:work", "opencode", "kiro", "copilot", "grok"):
         desk_new, _, _ = _desk(_OlderHelperMac(legacy_agents), ["agents", "sign-in", newer], tmp_path)
-        with pytest.raises(HygProblem, match="Update Hypergravity on your Mac to use this command"):
+        with pytest.raises(HygProblem, match="Update Hypergravity on your computer to use this command"):
             await c.agents(desk_new)
 
     desk_legacy, _, _ = _desk(_OlderHelperMac(legacy_agents), ["agents", "sign-in", "codex"], tmp_path)

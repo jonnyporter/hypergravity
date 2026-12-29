@@ -252,6 +252,8 @@ enum ComputerWait: Equatable, Sendable {
 struct ComputerState: Decodable, Equatable, Sendable {
     /// Absent on a helper that only supports single tasks.
     let live: Bool?
+    /// Per-session Slingshot strictness override when running live.
+    let strict: Bool?
     let isThere: Bool
     let isOn: Bool
     let isWorking: Bool
@@ -264,7 +266,7 @@ struct ComputerState: Decodable, Equatable, Sendable {
     var steps: [ComputerStep]?
 
     enum CodingKeys: String, CodingKey {
-        case live, isThere = "is_there", isOn = "is_on", isWorking = "is_working", app, now
+        case live, strict, isThere = "is_there", isOn = "is_on", isWorking = "is_working", app, now
         case waitsFor = "waits_for", workList = "work_list", allowed, steps
     }
 
@@ -273,6 +275,7 @@ struct ComputerState: Decodable, Equatable, Sendable {
         isThere = c.kindly(.isThere) ?? false
         isOn = c.kindly(.isOn) ?? false
         live = c.kindly(.live)
+        strict = c.kindly(.strict)
         isWorking = c.kindly(.isWorking) ?? false
         app = c.kindly(.app)
         now = c.kindly(.now) ?? ""

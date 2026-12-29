@@ -1156,6 +1156,7 @@ final class ChatModel: ObservableObject, Hashable {
         let time = PastedDraft(words).given.isEmpty ? nil : BackgroundAssertion(name: "net.oovra.hypergravity.document")
         Task {
             var arrived = false
+            var keptOffline = false
             defer {
                 socket.hasSaid(arrived)
                 sendingDraft = false
@@ -1169,6 +1170,7 @@ final class ChatModel: ObservableObject, Hashable {
                 steer = socket.agentState.canSteer ? steer ?? .queue : nil
             }
             if let kept = await socket.keepIfOffline(words, images: sentPictures, hasExtras: !sentPins.isEmpty || audio != nil, interrupt: steer == .interrupt) {
+                keptOffline = true
                 arrived = kept
             } else if !isComplete {
                 return
@@ -1181,7 +1183,7 @@ final class ChatModel: ObservableObject, Hashable {
             }
             guard arrived, isCurrentClient else { return }
             if socket.turnWorker?.id == worker?.id { socket.turnWorker = nil }
-            appState.requestNotificationPermissionIfNeededForFirstMessage()
+            if !keptOffline { appState.requestNotificationPermissionIfNeededForFirstMessage() }
             if linkSource == source {
                 draft = history.afterSend(draft, sent: words)
                 linkSource = nil

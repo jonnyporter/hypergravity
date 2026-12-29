@@ -1,5 +1,7 @@
 # Hypergravity Feature & Windows Parity Specification
 
+**0.1.0 (12)** · Start with the [build 12 Windows handoff](windows-build-12.md) for team coordination, the Agents panel, changes to Slingshot and Windows acceptance checks.
+
 This document is the implementation reference for every feature, screen, interaction, state machine, design token, shader constant, shortcut, protocol, API route, and security boundary in Hypergravity. It maps the existing macOS, iPhone, server, engine, hands, and relay codebase directly to Windows 11 parity requirements.
 
 Visual references live in [docs/look/README.md](look/README.md). Writing and copy conventions live in [docs/voice.md](voice.md). Architecture and security notes live in [ARCHITECTURE.md](../ARCHITECTURE.md) and [SECURITY.md](../SECURITY.md).
@@ -380,9 +382,7 @@ All 46 customizable commands live in `shared/Resources/default-keybindings.json`
 
 ### 4.2 Instant Reflexes, Speculative Focus & Fast Startup
 
-- **Instant Reflex Harness (`computer/reflex.py`)**: Executes pure single-intent commands directly through `hypergravity-hands` with zero LLM roundtrip:
-  - App open/focus/switch with alias resolution (browsers, editors, Office, Adobe, system apps) and multi-copy disambiguation.
-  - Safe reversible navigation/viewport actions: scroll up/down/top/bottom, new tab, refresh/reload, undo/redo, back/forward, zoom in/out. Rejects any prompt with destructive verbs, paths/URLs, or compound clauses.
+- **Local commands** run through [computer/reflex.py](../server/hypergravity_server/computer/reflex.py). The parser handles app focus, single navigation commands, corrections and up to two linked viewport movements. It checks the entire request before acting. It verifies the foreground app, process and window before continuing. See the [build 12 guard conditions](windows-build-12.md#slingshot).
 - **Speculative Focus**: For compound tasks ("Open Chrome and check..."), extracts the leading app or browser intent and focuses it in parallel while the opening screen observation runs.
 - **Early Warmup & Single-Roundtrip Start**:
   - Opening Slingshot sends `POST /api/models/ready` with `live: true` so local models pre-load instructions and tools on the first word spoken or typed.

@@ -345,3 +345,319 @@ async def test_end_run_restores_idle_watch_when_start_live_was_active_without_to
     await asyncio.shield(desk._leaving)
     assert work.stage.asked("watch")[-1]["idle"] is True
     assert desk._watch_active is False
+
+@pytest.mark.parametrize("text", [
+    "do not search online", "what if I go online?", "explain how to search the web",
+    "open Mail if I finish", "open Mail and then cancel that", "tell them to go online",
+    "search online if necessary", "open mail and wait, never mind",
+])
+def test_no_speculation_for_negation_corrections_or_conditional_instructions(text: str) -> None:
+    assert parse_speculative_app(text) is None
+
+
+@pytest.mark.parametrize(("text", "direction"), [
+    ("Actually, scroll up instead.", "up"), ("No, scroll down", "down"),
+    ("scroll down, no, scroll up", "up"), ("back to the top", "top"),
+])
+def test_corrected_viewport_command(text: str, direction: str) -> None:
+    action = parse_instant_action(text)
+    assert action and action[:2] == ("scroll", {"to": direction})
+
+
+@pytest.mark.parametrize("text", [
+    "no, undo that", "scroll down, no, delete this", "type scroll down, no, scroll up",
+    "actually, send this", "if we can scroll up", "no, open mail", "no, go ahead and pay",
+])
+def test_corrections_are_limited_to_the_viewport(text: str) -> None:
+    assert parse_instant_action(text) is None
+
+
+async def test_focus_and_scroll_once_with_verified_frontmost_app(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    work.stage.play("apps", front=TEST_APP)
+    work.stage.play("apps", front=MAIL)
+    result = await try_instant(work.computer, "a", "Switch to Mail and scroll to the bottom")
+    assert result and result.action == "scroll"
+    assert [item["app"] for item in work.stage.asked("open")] == [MAIL]
+    assert [item["app"] for item in work.stage.asked("scroll")] == [MAIL]
+    assert work.stage.asked("forbid")
+
+
+async def test_never_send_followup_to_changed_app(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    work.stage.play("apps", front=TEST_APP)
+    work.stage.play("apps", front=PAGES)
+    result = await try_instant(work.computer, "a", "Open Mail then zoom in")
+    assert result and "stopped" in result.reply.lower()
+    assert work.stage.asked("open") and not work.stage.asked("keys")
+
+
+async def test_ended_session_cannot_rearm_during_lookup(work: Work, monkeypatch: pytest.MonkeyPatch) -> None:
+    work.computer.take_over("a", "", live=True)
+    lookup = work.computer.apps_for
+
+    async def end_during_lookup(session: str, search: str | None = None) -> list[dict[str, Any]]:
+        result = await lookup(session, search)
+        work.computer.take_over(session, None)
+        return result
+
+    monkeypatch.setattr(work.computer, "apps_for", end_during_lookup)
+    await try_instant(work.computer, "a", "open Mail")
+    assert not work.stage.asked("open") and not work.stage.asked("allow")
+
+
+async def test_unsure_action_is_not_retried_and_watch_failure_cannot_skip_revoke(
+    work: Work, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hypergravity_server.computer.hands import HandsProblem
+
+    work.computer.take_over("a", "", live=True)
+    ask = work.computer.hands.ask
+
+    async def lost_reply(command: str, **kwargs: Any) -> dict[str, Any]:
+        if command == "keys":
+            raise HandsProblem("busy", "late", is_unsure=True)
+        if command == "watch" and kwargs.get("idle"):
+            raise HandsProblem("broken", "badge")
+        return await ask(command, **kwargs)
+
+    monkeypatch.setattr(work.computer.hands, "ask", lost_reply)
+    work.stage.play("apps", front=TEST_APP)
+    result = await try_instant(work.computer, "a", "undo")
+    assert result and "confirm" in result.reply.lower()
+    assert work.stage.asked("forbid")
+    assert work.computer.take(TEST_APP, work.computer.desk("b"))
+
+
+@pytest.mark.parametrize(("text", "keys"), [
+    ("next tab", "ctrl+tab"), ("go to the previous tab", "ctrl+shift+tab"),
+    ("select the address bar", "cmd+l"), ("find on this page", "cmd+f"),
+])
+async def test_browser_shortcuts_only_go_to_a_verified_browser(
+    work: Work, monkeypatch: pytest.MonkeyPatch, text: str, keys: str,
+) -> None:
+    work.computer.take_over("a", "", live=True)
+    work.stage.play("apps", front=MAIL)
+    assert await try_instant(work.computer, "a", text) is None
+    assert not work.stage.asked("keys")
+    calls: list[dict[str, Any]] = []
+    ask = work.computer.hands.ask
+
+    async def with_browser(command: str, **kwargs: Any) -> dict[str, Any]:
+        if command == "apps":
+            return {"apps": [{"id": "com.apple.Safari", "name": "Safari", "pid": 31, "is_running": True, "is_front": True}]}
+        if command == "keys":
+            calls.append(kwargs)
+            return {}
+        return await ask(command, **kwargs)
+
+    monkeypatch.setattr(work.computer.hands, "ask", with_browser)
+    result = await try_instant(work.computer, "a", text)
+    assert result and result.action == "keys"
+    assert len(calls) == 1 and calls[0]["keys"] == keys and calls[0]["pid"] == 31
+
+
+async def test_negated_online_query_never_summons_browser_and_stop_is_not_a_task(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    for text in ["don't go online", "type next tab", "actually, never mind", "open Mail and click Send"]:
+        assert await try_instant(work.computer, "a", text) is None
+    assert not work.stage.asked("keys", "open", "scroll")
+
+async def test_verified_scroll_requests_quick_feedback(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    work.stage.play("apps", front=TEST_APP)
+    result = await try_instant(work.computer, "a", "scroll down")
+    assert result and work.stage.asked("scroll")[-1].get("quick") is True
+
+
+@pytest.mark.parametrize(("phrase","size"), [("a little",.25),("half a page",.5),("two pages",2),("three pages",3)])
+def test_spoken_amount_is_bounded(phrase: str, size: float) -> None:
+    action = parse_instant_action("Scroll down " + phrase)
+    assert action and action[1] == {"to":"down","pages":size}
+    assert parse_instant_action("scroll down " + phrase + " then submit") is None
+    assert parse_instant_action("scroll down eighty pages") is None
+
+
+@pytest.mark.parametrize(("text", "direction", "pages"), [
+    ("Scroll down 2 pages.", "down", 2),
+    ("scroll half a page up", "up", .5),
+    ("scroll down a bit", "down", .25),
+    ("scroll a little bit down", "down", .25),
+    ("scroll up one page", "up", 1),
+    ("scroll down two pages, no, up a little", "up", .25),
+    ("scroll down. I mean up.", "up", 1),
+    ("scroll up, no, I meant down half a page instead", "down", .5),
+    ("scroll to the bottom actually to the top", "top", 1),
+    ("actually, scroll up 3 pages instead", "up", 3),
+    ("scroll down 2 pages, actually half a page", "down", .5),
+    ("scroll up two pages, no, down", "down", 2),
+])
+def test_spoken_viewport_correction_is_one_action(text: str, direction: str, pages: float) -> None:
+    action = parse_instant_action(text)
+    assert action and action[0] == "scroll" and action[1]["to"] == direction
+    assert action[1].get("pages", 1) == pages
+
+
+@pytest.mark.parametrize("text", [
+    "Up a little", "Actually, up", "I meant out", "no, down 2 pages",
+    "undo, actually scroll up", "type scroll down, no, up", "scroll up, actually delete this",
+    "scroll up, no, next tab", "scroll up, no, up 4 pages", "scroll up then down half a page",
+    "scroll up or down", "zoom in, no, down", "scroll up, no, out", "scroll up, no, no",
+    "scroll up, don't, down", "scroll up; no, down", "scroll to the top, no, a bit",
+])
+def test_viewport_repair_needs_a_clear_anchor_and_safe_replacement(text: str) -> None:
+    assert parse_instant_action(text) is None
+
+
+async def test_corrections_and_pair_reach_hands_without_model_or_duplicate_work(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel("Unexpected model request."))
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    await session.says("Scroll down 2 pages, no, up a little.")
+    assert await session.done() == "completed"
+    await session.says("Scroll to the top then down half a page.")
+    assert await session.done() == "completed"
+    assert not session.model.requests
+    moves = stage.asked("scroll")
+    assert [(move["to"], move.get("pages")) for move in moves] == [("up", .25), ("top", None), ("down", .5)]
+    assert all(move["app"] == TEST_APP and move["quick"] for move in moves)
+    assert moves[-1]["expect"]["mark"]
+    assert not stage.asked("open", "keys")
+    messages = await session.runner.db.list_messages(session.id)
+    assert [m.content for m in messages if m.role == "assistant"] == [
+        "Scrolled up a little.", "Scrolled to the top. Scrolled down half a page.",
+    ]
+
+
+async def test_focus_pair_and_final_correction_share_one_claim(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    work.stage.play("apps", front=TEST_APP)
+    work.stage.play("apps", front=MAIL)
+    result = await try_instant(work.computer, "a", "Open Mail and scroll down, then zoom in, actually out")
+    assert result and result.reply == "Mail is in front. Scrolled down. Zoomed out."
+    steps = work.stage.asked("open", "scroll", "keys")
+    assert [step["do"] for step in steps] == ["open", "scroll", "keys"]
+    assert all(step["app"] == MAIL for step in steps)
+    assert steps[-1]["keys"] == "cmd+-" and steps[-1]["expect"]["mark"]
+    assert len(work.stage.asked("allow")) == 1 and work.stage.asked("forbid")
+
+
+async def test_no_partial_execution_for_mixed_ambiguous_or_overlong_sequences(work: Work) -> None:
+    work.computer.take_over("a", "", live=True)
+    for text in [
+        "scroll down, up", "scroll up then undo", "zoom in then click Send",
+        "scroll up then select the address bar", "scroll up and then next tab",
+        "scroll up then scroll down then zoom in", "scroll up then down four pages",
+        "open Mail then scroll down then send", "open Mail and scroll down if you can",
+        "scroll up and don't scroll down", "scroll up then actually undo",
+        "type scroll up then down", "scroll up, no, cancel", "scroll up and wait then down",
+        "scroll up then down\nzoom in", "scroll up then down\rzoom in",
+    ]:
+        assert await try_instant(work.computer, "a", text) is None, text
+    assert not work.stage.asked("open", "keys", "scroll", "allow")
+
+
+@pytest.mark.parametrize("text", [
+    "open Mail, actually, open Pages", "open Mail, no, scroll down", "open Mail, I meant Pages",
+    "open Mail and scroll down then cancel", "open Mail then never mind", "open Mail instead",
+    "open Mail, not Pages", "open Mail then scratch that", "open Mail and hold on",
+])
+def test_changed_mind_never_preopens_the_original_app(text: str) -> None:
+    assert parse_open_app(text) is None
+    assert parse_speculative_app(text) is None
+
+
+@pytest.mark.parametrize("fault", ["changed app", "relaunch", "strict", "ended", "cut", "lost window", "modal"])
+async def test_partial_pair_never_reroutes_or_repeats(work: Work, monkeypatch: pytest.MonkeyPatch, fault: str) -> None:
+    work.computer.take_over("a", "", live=True, strict=False)
+    work.stage.play("apps", front=TEST_APP)
+    if fault == "changed app":
+        work.stage.play("apps", front=PAGES)
+    if fault == "cut":
+        work.stage.play("scroll", cut="locked")
+    if fault == "lost window":
+        work.stage.play("scroll", no_window=True)
+    ask = work.computer.hands.ask
+    moved = False
+
+    async def change_between_steps(command: str, **kwargs: Any) -> dict[str, Any]:
+        nonlocal moved
+        answer = await ask(command, **kwargs)
+        if command == "apps":
+            for app in answer["apps"]:
+                app["pid"] = 32 if fault == "relaunch" and moved else 31
+        if command == "scroll":
+            moved = True
+            if fault == "strict":
+                await work.computer.set_strict("a", True)
+            if fault == "ended":
+                work.computer.take_over("a", None)
+            if fault == "modal":
+                answer["state"]["states"] = ["modal"]
+        return answer
+
+    monkeypatch.setattr(work.computer.hands, "ask", change_between_steps)
+    result = await try_instant(work.computer, "a", "Scroll down and then zoom in")
+    assert result and "stopped" in result.reply.lower()
+    assert [step["pid"] for step in work.stage.asked("scroll")] == [31]
+    assert not work.stage.asked("keys")
+    assert work.stage.asked("forbid") and work.computer.take(TEST_APP, work.computer.desk("b"))
+
+
+async def test_changed_window_rejects_second_step_without_replaying_first(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel("Unexpected replay."))
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    stage.play("scroll")
+    stage.play("scroll", change={"Name": "New name"})
+    await session.says("Scroll to the bottom then up a little")
+    assert await session.done() == "completed"
+    assert not session.model.requests
+    assert [step["to"] for step in stage.asked("scroll")] == ["bottom", "up"]
+    messages = await session.runner.db.list_messages(session.id)
+    assert "stopped" in messages[-1].content.lower() and "Scrolled up" not in messages[-1].content
+
+
+async def test_relaunch_between_open_and_first_move_cannot_take_the_command(
+    work: Work, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    work.computer.take_over("a", "", live=True)
+    work.stage.play("apps", front=TEST_APP)
+    work.stage.play("apps", front=SLEEPING)
+    lookup = work.computer.apps_for
+
+    async def relaunch(session: str, search: str | None = None) -> list[dict[str, Any]]:
+        running = await lookup(session, search)
+        if not search:
+            for app in running:
+                if app["id"] == SLEEPING:
+                    app["pid"] = 2  # Hands opened PID 1.
+        return running
+
+    monkeypatch.setattr(work.computer, "apps_for", relaunch)
+    result = await try_instant(work.computer, "a", "Open Sleeping then scroll down and zoom out")
+    assert result and "stopped" in result.reply.lower()
+    assert len(work.stage.asked("open")) == 1 and not work.stage.asked("scroll", "keys")
+
+
+@pytest.mark.parametrize("fault", ["changed", "lost reply"])
+async def test_second_step_problem_reports_completed_step_without_replay(
+    work: Work, monkeypatch: pytest.MonkeyPatch, fault: str,
+) -> None:
+    from hypergravity_server.computer.hands import HandsProblem
+
+    work.computer.take_over("a", "", live=True)
+    work.stage.play("apps", front=TEST_APP)
+    ask = work.computer.hands.ask
+
+    async def miss_second_reply(command: str, **kwargs: Any) -> dict[str, Any]:
+        if command == "keys":
+            raise HandsProblem("changed", "lost", is_unsure=fault == "lost reply")
+        return await ask(command, **kwargs)
+
+    monkeypatch.setattr(work.computer.hands, "ask", miss_second_reply)
+    result = await try_instant(work.computer, "a", "Scroll down then zoom in")
+    assert result and result.reply.startswith("Scrolled down.") and "stopped" in result.reply.lower()
+    assert "Zoomed in" not in result.reply
+    assert ("confirm" in result.reply) == (fault == "lost reply")
+    assert len(work.stage.asked("scroll")) == 1 and work.stage.asked("forbid")

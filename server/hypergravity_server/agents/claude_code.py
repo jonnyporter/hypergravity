@@ -26,7 +26,7 @@ from ..work_details import Guard, limit_of, moment
 from .bridge import (
     CALL_TOOL_NAME,
     DESCRIBE_TOOL_NAME,
-    HELPING_TOOLS,
+    COLLABORATION_TOOLS,
     KEY_TOOL_NAME,
     SERVER_NAME,
     READ_ONLY_PROXIES,
@@ -56,7 +56,7 @@ _GATED_PROXY_TOOLS = (WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, CALL_TOOL_NAME)
 _MCP_COMPUTER = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in COMPUTER_TOOLS)
 _MCP_READ_ONLY_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in READ_ONLY_PROXIES + PREVIEW_TOOL_NAMES)
 _MCP_PREVIEW = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in PREVIEW_TOOL_NAMES)
-_MCP_HELPING = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in HELPING_TOOLS)
+_MCP_HELPING = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in COLLABORATION_TOOLS)
 _MCP_GATED_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS)
 _LOOK_ONLY = "This session may only look at things. Say what you would do instead."
 # So many seconds a question waits for the words before it.
@@ -176,8 +176,7 @@ class ClaudeCode:
         ]
         if self._bridge.preview_on():
             allow_mcp.extend(sorted(_MCP_PREVIEW))
-        if self._bridge.helping_on():
-            allow_mcp.extend(sorted(_MCP_HELPING))
+        allow_mcp.extend(f"mcp__{SERVER_NAME}__{name}" for name in sorted(self._bridge.collaboration_names()))
         if self._bridge.apps_on():
             allow_mcp.extend(sorted(_MCP_COMPUTER))
         # Let web/tool calls go straight to PermissionBridge so approval runs once, outside ask/plan.
@@ -317,6 +316,8 @@ class ClaudeCode:
         })
 
     async def prompt(self, text: str, images: list[str]) -> Ending:
+        # Live control is released before cancellation reaches this coroutine.
+        live = isinstance(self._turn, AgentTurn) and self._turn.live
         found = await self._key_file_names()
         session = await self._turn.session_now()
         if session.bypass and self._disabled("disableBypassPermissionsMode"):
@@ -375,7 +376,7 @@ class ClaudeCode:
             # It writes down what it has done until then, and goes on from there next time.
             process.interrupt()
             self._process = None
-            await asyncio.shield(process.stop(patience=2.0))
+            await asyncio.shield(process.stop(patience=0.18 if live else 2.0))
             raise
         if ending is not None:
             await record_ending(self._turn, ending, model_id=self._last_model)
@@ -851,7 +852,8 @@ class ClaudeCode:
         if name in _MCP_COMPUTER:
             return allowed if self._bridge.apps_on() else no("Work in apps is off for this run.")
         if name in _MCP_HELPING:
-            return allowed if self._bridge.helping_on() else no("The person has not named another agent here.")
+            tool = name.removeprefix(f"mcp__{SERVER_NAME}__")
+            return allowed if tool in self._bridge.collaboration_names() else no("This team tool is unavailable here.")
         if name in _MCP_GATED_PROXY:
             canonical = name.removeprefix(f"mcp__{SERVER_NAME}__")
             self._proxy_steps.add(id)

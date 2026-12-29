@@ -113,7 +113,7 @@ async def test_the_helper_of_a_model(
 
 async def test_what_hyg_says_when_it_can_not(hyg: Type, site: Site) -> None:  # noqa: F811
     for line, why in (
-        (("trash", "nothing"), "No model on this Mac"), (("downloads", "stop"), "pause, resume, or cancel"),
+        (("trash", "nothing"), "No model on this computer"), (("downloads", "stop"), "pause, resume, or cancel"),
         (("downloads", "pause", "it"), "No matching download"), (("get", "nobody/nothing"), "."),
     ):
         with pytest.raises(mac.HygProblem, match=why):

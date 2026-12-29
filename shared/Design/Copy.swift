@@ -11,6 +11,20 @@ import Foundation
 /// The sentences and buttons that come from the Mac (`work.line`, `next.title` and so on) have
 /// their own file in the helper.
 enum Copy {
+    // words: draft
+    /// Where: Mac message box, beside the selected helper. Changing a choice only edits the draft.
+    enum HelperComposer {
+        static var one: String { tr("HelperComposer.one", "One helper") }
+        static var two: String { tr("HelperComposer.two", "Swarm of 2") }
+        static var three: String { tr("HelperComposer.three", "Swarm of 3") }
+        static var effort: String { tr("HelperComposer.effort", "Effort") }
+        static var auto: String { tr("HelperComposer.auto", "Automatic") }
+        static var remove: String { tr("HelperComposer.remove", "Remove swarm and keep the task") }
+        static var copiesNeedProject: String { tr("HelperComposer.copiesNeedProject", "To edit, open a clean Git project in Agent or Auto.") }
+        static var usage: String { tr("HelperComposer.usage", "Each helper uses your account and reviews the others’ work.") }
+        static func swarm(_ model: String) -> String { tr("HelperComposer.swarm", "Swarm with {1}", model) }
+    }
+
     // MARK: - The row above the message box
 
     enum Row {
@@ -1025,11 +1039,47 @@ enum Copy {
 
     // MARK: - The agents on the Mac
 
+    /// The Mac Agents panel, for a group of up to three agents working together.
+    enum AgentBoard {
+        /// Where: headers above the roles. Longest each: 20.
+        static var copies: String { tr("AgentBoard.copies", "Separate copies") }
+        static var review: String { tr("AgentBoard.review", "Read-only review") }
+        static var back: String { tr("AgentBoard.back", "Back to agents") }
+        static var challenge: String { tr("AgentBoard.challenge", "Disagreement") }
+        static var latest: String { tr("AgentBoard.latest", "Show latest") }
+        static var editing: String { tr("AgentBoard.editing", "Can edit copy") }
+        static func agent(_ number: Int) -> String { tr("AgentBoard.agent", "Agent {1}", String(number)) }
+        static func earlier(_ count: Int) -> String { trPlural("AgentBoard.earlier", count, "Show {1} earlier message", "Show {1} earlier messages", CountWords.number(count)) }
+        static func route(_ from: String, _ to: String) -> String { tr("AgentBoard.route", "{1} to {2}", from, to) }
+        /// Where: the individual agent's reported usage. Counts are never estimates of cost.
+        static func usage(_ input: Int, _ output: Int) -> String { tr("AgentBoard.usage", "{1} input tokens, {2} output tokens", input.formatted(), output.formatted()) }
+    }
+
     /// Claude Code, Codex and Antigravity. They stand where one chooses who works, and in the
     /// settings of the Mac app. Someone who is signed in to them on the Mac is ready without a
     /// click. What is wrong and what helps comes from the Mac as a sentence.
     /// The panel beside a conversation with the agents that work for it.
     enum Helpers {
+        static var reviewTogether: String { tr("Helpers.reviewTogether", "Review together") } // words: draft
+        static var copies: String { tr("Helpers.copies", "Work in separate copies") } // words: draft
+        static var planTeam: String { tr("Helpers.planTeam", "Assign tasks") } // words: draft
+        static var inOrder: String { tr("Helpers.inOrder", "Test after implementation") } // words: draft
+        static var notes: String { tr("Helpers.notes", "Team messages") } // words: draft
+        static var changedFiles: String { tr("Helpers.changedFiles", "Changed files") } // words: draft
+        static var peerReview: String { tr("Helpers.peerReview", "Peer review") } // words: draft
+        static var response: String { tr("Helpers.response", "Response to review") } // words: draft
+        static var overlap: String { tr("Helpers.overlap", "Edited by multiple agents") } // words: draft
+        static var reviewCopy: String { tr("Helpers.reviewCopy", "Review combined copy") } // words: draft
+        static func after(_ numbers: String) -> String { tr("Helpers.after", "After {1}", numbers) } // words: draft
+        static func checked(_ count: Int, _ total: Int) -> String { tr("Helpers.reviewedCount", "{1} of {2} reviewed", String(count), String(total)) } // words: draft
+        static var swap: String { tr("Helpers.swap", "Swap the first two agents") } // words: draft
+        static var pickCopy: String { tr("Helpers.pickCopy", "Review this version") } // words: draft
+        static var access: String { tr("Helpers.access", "Account and access") } // words: draft
+        static var reader: String { tr("Helpers.reader", "Read only") } // words: draft
+        static var writer: String { tr("Helpers.writer", "Editing a separate copy") } // words: draft
+        static var selection: String { tr("Helpers.selection", "Requested and selected") } // words: draft
+        static var metadata: String { tr("Helpers.metadata", "Reported by provider") } // words: draft
+        static func usage(_ input: Int, _ output: Int) -> String { tr("Helpers.teamUsage", "{1} input tokens · {2} output tokens", input.formatted(), output.formatted()) } // words: draft
         static var agent: String { tr("Helpers.agent", "Agent") } // words: draft
         static var agents: String { tr("Helpers.agents", "Agents") } // words: draft
         static var local: String { tr("Helpers.local", "Local") } // words: draft
@@ -5498,7 +5548,7 @@ enum Copy {
 
         // words: draft
         static let spoken: [String: Spoken] = [
-            "en": Spoken(tr("Slingshot.commands.en", "stop|wait|cancel"), "yes", "no", "and then or but if because with without in into on of for from to at by the a an my that um uh actually"),
+            "en": Spoken(tr("Slingshot.commands.en", "stop|wait|cancel"), "yes", "no", "and then or but if because with without in into on of for from to at by the a an my that um uh actually open launch show switch bring put click press search find hey"),
             "de": Spoken(tr("Slingshot.commands.de", "stopp|stop|warte|abbrechen"), "ja", "nein", "und dann oder aber wenn mit in auf von zu für der die das den dem eine einen"),
             "es": Spoken(tr("Slingshot.commands.es", "para|alto|espera|cancela|cancelar"), "sí", "no", "y luego o pero si con en por para a de el la los las un una"),
             "fr": Spoken(tr("Slingshot.commands.fr", "arrête|stop|attends|annule|annuler"), "oui", "non", "et puis ou mais si avec dans sur pour à de le la les un une"),
@@ -5537,6 +5587,16 @@ enum Copy {
         static var working: String { tr("Slingshot.working", "Working") } // words: draft
         static var readAloud: String { tr("Slingshot.readAloud", "Read Slingshot answers aloud") } // words: draft
         static var readAloudNote: String { tr("Slingshot.readLiveNote", "Hear questions and answers as they arrive.") } // words: draft
+        static var strict: String { tr("Slingshot.strict", "Strict") } // words: draft
+        static var proactive: String { tr("Slingshot.proactive", "Auto") } // words: draft
+        static var strictPermissions: String { tr("Slingshot.strictPermissions", "Strict permissions") } // words: draft
+        static var strictPermissionsNote: String { tr("Slingshot.strictPermissionsNote", "Ask before sign-in, sending, deleting, or sensitive steps. Leave off for proactive mode.") } // words: draft
+        static var strictHelpOn: String { tr("Slingshot.strictHelpOn", "Strict permissions on. Click to switch to proactive mode.") } // words: draft
+        static var strictHelpOff: String { tr("Slingshot.strictHelpOff", "Proactive mode on. Click to turn on strict permissions.") } // words: draft
+        static var muteVoice: String { tr("Slingshot.muteVoice", "Mute") } // words: draft
+        static var unmuteVoice: String { tr("Slingshot.unmuteVoice", "Unmute") } // words: draft
+        static var soundOn: String { tr("Slingshot.soundOn", "Sound") } // words: draft
+        static var muted: String { tr("Slingshot.muted", "Muted") } // words: draft
         static var name: String { tr("Slingshot.name", "Slingshot") }
         static var title: String { tr("Slingshot.title", "Take over my computer") }
         static var note: String { tr("Slingshot.liveNote", "Speak or type from any app. Slingshot stays on until you stop it.") } // words: draft

@@ -381,7 +381,7 @@ def test_night_status_plan_add_rm_reorder_settings(tmp_path: Path) -> None:
         ]
     )
     code, out, _ = _run_hyg(lambda req: httpx.Response(200, json=fallback_plan), ["night", "plan"])
-    assert code == 0 and "Model on this Mac" in out and "Claude Code" in out
+    assert code == 0 and "Model on this computer" in out and "Claude Code" in out
 
     sent: list[tuple[str, str, Any]] = []
 
@@ -687,7 +687,7 @@ def test_night_pause_stop_report_and_old_helper() -> None:
     assert "Fix CSV header wrap" in out and "+18 -4, 14 checks passed, no clash" in out
     assert "Handle empty invoice" in out and "Which value for empty tax?" in out
     assert "Rename fee column" in out and "Free disk space fell to 4.8 GB, minimum is 5.0 GB." in out
-    assert "Model on this Mac, 2 tasks, $0" in out
+    assert "Model on this computer, 2 tasks, $0" in out
     assert "Codex, 1 task, about $0.42" in out
     assert "Total time 1 h 48 min" in out
     assert all("/seen" not in url for _, url, _ in sent)

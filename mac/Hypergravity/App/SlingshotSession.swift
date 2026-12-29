@@ -8,6 +8,7 @@ protocol SlingshotService: AnyObject {
     func cancelStart(_ ticket: UUID) async
     func create(_ request: NewSession, readyID: String) async throws -> String
     func front(_ id: String, app: String?) async throws -> Bool
+    func setStrict(_ id: String, strict: Bool) async throws
     func post(_ text: String, to id: String, interrupt: Bool, times: LiveTimes) async throws
     func stopRun(_ id: String) async
 }
@@ -40,7 +41,13 @@ extension AppModel: SlingshotService {
 
     func front(_ id: String, app: String?) async throws -> Bool {
         guard let client else { throw SlingshotProblem(line: Copy.Slingshot.disconnected) }
-        return try await client.takeOver(id, front: app, live: app != nil).live == true
+        return try await client.takeOver(id, front: app, live: app != nil, strict: app != nil ? preferences.slingshotStrict : nil).live == true
+    }
+
+    func setStrict(_ id: String, strict: Bool) async throws {
+        guard let client else { throw SlingshotProblem(line: Copy.Slingshot.disconnected) }
+        let state = try await client.setComputer(sessionID: id, strict: strict)
+        guard state.live == true, state.strict == strict else { throw SlingshotProblem(line: Copy.Slingshot.needsUpdate) }
     }
 
     /// A side chat has no attachments or offline outbox. Leave any main window draft alone.
@@ -89,6 +96,8 @@ final class SlingshotSession {
     @ObservationIgnored private var turns: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var starting: UUID?
     @ObservationIgnored private var cleanup: Task<Void, Never>?
+    @ObservationIgnored private var permissions: Task<Void, Never>?
+    private(set) var changingPermissions = false
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var sequence = 0
 
@@ -99,6 +108,7 @@ final class SlingshotSession {
     func submit(_ request: NewSession, readyID: String, front: String, working: Bool, speech: TimeInterval? = nil, after message: String? = nil) {
         let submitted = LiveTimes(speech: speech)
         let earlier = turns[sequence]
+        let mode = permissions
         let cleanup = cleanup
         let ticket = generation
         sequence &+= 1
@@ -110,6 +120,7 @@ final class SlingshotSession {
         problem = nil
         turns[number] = Task { [weak self] in
             await earlier?.value
+            await mode?.value
             await cleanup?.value
             guard let self, generation == ticket else { return }
             defer {
@@ -173,7 +184,11 @@ final class SlingshotSession {
 
     /// A spoken stop only ends the run. Sleep or loss of the helper also gives up the screen.
     func halt(release: Bool, close: Bool = false) {
+        let release = release || changingPermissions
         generation &+= 1
+        permissions?.cancel()
+        permissions = nil
+        changingPermissions = false
         let unfinished = turns[sequence]
         for task in turns.values { task.cancel() }
         turns.removeAll()
@@ -197,7 +212,30 @@ final class SlingshotSession {
         }
     }
 
+    func updateStrict(_ strict: Bool) {
+        guard live || sending else { return }
+        let ticket = generation
+        let previous = permissions
+        let launching = live ? nil : turns[sequence]
+        changingPermissions = true
+        permissions = Task { [weak self] in
+            await previous?.value
+            await launching?.value
+            guard let self, generation == ticket, !Task.isCancelled else { return }
+            defer { if generation == ticket { changingPermissions = false } }
+            guard let id, live else { return }
+            do {
+                try await service.setStrict(id, strict: strict)
+            } catch {
+                guard generation == ticket else { return }
+                problem = error.localizedDescription
+                halt(release: true)
+            }
+        }
+    }
+
     func settled() async {
+        await permissions?.value
         await cleanup?.value
         await turns[sequence]?.value
     }

@@ -156,10 +156,10 @@ async def test_finds_the_agents_and_their_models(desk: Desk) -> None:
 async def test_says_when_a_program_is_missing(desk: Desk, tmp_path: Path) -> None:
     shutil.rmtree(tmp_path / "programs")
     for info in await desk.runner.agents.settled():
-        assert info.state == "missing" and "installed on your Mac" in (info.detail or "")
+        assert info.state == "missing" and "installed on your computer" in (info.detail or "")
     session = await desk.session("codex")
     assert await desk.says(session, "hello") == "error"
-    assert "Codex isn’t installed on your Mac" in (desk.event("error") or {})["message"]
+    assert "Codex isn’t installed on your computer" in (desk.event("error") or {})["message"]
 
 
 @pytest.mark.parametrize("agent", EVERYONE)

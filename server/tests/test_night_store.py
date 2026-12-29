@@ -849,7 +849,7 @@ def test_plan_shift_sequential_deduction_window_reset_routing_and_time_cap() -> 
     assert [it.assigned_agent for it in tight_plan.items[1:]] == ["local", "local", "local"]
     assert tight_plan.items[1].advice_because == "saving"
     assert tight_plan.items[1].agent_name == "Qwen3 14B"
-    assert tight_plan.items[1].reason == "Free on this Mac"
+    assert tight_plan.items[1].reason == "Free on this computer"
 
     no_local_plan = plan_shift(
         four_tasks[:3],
@@ -894,7 +894,7 @@ def test_plan_shift_sequential_deduction_window_reset_routing_and_time_cap() -> 
     )
     assert saving_plan.items[0].assigned_agent == "local"
     assert saving_plan.items[0].advice_because == "saving"
-    assert saving_plan.items[0].reason == "Free on this Mac"
+    assert saving_plan.items[0].reason == "Free on this computer"
 
     # 4. Preserves Pacer hysteresis (`saves=True`) and monthly window `span`.
     hyst_pacer = Pacer(file=None)

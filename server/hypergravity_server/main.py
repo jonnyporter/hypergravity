@@ -374,6 +374,7 @@ class LiveStart(BaseModel):
     session: CreateSessionRequest
     content: str
     live_times: dict[str, Any] | None = None
+    strict: bool | None = None
 
 
 class MoveSteerRequest(BaseModel, extra="forbid"):
@@ -2173,7 +2174,7 @@ def create_app(
                 await _purge_session(request.app, sid, broadcast=False, only_deleted=False)
                 raise HTTPException(409, words.NOT_OFFERED)
             launches[ticket] = sid
-            computer.take_over(sid, "", live=True, idle=False)
+            computer.take_over(sid, "", live=True, idle=False, strict=body.strict)
             try:
                 await agent._handle_user_message_validated(sid, body.content, arrived=arrived)
                 if await request.is_disconnected() or sid not in computer.live:

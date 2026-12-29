@@ -104,8 +104,13 @@ def _on_its_own(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mo
 @pytest.fixture(autouse=True)
 def _secret_sources(monkeypatch: pytest.MonkeyPatch) -> None:
     """Resetting one test's secret sources must not remove another test's MCP protection."""
+    from hypergravity_server import host_keys
     from hypergravity_server.files import net
+    from hypergravity_server.files.hiding import Values
 
+    # HostKeys keeps old values for the lifetime of a helper. A later test
+    # starts a new helper and must not inherit another fixture's tracker token.
+    monkeypatch.setattr(host_keys, "VALUES", Values())
     monkeypatch.setattr(net, "_GLOBAL_SOURCES", net._GLOBAL_SOURCES.copy())
     monkeypatch.setattr(net, "_GLOBAL_VALUES", net.get_global_values())
 

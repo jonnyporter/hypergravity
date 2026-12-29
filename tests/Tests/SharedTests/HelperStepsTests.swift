@@ -53,6 +53,17 @@ private func activities(in items: [TranscriptItem]) -> [TranscriptActivity] {
 }
 
 struct HelperStepsTests {
+    @Test func theTranscriptNamesTheSpecificHelperModel() {
+        let help = helperCall(
+            id: "h1", name: "helper",
+            argumentsJSON: #"{"agent":"Claude Code","model":"sonnet","model_name":"Sonnet 5.6","task":"Review the renderer"}"#
+        )
+        #expect(StepWords.helperLabel(help) == "Claude Code · Sonnet 5.6")
+        #expect(StepWords.describe(help).plain.contains("Sonnet 5.6"))
+        #expect(StepWords.askedTask(help) == "Review the renderer")
+        #expect(StepWords.helperLabel(helperCall(id: "h2", name: "read_file")) == nil)
+    }
+
     @Test func foldingRunsBeforeIsLookCoalescing() throws {
         let messages = [
             helperMessage(

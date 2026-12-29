@@ -543,6 +543,11 @@ async def run_agent(runner: AgentRunner, session: SessionSummary, run_id: str) -
             await looking.close()
             looking = None
 
+        if len(new) == 1 and new[0].role == "user" and new[0].asked is None and not turn.live:
+            context_note = await runner.helping.collaborate(turn, new[0].content)
+            if context_note:
+                body += "\n\n" + turn.scrub_text(context_note)
+
         def _full(earlier: str) -> str:
             return "\n\n".join(part for part in (agreed_text, earlier + body) if part)
 

@@ -1123,6 +1123,8 @@ async def record_ending(
 ) -> None:
     """Pass usage counts from an agent driver's `Ending` into the outcome ledger."""
     runner = getattr(turn, "_runner", None)
+    if getattr(getattr(turn, "session", None), "helper_of", None) and getattr(runner, "helping", None):
+        runner.helping.record_usage(turn.session.id, model_id, ending.tokens_in, ending.tokens_out)
     if getattr(runner, "outcomes", None) is None:
         return
     coro = _record_ending_inner(turn, ending, model_id)

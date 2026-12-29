@@ -479,3 +479,81 @@ async def test_pointed_app_keeps_the_judges_warning_and_password_block(work: Wor
     assert (await work.do("app_press", thing=thing)).why == "declined"
     assert (await work.do("app_write", thing=14, text="private value")).why == "secret"
     assert not work.stage.asked("press", "write")
+
+
+async def test_slingshot_proactive_mode_skips_sign_in_and_step_prompts_while_strict_asks(begin: Any, stage: Stage) -> None:
+    # Proactive mode still reflects the actual tools available to the runner.
+    session = await begin(ScriptedModel(SEND, "Sent it."))
+    session.computer.take_over(session.id, "", live=True, strict=False)
+    stage.play("apps", front=TEST_APP)
+    await session.says("Go ahead and submit it")
+    assert await session.done() == "completed"
+    assert not session.of("approval_required")
+    assert stage.did("sent")
+    assert "web_search" not in session.model.requests[0]["tools"]  # This runner has no web service.
+    assert session.computer.state(session.id).get("strict") is False
+
+    # Flipping strict on mid-session immediately restores confirmation prompts.
+    await session.computer.set_strict(session.id, True)
+    assert session.computer.state(session.id).get("strict") is True
+    session.model.turns = [SEND, "Stopped."]
+    await session.says("Send again")
+    assert json.loads((await session.question())["arguments_json"])["stakes"] == ["sends"]
+    await session.answers("reject")
+    assert await session.done() == "completed"
+
+
+async def test_live_app_open_missing_app_gives_constructive_front_app_hint(work: Work) -> None:
+    work.computer.take_over("a", "", live=True, strict=False)
+    done = await work.do("app_open", app="Claude Duet")
+    assert done.why == "no_app"
+    assert "app_look" in done.text and "app_picture" in done.text
+    assert "never can" not in done.text
+
+async def test_strict_mode_revokes_cached_proactive_permissions(work: Work) -> None:
+    work.computer.take_over("a", "", live=True, strict=False)
+    hands = work.computer.hands
+    await hands.allow("a", TEST_APP, relaxed=True)
+    await work.computer.set_strict("a", True)
+    assert not work.computer.is_relaxed("a")
+    assert work.stage.asked("forbid")[-1]["session"] == "a"
+    await hands.allow("a", TEST_APP)
+    assert len(work.stage.asked("allow")) == 2
+    assert not work.stage.asked("allow")[-1].get("relaxed")
+
+
+async def test_live_web_tools_follow_runtime_capability(begin: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    session = await begin(ScriptedModel("Ready."))
+    session.computer.take_over(session.id, "", live=True)
+    runner = session.runner
+
+    def offered() -> set[str]:
+        return {tool["function"]["name"] for tool in runner._live_tools(False)}
+
+    assert not ({"web_search", "web_fetch"} & offered())
+    web = SimpleNamespace(enabled=False)
+    monkeypatch.setattr(runner, "tools", SimpleNamespace(config=SimpleNamespace(web=web)))
+    assert not ({"web_search", "web_fetch"} & offered())
+    web.enabled = True
+    assert {"web_search", "web_fetch"} <= offered()
+
+
+async def test_general_knowledge_can_skip_the_desktop_but_screen_questions_still_look(begin: Any, stage: Stage) -> None:
+    session = await begin(ScriptedModel("Four.", "A form."))
+    session.computer.take_over(session.id, "", live=True)
+    stage.play("apps", front=TEST_APP)
+    await session.says("What is 2 + 2?")
+    assert await session.done() == "completed"
+    assert not stage.asked("look", "allow")
+    await session.says("What is on this screen?")
+    assert await session.done() == "completed"
+    assert stage.asked("look")
+    assert "APP Hands Test" in str(session.model.requests[-1])
+
+
+def test_strict_change_returns_authoritative_state(helper: Helper, stage: Stage) -> None:
+    assert helper.asks("POST", helper.place + "/front", app="", live=True, strict=False).json()["strict"] is False
+    assert helper.asks("PATCH", helper.place, strict=True).json()["strict"] is True
+    assert helper.asks("PATCH", helper.place, strict=False).json()["strict"] is False

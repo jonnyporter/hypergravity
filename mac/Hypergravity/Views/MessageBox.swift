@@ -2,6 +2,300 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Only leading mentions select helpers. The rest of the draft belongs to the person.
+enum HelperSelection {
+    struct Swarm {
+        let count: Int
+        let effort: ReasoningEffort?
+        let task: String
+    }
+
+    private static let testInstruction = "2 after 1: Add and run tests against the implementation."
+
+    // The selector shows the full routing choice. Only the task belongs in the editable text.
+    // Derive the prefix on each edit so clearing or recalling a draft cannot revive an old team.
+    static func taskField(_ draft: Binding<String>) -> Binding<String> {
+        Binding(get: {
+            let current = draft.wrappedValue
+            return swarm(in: current)?.task ?? current
+        }, set: { task in
+            let current = draft.wrappedValue
+            if let team = swarm(in: current) {
+                draft.wrappedValue = current.dropLast(team.task.count) + task
+            } else {
+                draft.wrappedValue = task
+            }
+        })
+    }
+
+    static func needsTask(_ draft: String) -> Bool {
+        guard draft.first == "@" else { return false }
+        let prompt = PastedDraft(draft).prompt
+        guard let team = swarm(in: prompt) ?? swarm(in: prompt + "\n") else { return false }
+        var task = team.task.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["Review together:", "Work in copies:"] where task.hasPrefix(prefix) {
+            task = task.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            break
+        }
+        return task.isEmpty || task == testInstruction
+    }
+
+    struct Lead {
+        let worker: Worker?
+        let effort: ReasoningEffort
+        let mode: AgentMode
+
+        var token: String? {
+            guard let worker, let model = worker.chosenAgentModel else { return nil }
+            let address = "@\(model):\(worker.agentID)"
+            return HelperSelection.valid(address) ? address : nil
+        }
+
+        func canEdit(_ path: String?) -> Bool {
+            guard let path, !path.isEmpty, !WithoutProject.covers(path) else { return false }
+            return mode != .ask && mode != .plan
+        }
+    }
+
+    static func model(_ token: String, providers: [AgentInfo]) -> AgentInfo.Model? {
+        let address = token.dropFirst().split(separator: ":")
+        guard address.count == 2,
+              let provider = providers.first(where: { $0.id == address[1] && $0.state == .ready && $0.placeID == nil })
+        else { return nil }
+        return provider.models.first { $0.id == address[0] }
+    }
+
+    // A generated header occupies its own line. Never consume prose that begins the same way.
+    static func swarm(in prompt: String) -> Swarm? {
+        let tokens = selected(in: prompt)
+        guard tokens.count == 1 else { return nil }
+        let rest = prompt.dropFirst(tokens[0].count).drop(while: \.isWhitespace)
+        guard let end = rest.firstIndex(of: "\n") else { return nil }
+        let line = String(rest[..<end])
+        guard line.range(of: #"(?i)^swarm of [23]( at [a-z][a-z0-9_-]{0,23})?$"#, options: .regularExpression) != nil
+        else { return nil }
+        let parts = line.lowercased().split(separator: " ")
+        guard let count = Int(parts[2]) else { return nil }
+        return Swarm(count: count, effort: parts.count == 5 ? ReasoningEffort(String(parts[4])) : nil,
+                     task: String(rest[rest.index(after: end)...]))
+    }
+
+    static func choosing(_ count: Int, effort: ReasoningEffort?, in prompt: String) -> String {
+        let tokens = selected(in: prompt)
+        guard tokens.count == 1, (1...3).contains(count) else { return prompt }
+        let task = swarm(in: prompt)?.task ?? String(prompt.dropFirst(tokens[0].count).drop(while: \.isWhitespace))
+        let level = effort.map { " at " + $0.rawValue.prefix(1).uppercased() + $0.rawValue.dropFirst() } ?? ""
+        let header = count == 1 ? "" : "Swarm of \(count)\(level)\n"
+        return tokens[0] + " " + header + task
+    }
+
+    static func valid(_ token: String) -> Bool {
+        token.range(of: #"^@[\w.-]+(?::[\w.-]+)?$"#, options: .regularExpression) != nil
+    }
+
+    static func selected(in prompt: String) -> [String] {
+        guard prompt.first == "@" else { return [] }
+        return prompt.split(maxSplits: 3, whereSeparator: \.isWhitespace)
+            .prefix(3).map(String.init).prefix(while: valid).map { $0 }
+    }
+
+    static func toggling(_ token: String, in prompt: String) -> String {
+        guard valid(token) else { return prompt }
+        var selected = selected(in: prompt)
+        if let swarm = swarm(in: prompt) { return selected == [token] ? swarm.task : prompt }
+        var task = prompt[...]
+        for name in selected {
+            task = task.dropFirst(name.count).drop(while: \.isWhitespace)
+        }
+        if let index = selected.firstIndex(of: token) {
+            selected.remove(at: index)
+        } else {
+            guard selected.count < 3 else { return prompt }
+            selected.append(token)
+        }
+        return (selected.isEmpty ? "" : selected.joined(separator: " ") + " ") + task
+    }
+
+    enum Plan { case review, copies, ordered }
+
+    static func swapping(_ prompt: String) -> String {
+        var members = selected(in: prompt)
+        guard members.count > 1 else { return prompt }
+        var task = prompt[...]
+        for name in members { task = task.dropFirst(name.count).drop(while: \.isWhitespace) }
+        members.swapAt(0, 1)
+        return members.joined(separator: " ") + " " + task
+    }
+
+    static func planned(_ prompt: String, _ plan: Plan) -> String {
+        let members = selected(in: prompt)
+        let swarm = swarm(in: prompt)
+        guard members.count > 1 || swarm != nil else { return prompt }
+        var task = prompt[...]
+        for name in members { task = task.dropFirst(name.count).drop(while: \.isWhitespace) }
+        if let swarm { task = swarm.task[...] }
+        for prefix in ["Review together: ", "Work in copies: "] where task.hasPrefix(prefix) {
+            task = task.dropFirst(prefix.count)
+            break
+        }
+        let header = plan == .review ? "Review together: " : "Work in copies: "
+        var body = String(task)
+        if plan == .ordered {
+            // Keep any assignments already written, including custom test instructions.
+            var lines = body.components(separatedBy: "\n")
+            if let index = lines.firstIndex(where: { $0.hasPrefix("2:") || $0.hasPrefix("2.") }) {
+                lines[index] = "2 after 1:" + lines[index].dropFirst(2)
+            } else if !lines.contains(where: { $0.hasPrefix("2 after ") }) {
+                lines.append(testInstruction)
+            }
+            body = lines.joined(separator: "\n")
+        }
+        let result = members.joined(separator: " ") + " " + header + body
+        if let swarm { return choosing(swarm.count, effort: swarm.effort, in: result) }
+        return result
+    }
+}
+
+private struct TeamPlanMenu: View {
+    @Binding var draft: String
+    let providers: [AgentInfo]
+    let lead: HelperSelection.Lead?
+    let canEdit: Bool
+
+    var body: some View {
+        let members = HelperSelection.selected(in: draft)
+        let swarm = HelperSelection.swarm(in: draft)
+        let model = members.first.flatMap { HelperSelection.model($0, providers: providers) }
+        if !members.isEmpty {
+            if let swarm {
+                HStack(spacing: 8) {
+                    Image(systemName: "person.3").foregroundStyle(HG.accentText)
+                    Text(verbatim: model?.name ?? String(members[0].dropFirst()))
+                        .type(.smallStrong).lineLimit(1).truncationMode(.middle)
+                    if model != nil, let provider = providers.first(where: { members[0].hasSuffix(":" + $0.id) }) {
+                        Text(verbatim: provider.name).type(.small).foregroundStyle(HG.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    IconButton(.close, Copy.HelperComposer.remove, size: Sized.iconSmall) { draft = swarm.task }
+                        .accessibilityIdentifier("message.removeTeam")
+                }.padding(.bottom, 6)
+            }
+            HStack(spacing: 10) {
+                if members.count == 1 {
+                    let levels = model?.efforts ?? []
+                    let count = swarm?.count ?? 1
+                    let inherited = lead.flatMap { $0.token == members[0] && levels.contains($0.effort) ? $0.effort : nil }
+                    let effort = swarm == nil ? inherited : swarm?.effort
+                    Picker(selection: Binding(get: { count }, set: { draft = HelperSelection.choosing($0, effort: effort, in: draft) })) {
+                        Text(Copy.HelperComposer.one).tag(1)
+                        Text(Copy.HelperComposer.two).tag(2)
+                        Text(Copy.HelperComposer.three).tag(3)
+                    } label: { Text(Copy.Helpers.agents) }
+                    .pickerStyle(.menu).labelsHidden().fixedSize()
+                    .accessibilityIdentifier("message.teamSize")
+                    if count > 1 && !levels.isEmpty {
+                        Picker(selection: Binding(get: { effort }, set: { draft = HelperSelection.choosing(count, effort: $0, in: draft) })) {
+                            Text(Copy.HelperComposer.auto).tag(ReasoningEffort?.none)
+                            ForEach(levels) { level in Text(level.word).tag(Optional(level)) }
+                            if let effort, !levels.contains(effort) { Text(effort.word).tag(Optional(effort)) }
+                        } label: { Text(Copy.HelperComposer.effort) }
+                        .pickerStyle(.menu).labelsHidden().fixedSize()
+                        .accessibilityIdentifier("message.teamEffort")
+                    }
+                }
+                if members.count > 1 || swarm != nil {
+                    Menu {
+                        Button(Copy.Helpers.reviewTogether) { draft = HelperSelection.planned(draft, .review) }
+                        Button(Copy.Helpers.copies) { draft = HelperSelection.planned(draft, .copies) }.disabled(!canEdit)
+                        Button(Copy.Helpers.inOrder) { draft = HelperSelection.planned(draft, .ordered) }.disabled(!canEdit)
+                        if !canEdit { Text(Copy.HelperComposer.copiesNeedProject) }
+                        if members.count > 1 {
+                            Divider()
+                            Button(Copy.Helpers.swap) { draft = HelperSelection.swapping(draft) }
+                        }
+                        Divider()
+                        Text(Copy.HelperComposer.usage)
+                    } label: {
+                        Label(Copy.Helpers.planTeam, systemImage: "person.2").type(.smallStrong)
+                    }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .accessibilityIdentifier("message.teamPlan")
+                }
+                if swarm == nil {
+                    Text(verbatim: members.count == 1 ? model?.name ?? String(members[0].dropFirst()) :
+                            members.enumerated().map { index, token in
+                                "\(index + 1) " + token.dropFirst().prefix(while: { $0 != ":" })
+                            }.joined(separator: "   "))
+                        .type(.small).foregroundStyle(HG.muted).lineLimit(1)
+                } else if let effort = swarm?.effort, model?.efforts.isEmpty != false {
+                    Text(effort.word).type(.smallStrong).foregroundStyle(HG.muted)
+                }
+            }
+            .controlSize(.small)
+            .padding(.bottom, 8)
+        }
+    }
+}
+
+private struct HelperMenu: View {
+    let providers: [AgentInfo]
+    let lead: HelperSelection.Lead?
+    @Binding var draft: String
+
+    var body: some View {
+        let chosen = HelperSelection.selected(in: draft)
+        Menu {
+            Text(Copy.Freely.ask)
+            Divider()
+            if chosen.isEmpty, let lead, let token = lead.token,
+               let model = HelperSelection.model(token, providers: providers) {
+                let effort = model.efforts.contains(lead.effort) ? lead.effort : nil
+                Menu(Copy.HelperComposer.swarm(model.name)) {
+                    Button(Copy.HelperComposer.two) { draft = HelperSelection.choosing(2, effort: effort, in: token + " " + draft) }
+                    Button(Copy.HelperComposer.three) { draft = HelperSelection.choosing(3, effort: effort, in: token + " " + draft) }
+                    Divider()
+                    Text(Copy.HelperComposer.usage)
+                }
+                Divider()
+            }
+            ForEach(providers) { agent in
+                Menu(agent.name) {
+                    let models = agent.models.filter { $0.id != "default" && HelperSelection.valid("@\($0.id):\(agent.id)") }
+                    choice(agent.name, "@\(agent.id)", chosen)
+                    if !models.isEmpty {
+                        Divider()
+                        ForEach(models) { model in
+                            choice(model.name, "@\(model.id):\(agent.id)", chosen)
+                        }
+                    }
+                }
+            }
+        } label: {
+            Text("@").type(.macBody).foregroundStyle(chosen.isEmpty ? HG.muted : HG.accentText)
+                .frame(width: 26, height: 26)
+                .background(chosen.isEmpty ? Color.clear : HG.accentSoft, in: Circle())
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(Copy.Helpers.agents + " · " + Copy.Freely.ask)
+        .accessibilityLabel(Copy.Helpers.agents)
+        .accessibilityValue(chosen.joined(separator: ", "))
+        .accessibilityIdentifier("message.helpers")
+    }
+
+    private func choice(_ title: String, _ token: String, _ chosen: [String]) -> some View {
+        let selected = chosen.contains(token)
+        return Button {
+            draft = HelperSelection.toggling(token, in: draft)
+        } label: {
+            if selected { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
+        .disabled(!selected && (chosen.count >= 3 || HelperSelection.swarm(in: draft) != nil))
+    }
+}
+
 /// The box at the bottom of a conversation and on the first screen: text, pictures, a line of
 /// quiet choices and what can be done.
 struct MessageBox<Choices: View, Actions: View>: View {
@@ -45,6 +339,8 @@ struct MessageBox<Choices: View, Actions: View>: View {
     var documents: (any GivenService)? = nil
     /// What a model on this Mac gets ready for while the words are typed.
     var textOnly = false
+    var allowsHelpers = true
+    var helperLead: HelperSelection.Lead? = nil
     var coming: ComingMessage? = nil
     let onSend: () -> Void
     @ViewBuilder let choices: Choices
@@ -75,7 +371,10 @@ struct MessageBox<Choices: View, Actions: View>: View {
 
     var body: some View {
         // Documents stand above the words, and the hint is only about these.
-        let hasNoWords = text.isEmpty || PastedDraft(text).prompt.isEmpty
+        let showHelpers = allowsHelpers && !textOnly && !isImportedPhoneSession
+        let draft = PastedDraft.field($text)
+        let field = showHelpers ? HelperSelection.taskField(draft) : draft
+        let hasNoWords = field.wrappedValue.isEmpty
         VStack(alignment: .leading, spacing: 0) {
             if let pins, !pins.wrappedValue.isEmpty {
                 PinLines(pins: pins.wrappedValue, showsRules: true) { pin in
@@ -91,8 +390,12 @@ struct MessageBox<Choices: View, Actions: View>: View {
                 AudioClipRow(voice: voice, acceptsAudio: acceptsAudio).padding(.bottom, 12)
             }
             PasteFiles(draft: $text)
+            if showHelpers {
+                TeamPlanMenu(draft: draft, providers: app?.agents ?? [],
+                             lead: helperLead, canEdit: helperLead?.canEdit(folder) == true)
+            }
             MessageField(
-                text: PastedDraft.field($text),
+                text: field,
                 height: $height,
                 label: prompt,
                 hintKey: { tab in
@@ -254,6 +557,12 @@ struct MessageBox<Choices: View, Actions: View>: View {
 
     private var footerActions: some View {
         HStack(spacing: 4) {
+            if allowsHelpers && !textOnly && !isImportedPhoneSession, let app {
+                let ready = app.agents.filter { $0.state == .ready && $0.placeID == nil && HelperSelection.valid("@\($0.id)") }
+                if !ready.isEmpty {
+                    HelperMenu(providers: ready, lead: helperLead, draft: PastedDraft.field($text))
+                }
+            }
             IconButton(.attach, textOnly ? Copy.Cloud.textOnly : Copy.Box.attach) {
                 if textOnly { problem = Copy.Cloud.textOnly } else { chooseFiles() }
             }

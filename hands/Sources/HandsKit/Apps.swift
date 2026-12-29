@@ -22,12 +22,12 @@ struct Apps: Sendable {
     /// Set in tests: nothing but this app exists.
     var only: String?
 
-    func isNever(id: String, name: String = "") -> Bool {
+    func isNever(id: String, name: String = "", relaxed: Bool = false) -> Bool {
         if let only {
             guard id.lowercased() == only.lowercased() else { return true }
             if id.lowercased() == Rules.testApp { return false }
         }
-        return Rules.isNever(id: id, name: name)
+        return Rules.isBlocked(id: id, name: name, relaxed: relaxed)
     }
 
     /// Whether the front or its place may be given back to this app. In tests only our own app may be touched at all.
@@ -41,10 +41,10 @@ struct Apps: Sendable {
         app.activationPolicy == .regular || only != nil && Self.id(of: app)?.lowercased() == only?.lowercased()
     }
 
-    func running() -> [AppInfo] {
+    func running(relaxed: Bool = false) -> [AppInfo] {
         NSWorkspace.shared.runningApplications.compactMap { app in
             guard let id = Self.id(of: app), !app.isTerminated, isOffered(app),
-                  case let name = app.localizedName ?? id, !isNever(id: id, name: name) else { return nil }
+                  case let name = app.localizedName ?? id, !isNever(id: id, name: name, relaxed: relaxed) else { return nil }
             return AppInfo(id: id, name: name, pid: app.processIdentifier, isRunning: true, isFront: app.isActive)
         }
     }
@@ -70,22 +70,62 @@ struct Apps: Sendable {
         return shown.sorted { $0.0 < $1.0 }.map(\.1) + rest
     }
 
-    /// By a part of the name, or by the whole name that macOS has for it.
+    /// By a part of the name, multi-word tokens, compact spacing, or the bundle identifier.
     static func fits(_ search: String, id: String, name: String) -> Bool {
-        name.localizedCaseInsensitiveContains(search) || id.lowercased() == search.lowercased()
+        if name.localizedCaseInsensitiveContains(search) || id.lowercased() == search.lowercased() {
+            return true
+        }
+        let compactQuery = search.lowercased().filter { $0.isLetter || $0.isNumber }
+        guard compactQuery.count >= 2 else { return false }
+        let compactName = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        if compactName.contains(compactQuery) { return true }
+        let tokens = search.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        guard tokens.count >= 2 else { return false }
+        let haystack = (name + " " + id).lowercased()
+        return tokens.allSatisfy { haystack.contains($0) }
     }
 
-    /// Apps that are on this Mac and do not run.
-    func installed(matching search: String) -> [AppInfo] {
+    /// Apps that are on this Mac and do not run (including one subfolder level for Chrome/Edge/Brave/Safari web apps and suites).
+    func installed(matching search: String, relaxed: Bool = false) -> [AppInfo] {
         guard only == nil, search.count >= 2 else { return [] }
-        let places = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
-        let files = places.flatMap { place in
-            ((try? FileManager.default.contentsOfDirectory(atPath: place)) ?? []).filter { $0.hasSuffix(".app") }.map { place + "/" + $0 }
+        let home = NSHomeDirectory()
+        let roots = [
+            "/Applications",
+            "/System/Applications",
+            "/System/Volumes/Preboot/Cryptexes/App/System/Applications",
+            home + "/Applications",
+        ]
+        var appPaths: [String] = []
+        let fm = FileManager.default
+        for root in roots {
+            guard let entries = try? fm.contentsOfDirectory(atPath: root) else { continue }
+            for entry in entries {
+                let full = root + "/" + entry
+                if entry.hasSuffix(".app") {
+                    appPaths.append(full)
+                } else if !entry.hasPrefix(".") {
+                    var isDir: ObjCBool = false
+                    if fm.fileExists(atPath: full, isDirectory: &isDir), isDir.boolValue,
+                       let subEntries = try? fm.contentsOfDirectory(atPath: full) {
+                        for sub in subEntries where sub.hasSuffix(".app") {
+                            appPaths.append(full + "/" + sub)
+                        }
+                    }
+                }
+            }
         }
-        return files.compactMap { path -> AppInfo? in
-            let name = (FileManager.default.displayName(atPath: path) as NSString).deletingPathExtension
-            guard name.localizedCaseInsensitiveContains(search) || search.contains("."), let id = Bundle(path: path)?.bundleIdentifier,
-                  Self.fits(search, id: id, name: name), !isNever(id: id, name: name) else { return nil }
+        var seenIDs = Set<String>()
+        return appPaths.compactMap { path -> AppInfo? in
+            let fileStem = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            let displayName = (fm.displayName(atPath: path) as NSString).deletingPathExtension
+            let name = displayName.isEmpty ? fileStem : displayName
+            let quickHit = Self.fits(search, id: "", name: name)
+                || Self.fits(search, id: "", name: fileStem)
+                || search.contains(".")
+            guard quickHit, let bundle = Bundle(path: path), let id = bundle.bundleIdentifier,
+                  Self.fits(search, id: id, name: name) || Self.fits(search, id: id, name: fileStem),
+                  !isNever(id: id, name: name, relaxed: relaxed),
+                  seenIDs.insert(id.lowercased()).inserted else { return nil }
             return AppInfo(id: id, name: name, pid: nil, isRunning: false, isFront: false)
         }.sorted { $0.name < $1.name }
     }

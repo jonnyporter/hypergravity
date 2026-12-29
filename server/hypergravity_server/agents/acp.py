@@ -22,7 +22,7 @@ from .bridge import (
     CALL_TOOL_NAME,
     DESCRIBE_TOOL_NAME,
     HELPING_INPUTS,
-    HELPING_TOOLS,
+    COLLABORATION_TOOLS,
     KEY_TOOL_NAME,
     SERVER_NAME,
     READ_ONLY_PROXIES,
@@ -51,6 +51,14 @@ FOLLOW_EVERY = 5.0
 _UNKNOWN_SESSION = -32002
 _PLAN_STATUS = {"pending": "pending", "in_progress": "in_progress", "completed": "done"}
 _ENDINGS = {"max_tokens": "cut_off", "max_turn_requests": "turn_limit", "cancelled": "stopped"}
+
+
+def _quota_notice(reply: str) -> bool:
+    # Some ACP clients send a limit as a normal paragraph followed by end_turn.
+    return bool(re.fullmatch(
+        r"\s*⚠\ufe0f?\s*Individual quota reached\.\s*Please upgrade your subscription to increase your limits\."
+        r"(?:\s*Resets in [\dhms .]+)?\s*", reply, re.I,
+    ))
 _OUR_MCP_ALLOWED_KEYS: dict[str, frozenset[str]] = {
     **APP_INPUTS,
     **{spec["name"]: frozenset(spec["inputSchema"]["properties"]) for spec in bridge_preview_tool_definitions()},
@@ -138,6 +146,7 @@ class AcpAgent:
         self._steps: dict[str, dict[str, Any]] = {}
         # The same as the agent said it, for a later part that only says what is new.
         self._said: dict[str, dict[str, Any]] = {}
+        self._reply_prefix = ""
         self._speaks = False
         # Outer wrapper IDs for gated proxy tools; PermissionBridge owns their step and taint.
         self._proxy_steps: set[str] = set()
@@ -329,6 +338,7 @@ class AcpAgent:
         await self._settle_choices(await self._turn.session_now())
 
         self._speaks = False
+        self._reply_prefix = ""
         await self._turn.status("thinking", "Thinking")
         if self._needs_rules:
             rules = for_agent(await self._turn.session_now())
@@ -373,7 +383,10 @@ class AcpAgent:
             await asyncio.gather(follows, return_exceptions=True)
         tokens_in, tokens_cached, tokens_out = _usage_of(answer)
         reason = str((answer or {}).get("stopReason") or "end_turn")
-        if reason == "refusal":
+        if reason == "end_turn" and len(self._reply_prefix) < 512 and _quota_notice(self._reply_prefix):
+            ending = Ending("error", f"{self._name} reached its usage limit. Check the saved agent results.",
+                            tokens_in=tokens_in, tokens_cached=tokens_cached, tokens_out=tokens_out)
+        elif reason == "refusal":
             ending = Ending(
                 "error",
                 f"{self._name} refused this request.",
@@ -478,6 +491,8 @@ class AcpAgent:
                 if (words := _text(update.get("content"))) and not self._speaks:
                     self._speaks = True
                     await turn.new_paragraph()
+                if words and len(self._reply_prefix) < 512:
+                    self._reply_prefix += words[:512-len(self._reply_prefix)]
                 await turn.say(words)
             case "agent_thought_chunk":
                 self._speaks = False
@@ -503,7 +518,7 @@ class AcpAgent:
         said.update({k: v for k, v in update.items() if v is not None})
         known = self._steps[id] = _unwrapped(said)
         matched, verified_server = self._match_our_mcp_tool(known, allow_bad_app_keys=True)
-        if id in self._proxy_steps or (verified_server and matched in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME, *PREVIEW_TOOL_NAMES, *HELPING_TOOLS}):
+        if id in self._proxy_steps or (verified_server and matched in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME, *PREVIEW_TOOL_NAMES, *COLLABORATION_TOOLS}):
             self._proxy_steps.add(id)
             if known.get("status") in ("completed", "failed"):
                 self._proxy_steps.discard(id)
@@ -930,8 +945,8 @@ class AcpAgent:
             allowed = verified_server and self._bridge.apps_on()
         elif matched in PREVIEW_TOOL_NAMES:
             allowed = verified_server and self._bridge.preview_on()
-        elif matched in HELPING_TOOLS:
-            allowed = verified_server and self._bridge.helping_on()
+        elif matched in COLLABORATION_TOOLS:
+            allowed = verified_server and matched in self._bridge.collaboration_names()
         elif (
             (matched in READ_ONLY_PROXIES and verified_server)
             or matched == KEY_TOOL_NAME

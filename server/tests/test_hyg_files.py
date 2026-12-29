@@ -735,7 +735,7 @@ def test_edit_opens_file_in_app(home: Home, tmp_path: Path) -> None:
         env={**home.env, "HYPERGRAVITY_APP": "/nowhere.app"}, cwd=folder,
         capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
     )
-    assert uninstalled.returncode == 1 and "isn’t installed on this Mac" in uninstalled.stderr
+    assert uninstalled.returncode == 1 and "isn’t installed on this computer" in uninstalled.stderr
 
 
 def test_env_and_edit_argument_parsing(home: Home) -> None:

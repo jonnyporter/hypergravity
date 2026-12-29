@@ -54,7 +54,8 @@ def test_phone_asks_for_alerts_only_after_the_mac_accepts_a_message():
     send = chat.split("func send(_ steer:", 1)[1].split("\n    }", 1)[0]
     prompt = "appState.requestNotificationPermissionIfNeededForFirstMessage()"
     assert prompt in send
-    assert send.index("guard arrived else { return }") < send.index(prompt)
+    assert send.index("guard arrived, isCurrentClient else { return }") < send.index(prompt)
+    assert send.index("keptOffline = true") < send.index("if !keptOffline") < send.index(prompt)
     state = (app / "AppState.swift").read_text()
     first_message = state.split("func requestNotificationPermissionIfNeededForFirstMessage()", 1)[1]
     assert "guard isPaired, notificationChoice != .off, !pushPrefs.hasAskedOnFirstMessage" in first_message

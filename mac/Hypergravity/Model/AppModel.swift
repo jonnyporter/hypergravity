@@ -2664,7 +2664,9 @@ final class AppModel {
             )
             let session: SessionSummary
             if let (ticket, times) = liveStart {
-                session = try await client.startLive(LiveStart(ticket: ticket, session: options, content: new.text, liveTimes: times))
+                session = try await client.startLive(LiveStart(
+                    ticket: ticket, session: options, content: new.text, liveTimes: times, strict: preferences.slingshotStrict
+                ))
             } else {
                 session = try await client.createSession(options, bypassDefault: startMode == .bypass ? preferences.bypassDefault : nil)
             }

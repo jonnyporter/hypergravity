@@ -11,6 +11,14 @@ extension Journeys {
         let plan = try await client.fetchNightPlan()
         XCTAssertEqual(plan.items.count, 4)
         _ = try await client.startNight(planHash: plan.planHash)
+        // A shift can run one job at a time. Check that each job makes
+        // progress before starting the separate wait for the saved report.
+        for count in 1...4 {
+            try await until("Night Shift answers or asks about job \(count)") {
+                let sessions = try await client.fetchSessions()
+                return sessions.filter { $0.work?.why == "answered" || $0.work?.why == "question" }.count >= count
+            }
+        }
         try await until("morning report") {
             guard let report = try? await client.fetchNightReport(shiftID: nil) else { return false }
             return report.endedAt != nil

@@ -1166,6 +1166,7 @@ def _run_acp(
             return {}
         line.stopped.clear()
         word = word_in(params["prompt"][0]["text"])
+        note(acp_prompt=params["prompt"][0]["text"])
         def connected(id: str, server: str, tool: str, arguments: dict[str, Any]) -> bool:
             """As the real one asks for a tool of any server: through one of its own, as if it were a command."""
             call = {"toolCallId": id, "name": "call_mcp_tool", "status": "pending", "kind": "execute", "title": f"MCP Tool {tool}",

@@ -973,9 +973,11 @@ async def test_remove_stops_live_stdio_gracefully(tmp_path: Path) -> None:
     bin_dir = ver_dir / "bin"
     bin_dir.mkdir(parents=True)
     marker = tmp_path / "stopped.txt"
+    ready = tmp_path / "ready"
     fake_py = _make_script(
         bin_dir / "python",
         f'trap \'echo graceful > {shlex.quote(str(marker))}; sleep 0.5; exit 0\' TERM\n'
+        f'touch {shlex.quote(str(ready))}\n'
         "while :; do sleep 0.1; done",
     )
     proc = await asyncio.create_subprocess_exec(
@@ -987,7 +989,9 @@ async def test_remove_stops_live_stdio_gracefully(tmp_path: Path) -> None:
         stderr=asyncio.subprocess.DEVNULL,
     )
     try:
-        await asyncio.sleep(0.1)
+        async with asyncio.timeout(5):
+            while not ready.is_file():
+                await asyncio.sleep(0.01)
         await remove_remote_helper(
             "build-box",
             version="2.0.0",

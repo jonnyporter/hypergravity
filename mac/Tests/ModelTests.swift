@@ -1,8 +1,104 @@
+import SwiftUI
 import XCTest
 
 /// The lists, words and choices of the Mac app, without any window.
 @MainActor
 final class ModelTests: XCTestCase {
+    func testSwarmFieldEditsTheTaskWithoutLosingTheModelOrAttachments() {
+        let prefix = "@gpt-6.3-astra:codex Swarm of 3 at Max\n"
+        var raw = prefix
+        let draft = Binding(get: { raw }, set: { raw = $0 })
+        let field = HelperSelection.taskField(PastedDraft.field(draft))
+        XCTAssertTrue(HelperSelection.needsTask(raw))
+        XCTAssertTrue(HelperSelection.needsTask(HelperSelection.planned(raw, .copies)))
+        XCTAssertTrue(HelperSelection.needsTask(HelperSelection.planned(raw, .ordered)))
+        XCTAssertTrue(HelperSelection.needsTask(HelperSelection.planned(raw, .review)))
+        XCTAssertFalse(HelperSelection.needsTask("Swarm of bees"))
+        XCTAssertEqual(field.wrappedValue, "")
+        let paste = PastedDraft.File(text: "Material").block
+        raw = prefix + "Audit\n\n" + paste
+        field.wrappedValue = "Audit two files"
+        XCTAssertEqual(field.wrappedValue, "Audit two files")
+        XCTAssertEqual(raw, prefix + "Audit two files\n\n" + paste)
+        XCTAssertFalse(HelperSelection.needsTask(raw))
+        raw = ""
+        field.wrappedValue = "Plain task"
+        XCTAssertEqual(raw, "Plain task")
+    }
+
+    func testSwarmShortcutOnlyOffersAReadyModelOnThisMac() {
+        let worker = Worker(agentID: "codex", modelID: "gpt-6.3-astra")
+        let lead = HelperSelection.Lead(worker: worker, effort: .max, mode: .agent)
+        XCTAssertEqual(lead.token, "@gpt-6.3-astra:codex")
+        XCTAssertTrue(lead.canEdit("/example/shuttle"))
+        XCTAssertFalse(lead.canEdit(nil))
+        XCTAssertFalse(lead.canEdit(WithoutProject.folder))
+        for mode in [AgentMode.ask, .plan] {
+            XCTAssertFalse(HelperSelection.Lead(worker: worker, effort: .max, mode: mode).canEdit("/example/shuttle"))
+        }
+        let remote = Worker(agentID: worker.agentID, modelID: worker.modelID, placeID: "other")
+        XCTAssertNil(HelperSelection.Lead(worker: remote, effort: .max, mode: .auto).token)
+        let model = AgentInfo.Model(id: worker.modelID, name: "GPT-6.3-Astra", efforts: [.max])
+        let agent = AgentInfo(id: "codex", name: "Codex", models: [model])
+        let offline = AgentInfo(id: "codex", name: "Codex", state: .signedOut, models: [model])
+        XCTAssertNil(HelperSelection.model(lead.token!, providers: [offline]))
+        XCTAssertNil(HelperSelection.model("@gpt-6.3-astra:another", providers: [agent]))
+        XCTAssertEqual(HelperSelection.model(lead.token!, providers: [agent])?.efforts, [.max])
+    }
+
+    func testSwarmCountAndEffortOnlyChangeTheTeamHeader() {
+        let token = "@gpt-6.3-astra:codex"
+        let original = "Fix totals\n1: change fare\n2: cover refunds"
+        let draft = token + " " + original
+        let three = HelperSelection.choosing(3, effort: .max, in: draft)
+        XCTAssertEqual(three, token + " Swarm of 3 at Max\n" + original)
+        XCTAssertEqual(HelperSelection.swarm(in: three)?.effort, .max)
+        XCTAssertEqual(HelperSelection.selected(in: three), [token])
+        let ordered = HelperSelection.planned(three, .ordered)
+        XCTAssertEqual(ordered, token + " Swarm of 3 at Max\nWork in copies: Fix totals\n1: change fare\n2 after 1: cover refunds")
+        let two = HelperSelection.choosing(2, effort: .high, in: ordered)
+        XCTAssertEqual(two, ordered.replacingOccurrences(of: "3 at Max", with: "2 at High"))
+        XCTAssertEqual(HelperSelection.choosing(1, effort: nil, in: three), draft)
+        XCTAssertEqual(HelperSelection.toggling(token, in: three), original)
+        XCTAssertEqual(HelperSelection.toggling("@other", in: three), three)
+        XCTAssertEqual(HelperSelection.choosing(3, effort: nil, in: "@a @b review"), "@a @b review")
+        XCTAssertEqual(HelperSelection.choosing(4, effort: .max, in: draft), draft)
+        let empty = HelperSelection.choosing(2, effort: nil, in: token + " ")
+        XCTAssertEqual(empty, token + " Swarm of 2\n")
+        XCTAssertEqual(HelperSelection.swarm(in: empty)?.count, 2)
+        XCTAssertNil(HelperSelection.swarm(in: token + " Swarm of 2 people visited"))
+    }
+
+    func testTeamPlanPreservesAssignments() {
+        let draft = "@sonnet:claude @codex Fix totals\n1: update fare\n2: cover refunds"
+        let ordered = HelperSelection.planned(draft, .ordered)
+        XCTAssertEqual(ordered, "@sonnet:claude @codex Work in copies: Fix totals\n1: update fare\n2 after 1: cover refunds")
+        XCTAssertEqual(HelperSelection.planned(ordered, .ordered), ordered)
+        XCTAssertEqual(HelperSelection.planned(ordered, .review), ordered.replacingOccurrences(of: "Work in copies", with: "Review together"))
+        XCTAssertEqual(HelperSelection.planned("@codex alone", .ordered), "@codex alone")
+        XCTAssertEqual(HelperSelection.swapping(draft), "@codex @sonnet:claude Fix totals\n1: update fare\n2: cover refunds")
+        let team = TeamEvidence(["team_id": "one", "owner": 2, "read_only": true, "separate_copy": true,
+                                 "phase": "Reviewed", "after": [1], "reported": ["sample-model"]])
+        XCTAssertEqual(team?.after, [1])
+        XCTAssertEqual(team?.reported, "sample-model")
+        XCTAssertEqual(team?.separate, true)
+        XCTAssertNil(TeamEvidence(["owner": 2]))
+    }
+
+    func testHelperSelectionKeepsTheTaskAndDoesNotSendAnything() {
+        let original = "Review apple.cpp\nCheck the material."
+        let first = HelperSelection.toggling("@sonnet:claude", in: original)
+        XCTAssertEqual(first, "@sonnet:claude " + original)
+        let both = HelperSelection.toggling("@codex", in: first)
+        XCTAssertEqual(both, "@sonnet:claude @codex " + original)
+        XCTAssertEqual(HelperSelection.toggling("@codex", in: both), first)
+        XCTAssertEqual(HelperSelection.toggling("@sonnet:claude", in: first), original)
+        XCTAssertEqual(HelperSelection.toggling("@codex", in: ""), "@codex ")
+        XCTAssertEqual(HelperSelection.toggling("@bad agent", in: original), original)
+        let full = "@a @b @c Review"
+        XCTAssertEqual(HelperSelection.toggling("@d", in: full), full)
+    }
+
     func testGuestReplyStaysDismissedAfterLateCreation() throws {
         let client = APIClient(config: .init(macName: "Test", lanURL: "http://127.0.0.1:9", token: "test"))
         let socket = SessionSocket(sessionID: "s", apiClient: client)
@@ -1085,6 +1181,13 @@ final class ModelTests: XCTestCase {
         let collected = AgentsPanelView.collect(from: [msg])
         XCTAssertEqual(collected.count, 1)
         XCTAssertEqual(collected[0].children.map(\.id), ["m1"])
+        let named = ToolCallItem(
+            id: "model", name: "helper",
+            argumentsJSON: #"{"agent":"Claude Code","model":"sonnet","model_name":"Sonnet 5.6","session":"child","task":"Check the mesh"}"#,
+            status: .running
+        )
+        let updating = ChatMessage(id: "record", sessionID: "s1", role: .assistant, content: "", toolCalls: [named])
+        XCTAssertEqual(AgentsPanelView.collect(from: [updating]).first?.model, "Sonnet 5.6")
 
         XCTAssertEqual(ProviderMark.canonicalID(for: "antigravity"), "antigravity")
         XCTAssertEqual(ProviderMark.canonicalID(for: "agy"), "antigravity")

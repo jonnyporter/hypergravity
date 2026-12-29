@@ -642,6 +642,13 @@ async def test_mdns_lifecycle_and_concurrent_pairing(
 
     monkeypatch.setattr(main_module.asyncio, "create_subprocess_exec", fake_exec)
 
+    async def advertised() -> None:
+        # The lifespan starts discovery in the background to let local requests begin immediately.
+        async with asyncio.timeout(2):
+            while not spawned:
+                await asyncio.sleep(0.005)
+        assert len(spawned) == 1
+
     # 1. Fresh Mac (no devices, no before, no invitations): dns-sd stays off until POST /api/pairing.
     cfg1 = _make_config(tmp_path / "fresh", monkeypatch)
     sock1 = socket.socket()
@@ -679,7 +686,7 @@ async def test_mdns_lifecycle_and_concurrent_pairing(
         app2.state.devices.invite()
         assert app2.state.devices.has_invitations is True
         async with app2.router.lifespan_context(app2):
-            assert len(spawned) == 1
+            await advertised()
         assert spawned[0].terminated is True
     finally:
         sock2.close()
@@ -694,7 +701,7 @@ async def test_mdns_lifecycle_and_concurrent_pairing(
     try:
         app3 = create_app(config=cfg3, enable_mdns=True, enable_wormhole=False, network=sock3)
         async with app3.router.lifespan_context(app3):
-            assert len(spawned) == 1
+            await advertised()
         assert spawned[0].terminated is True
     finally:
         sock3.close()
@@ -717,7 +724,7 @@ async def test_mdns_lifecycle_and_concurrent_pairing(
     try:
         app4 = create_app(config=cfg4, enable_mdns=True, enable_wormhole=False, network=sock4)
         async with app4.router.lifespan_context(app4):
-            assert len(spawned) == 1
+            await advertised()
         assert spawned[0].terminated is True
     finally:
         sock4.close()

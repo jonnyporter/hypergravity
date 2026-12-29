@@ -18,6 +18,30 @@ import Testing
     @Test(arguments: [("com.apple.mail", "Mail"), ("com.apple.iWork.Numbers", "Numbers"), ("com.example.food", "Foodbanking"), ("com.apple.finder", "Finder")])
     func offers(_ id: String, _ name: String) { #expect(!Rules.isNever(id: id, name: name)) }
 
+    @Test func relaxedModeAllowsDevAndAIAappsWhileKeepingPasswordsMoneyAndSelfClosed() {
+        for (id, name) in [
+            ("com.anthropic.claudefordesktop", "Claude"),
+            ("com.example.duet", "Claude Duet"),
+            ("com.microsoft.VSCode", "Visual Studio Code"),
+            ("com.apple.Terminal", "Terminal"),
+        ] {
+            #expect(Rules.isNever(id: id, name: name))
+            #expect(!Rules.isBlocked(id: id, name: name, relaxed: true))
+        }
+        for (id, name) in [
+            ("com.1password.1password", "1Password"),
+            ("com.apple.keychainaccess", "Keychain Access"),
+            ("com.apple.SecurityAgent", "SecurityAgent"),
+            ("com.apple.wallet", "Wallet"),
+            ("com.example.app", "First National Bank"),
+            ("net.oovra.hypergravity.mac", "Hypergravity"),
+        ] {
+            #expect(Rules.isBlocked(id: id, name: name, relaxed: true))
+        }
+        #expect(Apps.fits("claude duet", id: "com.example.duet", name: "Claude - Duet"))
+        #expect(Apps.fits("claudeduet", id: "com.example.duet", name: "Claude Duet"))
+    }
+
     @Test func aTestSeesNothingButItsApp() {
         let apps = Apps(only: Rules.testApp)
         #expect(!apps.isNever(id: Rules.testApp))

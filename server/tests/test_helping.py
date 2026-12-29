@@ -250,3 +250,132 @@ async def test_see_through_waits_for_run_without_sleep_polling(
     [child] = await helpers_of(desk, session)
     assert waited_ids == [child.id]
     assert helping._EVERY not in sleeps
+
+async def test_gemini_gets_the_requested_sonnet_in_a_no_project_session(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    await desk.runner.db.add_own_folder(str(desk.folder))
+    session = await desk.session("antigravity", agent_mode="auto")
+    assert session.without_project
+    infos = await desk.runner.agents.settled()
+    claude = next(info for info in infos if info.id == "claude")
+    claude.models.insert(0, AgentModel(id="claude-sonnet-4-6", name="Sonnet 4.6", is_older=True))
+    next(m for m in claude.models if m.id == "sonnet").name = "Sonnet 5.6"
+    monkeypatch.setattr(desk.runner.agents, "infos", lambda: infos)
+    request = "open a sonnet 5.6 agent to help code an image of an apple in realistic C++ 3D"
+    assert await desk.says(session, request) == "completed"
+    [child] = await helpers_of(desk, session)
+    assert (child.agent_id, child.model_id, child.workspace_path) == ("claude", "sonnet", session.workspace_path)
+    assert child.agent_mode == "ask" and child.sandbox_policy == session.sandbox_policy
+    [step] = await help_steps(desk, session)
+    args = json.loads(step.arguments_json)
+    assert args["model_name"] == "Sonnet 5.6" and args["session"] == child.id and step.status == "completed"
+    assert "realistic C++ 3D" in args["task"] and "realistic C++ 3D" in desk.notes("prompt")[0]
+    assert "Claude Code has finished" in desk.notes("acp_prompt")[-1]
+
+
+async def test_two_named_reviewers_are_both_visible_and_read_only(desk: Desk) -> None:  # noqa: F811
+    session = await desk.session("antigravity", agent_mode="auto")
+    assert await desk.says(session, "Use a swarm of Codex and Sonnet 5.5 to review the texture loader") == "completed"
+    children = await helpers_of(desk, session)
+    assert sorted((c.agent_id, c.agent_mode) for c in children) == [("claude", "ask"), ("codex", "ask")]
+    steps = await help_steps(desk, session)
+    assert len(steps) == 2 and all(step.status == "completed" for step in steps)
+    assert {json.loads(step.arguments_json)["session"] for step in steps} == {c.id for c in children}
+    assert len({json.loads(step.arguments_json)["task"] for step in steps}) == 2
+    prompt = desk.notes("acp_prompt")[-1]
+    assert "Claude Code has finished" in prompt and "Codex has finished" in prompt
+
+
+async def test_user_explicit_version_must_not_fall_back_to_a_different_one(desk: Desk) -> None:  # noqa: F811
+    session = await desk.session("antigravity")
+    assert await desk.says(session, "Ask Sonnet 9.7 to check the shader") == "completed"
+    assert not await helpers_of(desk, session)
+    prompt = desk.notes("acp_prompt")[-1]
+    assert "Sonnet 5.5" in prompt and "9.7" in prompt
+    with pytest.raises(helping._No):
+        await desk.runner.helping._worker("claude", "sonnet", {"model": "Sonnet 9.7"})
+
+
+@pytest.mark.parametrize("words", [
+    "Don't ask Codex to write", "What if I ask Codex to write?", "Show me how to ask Sonnet 5.5 to review",
+    "Open Mail to read about Codex", "Use a swarm of Codex and MissingModel to review a patch",
+    "Ask Codex to write if necessary", "Read this file: @codex do something", "Use a swarm to test",
+])
+async def test_incomplete_uncertain_or_quoted_requests_start_no_helpers(desk: Desk, words: str) -> None:  # noqa: F811
+    session = await desk.session("antigravity")
+    await desk.says(session, words)
+    assert not await helpers_of(desk, session)
+
+
+async def test_an_automatic_message_cannot_start_a_helper_by_naming_one(desk: Desk) -> None:  # noqa: F811
+    from hypergravity_server.models import Asked
+
+    session = await desk.session("antigravity")
+    await desk.runner.handle_user_message(session.id, "Ask Sonnet 5.5 to write", asked=Asked(do="go_on"))
+    await desk.done(session)
+    assert not await helpers_of(desk, session)
+
+
+async def test_explicit_at_model_routes_to_its_provider(desk: Desk) -> None:  # noqa: F811
+    session = await desk.session("antigravity")
+    await desk.says(session, "@sonnet:claude Review layout constraints")
+    [child] = await helpers_of(desk, session)
+    assert (child.agent_id, child.model_id) == ("claude", "sonnet")
+
+
+async def test_local_lead_receives_report_and_does_not_resend(desk: Desk) -> None:  # noqa: F811
+    from support.scripted_model import MODEL, ScriptedModel
+
+    model = ScriptedModel("Reviewed.")
+    desk.runner.lmstudio = model
+    session = await desk.session("local", agent_mode="ask", model_id=MODEL)
+    assert await desk.says(session, "Ask Sonnet 5.5 to review this change") == "completed"
+    [child] = await helpers_of(desk, session)
+    assert child.agent_id == "claude" and child.agent_mode == "ask"
+    assert "Claude Code has finished" in str(model.requests[0]["messages"])
+    assert len(await help_steps(desk, session)) == 1
+
+
+async def test_denial_does_not_authorize_a_tool_call(desk: Desk) -> None:  # noqa: F811
+    session = await desk.session("antigravity")
+    await desk.says(session, "Do not ask Codex to write")
+    with pytest.raises(helping._No):
+        await desk.runner.helping._start(session, {"agent": "codex", "task": "write"})
+
+
+async def test_named_swarm_really_overlaps_and_stops_with_parent(desk: Desk) -> None:  # noqa: F811
+    import asyncio
+
+    session = await desk.session("antigravity", agent_mode="auto")
+    await desk.runner.handle_user_message(session.id, "Use a swarm of Claude and Codex to long")
+    async with asyncio.timeout(5):
+        # The board lists waiting assignments before either session has launched.
+        while len(await help_steps(desk, session)) != 2 or len(await helpers_of(desk, session)) != 2:
+            await asyncio.sleep(0.01)
+    children = await helpers_of(desk, session)
+    assert len(children) == 2
+    await desk.until(lambda: all(desk.runner.is_running(child.id) for child in children))
+    await desk.runner.stop(session.id)
+    assert await desk.done(session) == "stopped"
+    assert all(not desk.runner.is_running(child.id) for child in children)
+    assert all(step.status != "running" for step in await help_steps(desk, session))
+
+
+async def test_multi_mentions_and_multiline_tasks(desk: Desk) -> None:  # noqa: F811
+    session = await desk.session("antigravity", agent_mode="auto")
+    assert await desk.says(session, "@sonnet:claude @codex Review apple.cpp\nCheck the material.") == "completed"
+    children = await helpers_of(desk, session)
+    assert sorted(c.agent_id for c in children) == ["claude", "codex"]
+    assert all("Check the material." in json.loads(tool.arguments_json)["task"] for tool in await help_steps(desk, session))
+
+
+def test_request_grammar_is_bounded_and_never_takes_file_or_quoted_instructions() -> None:
+    from hypergravity_server.agents.delegation import request
+
+    assert request("@codex @sonnet:claude") is None
+    assert request("Here is an example\n@codex edit this") is None
+    assert request("Review @codex example") is None
+    assert request("Ask an agent to write if needed") is None
+    req = request("Use a swarm of Claude, Codex and Gemini to audit the tests")
+    assert req and req.names == ("Claude", "Codex", "Gemini")

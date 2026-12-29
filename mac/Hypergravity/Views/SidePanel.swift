@@ -1561,6 +1561,481 @@ private struct PreviewProofPage: View {
     }
 }
 
+/// Build 12 numbers a message once per team. Both participants get a copy, sometimes in separate updates.
+struct TeamMessage: Identifiable, Equatable {
+    let id: Int
+    let sender: Int
+    let recipient: Int
+    let text: String
+    let challenge: Bool
+
+    init?(_ record: [String: Any]) {
+        guard let sequence = record["seq"] as? Int, sequence > 0,
+              let from = record["from"] as? Int, (1...3).contains(from),
+              let to = record["to"] as? Int, (1...3).contains(to), from != to,
+              let body = record["text"] as? String, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        id = sequence
+        sender = from
+        recipient = to
+        text = body
+        challenge = (record["kind"] as? String) == "challenge"
+    }
+}
+
+/// Reads the durable helper step, so the team stays inspectable after a restart.
+struct TeamEvidence: Equatable {
+    let id: String
+    let owner: Int
+    let size: Int
+    let role: String
+    let effort: String
+    let phase: String
+    let assignment: String
+    let after: [Int]
+    let notes: [String]
+    let messages: [TeamMessage]
+    let files: [String]
+    let conflicts: [String]
+    let problem: String
+    let decision: String
+    let combined: String
+    let result: String
+    private let excerpt: String
+    let review: String
+    let reply: String
+    let separate: Bool
+    let readOnly: Bool
+    let access: String
+    let selection: String
+    let reported: String
+    let usage: String
+    let session: String
+
+    init?(_ args: [String: Any]) {
+        func text(_ field: String) -> String {
+            (args[field] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !text("team_id").isEmpty,
+              let number = args["owner"] as? Int, (1...3).contains(number) else { return nil }
+        id = text("team_id")
+        owner = number
+        size = min(3, max(number, args["team_size"] as? Int ?? number))
+        role = text("role")
+        effort = text("effort").isEmpty ? "" : EffortLine.word(ReasoningEffort(text("effort")))
+        phase = text("phase")
+        assignment = text("assignment").isEmpty ? text("task") : text("assignment")
+        after = (args["after"] as? [Int] ?? []).filter { $0 > 0 && $0 < number }
+        notes = args["exchange"] as? [String] ?? []
+        messages = (args["messages"] as? [[String: Any]] ?? []).compactMap(TeamMessage.init)
+        files = args["files"] as? [String] ?? []
+        conflicts = args["overlap"] as? [String] ?? []
+        problem = text("problem")
+        decision = text("decision")
+        combined = text("combined")
+        result = text("contribution")
+        excerpt = Self.excerpt(result, agent: text("agent"))
+        review = text("review")
+        reply = text("reply")
+        readOnly = args["read_only"] as? Bool ?? true
+        separate = args["separate_copy"] as? Bool ?? !readOnly
+        session = text("session")
+        access = [text("agent"), readOnly ? Copy.Helpers.reader : Copy.Helpers.writer].filter { !$0.isEmpty }.joined(separator: ", ")
+        selection = [text("requested"), text("model_name")].filter { !$0.isEmpty }.joined(separator: " → ")
+        reported = (args["reported"] as? [String] ?? []).joined(separator: ", ")
+        if let incoming = args["tokens_in"] as? Int, let outgoing = args["tokens_out"] as? Int {
+            usage = Copy.AgentBoard.usage(incoming, outgoing)
+        } else { usage = "" }
+    }
+
+    /// Helping._answer prepends a status and sometimes a list of files. Those already have
+    /// dedicated fields on the board. Keep the full, unmodified result in the agent detail.
+    private static func excerpt(_ report: String, agent: String) -> String {
+        var sections = report.components(separatedBy: "\n\n")
+        guard sections.count > 1, sections.first == "\(agent) has finished." else { return report }
+        sections.removeFirst()
+        if sections.count > 1, sections[0].hasPrefix("Changed files:\n") || sections[0] == "It changed no files." {
+            sections.removeFirst()
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
+    /// Failed work and unresolved clashes take priority over a positive report.
+    var summary: String {
+        if !problem.isEmpty { return problem }
+        if !conflicts.isEmpty { return Copy.Helpers.overlap + "\n" + conflicts.joined(separator: ", ") }
+        return excerpt.isEmpty ? assignment : excerpt
+    }
+}
+
+struct TeamBoard: Identifiable {
+    struct Member: Identifiable {
+        let entry: AgentsPanelView.Entry
+        let evidence: TeamEvidence
+        var id: String { entry.id }
+    }
+
+    struct Note: Identifiable, Equatable {
+        let id: Int
+        let sender: String
+        let recipient: String
+        let text: String
+        let challenge: Bool
+    }
+
+    let id: String
+    let members: [Member]
+    let size: Int
+    let notes: [Note]
+    var separate: Bool { members.contains { $0.evidence.separate } }
+    var decision: String? { members.map(\.evidence.decision).first { !$0.isEmpty } }
+    var combined: String? { members.map(\.evidence.combined).first { !$0.isEmpty } }
+    var needsReview: Bool {
+        members.contains { $0.entry.displayStatus == .failed || !$0.evidence.conflicts.isEmpty }
+            || notes.contains(where: \.challenge)
+    }
+
+    var sharedAccess: Bool? {
+        guard separate, let first = members.first?.evidence.readOnly,
+              members.allSatisfy({ $0.evidence.readOnly == first }) else { return nil }
+        return first
+    }
+
+    var progress: String {
+        let checked = members.filter { $0.evidence.phase == "Reviewed" && $0.entry.displayStatus == .arrived }.count
+        if checked > 0 || members.contains(where: { ["Cross-checking", "Answering"].contains($0.evidence.phase) }) {
+            return Copy.Helpers.checked(checked, size)
+        }
+        let active = members.reduce(0) { $0 + $1.entry.activeCount }
+        return active > 0 ? Copy.Helpers.workingOf(active, size) : Copy.Helpers.count(size)
+    }
+
+    /// The parent transcript may interleave teams with ordinary agents. The latest team appears first.
+    static func groups(_ entries: [AgentsPanelView.Entry]) -> [TeamBoard] {
+        var order = [String]()
+        var grouped = [String: [Member]]()
+        for entry in entries {
+            guard let team = entry.team else { continue }
+            if grouped[team.id] == nil { order.append(team.id) }
+            grouped[team.id, default: []].append(Member(entry: entry, evidence: team))
+        }
+        return order.reversed().map { id in
+            let members = (grouped[id] ?? []).sorted { $0.evidence.owner < $1.evidence.owner }
+            let size = members.map(\.evidence.size).max() ?? members.count
+            return TeamBoard(id: id, members: members, size: size, notes: notes(for: members))
+        }
+    }
+
+    static func notes(for members: [Member]) -> [Note] {
+        func role(_ number: Int) -> String {
+            let found = members.first { $0.evidence.owner == number }?.evidence.role ?? ""
+            return found.isEmpty ? Copy.AgentBoard.agent(number) : found
+        }
+        var seen = Set<Int>()
+        let messages = members.flatMap(\.evidence.messages).filter { seen.insert($0.id).inserted }
+        if !messages.isEmpty {
+            return messages.sorted { $0.id < $1.id }.map {
+                Note(id: $0.id, sender: role($0.sender), recipient: role($0.recipient), text: $0.text, challenge: $0.challenge)
+            }
+        }
+
+        // Older sessions have overlapping per-agent histories only. A note is next when
+        // every participant who saw it has reached it. Advance just one copy per history
+        // to preserve identical sends. For inconsistent histories, prefer the first owner.
+        var merged = [String]()
+        var histories = members.map { $0.evidence.notes[...] }
+        while let first = histories.compactMap(\.first).first {
+            let next = histories.compactMap(\.first).first { line in
+                histories.allSatisfy { $0.first == line || !$0.contains(line) }
+            } ?? first
+            merged.append(next)
+            for index in histories.indices where histories[index].first == next {
+                histories[index].removeFirst()
+            }
+        }
+        return merged.enumerated().map { index, line in
+            if let split = line.range(of: "   ") {
+                let names = line[..<split.lowerBound].components(separatedBy: " → ")
+                if names.count == 2 {
+                    let text = String(line[split.upperBound...])
+                    let challenge = text.range(of: #"^[\s*#_]*CHALLENGE\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+                    return Note(id: index, sender: names[0], recipient: names[1], text: text, challenge: challenge)
+                }
+            }
+            return Note(id: index, sender: "", recipient: "", text: line, challenge: false)
+        }
+    }
+}
+
+/// One team per request. Roles open their original sessions. Messages are shared by the whole board.
+private struct TeamBoardView: View {
+    let board: TeamBoard
+    @Binding var selectedID: String?
+    let onOpen: (String) -> Void
+
+    @State private var showEarlier = false
+    @State private var hovered: String?
+
+    var body: some View {
+        let sharedModel = board.members.first?.entry
+        let sameModel = board.members.allSatisfy {
+            $0.entry.modelLabel == sharedModel?.modelLabel && $0.entry.providerID == sharedModel?.providerID
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 7) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        heading
+                        Spacer(minLength: 0)
+                        progress
+                    }.fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 4) { heading; progress }
+                }
+                if sameModel || board.sharedAccess != nil {
+                    HStack(spacing: 10) {
+                        if sameModel, let sharedModel {
+                            modelLabel(sharedModel)
+                            Spacer(minLength: 0)
+                        }
+                        if let reading = board.sharedAccess {
+                            HStack(spacing: 5) {
+                                IconView(reading ? .eye : .edit, size: 14, color: HG.muted)
+                                Text(reading ? Copy.Helpers.reader : Copy.AgentBoard.editing)
+                                    .type(.label).foregroundStyle(HG.muted)
+                            }
+                        }
+                    }
+                }
+                if let decision = board.decision {
+                    Text(verbatim: decision).type(.small).foregroundStyle(board.needsReview ? HG.bad : HG.muted)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+                if let combined = board.combined {
+                    Button { onOpen(combined) } label: {
+                        IconLabel(icon: .changes, title: Copy.Helpers.reviewCopy)
+                    }
+                    .buttonStyle(.macQuiet(HG.accentText, .smallStrong))
+                    .accessibilityIdentifier("agents.reviewCopy")
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(HG.raised)
+            ForEach(board.members) { member in
+                Rule()
+                row(member, showModel: !sameModel)
+            }
+            if !board.notes.isEmpty {
+                Rule()
+                messages
+            }
+        }
+    }
+
+    private var heading: some View {
+        HStack(spacing: 7) {
+            IconView(board.separate ? .branch : .eye, size: 16, color: HG.muted)
+            Text(board.separate ? Copy.AgentBoard.copies : Copy.AgentBoard.review)
+                .type(.rowStrong).foregroundStyle(HG.ink)
+        }
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var progress: some View {
+        Text(verbatim: board.progress).type(.label).foregroundStyle(HG.muted).monospacedDigit()
+    }
+
+    private func modelLabel(_ entry: AgentsPanelView.Entry) -> some View {
+        HStack(spacing: 6) {
+            ProviderMark(providerID: entry.providerID, size: 14)
+            Text(verbatim: entry.modelLabel).type(.label).foregroundStyle(HG.muted)
+        }
+    }
+
+    private func row(_ member: TeamBoard.Member, showModel: Bool) -> some View {
+        let entry = member.entry
+        let item = member.evidence
+        let warning = !item.problem.isEmpty || !item.conflicts.isEmpty
+        let tint = warning ? HG.bad : entry.displayStatus == .working ? HG.accentText : HG.muted
+        return Button { selectedID = entry.sessionID ?? entry.id } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Text(verbatim: String(item.owner)).type(.mono)
+                    .foregroundStyle(hovered == entry.id ? HG.accentText : HG.ink)
+                    .frame(width: 26, height: 26)
+                    .background(hovered == entry.id ? HG.accentSoft : HG.raised, in: Circle())
+                    .accessibilityLabel(Copy.AgentBoard.agent(item.owner))
+                VStack(alignment: .leading, spacing: 5) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            role(entry)
+                            Spacer(minLength: 0)
+                            state(entry, color: tint)
+                        }
+                        VStack(alignment: .leading, spacing: 3) { role(entry); state(entry, color: tint) }
+                    }
+                    if showModel { modelLabel(entry) }
+                    if !item.summary.isEmpty {
+                        Text(verbatim: item.summary)
+                            .type(.small).foregroundStyle(warning ? HG.bad : item.result.isEmpty ? HG.muted : HG.ink)
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                    }
+                    HStack(spacing: 10) {
+                        if !item.files.isEmpty && item.conflicts.isEmpty {
+                            HStack(spacing: 5) {
+                                IconView(.file, size: 14, color: HG.muted)
+                                Text(verbatim: item.files.joined(separator: ", ")).type(.monoSmall).lineLimit(1)
+                            }
+                        }
+                        if board.separate && board.sharedAccess == nil {
+                            Text(item.readOnly ? Copy.Helpers.reader : Copy.AgentBoard.editing)
+                        }
+                        if !item.after.isEmpty {
+                            Text(Copy.Helpers.after(item.after.map(String.init).joined(separator: ", ")))
+                        }
+                    }
+                    .type(.label).foregroundStyle(HG.muted)
+                }
+                .padding(.top, 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Chevron(width: 5).foregroundStyle(hovered == entry.id ? HG.accentText : HG.dim).padding(.top, 8)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 11)
+            .contentShape(Rectangle())
+            .background(hovered == entry.id ? HG.raised.opacity(0.55) : Color.clear)
+        }
+        .buttonStyle(.row)
+        .onHover { inside in hovered = inside ? entry.id : nil }
+        .accessibilityIdentifier("agents.member.\(item.owner)")
+    }
+
+    private func role(_ entry: AgentsPanelView.Entry) -> some View {
+        Text(verbatim: entry.title).type(.smallStrong).foregroundStyle(HG.ink).multilineTextAlignment(.leading)
+    }
+
+    private func state(_ entry: AgentsPanelView.Entry, color: Color) -> some View {
+        HStack(spacing: 5) {
+            StatusMark(kind: entry.displayStatus, size: 14).accessibilityHidden(true)
+            Text(verbatim: entry.phaseLabel).type(.label).foregroundStyle(color)
+        }
+    }
+
+    private var messages: some View {
+        let hidden = max(0, board.notes.count - 3)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 7) {
+                IconView(.talk, size: 16, color: HG.muted)
+                Text(Copy.Helpers.notes).type(.smallStrong).foregroundStyle(HG.ink)
+                Text(verbatim: CountWords.number(board.notes.count)).type(.label).foregroundStyle(HG.muted)
+            }
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+            if hidden > 0 {
+                Button(showEarlier ? Copy.AgentBoard.latest : Copy.AgentBoard.earlier(hidden)) { showEarlier.toggle() }
+                    .buttonStyle(.macQuiet(HG.accentText, .label))
+            }
+            ForEach(board.notes.dropFirst(showEarlier ? 0 : hidden)) { note in
+                TeamNoteView(note: note)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .accessibilityIdentifier("agents.messages")
+    }
+}
+
+private struct TeamNoteView: View {
+    let note: TeamBoard.Note
+    @State private var expanded = false
+
+    var body: some View {
+        let long = note.text.count > 220 || note.text.prefix(220).filter({ $0.isNewline }).count > 3
+        VStack(alignment: .leading, spacing: 5) {
+            if !note.sender.isEmpty {
+                HStack(spacing: 7) {
+                    Text(verbatim: note.sender).type(.smallStrong).foregroundStyle(HG.accentText)
+                    Text(verbatim: "→").type(.label).foregroundStyle(HG.dim)
+                    Text(verbatim: note.recipient).type(.label).foregroundStyle(HG.muted)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Copy.AgentBoard.route(note.sender, note.recipient))
+            }
+            if note.challenge {
+                Text(Copy.AgentBoard.challenge).type(.label).foregroundStyle(HG.bad)
+            }
+            Text(verbatim: note.text)
+                .type(.small).foregroundStyle(HG.ink).lineLimit(!expanded && long ? 4 : nil)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            if long {
+                Button(expanded ? Copy.Summary.less : Copy.Docs.showMore) { expanded.toggle() }
+                    .buttonStyle(.macQuiet(HG.accentText, .label))
+            }
+        }
+        .padding(.leading, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .leading) {
+            Capsule().fill(note.challenge ? HG.bad : HG.accent.opacity(0.5)).frame(width: 2)
+        }
+        .accessibilityIdentifier("agents.message.\(note.id)")
+    }
+}
+
+private struct TeamDetails: View {
+    let item: TeamEvidence
+    let phase: String
+    let showChat: Bool
+    let onOpen: (String) -> Void
+    @State private var expanded = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DisclosureGroup(isExpanded: $expanded) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        block(Copy.Helpers.result, item.result)
+                        block(Copy.Helpers.task, item.assignment)
+                        block(Copy.Helpers.overlap, item.conflicts.joined(separator: "\n"), warning: true)
+                        block(Copy.Helpers.peerReview, item.review)
+                        block(Copy.Helpers.response, item.reply)
+                        block(Copy.Helpers.changedFiles, item.files.joined(separator: "\n"))
+                        block(Copy.Helpers.notes, item.notes.joined(separator: "\n\n"))
+                        block(Copy.Helpers.access, item.access)
+                        block(Copy.Helpers.selection, item.selection)
+                        block(Copy.Helpers.metadata, [item.reported, item.usage].filter { !$0.isEmpty }.joined(separator: "\n"))
+                    }
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
+                }
+                // A long saved report must scroll inside the disclosure, even without a live chat.
+                .frame(maxHeight: showChat ? 285 : 393)
+            } label: {
+                let numbers = item.after.map(String.init).joined(separator: ", ")
+                Text(verbatim: numbers.isEmpty ? phase : phase + ", " + Copy.Helpers.after(numbers))
+                    .type(.smallStrong).foregroundStyle(HG.accentText)
+            }
+            if !item.problem.isEmpty { Text(verbatim: item.problem).type(.small).foregroundStyle(HG.bad) }
+            if !item.decision.isEmpty {
+                Rule()
+                Text(verbatim: item.decision).type(.small).foregroundStyle(HG.muted)
+            }
+            if !item.combined.isEmpty {
+                Button(Copy.Helpers.reviewCopy) { onOpen(item.combined) }
+                    .buttonStyle(.macQuiet(HG.accentText, .small))
+            } else if item.separate && !item.session.isEmpty && !item.files.isEmpty && !item.decision.isEmpty {
+                Button(Copy.Helpers.pickCopy) { onOpen(item.session) }
+                    .buttonStyle(.macQuiet(HG.accentText, .small))
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
+    @ViewBuilder private func block(_ title: String, _ text: String, warning: Bool = false) -> some View {
+        if !text.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).type(.label).foregroundStyle(warning ? HG.bad : HG.dim)
+                Text(verbatim: text).type(.small).foregroundStyle(HG.ink).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 /// Collaborating agents, swarms, and native sub-agents opened beside the conversation.
 struct AgentsPanelView: View {
     struct SwarmWorker: Identifiable, Equatable {
@@ -1584,11 +2059,25 @@ struct AgentsPanelView: View {
         let swarmTitle: String?
         let swarmWorkers: [SwarmWorker]
 
+        let team: TeamEvidence?
+
+        var modelLabel: String {
+            let name = model ?? ProviderMark.displayName(for: providerID)
+            guard let team, !team.effort.isEmpty else { return name }
+            return name + ", " + team.effort
+        }
+
+        var phaseLabel: String {
+            guard let team, !team.phase.isEmpty, displayStatus != .unfinished,
+                  displayStatus != .failed else { return displayStatus.spoken }
+            return team.phase
+        }
+
         var activeCount: Int {
             if isSwarm {
                 return swarmWorkers.filter { $0.status == .working }.count
             }
-            return helper.status == .running ? 1 : 0
+            return displayStatus == .working ? 1 : 0
         }
 
         var totalCount: Int {
@@ -1596,6 +2085,16 @@ struct AgentsPanelView: View {
         }
 
         var displayStatus: StatusMark.Kind {
+            if let team {
+                if !team.problem.isEmpty || team.phase == "Blocked" || team.phase == "Failed" { return .failed }
+                if helper.status != .running { return StepWords.statusKind(helper) }
+                switch team.phase {
+                case "Waiting": return .waiting
+                case "Ready": return .ready
+                case "Reviewed": return .arrived
+                default: break
+                }
+            }
             if isSwarm {
                 if swarmWorkers.contains(where: { $0.status == .working }) { return .working }
                 if swarmWorkers.contains(where: { $0.status == .failed }) { return .failed }
@@ -1746,10 +2245,14 @@ struct AgentsPanelView: View {
             let sessionID = (args["session"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanSession = (sessionID?.isEmpty == false) ? sessionID : nil
             let rawAgent = (args["agent"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let title = (rawAgent?.isEmpty == false ? rawAgent : tool.helperName) ?? Copy.Screen.labelOtherAgent
+            let agent = (rawAgent?.isEmpty == false ? rawAgent : tool.helperName) ?? Copy.Screen.labelOtherAgent
+            let team = TeamEvidence(args)
+            let title = team.map { $0.role.isEmpty ? Copy.AgentBoard.agent($0.owner) : $0.role } ?? agent
             let rawTask = (args["task"] as? String ?? args["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let task = (rawTask?.isEmpty == false) ? rawTask : nil
-            let rawModel = (args["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let displayModel = (args["model_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawModel = displayModel?.isEmpty == false ? displayModel :
+                (args["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let modelOverrides = modelOverridesByParent[tool.id] ?? [:]
             let baseModel = (rawModel?.isEmpty == false) ? rawModel : nil
             let model = modelOverrides[title] ?? baseModel
@@ -1803,7 +2306,8 @@ struct AgentsPanelView: View {
                 model: model,
                 isSwarm: isSwarm,
                 swarmTitle: swarmTitle,
-                swarmWorkers: workers
+                swarmWorkers: workers,
+                team: team
             )
         }
     }
@@ -1843,11 +2347,12 @@ struct AgentsPanelView: View {
             let totalAgents = list.reduce(0) { $0 + $1.totalCount }
             let providerCounts = Self.providerBreakdown(for: list)
             let swarmEntries = list.filter(\.isSwarm)
-            let regularEntries = list.filter { !$0.isSwarm }
+            let regularEntries = list.filter { !$0.isSwarm && $0.team == nil }
             listBody(
                 activeTotal: activeTotal,
                 totalAgents: totalAgents,
                 providerCounts: providerCounts,
+                teams: TeamBoard.groups(list),
                 swarmEntries: swarmEntries,
                 regularEntries: regularEntries
             )
@@ -1868,16 +2373,23 @@ struct AgentsPanelView: View {
         activeTotal: Int,
         totalAgents: Int,
         providerCounts: [(id: String, count: Int)],
+        teams: [TeamBoard],
         swarmEntries: [Entry],
         regularEntries: [Entry]
     ) -> some View {
         let grouped = Dictionary(grouping: swarmEntries) { $0.swarmTitle ?? Copy.Helpers.swarm }
         let groupTitles = grouped.keys.sorted()
         return VStack(alignment: .leading, spacing: 0) {
-            summaryBar(activeTotal: activeTotal, totalAgents: totalAgents, providerCounts: providerCounts)
-            Rule()
+            if teams.isEmpty || !swarmEntries.isEmpty || !regularEntries.isEmpty {
+                summaryBar(activeTotal: activeTotal, totalAgents: totalAgents, providerCounts: providerCounts)
+                Rule()
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(teams) { team in
+                        TeamBoardView(board: team, selectedID: $selectedID, onOpen: onOpenInMain)
+                        Rule()
+                    }
                     ForEach(groupTitles, id: \.self) { groupTitle in
                         swarmGroupView(title: groupTitle, entries: grouped[groupTitle] ?? [])
                     }
@@ -1997,9 +2509,10 @@ struct AgentsPanelView: View {
                         .foregroundStyle(HG.ink)
                         .lineLimit(2)
                     HStack(spacing: 6) {
-                        Text(ProviderMark.displayName(for: entry.providerID))
+                        Text(entry.model ?? ProviderMark.displayName(for: entry.providerID))
                             .type(.label)
                             .foregroundStyle(HG.dim)
+                            .lineLimit(1)
                         if entry.sessionID != nil {
                             Text(Copy.Helpers.interactive)
                                 .type(.label)
@@ -2042,7 +2555,7 @@ struct AgentsPanelView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 if showBack {
-                    IconButton(.back, Copy.Screen.labelBackToConversation) { selectedID = nil }
+                    IconButton(.back, Copy.AgentBoard.back) { selectedID = nil }
                 }
                 StatusMark(kind: headerStatus)
                 ProviderMark(providerID: entry.providerID, size: 15)
@@ -2051,9 +2564,13 @@ struct AgentsPanelView: View {
                         .type(.smallStrong)
                         .foregroundStyle(HG.ink)
                         .lineLimit(1)
-                    Text(ProviderMark.displayName(for: entry.providerID))
-                        .type(.label)
-                        .foregroundStyle(HG.dim)
+                    let subtitle = worker?.model ?? entry.modelLabel
+                    if subtitle != headerTitle {
+                        Text(verbatim: subtitle)
+                            .type(.label)
+                            .foregroundStyle(HG.dim)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
                 if let sessionID = entry.sessionID {
@@ -2065,14 +2582,24 @@ struct AgentsPanelView: View {
             .padding(.vertical, 10)
             Rule()
 
+            if let team = entry.team {
+                TeamDetails(item: team, phase: entry.phaseLabel, showChat: client != nil && entry.sessionID != nil,
+                            onOpen: onOpenInMain).id(entry.id)
+                Rule()
+            }
             if let sessionID = entry.sessionID, let client {
                 ChildAgentChatView(sessionID: sessionID, client: client, onOpenInMain: { onOpenInMain(sessionID) })
                     .id(sessionID)
+            } else if entry.team != nil && visibleChildren.isEmpty {
+                Spacer(minLength: 0)
+                if let parentSocket {
+                    parentSteerComposer(entry: entry, worker: worker, parentSocket: parentSocket)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            if let task = headerTask {
+                            if let task = headerTask, entry.team == nil {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(Copy.Helpers.task).type(.label).foregroundStyle(HG.dim)
                                     Text(verbatim: task)
@@ -2087,7 +2614,7 @@ struct AgentsPanelView: View {
                                     Text(Copy.Helpers.activity).type(.label).foregroundStyle(HG.dim)
                                     ForEach(visibleChildren) { child in
                                         VStack(alignment: .leading, spacing: 4) {
-                                            Text(StepWords.describe(child).plain)
+                                            Text(verbatim: StepWords.helperLabel(child) ?? StepWords.describe(child).plain)
                                                 .type(.smallStrong)
                                                 .foregroundStyle(HG.ink)
                                             if let task = StepWords.askedTask(child) {
@@ -2107,7 +2634,7 @@ struct AgentsPanelView: View {
                                     }
                                 }
                             }
-                            if let output = StepWords.readableOutput(entry.helper) {
+                            if entry.team == nil, let output = StepWords.readableOutput(entry.helper) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(Copy.Helpers.result).type(.label).foregroundStyle(HG.dim)
                                     OutputBox(text: output, isRunning: entry.helper.status == .running, isBad: entry.helper.status == .error, wraps: true)
@@ -2160,7 +2687,7 @@ struct AgentsPanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 if showBack {
-                    IconButton(.back, Copy.Screen.labelBackToConversation) { selectedID = nil }
+                    IconButton(.back, Copy.AgentBoard.back) { selectedID = nil }
                 }
                 ProviderMark(providerID: providerID, size: 15)
                 Text(title).type(.smallStrong).foregroundStyle(HG.ink).lineLimit(1)

@@ -185,6 +185,7 @@ struct SlingshotSettings: View {
             if preferences.hasSlingshot {
                 SwitchRow(title: Copy.Slingshot.listen, note: Copy.Slingshot.listenNote, isOn: $preferences.listensSlingshot)
                 SwitchRow(title: Copy.Slingshot.readAloud, note: Copy.Slingshot.readAloudNote, isOn: $preferences.readsSlingshot)
+                SwitchRow(title: Copy.Slingshot.strictPermissions, note: Copy.Slingshot.strictPermissionsNote, isOn: $preferences.slingshotStrict)
                 HStack {
                     Text(Copy.Screen.labelShortcut).type(.macRow).foregroundStyle(HG.ink)
                     Spacer()

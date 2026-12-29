@@ -173,7 +173,9 @@ final class Desk: @unchecked Sendable {
         // A busy app is quicker the second time. Without all of its fields a window would be judged wrongly.
         if reader.isSlow { reader = Reader(top, frame: frame, title: window.title, patience: .seconds(4)) }
         var found = reader.found
-        if found.count < 8, reader.page == nil, let canvas = canvas(in: window, frame, reader) { found.append(canvas) }
+        // Tabs identify pages. Even a document with many tabs may be a drawing.
+        if reader.page == nil, found.lazy.filter({ $0.role != "tab" }).prefix(8).count < 8,
+           let canvas = canvas(in: window, frame, reader) { found.append(canvas) }
 
         let numbers = self.numbers[window.number, default: Numbers(room.things)].number(found.map(sign), isWhole: reader.isComplete)
         let byElement = Dictionary(zip(found.map(\.element), numbers)) { first, _ in first }

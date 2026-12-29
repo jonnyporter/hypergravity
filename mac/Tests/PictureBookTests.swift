@@ -450,6 +450,40 @@ import XCTest
         let folder = URL(fileURLWithPath: destination)
         try checkShader(in: folder)
         try await pages(output: folder)
+        try await swarmComposer(in: folder)
+    }
+
+    private func swarmComposer(in folder: URL) async throws {
+        let app = AppModel(preferences: Preferences(defaults: try TestDefaults.make(in: self)),
+                           login: LoginItem(keeper: .init(read: { .off }, add: {}, remove: {}, openSettings: {})))
+        let worker = Worker(agentID: "codex", modelID: "gpt-6.3-astra")
+        let lead = HelperSelection.Lead(worker: worker, effort: .max, mode: .auto)
+        let model = AgentInfo.Model(id: worker.modelID, name: "GPT-6.3-Astra", efforts: [.high, .max])
+        app.setOverviewForTesting(models: [], agents: [.init(id: worker.agentID, name: "Codex", models: [model])])
+        let token = try XCTUnwrap(lead.token)
+        let task = "Check the fare calculation.\n1: [Distance] Check negative miles.\n2: [Riders] Check rider counts.\n3 after 1, 2: [Verification] Run both sets of tests."
+        let draft = HelperSelection.planned(HelperSelection.choosing(3, effort: .max, in: token + " " + task), .copies)
+        for width: CGFloat in [410, 630] {
+            let box = MessageBox(prompt: "Message the agent", text: .constant(draft), pictures: .constant([]),
+                                 folder: "/example/shuttle", helperLead: lead, onSend: {}) {
+                Text("Auto").type(.small)
+                Text("GPT-6.3-Astra, Max").type(.small).lineLimit(1)
+            } actions: { SendButton(isFilled: true) {} }
+                .environment(app).environment(WindowModel())
+                .frame(width: width).padding(18).background(HG.background).environment(\.colorScheme, .dark)
+            let host = NSHostingView(rootView: box)
+            host.appearance = NSAppearance(named: .darkAqua)
+            host.frame = NSRect(origin: .zero, size: host.fittingSize)
+            // AppKit publishes the editable field's measured line height on the next main pass.
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(80))
+            host.frame = NSRect(origin: .zero, size: host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            try png.write(to: folder.appendingPathComponent("swarm-composer-\(Int(width)).png"))
+        }
     }
 
     static func drawHoles(with library: String) {
@@ -521,6 +555,10 @@ import XCTest
                     PlanStep(title: "Adjust the calculation", status: .done), PlanStep(title: "Verify weekend delivery")]
         sessions[0].planSteps = plan
         app.preferences.listOrder = .project
+        app.setOverviewForTesting(models: [], agents: [
+            AgentInfo(id: "claude", name: "Claude Code", state: .ready, models: [.init(id: "sonnet", name: "Sonnet 5.6")]),
+            AgentInfo(id: "codex", name: "Codex", state: .ready)
+        ])
         app.take(sessions, PendingWork(), archivedCount: 0)
         let window = WindowModel()
         window.show("0")
@@ -654,8 +692,8 @@ import XCTest
         var together = ChatMessage(id: "together", sessionID: "0", role: .assistant, content: "")
         together.toolCalls = [
             helperCall("swarm", #"{"kind":"swarm","swarm_action":"add","agent":"tests","provider":"codex","swarm_title":"Weekend delivery","swarm_workers":[{"name":"tests-1","task":"Test parcels that leave on a Friday evening"},{"name":"tests-2","task":"Test the public holidays of every country"}]}"#, .running),
-            helperCall("look", #"{"agent":"Look around","provider":"claude","task":"Find every place that counts delivery days and say which calendar it uses."}"#, .completed, output: "Three places. Two of them use the calendar of the Mac."),
-            helperCall("more", #"{"agent":"Look around","task":"Also look at the emails."}"#, .completed, parent: "look", output: "The emails count the same way."),
+            helperCall("look", #"{"agent":"Claude Code","provider":"claude","model":"sonnet","model_name":"Sonnet 5.6","task":"Find every place that counts delivery days and say which calendar it uses."}"#, .completed, output: "Three places. Two of them use the calendar of the Mac."),
+            helperCall("more", #"{"agent":"Claude Code","model_name":"Sonnet 5.6","task":"Check the order confirmation emails too."}"#, .completed, parent: "look", output: "They use the same delivery calendar."),
             helperCall("words", #"{"agent":"Words","provider":"antigravity","task":"Write the note for customers."}"#, .running)
         ]
         func agentsPanel(_ chosen: String?) -> AgentsPanelView {
@@ -668,6 +706,86 @@ import XCTest
             agentsPanel("look").frame(width: 420)
             Spacer(minLength: 0)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))))
+        // Sample of a handoff from implementation to a test writer in a separate copy.
+        together.toolCalls = [
+            helperCall("owner", #"{"team_id":"fares","owner":1,"session":"one","provider":"claude","agent":"Claude Code","model_name":"Sonnet 5.6","phase":"Reviewed","read_only":false,"assignment":"Reject negative miles. Keep nonnegative fares unchanged.","files":["fare.py"],"exchange":["Sonnet 5.6 → GPT-6.3-Astra   Negative distances raise ValueError, including fractions.","GPT-6.3-Astra → Sonnet 5.6   Can you confirm zero still costs 5?"],"review":"Confirmed. Zero costs 5 and two miles cost 11.","combined":"review","decision":"Combined for review. Original unchanged."}"#, .completed),
+            helperCall("tests", #"{"team_id":"fares","owner":2,"after":[1],"session":"two","provider":"codex","agent":"Codex","model_name":"GPT-6.3-Astra","phase":"Reviewed","read_only":false,"assignment":"Check zero, positive and negative fares against the updated function.","files":["test_fare.py"],"exchange":["Sonnet 5.6 → GPT-6.3-Astra   Negative distances raise ValueError, including fractions.","GPT-6.3-Astra → Sonnet 5.6   Can you confirm zero still costs 5?"],"review":"The implementation matches the agreed contract.","contribution":"All four assertions passed.","combined":"review","decision":"Combined for review. Original unchanged."}"#, .completed)
+        ]
+        // Local review can replay sanitized helper arguments from an actual team.
+        if let path = ProcessInfo.processInfo.environment["HG_TEAM_SAMPLE"] {
+            let sample = try Data(contentsOf: URL(fileURLWithPath: path))
+            let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: sample) as? [[String: Any]])
+            together.toolCalls = try rows.enumerated().map { index, row in
+                let data = try JSONSerialization.data(withJSONObject: row)
+                let id = index == 0 ? "owner" : index == 1 ? "tests" : "member-\(index + 1)"
+                let running = (row["decision"] as? String ?? "").isEmpty
+                return helperCall(id, String(decoding: data, as: UTF8.self), running ? .running : .completed)
+            }
+        }
+        desktop.append(("team", AnyView(HStack(spacing: 0) {
+            agentsPanel(nil).frame(width: 420)
+            Divider()
+            agentsPanel("tests").frame(width: 420)
+            Spacer(minLength: 0)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))))
+        // All three agents can use the same model. A message is stored on both endpoints.
+        func teamSample(readOnly: Bool, done: Bool) throws -> [ToolCallItem] {
+            let assignments = readOnly ? [
+                "Trace how the receipt calculates sales tax.",
+                "Check how the tests cover half cents.",
+                "Compare the receipt and export totals."
+            ] : [
+                "Reject negative distances in fare.py.",
+                "Verify the fare at zero and at both sides of the boundary.",
+                "Check the command output after the tests pass."
+            ]
+            let results = readOnly ? [
+                "Each receipt rounds at the end.", "One line can round down by a cent.", "The export rounds each line."
+            ] : [
+                "Negative trips now raise ValueError.", "All 9 fare checks passed.", "The receipt still shows $5 at zero miles."
+            ]
+            let texts = readOnly ? ["The export rounds before adding tax.", "That can change the total by one cent."] :
+                ["Negative fractions now raise ValueError.", "I’ll check both sides of zero."]
+            let messages: [[String: Any]] = [
+                ["seq": 1, "from": 1, "to": 2, "kind": "note", "text": texts[0]],
+                ["seq": 2, "from": 2, "to": 1, "kind": readOnly ? "challenge" : "note", "text": texts[1]]
+            ]
+            return try (1...3).map { owner in
+                let phase = done ? "Reviewed" : ["Ready", "Working", "Waiting"][owner - 1]
+                var row: [String: Any] = [
+                    "team_id": "receipt", "team_size": 3, "owner": owner,
+                    "role": ["Implementation", "Tests", "Integration"][owner - 1],
+                    "provider": "codex", "agent": "Codex", "model_name": "GPT-6.3-Astra", "effort": "max",
+                    "read_only": readOnly || done, "separate_copy": !readOnly, "phase": phase,
+                    "after": readOnly || owner == 1 ? [] : [owner - 1], "assignment": assignments[owner - 1],
+                    "messages": owner == 3 ? [] : messages,
+                ]
+                if phase != "Waiting" { row["session"] = "seat-\(owner)" }
+                if done || owner == 1 {
+                    row["contribution"] = results[owner - 1]
+                    row["reported"] = ["gpt-6.3-astra"]
+                    row["tokens_in"] = 7540
+                    row["tokens_out"] = 430
+                    if !readOnly && owner < 3 { row["files"] = [owner == 1 ? "fare.py" : "test_fare.py"] }
+                }
+                if done {
+                    row["review"] = readOnly ? texts[1] : "Confirmed the original fares are unchanged for valid trips."
+                    row["decision"] = readOnly ? "The agents disagree. Check how each total is rounded." : "Combined for review. Original unchanged."
+                    if !readOnly { row["combined"] = "review" }
+                }
+                let data = try JSONSerialization.data(withJSONObject: row)
+                return helperCall("member-\(owner)", String(decoding: data, as: UTF8.self), done ? .completed : .running)
+            }
+        }
+        for (name, readOnly, done) in [("team-active", false, false), ("team-review", true, true), ("team-complete", false, true)] {
+            together.toolCalls = try teamSample(readOnly: readOnly, done: done)
+            desktop.append((name, AnyView(HStack(spacing: 0) {
+                agentsPanel(nil).frame(width: 316)
+                Divider()
+                agentsPanel(done ? "member-2" : nil).frame(width: 445)
+                Spacer(minLength: 0)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))))
+        }
         typealias Page = (String, AnyView)
         let long = "Reconcile delivery windows for international orders across time zones and holiday calendars"
         let codex = AgentInfo(id: "codex", name: "Codex")

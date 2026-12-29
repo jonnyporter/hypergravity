@@ -881,7 +881,7 @@ def test_who_can_work_here_and_signing_in(home: Home) -> None:
     assert "Codex  ready, Plus plan, Week: 84% used" in home.hyg(here, "agents").stdout
     assert (programs / "notes.jsonl").read_text().count('"page"') == 2, "with a code no page opens here"
     # Claude Code signs in by its own program, and that opens the page on this Mac.
-    assert "Sign in to Claude Code on your Mac" in home.hyg(here, "agents", "sign-in", "claude", "--code").stderr
+    assert "Sign in to Claude Code on your computer" in home.hyg(here, "agents", "sign-in", "claude", "--code").stderr
     terminal = home.terminal(here, "agents", "sign-in", "claude")
     terminal.sees("Sign in on the Anthropic page")
     (programs / "person").write_text("signs in")
@@ -989,7 +989,7 @@ def test_the_code_for_a_phone_stays_in_the_terminal(home: Home) -> None:
     there = home.terminal(home.root, "pair")
     there.sees("[y/N]")
     there.press("y")
-    there.sees("Anyone with this QR code can use this Mac.")
+    there.sees("Anyone with this QR code can use this computer.")
     assert there.ends() == 0
 
 
@@ -1022,7 +1022,7 @@ def test_another_program_on_the_port_does_not_get_the_key(home: Home, tmp_path: 
     done = subprocess.run([sys.executable, "-m", "hypergravity_server.hyg", "status"], env=env, capture_output=True, text=True, timeout=20)
     other.shutdown()
     assert done.returncode == 1
-    assert "isn’t installed on this Mac" in done.stderr
+    assert "isn’t installed on this computer" in done.stderr
     assert seen == [""]
 
 
@@ -1262,9 +1262,9 @@ async def test_choose_worker_explicit_model_ignores_downloads_and_unrunnable() -
     mac_only_bad = _FakeMac(agents=[], models=unrunnable)
     with pytest.raises(HygProblem, match="No model matches"):
         await choose_worker(mac_only_bad, None, "qwen", [])  # type: ignore[arg-type]
-    with pytest.raises(HygProblem, match="No model on this Mac matches"):
+    with pytest.raises(HygProblem, match="No model on this computer matches"):
         await choose_worker(mac_only_bad, "local", "qwen", [])  # type: ignore[arg-type]
-    with pytest.raises(HygProblem, match="No model on this Mac matches"):
+    with pytest.raises(HygProblem, match="No model on this computer matches"):
         await choose_worker(mac_only_bad, "local", "download:abc", [])  # type: ignore[arg-type]
 
     installed = {"id": "qwen-9b", "display_name": "Qwen3.5 9B", "state": "ready", "fit": "yes", "fits_in_memory": True}
@@ -2204,7 +2204,7 @@ def test_doctor(home: Home) -> None:
     folder = home.folder("doctor")
     for flags in ([], ["--fix"]):
         result = home.hyg(folder, "doctor", *flags)
-        assert "Hypergravity on this Mac is responding." in result.stdout, result.stderr
+        assert "Hypergravity on this computer is responding." in result.stdout, result.stderr
         assert "Conversations passed the storage check." in result.stdout
         assert "The relay is off." in result.stdout
         assert home.token not in result.stdout

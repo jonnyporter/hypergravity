@@ -49,7 +49,7 @@ const FORBIDDEN_VIEWER_QUERY_PARAMS = new Set<string>([
 const ALLOWED_REGISTER_KEYS = new Set<string>(["proof_hash", "expires_at"]);
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder("utf-8", { fatal: true });
+const textDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 
 export type GuestProofMap = Record<string, number>;
 export type GuestRateMap = Record<string, number[]>;

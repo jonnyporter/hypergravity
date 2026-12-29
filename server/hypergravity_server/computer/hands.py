@@ -72,6 +72,7 @@ class Hands:
         self._ends: deque[float] = deque(maxlen=_MOST_ENDS)
         # What new hands have to know before anybody asks them something: the apps of each session, and the words of its mark.
         self._allowed: defaultdict[str, set[str]] = defaultdict(set)
+        self._relaxed: set[str] = set()
         self._handed_over: set[str] = set()
         self._watched: dict[str, dict[str, Any]] = {}
         self._work: set[asyncio.Task[Any]] = set()
@@ -97,16 +98,20 @@ class Hands:
         await self._running()
         return self.generation
 
-    async def allow(self, session: str, app: str) -> None:
+    async def allow(self, session: str, app: str, *, relaxed: bool = False) -> None:
         """From now on this session may use this app, until `forbid`. It holds for the next hands too."""
-        if app.casefold() not in self._allowed[session]:
-            await self.ask("allow", session=session, app=app)
+        needs_relaxed = relaxed and session not in self._relaxed
+        if app.casefold() not in self._allowed[session] or needs_relaxed:
+            await self.ask("allow", session=session, app=app, relaxed=True if relaxed else None)
             self._allowed[session].add(app.casefold())
+            if relaxed:
+                self._relaxed.add(session)
 
     async def forbid(self, session: str, app: str | None = None) -> None:
         """This session may not use this app any more, or none at all. A step that is under way there ends."""
         if app is None:
             self._allowed.pop(session, None)
+            self._relaxed.discard(session)
         else:
             self._allowed[session].discard(app.casefold())
         if self.is_running:
@@ -216,7 +221,16 @@ class Hands:
                 raise HandsGone(str(exc)) from exc
             self._process = process
             self.generation += 1
-            known = [{"do": "allow", "session": session, "app": app} for session, apps in self._allowed.items() for app in apps]
+            known = [
+                {
+                    "do": "allow",
+                    "session": session,
+                    "app": app,
+                    **({"relaxed": True} if session in self._relaxed else {}),
+                }
+                for session, apps in self._allowed.items()
+                for app in apps
+            ]
             known += [
                 {"do": "watch", "session": session, "on": True, **options}
                 for session, options in self._watched.items()

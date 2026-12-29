@@ -44,7 +44,9 @@ if TYPE_CHECKING:
 
 # How one agent asks another one for help. See `helping.py`.
 ASK_AGENT, WAIT_FOR_AGENT = "ask_agent", "wait_for_agent"
+TEAM_TOOLS = ("team_message", "team_inbox", "team_board")
 HELPING_TOOLS = (ASK_AGENT, WAIT_FOR_AGENT)
+COLLABORATION_TOOLS = (*HELPING_TOOLS, *TEAM_TOOLS)
 HELPING_INPUTS = {
     ASK_AGENT: frozenset({"agent", "task", "model", "effort", "changes_files"}),
     WAIT_FOR_AGENT: frozenset({"id"}),
@@ -381,9 +383,11 @@ class PermissionBridge:
     def preview_on(self) -> bool:
         return self._preview_ready is None or self._preview_ready()
 
-    def helping_on(self) -> bool:
-        """Whether the person has named another agent that this one may ask for help."""
-        return self._helping is not None and bool(self._helping())
+    def collaboration_names(self) -> tuple[str, ...]:
+        """Limit the adapter and the bridge to this session's advertised tools."""
+        if self._helping is None:
+            return ()
+        return tuple(item["name"] for item in self._helping() if item.get("name") in COLLABORATION_TOOLS)
 
     def apps_on(self) -> bool:
         return self._computer is not None and self._computer.apps_on()
@@ -545,7 +549,7 @@ class PermissionBridge:
             if picture and not failed:
                 content.append({"type": "image", "mimeType": "image/jpeg", "data": picture})
             return {"result": {"content": content, "isError": failed}}
-        if (name in PROXY_TOOL_NAMES or (name in HELPING_TOOLS and self.helping_on())) and self._proxy_tool is not None:
+        if (name in PROXY_TOOL_NAMES or name in self.collaboration_names()) and self._proxy_tool is not None:
             if not _valid_proxy_args(name, asked):
                 return {"error": {"code": -32602, "message": "Invalid arguments"}}
             try:
@@ -718,6 +722,14 @@ def _valid_proxy_args(name: str, asked: dict[str, Any]) -> bool:
         except ValueError:
             return False
         return True
+    if name in TEAM_TOOLS:
+        if name != "team_message":
+            return not asked
+        return (
+            set(asked) == {"to", "message"} and asked["to"] in ("1", "2", "3")
+            and isinstance(asked["message"], str) and 0 < len(asked["message"].strip())
+            and len(asked["message"]) <= 1600
+        )
     if name in HELPING_TOOLS:
         needed = ("agent", "task") if name == ASK_AGENT else ("id",)
         return (

@@ -129,7 +129,7 @@ async def test_removed_and_restored_optional_agent(
         await catalog.look()
         by_id = {info.id: info for info in await catalog.settled()}
         assert by_id["opencode"].state == "missing"
-        assert "installed on your Mac" in (by_id["opencode"].detail or "")
+        assert "installed on your computer" in (by_id["opencode"].detail or "")
 
         (programs_dir / "opencode-away").rename(programs_dir / "opencode")
         await catalog.look()
@@ -421,7 +421,7 @@ async def test_agent_id_validation_and_routes(
             await catalog.stop_signing_in("missing:id")
         with pytest.raises(AgentProblem, match="isn’t available"):
             await catalog.driver("missing:id", None, None)  # type: ignore[arg-type]
-        with pytest.raises(AgentProblem, match="OpenCode isn’t installed on your Mac"):
+        with pytest.raises(AgentProblem, match="OpenCode isn’t installed on your computer"):
             await catalog.driver("opencode", None, None)  # type: ignore[arg-type]
     finally:
         await catalog.close()
@@ -479,7 +479,7 @@ async def test_missing_optional_agent_does_not_thrash_login_shell(
     try:
         # HYPERGRAVITY_AGENTS_IN is set by conftest, so misses never clear the login PATH.
         for _ in range(2):
-            with pytest.raises(AgentProblem, match="OpenCode isn’t installed on your Mac"):
+            with pytest.raises(AgentProblem, match="OpenCode isn’t installed on your computer"):
                 await catalog.driver("opencode", None, None)  # type: ignore[arg-type]
         assert forgets == 0
 
@@ -497,12 +497,12 @@ async def test_missing_optional_agent_does_not_thrash_login_shell(
         )
 
         for _ in range(3):
-            with pytest.raises(AgentProblem, match="OpenCode isn’t installed on your Mac"):
+            with pytest.raises(AgentProblem, match="OpenCode isn’t installed on your computer"):
                 await catalog.driver("opencode", None, None)  # type: ignore[arg-type]
         assert forgets == 1
 
         clock = 131.0
-        with pytest.raises(AgentProblem, match="OpenCode isn’t installed on your Mac"):
+        with pytest.raises(AgentProblem, match="OpenCode isn’t installed on your computer"):
             await catalog.driver("opencode", None, None)  # type: ignore[arg-type]
         assert forgets == 2
     finally:

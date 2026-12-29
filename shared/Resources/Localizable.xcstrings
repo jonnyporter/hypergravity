@@ -48980,6 +48980,28 @@
         }
       }
     },
+    "Slingshot.muteVoice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mute"
+          }
+        }
+      }
+    },
+    "Slingshot.muted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Muted"
+          }
+        }
+      }
+    },
     "Slingshot.name": {
       "extractionState": "manual",
       "localizations": {
@@ -49031,6 +49053,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Paused"
+          }
+        }
+      }
+    },
+    "Slingshot.proactive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto"
           }
         }
       }
@@ -49090,6 +49123,17 @@
         }
       }
     },
+    "Slingshot.soundOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sound"
+          }
+        }
+      }
+    },
     "Slingshot.start": {
       "extractionState": "manual",
       "localizations": {
@@ -49108,6 +49152,61 @@
           "stringUnit": {
             "state": "translated",
             "value": "Stop Slingshot"
+          }
+        }
+      }
+    },
+    "Slingshot.strict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strict"
+          }
+        }
+      }
+    },
+    "Slingshot.strictHelpOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proactive mode on. Click to turn on strict permissions."
+          }
+        }
+      }
+    },
+    "Slingshot.strictHelpOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strict permissions on. Click to switch to proactive mode."
+          }
+        }
+      }
+    },
+    "Slingshot.strictPermissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strict permissions"
+          }
+        }
+      }
+    },
+    "Slingshot.strictPermissionsNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask before sign-in, sending, deleting, or sensitive steps. Leave off for proactive mode."
           }
         }
       }
@@ -49152,6 +49251,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Type a message"
+          }
+        }
+      }
+    },
+    "Slingshot.unmuteVoice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unmute"
           }
         }
       }

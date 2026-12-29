@@ -7,6 +7,29 @@ enum SlingshotPause: Equatable {
     case ignore, listening, send, stop
 
     static let voice: Float = 0.018
+    // A conservative subset of the local viewport grammar. Check the original punctuation
+    // so a question, a hanging comma or a third clause never takes the short pause.
+    private static let viewport: NSRegularExpression = {
+        let amount = "(?:a little(?: bit)?|a bit|half a page|(?:a|one|1) page|(?:two|three|2|3) pages)"
+        let direction = "(?:up|down)"
+        let distance = "(?:\(direction)(?: \(amount))?|\(amount) \(direction))"
+        let edge = "to (?:the )?(?:top|bottom)"
+        let scroll = "(?:scroll \(distance)|page \(direction)|(?:scroll|go) \(edge)|back to the top)"
+        let zoom = "zoom (?:in|out)"
+        let move = "(?:\(scroll)|\(zoom))"
+        let repair = "(?:(?:no,? )?(?:actually|i mean|i meant)|no),? "
+        let join = "(?:,? (?:and(?: then)?|then) |[,.]? \(repair))"
+        let afterScroll = "\(scroll)\(join)(?:\(move)|\(direction)(?: \(amount))?|\(edge))"
+        let afterZoom = "\(zoom)\(join)(?:\(move)|in|out)"
+        let single = "(?:\(repair))?\(move)|next tab|previous tab|find on this page"
+        return try! NSRegularExpression(pattern: "^(?:\(single)|\(afterScroll)|\(afterZoom))[.!]?$", options: .caseInsensitive)
+    }()
+
+    private static func awaitingCorrection(_ phrase: String) -> Bool {
+        guard phrase.hasSuffix(" no") || phrase.hasSuffix(" i mean") || phrase.hasSuffix(" i meant") else { return false }
+        return phrase.hasPrefix("scroll ") || phrase.hasPrefix("page ") || phrase.hasPrefix("zoom ")
+            || phrase.hasPrefix("go to ") || phrase.hasPrefix("back to ")
+    }
     private static let noise: Set<String> = [
         "um", "uh", "umm", "uhh", "hmm", "hm", "erm", "cough", "coughing", "noise", "silence", "breathing",
         "äh", "ähm", "euh", "えー", "嗯", "음", "э"
@@ -14,6 +37,15 @@ enum SlingshotPause: Equatable {
 
     static func words(_ text: String) -> String {
         text.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+
+    private static let corrections: Set<String> = [
+        "actually stop", "no stop", "stop now", "stop please", "please stop", "never mind", "nevermind", "cancel that"
+    ]
+
+    static func isStop(_ phrase: String, language: String) -> Bool {
+        Copy.Slingshot.spoken[language]?.stop.contains(phrase) == true
+            || (language == "en" && corrections.contains(phrase))
     }
 
     static func decide(
@@ -25,27 +57,31 @@ enum SlingshotPause: Equatable {
         guard !phrase.isEmpty, !phrase.split(separator: " ").allSatisfy({ noise.contains(String($0)) }),
               !(raw.first == "[" && raw.last == "]") else { return .ignore }
         let vocab = Copy.Slingshot.spoken[language]
-        if vocab?.stop.contains(phrase) == true {
+        if isStop(phrase, language: language) {
             // Do not cut off a partial "stop" in "stop by the mailbox".
             return final || still >= 0.5 || (pause >= 0.16 && rms < voice) ? .stop : .listening
         }
         let quiet = max(rms < voice ? pause : 0, still - 1.1)
         let ready: Bool
+        let short = wordsPause != nil && language == "en" && raw.utf8.count <= 80
+            && viewport.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)) != nil
         if let wordsPause {
             let voiceQuiet = rms < voice ? pause : 0
-            let settled = voiceQuiet >= 0.65 && wordsPause >= 0.25
-            let finalized = final && voiceQuiet >= 0.35
+            let settled = voiceQuiet >= (short ? 0.40 : 0.65) && wordsPause >= 0.25
+            let finalized = final && voiceQuiet >= (short ? 0.22 : 0.35)
             ready = settled || finalized || (still - 1.1) >= 0.7
         } else {
             ready = quiet >= 0.7
         }
         guard ready else { return .listening }
         if quiet >= 1.5 { return .send }
+        if language == "en", awaitingCorrection(phrase) { return .listening }
         let tail = String(phrase.split(separator: " ").last ?? "")
         let hanging = ["ja", "ko", "zh"].contains(language)
             ? vocab?.unfinished.contains(where: { tail.hasSuffix($0) })
             : vocab?.unfinished.contains(tail)
-        if hanging == true || ",，、:：;…-".contains(raw.last ?? " ") || raw.hasSuffix("...") { return .listening }
+        // “Zoom in” is complete even though “in” normally starts a new clause.
+        if (hanging == true && !short) || ",，、:：;…-".contains(raw.last ?? " ") || raw.hasSuffix("...") { return .listening }
         return .send
     }
 }
@@ -67,11 +103,13 @@ protocol SlingshotInput: AnyObject {
 
 extension SpeechInput: SlingshotInput {}
 
-/// A final can revise the same words long after a pause. Discard that prefix exactly once.
+/// A final can revise the same words long after a pause. Discard that prefix reliably even if
+/// the recognizer splits or merges earlier words.
 private struct LivePhrase {
     private var fixed = ""
     private var provisional = ""
     private var consumed = 0
+    private var consumedWords: [String] = []
     private(set) var overflow = false
     var text: String { [fixed, provisional].filter { !$0.isEmpty }.joined(separator: " ") }
 
@@ -83,7 +121,9 @@ private struct LivePhrase {
         } else if consumed == 0 {
             provisional = raw
         } else if spaced {
-            provisional = raw.split(whereSeparator: \.isWhitespace).dropFirst(consumed).joined(separator: " ")
+            let tokens = raw.split(whereSeparator: \.isWhitespace)
+            let drop = Self.prefixDropCount(tokens: tokens, consumedWords: consumedWords, fallbackCount: consumed)
+            provisional = tokens.dropFirst(drop).joined(separator: " ")
         } else {
             provisional = String(raw.dropFirst(consumed))
         }
@@ -91,11 +131,18 @@ private struct LivePhrase {
             fixed = text
             provisional = ""
             consumed = 0
+            consumedWords.removeAll()
         }
     }
 
     mutating func take(language: String) {
-        consumed += language == "zh" || language == "ja" ? provisional.count : provisional.split(whereSeparator: \.isWhitespace).count
+        if language == "zh" || language == "ja" {
+            consumed += provisional.count
+        } else {
+            let tokens = provisional.split(whereSeparator: \.isWhitespace)
+            consumed += tokens.count
+            consumedWords.append(contentsOf: tokens.map { SlingshotPause.words(String($0)) }.filter { !$0.isEmpty })
+        }
         fixed = ""
         provisional = ""
     }
@@ -104,6 +151,30 @@ private struct LivePhrase {
         fixed = text
         provisional = ""
         consumed = 0
+        consumedWords.removeAll()
+    }
+
+    private static func prefixDropCount(tokens: [Substring], consumedWords: [String], fallbackCount: Int) -> Int {
+        guard !consumedWords.isEmpty, !tokens.isEmpty else { return min(fallbackCount, tokens.count) }
+        let normalized = tokens.map { SlingshotPause.words(String($0)) }
+        // Fast exact prefix match.
+        if normalized.count >= consumedWords.count,
+           zip(normalized, consumedWords).allSatisfy({ $0 == $1 }) {
+            return consumedWords.count
+        }
+        // Handle compound splits/merges (e.g., "hyper gravity" <-> "hypergravity") at the end of the consumed prefix.
+        let targetCompact = consumedWords.joined()
+        if !targetCompact.isEmpty {
+            var built = ""
+            for idx in normalized.indices {
+                built += normalized[idx]
+                if built == targetCompact {
+                    return idx + 1
+                }
+                if built.count > targetCompact.count + 4 { break }
+            }
+        }
+        return min(fallbackCount, tokens.count)
     }
 }
 
@@ -119,6 +190,8 @@ final class SlingshotEar {
     /// New words of the person, not of the voice that reads aloud.
     @ObservationIgnored var talks: () -> Void = {}
     @ObservationIgnored var isEcho: (String) -> Bool = { _ in false }
+    @ObservationIgnored var dictionaryProvider: () -> DictationDictionary = { .empty }
+    @ObservationIgnored var voiceProcessingProvider: () -> Bool = { true }
 
     private let input: SlingshotInput
     private let now: () -> TimeInterval
@@ -161,6 +234,12 @@ final class SlingshotEar {
         reset()
         input.endLiveInput()
         error = nil
+    }
+
+    /// Rebuilds the audio engine when speaker playback is muted or unmuted so Bluetooth/wideband quality updates cleanly.
+    func refreshAudioMode() {
+        guard isOn else { return }
+        restart(keepWords: false)
     }
 
     func recover() async {
@@ -211,7 +290,11 @@ final class SlingshotEar {
                 guard let self, generation == ticket else { return }
                 restart()
             }
-            let ok = await input.startListening(origin: .userSlingshot, locale: AppLanguage.locale, dictionary: .empty)
+            if let speech = input as? SpeechInput {
+                speech.prefersVoiceProcessing = self?.voiceProcessingProvider() ?? true
+            }
+            let dictionary = self?.dictionaryProvider() ?? .empty
+            let ok = await input.startListening(origin: .userSlingshot, locale: AppLanguage.locale, dictionary: dictionary)
             guard !Task.isCancelled, self?.generation == ticket else { return }
             guard ok else {
                 self?.failed(input.error ?? .dictationFailed, retry: retry)
@@ -348,7 +431,9 @@ final class SlingshotEar {
     }
 
     private func finish(_ decision: SlingshotPause) {
-        let words = partial
+        let raw = partial
+        let cleaned = decision == .send ? DictationCleaner.clean(raw, dictionary: .empty).cleaned : raw
+        let words = cleaned.isEmpty ? raw : cleaned
         phrase.take(language: language)
         partial = ""
         isFinal = false

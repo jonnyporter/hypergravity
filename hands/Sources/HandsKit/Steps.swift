@@ -151,6 +151,22 @@ extension Desk {
                 answer.notes = restore(grip)
                 return answer
             }
+            // A live viewport move has already read back the scroll bar. Waiting for
+            // the visible labels to change can add 1.5 seconds in a text editor.
+            // Keep the normal settling path for wheels, targets and model batches.
+            if way == .live, question.quick == true, question.do == "scroll",
+               question.thing == nil, question.expect == nil, question.batch != true,
+               answer.how == "value" || answer.how == "nothing" {
+                try grip.watch.check(session)
+                let after = try self.view(number)
+                try requireFront(after)
+                remember(after.state)
+                answer.state = after.state
+                answer.changed = answer.how == "value"
+                answer.notes = restore(grip)
+                restIfPossible(after.state)
+                return answer
+            }
             try settle(grip, eyes, isQuick: question.quick == true && opensNothing(question, view), &answer)
             restIfPossible(answer.state)
             keepActive = question.quick == true
@@ -263,6 +279,8 @@ extension Desk {
     private func settle(_ grip: Grip, _ eyes: CGImage?, isQuick: Bool, _ answer: inout StepAnswer) throws {
         let start = ContinuousClock.now, resting = restless
         var last: WindowState?, notes: Set<StepAnswer.Note> = Set(answer.notes), ticks: [Int: Int] = [:]
+        var changingText = Set<Int>()
+        var quietSince = start
         let known = Set(grip.view.state.others.map(\.window) + [grip.view.window.number])
         var number: Int? = grip.view.window.number
         var finalView: View?
@@ -287,12 +305,23 @@ extension Desk {
             try grip.watch.check(grip.session)
             let state = finalView?.state
             var isQuiet = false
-            if let state, let last {
-                let old = Dictionary(last.things.map { ($0.n, $0) }) { first, _ in first }
-                for thing in state.things where old[thing.n].map({ $0.name != thing.name || $0.value != thing.value }) == true { ticks[thing.n, default: 0] += 1 }
-                isQuiet = state.isLike(last, besides: resting.union(ticks.filter { $0.value >= 3 }.keys))
+            if let state {
+                let previous = last ?? grip.view.state
+                let old = Dictionary(previous.things.map { ($0.n, $0) }) { first, _ in first }
+                for thing in state.things where thing.role == "text" {
+                    guard let was = old[thing.n], was.role == thing.role,
+                          was.name != thing.name || was.value != thing.value else { continue }
+                    ticks[thing.n, default: 0] += 1
+                    changingText.insert(thing.n)
+                    quietSince = .now
+                }
+                isQuiet = last != nil && state.isLike(previous, besides: resting.union(ticks.filter { $0.value >= 3 }.keys))
+                // A ticking label alone should not count as confirmation of a click.
+                if isQuiet, !changingText.isEmpty, ContinuousClock.now - quietSince < .milliseconds(130),
+                   state.isLike(grip.view.state, besides: resting.union(changingText)) { isQuiet = false }
             }
-            let isChanged = state.map { !$0.isLike(grip.view.state, besides: resting) } ?? true
+            let ignored = resting.union(ticks.filter { $0.value >= 3 }.keys)
+            let isChanged = state.map { !$0.isLike(grip.view.state, besides: ignored) } ?? true
             last = state
             if isChanged, isQuiet || isQuick && state != nil { break }
             if !isChanged, let eyes, let now = self.eyes(on: grip.view), Blank.isDifferent(eyes, now) {
@@ -312,7 +341,7 @@ extension Desk {
         grip.deed.checkWrite(in: last, notes: &notes)
         remember(last)
         answer.state = last
-        answer.changed = last.map { !$0.isLike(grip.view.state, besides: resting) } ?? true || notes.contains(.looksDifferent)
+        answer.changed = (last.map { !$0.isLike(grip.view.state, besides: restless) } ?? true) || notes.contains(.looksDifferent)
         if answer.changed { notes.remove(.disabled) }
         answer.notes = notes.sorted { $0.rawValue < $1.rawValue }
         if let finalView {
@@ -744,16 +773,27 @@ extension Desk {
         let end = ContinuousClock.now + .seconds(10)
         while room.watch.senses.idle < 0.5, ContinuousClock.now < end { try grip.pause(50) }
 
-        let element = thing.element, table = holder(of: thing), menuNumber = menusOpened.withLock { $0 += 1; return $0 }
-        var action = ["popup", "menu"].contains(thing.role) ? kAXPressAction : element.actions.contains(kAXShowMenuAction) ? kAXShowMenuAction : nil
+        let element = thing.element
+        let action = ["popup", "menu"].contains(thing.role) ? kAXPressAction : element.actions.contains(kAXShowMenuAction) ? kAXShowMenuAction : nil
+        let menuNumber = menusOpened.withLock { $0 += 1; return $0 }
         if let action {
             try perform(action, on: element, grip)
-        } else {
-            try mustBeOnScreen(grip.view)
-            let place = try place(of: thing, in: grip.view)
-            try grip.begin()
-            try inUse(grip) { try $0.click(at: place, isRight: true) }
+            return try readMenu(thing, grip, menuNumber, retry: action, work)
         }
+        try mustBeOnScreen(grip.view)
+        let place = try place(of: thing, in: grip.view)
+        try grip.begin()
+        // Deactivating a background window dismisses its context menu immediately.
+        return try inUse(grip) { events in
+            try events.click(at: place, isRight: true)
+            return try readMenu(thing, grip, menuNumber, retry: nil, work)
+        }
+    }
+
+    private func readMenu<Result>(_ thing: Reader.Found, _ grip: Grip, _ menuNumber: Int,
+                                  retry: String?, _ work: ([Menus.Item]) throws -> Result) throws -> Result {
+        let element = thing.element, table = holder(of: thing)
+        var action = retry
         let places = [element, table, self.element, grip.view.top].compactMap { $0 }
         @Sendable func find() -> Element? {
             for place in places {
@@ -764,7 +804,7 @@ extension Desk {
         let start = ContinuousClock.now
         var menu = find()
         while menu == nil, ContinuousClock.now - start < .seconds(2) {
-            usleep(10_000)
+            try grip.pause(10)
             menu = find()
             // Now and then a menu goes again in the moment in which it comes. An app that still says what is in it isn't
             // busy, so nothing will open later by itself, and a second time opens it.

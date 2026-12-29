@@ -570,7 +570,7 @@ class Desk:
                 await asyncio.shield(self._leaving)
             self.app, self._pid, self._window, self._last_read = None, None, None, None
             if running is None:
-                running = await self._computer.apps()
+                running = await self._computer.apps_for(self.session)
             matches = [a for a in running if a["id"].casefold() == front.casefold() and a["is_running"]]
             if not matches or self._computer.in_front.get(self.session) != front or front.casefold() in self._refused:
                 return ""
@@ -585,7 +585,10 @@ class Desk:
             self._entry = _Entry("look", {}, call, app=app)
             await self._begin(is_fresh=True)
             self._still_may(app)
-            await self._hands.allow(self.session, app.id)
+            if self._computer.is_relaxed(self.session):
+                await self._hands.allow(self.session, app.id, relaxed=True)
+            else:
+                await self._hands.allow(self.session, app.id)
             self._still_may(app)
             self._show(words.looks_at(app.name))
             asked = asyncio.get_running_loop().time()
@@ -616,8 +619,13 @@ class Desk:
             return text
 
     async def _list_apps(self, search: str | None) -> Done:
-        found = await self._computer.apps(search)
+        found = await self._computer.apps_for(self.session, search)
         if not found:
+            if self.session in self._computer.live:
+                return Done(
+                    "No standalone app matched. If it is a tab, panel, mode, or menu item inside the front app, "
+                    "use app_look (or app_look with search) or app_picture on the front app, or open it in a browser."
+                )
             return Done("No app fits. Apps for passwords, money and commands are never offered.")
         shown = []
         for app in found[:60]:
@@ -669,7 +677,7 @@ class Desk:
         elif self.app is None and (front := self._computer.in_front.get(self.session)):
             await self._go_to_app(front)
         if self.app is None:
-            near = on_screen(self._clean(await self._computer.apps()))
+            near = on_screen(self._clean(await self._computer.apps_for(self.session)))
             raise Refusal("no_app", f"No app was looked at yet. Begin with app_look and the name of an app. {near}".strip())
         app = self._current()
         await self._enter(app, is_fresh=number is None and "window" not in given)
@@ -1242,7 +1250,10 @@ class Desk:
             raise Refusal("busy", f"{words.APP_IS_BUSY} Do something else first.")
         self.active_name = app.name
         await self._begin(is_fresh=is_fresh)
-        await self._hands.allow(self.session, app.id)
+        if self._computer.is_relaxed(self.session):
+            await self._hands.allow(self.session, app.id, relaxed=True)
+        else:
+            await self._hands.allow(self.session, app.id)
         await self._say(words.looks_at(app.name) if self._entry.do == "look" else words.works_in(app.name))
 
     async def _begin(self, *, is_fresh: bool) -> None:
@@ -1503,9 +1514,9 @@ class Desk:
             self.app.id.casefold() in wanted_names or self.app.name.casefold() in wanted_names
         ):
             return self.app, None
-        apps = await self._computer.apps(alias or wanted)
+        apps = await self._computer.apps_for(self.session, alias or wanted)
         if not apps and alias:
-            apps = await self._computer.apps(wanted)
+            apps = await self._computer.apps_for(self.session, wanted)
         pairs = [(App(app["id"], self._clean(app["name"])), app) for app in apps]
         exact_matches = [
             pair for pair in pairs
@@ -1513,6 +1524,14 @@ class Desk:
         ]
         exact = exact_matches or pairs
         if not exact:
+            if self.session in self._computer.live:
+                front_note = f" (currently in {self.app.name})" if self.app else ""
+                raise Refusal(
+                    "no_app",
+                    f"No standalone app named {name} was found{front_note}. If {name} is a tab, mode, sidebar item, "
+                    f"menu entry, or feature inside the front app, call app_look (or app_look with search={raw_wanted!r} "
+                    f"or app_picture) and open it there instead. If it is a web app or site, open it in the browser with app_open.",
+                )
             raise Refusal("no_app", f"There is no app {name} here that can be used. Apps for passwords, money and commands never can.")
         if len(exact) > 1:
             same_identity = (

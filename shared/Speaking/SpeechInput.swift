@@ -46,6 +46,9 @@ final class SpeechInput: ObservableObject {
     var onSegment: ((String, Bool) -> Void)?
     var onLevel: ((Float) -> Void)?
     var onConfigurationChange: (() -> Void)?
+    /// When false (for example while Slingshot voice output is muted), skip Apple Voice Processing
+    /// so Bluetooth headsets keep full bandwidth and soft consonants are not aggressively gated.
+    var prefersVoiceProcessing = true
     private var liveEngine: AVAudioEngine?
     private var configurationObserver: NSObjectProtocol?
     #if os(macOS)
@@ -778,9 +781,14 @@ final class SpeechInput: ObservableObject {
 
     private func makeEngine(_ origin: ListeningOrigin) -> AVAudioEngine? {
         guard origin == .userSlingshot else { return AVAudioEngine() }
+        let wantVP = prefersVoiceProcessing
+        if let existing = liveEngine, existing.inputNode.isVoiceProcessingEnabled != wantVP {
+            existing.stop()
+            liveEngine = nil
+        }
         let engine = liveEngine ?? AVAudioEngine()
         do {
-            if !engine.inputNode.isVoiceProcessingEnabled {
+            if wantVP && !engine.inputNode.isVoiceProcessingEnabled {
                 try engine.inputNode.setVoiceProcessingEnabled(true)
                 // The microphone stays open. Music and the reading keep their loudness.
                 engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(
@@ -866,6 +874,14 @@ final class SpeechInput: ObservableObject {
     }
 
     // Nonisolated tap installers avoid @MainActor assertions on the real-time audio thread.
+    private nonisolated static let tapBufferSize: AVAudioFrameCount = {
+        #if os(macOS)
+        return 4096
+        #else
+        return 1024
+        #endif
+    }()
+
     private nonisolated static func installLegacyTap(
         on inputNode: AVAudioInputNode,
         format: AVAudioFormat,
@@ -874,7 +890,7 @@ final class SpeechInput: ObservableObject {
     ) {
         let one = inputNode.isVoiceProcessingEnabled ? voiceChannel(of: format) : nil
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: tapBufferSize, format: format) { buffer, _ in
             onEnergy(bufferRMS(buffer))
             guard let voice = one.map({ firstChannel(of: buffer, as: $0) }) ?? buffer else { return }
             request.append(voice)
@@ -912,7 +928,7 @@ final class SpeechInput: ObservableObject {
             return false
         }
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: tapBufferSize, format: inputFormat) { buffer, _ in
             onEnergy(bufferRMS(buffer))
             guard let buffer = one.map({ firstChannel(of: buffer, as: $0) }) ?? buffer else { return }
             if let converter {

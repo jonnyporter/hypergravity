@@ -489,7 +489,7 @@ async def test_unit_states_add_flows_missing_fields_and_errors(tmp_path: Path) -
         "name": "Linear", "transport": "http", "url": "https://mcp.linear.app/mcp",
         "auth_kind": "oauth", "client_id": "cid_1", "scope": "global",
     }
-    assert "Sign in from This Mac" in add_err.getvalue()
+    assert "Sign in from This computer" in add_err.getvalue()
 
     # Interactive stdio `add` parses args and env names, rejects `=` values, and tolerates null reply.
     stdio_mac = _FakeMac({("GET", "/api/tools"): {}, ("POST", "/api/tools/servers"): None})
@@ -524,7 +524,7 @@ async def test_unit_states_add_flows_missing_fields_and_errors(tmp_path: Path) -
         "name": "Linear", "transport": "http", "url": "https://mcp.linear.app/mcp",
         "auth_kind": "oauth", "client_id": "cid_1", "scope": "global",
     }
-    assert "Sign in from This Mac" in cid_err.getvalue()
+    assert "Sign in from This computer" in cid_err.getvalue()
 
     # Partial flags keep prompting for omitted optional fields.
     partial_mac = _FakeMac({
@@ -596,7 +596,7 @@ async def test_unit_states_add_flows_missing_fields_and_errors(tmp_path: Path) -
     )
     assert await tools.tools(env_desk) == 0
     assert env_mac.calls[-1][2]["auth_kind"] == "env"
-    assert "Add keys under This Mac, Tools in Hypergravity." in env_err.getvalue()
+    assert "Add keys under This computer, Tools in Hypergravity." in env_err.getvalue()
 
 
 def test_argument_parsing_and_help(home: ToolsHome) -> None:

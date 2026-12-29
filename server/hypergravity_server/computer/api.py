@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
 from ..git_api import Session
-from ..rights import allow as scope, writable_session
+from ..rights import allow as scope, require_rights, writable_session
 from ..models import SessionSummary
 from . import words
 from .allowed import WITHOUT_PROJECT, Until
@@ -27,7 +27,14 @@ class AskForPermission(BaseModel):
 
 
 class Switch(BaseModel):
-    is_on: bool
+    is_on: bool | None = None
+    strict: bool | None = None
+
+    @model_validator(mode="after")
+    def _says_something(self) -> Switch:
+        if self.is_on is None and self.strict is None:
+            raise ValueError("is_on or strict")
+        return self
 
 
 class SwitchHere(BaseModel):
@@ -50,6 +57,7 @@ class Revoke(BaseModel):
 class Front(BaseModel):
     app: str | None = Field(max_length=300)
     live: bool = False
+    strict: bool | None = None
 
 
 class Allow(BaseModel):
@@ -173,15 +181,21 @@ def register_computer_routes(app: FastAPI, require_auth: Callable[..., Any]) -> 
         return {**_shown(computer, session), "steps": [in_short(step) for step in steps]}
 
     @app.patch("/api/sessions/{session_id}/computer", dependencies=changes)
-    async def switch(session: Session, body: Switch, computer: Its) -> dict[str, Any]:
-        computer.switch(session.id, body.is_on)
+    async def switch(request: Request, session: Session, body: Switch, computer: Its) -> dict[str, Any]:
+        if body.strict is not None:
+            require_rights(request, "mac_only")
+            await _tried(computer.set_strict(session.id, body.strict))
+        if body.is_on is not None:
+            computer.switch(session.id, body.is_on)
         return _shown(computer, session)
 
     @app.post("/api/sessions/{session_id}/computer/front", dependencies=[Depends(require_auth), scope("mac_only")])
     async def take_over(session: Session, body: Front, computer: Its) -> dict[str, Any]:
         """Somebody at this Mac gives it to this session, or takes it back."""
         stopping = body.app is None and session.id in computer.live
-        computer.take_over(session.id, body.app, live=body.live)
+        if body.live and body.strict is not None and session.id in computer.live:
+            await _tried(computer.set_strict(session.id, body.strict))
+        computer.take_over(session.id, body.app, live=body.live, strict=body.strict)
         if stopping:
             await computer.stop_session(session.id)
         return _shown(computer, session)

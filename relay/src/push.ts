@@ -86,7 +86,7 @@ const ALLOWED_LIVE_STATE_KEYS = new Set<string>([
 ]);
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder("utf-8", { fatal: true });
+const textDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 
 function nonEmpty(value: string | undefined): string | null {
   if (typeof value !== "string") return null;

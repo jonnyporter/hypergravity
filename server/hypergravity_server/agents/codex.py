@@ -22,7 +22,7 @@ from ..work_details import Guard, limit_of, moment
 from .bridge import (
     CALL_TOOL_NAME,
     DESCRIBE_TOOL_NAME,
-    HELPING_TOOLS,
+    COLLABORATION_TOOLS,
     KEY_TOOL_NAME,
     SERVER_NAME,
     READ_ONLY_PROXIES,
@@ -49,7 +49,7 @@ _KEY_TIMEOUT_SECONDS = 3600
 
 _PLAN_STATUS = {"pending": "pending", "inProgress": "in_progress", "completed": "done"}
 _GATED_PROXY_TOOLS = frozenset({WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME, CALL_TOOL_NAME})
-_CODEX_AUTO_MCP_TOOLS = frozenset({KEY_TOOL_NAME, *READ_ONLY_PROXIES, *PREVIEW_TOOL_NAMES, *HELPING_TOOLS})
+_CODEX_AUTO_MCP_TOOLS = frozenset({KEY_TOOL_NAME, *READ_ONLY_PROXIES, *PREVIEW_TOOL_NAMES, *COLLABORATION_TOOLS})
 _ELICIT_MESSAGE_RE = re.compile(rf"Allow\s+{re.escape(SERVER_NAME)}/([A-Za-z0-9_.-]+)\??")
 _ELICIT_REF_RE = re.compile(rf"{re.escape(SERVER_NAME)}/([A-Za-z0-9_.-]+)")
 _LOOK_ONLY = {
@@ -134,6 +134,7 @@ class Codex:
         self._last_total: tuple[int, int, int] | None = None
         self._turn_start_total: tuple[int, int, int] | None = None
         self._started_resumed = bool(ref)
+        self._thread_model: str | None = None
         # Outer wrapper IDs for gated proxy tools; PermissionBridge owns their step and taint.
         self._proxy_steps: set[str] = set()
         self._proxy_items: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -283,7 +284,7 @@ class Codex:
             await asyncio.shield(self._interrupt())
             raise
         ending.fast = turn_params["serviceTierForTurn"] == "priority"
-        await record_ending(self._turn, ending)
+        await record_ending(self._turn, ending, model_id=self._thread_model)
         return ending
 
     def _mcp_configs(self) -> list[dict[str, Any]]:
@@ -300,7 +301,7 @@ class Codex:
                             name: {"approval_mode": "approve"}
                             for name in (KEY_TOOL_NAME, *READ_ONLY_PROXIES,
                                          *(PREVIEW_TOOL_NAMES if self._bridge.preview_on() else ()),
-                                         *(HELPING_TOOLS if self._bridge.helping_on() else ()),
+                                         *self._bridge.collaboration_names(),
                                          *sorted(COMPUTER_TOOLS if self._bridge.apps_on() else ()))
                         },
                     }
@@ -311,6 +312,7 @@ class Codex:
 
     async def _open_thread(self, opening: dict[str, Any]) -> None:
         assert self._peer is not None
+        self._thread_model = None
         self._started_resumed = bool(self.ref)
         method = "thread/resume" if self.ref else "thread/start"
         base = {**opening, "threadId": self.ref, "excludeTurns": True} if self.ref else opening
@@ -322,6 +324,8 @@ class Codex:
         for options in attempts:
             try:
                 answer = await self._peer.ask(method, {**base, **options})
+                if isinstance(answer, dict) and isinstance(answer.get("model"), str):
+                    self._thread_model = answer["model"]
                 if not self.ref:
                     self.ref = str(answer["thread"]["id"])
                 return
@@ -536,7 +540,7 @@ class Codex:
         tool = item.get("tool")
         if self._live and not place and item["type"] == "dynamicToolCall" and isinstance(tool, str) and tool in COMPUTER_TOOLS:
             place = SERVER_NAME
-        if place != SERVER_NAME or not isinstance(tool, str) or tool not in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME, *PREVIEW_TOOL_NAMES, *HELPING_TOOLS}:
+        if place != SERVER_NAME or not isinstance(tool, str) or tool not in _GATED_PROXY_TOOLS | COMPUTER_TOOLS | {READ_DOCUMENT_TOOL_NAME, *PREVIEW_TOOL_NAMES, *COLLABORATION_TOOLS}:
             return None
         if tool in COMPUTER_TOOLS and any(item.get(k) not in (None, SERVER_NAME) for k in ("server", "namespace")):
             return None
@@ -908,7 +912,7 @@ class Codex:
                     return {"action": "accept" if matches and self._bridge.apps_on() else "decline"}
                 if tool_name in PREVIEW_TOOL_NAMES and not self._bridge.preview_on():
                     return _decline(method)
-                if tool_name in HELPING_TOOLS and not self._bridge.helping_on():
+                if tool_name in COLLABORATION_TOOLS and tool_name not in self._bridge.collaboration_names():
                     return _decline(method)
                 if tool_name in _CODEX_AUTO_MCP_TOOLS:
                     return {"action": "accept"}

@@ -50,6 +50,10 @@ final class SlingshotTests: XCTestCase {
             operations.append((interrupt ? "interrupt " : "send ") + text)
         }
         func stopRun(_ id: String) async { operations.append("stop") }
+        func setStrict(_ id: String, strict: Bool) async throws {
+            operations.append("strict \(strict)")
+            if fail { throw SlingshotProblem(line: "Try again") }
+        }
     }
 
     private func make(_ mic: TestMicrophone, _ helper: Helper, listen: Bool = true) throws -> Slingshot {
@@ -314,6 +318,41 @@ final class SlingshotTests: XCTestCase {
             sling.stop()
             await sling.session.settled()
         }
+    }
+
+    func testTypedAndSpokenStopsAreLocalAndLeaveTheSessionAvailable() async throws {
+        let helper = Helper()
+        let mic = TestMicrophone()
+        let sling = try make(mic, helper)
+        await mic.ready(sling.ear)
+        sling.text = "Draft a note"
+        sling.submit()
+        await sling.session.settled()
+        sling.show(nil, isStarting: true)
+        sling.text = "Stop."
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations, ["live", "send Draft a note", "stop"])
+        mic.onSegment?("Actually stop", true)
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations.suffix(2), ["stop", "stop"])
+        XCTAssertTrue(mic.isListening && sling.active && sling.session.live)
+        sling.show(nil)
+        sling.text = "Stop recording tomorrow"
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations.last, "send Stop recording tomorrow")
+        sling.stop()
+    }
+
+    func testInstalledVocabularyStaysWithinTheApplicationFolders() throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: folder) }
+        for path in ["Halox.app", "Utilities/Calculator.app", "Utilities/More/Hidden.app", ".private/Private.app"] {
+            try fm.createDirectory(at: folder.appendingPathComponent(path), withIntermediateDirectories: true)
+        }
+        XCTAssertEqual(Slingshot.applicationNames(in: [folder.path]).sorted(), ["Calculator", "Halox"])
     }
 
     func testFailedLiveStartCancelsItsTicketAndRestoresTheWords() async throws {
@@ -894,6 +933,70 @@ extension SlingshotTests {
             let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
             try data.write(to: URL(fileURLWithPath: path).appending(path: scene.rawValue + ".png"))
         }
+    }
+
+    func testStrictFailureStopsTheSessionAndExplainsWhy() async throws {
+        let helper = Helper()
+        let sling = try make(TestMicrophone(), helper, listen: false)
+        sling.text = "Open Notes"
+        sling.submit()
+        await sling.session.settled()
+        helper.fail = true
+        sling.toggleStrict()
+        await sling.session.settled()
+        XCTAssertFalse(sling.session.live)
+        XCTAssertEqual(sling.session.problem, "Try again")
+        XCTAssertTrue(helper.operations.contains("release"))
+        XCTAssertTrue(sling.isStrict)
+        sling.stop()
+    }
+
+    func testStrictToggleAndMuteControlOnSlingshot() async throws {
+        let helper = Helper()
+        let mic = TestMicrophone()
+        let output = SpeakingMacTests.FakeSpeechOutput()
+        let preferences = Preferences(defaults: try TestDefaults.make(in: self))
+        let app = AppModel(preferences: preferences)
+        let sling = Slingshot(app: app, input: mic, service: helper, playback: SpeechPlayback(output: output), now: { mic.time })
+
+        // Proactive mode is the default (Strict off), sound is on by default.
+        XCTAssertFalse(sling.isStrict)
+        XCTAssertFalse(sling.isMuted)
+
+        sling.begin(connected: true)
+        await mic.ready(sling.ear)
+        sling.text = "Open Notes"
+        sling.submit()
+        await sling.session.settled()
+
+        // Toggling Strict persists preference and notifies active live session immediately.
+        sling.toggleStrict()
+        XCTAssertTrue(sling.isStrict)
+        XCTAssertTrue(preferences.slingshotStrict)
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(helper.operations.contains("strict true"))
+
+        sling.toggleStrict()
+        XCTAssertFalse(sling.isStrict)
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(helper.operations.contains("strict false"))
+
+        // Toggling Mute disables read-aloud immediately and refreshes mic audio mode when idle.
+        let startsBeforeMute = mic.starts
+        sling.toggleMute()
+        XCTAssertTrue(sling.isMuted)
+        XCTAssertFalse(preferences.readsSlingshot)
+        for _ in 0..<100 where mic.starts == startsBeforeMute { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertGreaterThan(mic.starts, startsBeforeMute)
+
+        // ComputerFront encodes strict only when live and explicitly provided.
+        let strictFront = try JSONEncoder().encode(ComputerFront(app: "", live: true, strict: false))
+        let strictObj = try XCTUnwrap(JSONSerialization.jsonObject(with: strictFront) as? [String: Any])
+        XCTAssertEqual(strictObj["live"] as? Bool, true)
+        XCTAssertEqual(strictObj["strict"] as? Bool, false)
+
+        sling.stop()
+        await sling.session.settled()
     }
 }
 

@@ -147,6 +147,15 @@ struct ConversationView: View {
         .onChange(of: socket.streamRevision) { _, _ in conversation.watchSteps() }
         .onChange(of: socket.messages) { old, new in
             conversation.watchSteps()
+            if isInFront, window.side == nil, window.openApproval == nil, !old.isEmpty,
+               let latest = new.last, latest.role == .assistant,
+               latest.toolCalls.contains(where: { $0.name == "helper" && $0.status == .running }),
+               !old.suffix(1).contains(where: { row in
+                   row.id == latest.id && row.toolCalls.contains(where: { $0.name == "helper" })
+               }) {
+                window.openAgentID = nil
+                window.open(.agents)
+            }
             // Something may have been written to disk, or a sent message may have drained draft comments.
             if finishedChanges(old) != finishedChanges(new) || sentMessages(old) != sentMessages(new) {
                 Task { await conversation.loadChanges() }
@@ -869,7 +878,7 @@ struct ConversationView: View {
         @Bindable var conversation = conversation
         // There is one filled button on the page, and the next step comes first.
         let isFilled = now.row?.filled == nil
-        let canSendNow = !conversation.sendingDraft && voice.canSend(
+        let canSendNow = !conversation.sendingDraft && !HelperSelection.needsTask(conversation.draft) && voice.canSend(
             hasTextOrImages: conversation.hasDraft,
             isConnected: socket.connectionState.isConnected || (conversation.pictures.isEmpty && conversation.pins.isEmpty && voice.state.attachedClip == nil),
             agentID: session.agentID,
@@ -896,6 +905,8 @@ struct ConversationView: View {
             acceptsAudio: acceptsAudio,
             isImportedPhoneSession: session.isImportedPhone,
             documents: app.takesDocuments,
+            allowsHelpers: !isWorking && session.helperOf == nil,
+            helperLead: .init(worker: session.worker, effort: session.reasoningEffort, mode: session.agentMode),
             coming: isWorking ? nil : ComingMessage(in: session),
             onSend: { send(now: false) }
         ) {

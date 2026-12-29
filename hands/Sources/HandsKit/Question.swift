@@ -39,6 +39,8 @@ public struct Question: Decodable, Sendable {
     /// Live uses a separate pointer. Between messages only that pointer and Stop stay on.
     public var live: Bool?
     public var idle: Bool?
+    /// Non-strict proactive mode in Slingshot: allows dev/editor/AI apps while keeping password/bank/OS-auth apps closed.
+    public var relaxed: Bool?
     /// Includes the last step of an app_do with several steps.
     public var batch: Bool?
     public var handOver: Bool?

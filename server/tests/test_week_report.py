@@ -750,7 +750,7 @@ async def test_build_week_report_all_five_sections_and_drill_down(tmp_path: Path
     assert spend_by_id["claude"].line.startswith("Claude Code: 1.1M read, 81% cached, about $")
     assert spend_by_id["local"].tokens_in == 540_000
     assert spend_by_id["local"].estimated_usd == 0.0
-    assert spend_by_id["local"].line == "This Mac: 540K read, 37% cached, $0"
+    assert spend_by_id["local"].line == "This computer: 540K read, 37% cached, $0"
 
     _assert_no_gamification(report.model_dump())
 

@@ -99,8 +99,9 @@ struct SlingshotView: View {
     private var surface: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            quickControls
             if let approval = sling.approval, let question = ComputerQuestion(approval), let socket = sling.conversation?.socket {
-                let height = max(0, sling.maxHeight - 58 - max(44, fieldHeight) - 12)
+                let height = max(0, sling.maxHeight - 90 - max(44, fieldHeight) - 12)
                 ComputerCard(approval: approval, question: question, socket: socket,
                              onDecide: { sling.decide(approval, $0) }, compact: true, still: still,
                              issue: issue ?? sling.ear.error?.message, isReady: still)
@@ -153,6 +154,57 @@ struct SlingshotView: View {
         }
         .padding(.leading, 10).padding(.trailing, 14).padding(.top, 8).padding(.bottom, 6)
         .background { if !still { PanelGrip() } }
+    }
+
+    private var quickControls: some View {
+        HStack(spacing: 8) {
+            Button(action: sling.toggleStrict) {
+                HStack(spacing: 5) {
+                    if sling.session.changingPermissions {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        IconView(.lock, size: 12, color: sling.isStrict ? HG.accentText : HG.muted)
+                    }
+                    Text(sling.isStrict ? Copy.Slingshot.strict : Copy.Slingshot.proactive)
+                        .type(.macNote)
+                        .foregroundStyle(sling.isStrict ? HG.accentText : HG.muted)
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(sling.isStrict ? HG.accentSoft : HG.background, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(sling.session.changingPermissions)
+            .help(sling.isStrict ? Copy.Slingshot.strictHelpOn : Copy.Slingshot.strictHelpOff)
+            .accessibilityLabel(Copy.Slingshot.strictPermissions)
+            .accessibilityValue(sling.isStrict ? Copy.Slingshot.strict : Copy.Slingshot.proactive)
+            .accessibilityIdentifier("slingshot.strict")
+
+            Spacer(minLength: 0)
+
+            Button(action: sling.toggleMute) {
+                HStack(spacing: 5) {
+                    IconView(.speak, size: 13, color: sling.isMuted ? HG.muted : HG.accentText)
+                        .overlay {
+                            if sling.isMuted {
+                                Capsule().fill(HG.muted).frame(width: 1.5, height: 15).rotationEffect(.degrees(-45))
+                            }
+                        }
+                    Text(sling.isMuted ? Copy.Slingshot.muted : Copy.Slingshot.soundOn)
+                        .type(.macNote)
+                        .foregroundStyle(sling.isMuted ? HG.muted : HG.accentText)
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(sling.isMuted ? HG.background : HG.accentSoft, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(sling.isMuted ? Copy.Slingshot.unmuteVoice : Copy.Slingshot.muteVoice)
+            .accessibilityLabel(sling.isMuted ? Copy.Slingshot.unmuteVoice : Copy.Slingshot.muteVoice)
+            .accessibilityIdentifier("slingshot.mute")
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
     }
 
     private var history: some View {

@@ -3512,6 +3512,25 @@ class Database:
 
         await self._run_write(_op)
 
+    async def last_plain_request(self, session_id: str) -> str | None:
+        """Check only the newest turn. A live shortcut must never skip newer or annotated messages."""
+        async with self._connect() as conn:
+            conn.row_factory = aiosqlite.Row
+            await self._configure_conn(conn)
+            async with conn.execute(
+                """SELECT m.*, EXISTS (
+                       SELECT 1 FROM line_comments c WHERE c.session_id = m.session_id AND c.sent_in_message_id = m.id
+                   ) AS annotated FROM messages m WHERE session_id = ? ORDER BY seq DESC, rowid DESC LIMIT 1""",
+                (session_id,),
+            ) as cur:
+                row = await cur.fetchone()
+        if row is None or row["role"] != "user" or row["annotated"]:
+            return None
+        last = self._row_to_message(row)
+        if last.image_data_urls or last.audio_clips or last.pins or last.attachments or last.asked is not None:
+            return None
+        return last.content
+
     async def list_messages(self, session_id: str) -> list[ChatMessage]:
         async with self._connect(isolation_level=None) as conn:
             conn.row_factory = aiosqlite.Row

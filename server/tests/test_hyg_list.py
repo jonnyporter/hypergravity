@@ -393,7 +393,7 @@ def test_ready_hint_and_older_helper_without_org_fields(tmp_path: Path) -> None:
         ["ls", "--later"],
         ["ls", "--later", "--json"],
     ):
-        with pytest.raises(HygProblem, match="Update Hypergravity on your Mac to use this command"):
+        with pytest.raises(HygProblem, match="Update Hypergravity on your computer to use this command"):
             _run_with_mock(old_handler, argv, tmp_path)
 
 

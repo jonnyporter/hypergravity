@@ -36,7 +36,7 @@ const HOOK_2 = "hook_bravo_2";
 const HOOK_3 = "hook_charlie_3";
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder("utf-8", { fatal: true });
+const textDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 
 class FakeWebSocket {
   static OPEN = 1;
@@ -584,13 +584,14 @@ describe("relay hooks endpoint", () => {
     assert.deepEqual(await unknownRes.json(), { status: "hook_not_found" });
 
     // Missing, blank, non-ASCII, and over-128-char delivery_id values all return 400.
-    for (const headers of [
+    const badHeaders: Record<string, string>[] = [
       { "X-Hypergravity-Timestamp": nowSeconds() },
       { "X-Hypergravity-Delivery": "   ", "X-Hypergravity-Timestamp": nowSeconds() },
       { "X-Hypergravity-Delivery": "a".repeat(129), "X-Hypergravity-Timestamp": nowSeconds() },
       { "X-GitHub-Delivery": "has space" },
       { "X-GitHub-Delivery": "caf\u00e9" },
-    ]) {
+    ];
+    for (const headers of badHeaders) {
       const badDelivery = await postHook(env, ROOM_A, HOOK_1, { headers });
       assert.equal(badDelivery.status, 400);
       assert.deepEqual(await badDelivery.json(), { status: "missing_delivery_id" });

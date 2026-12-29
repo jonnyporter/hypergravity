@@ -108,8 +108,13 @@ final class SessionSocket: ObservableObject {
             return false
         }
         lastError = nil
-        // Whoever has left the page while a document was on its way doesn't come back to send it.
-        if connectionState.isConnected || !shouldStayConnected { Outbox.shared.connected(apiClient) }
+        // A transfer can finish after the person leaves the page. Only that
+        // case needs an immediate retry without a live socket. Ordinary offline
+        // messages stay in order until a connection actually resumes.
+        let leftDuringUpload = !shouldStayConnected && !PastedDraft(text).given.isEmpty
+        if leftDuringUpload || (connectionState.isConnected && hasActiveTransport && connectionError == nil) {
+            box.connected(apiClient)
+        }
         return true
     }
 

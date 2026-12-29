@@ -476,6 +476,7 @@ extension WindowModel {
                 }
                 return
             }
+            guard !HelperSelection.needsTask(new.text) else { return }
             if Self.isTonight(new.text) { queueTonight(app); return }
             if let download = selectedDownload(in: app) {
                 guard startVoice.state.attachedClip == nil else { return }
@@ -490,7 +491,7 @@ extension WindowModel {
         case let .session(id):
             guard let session = app.session(id), let conversation = app.conversation(id), conversation.hasDraft,
                   !conversation.voice.isBusy, !conversation.sendingDraft else { return }
-            guard !session.isImportedPhone else { return }
+            guard !session.isImportedPhone, !HelperSelection.needsTask(conversation.draft) else { return }
             let audio = conversation.voice.state.attachedClip
             if Self.isTonight(conversation.draft) { queueTonight(app); return }
             let draft = PastedDraft(conversation.draft)

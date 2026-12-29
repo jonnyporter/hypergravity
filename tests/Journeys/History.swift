@@ -19,7 +19,17 @@ extension Journeys {
         try await until("one waiting message") { chat.socket.queuedSteers.count == 1 }
         chat.stop()
         let stop = try await agree(conversation.id, .done, "stopped")
-        try await until("stop cancels the waiting message") {
+        try await until("stop holds the message on both devices") {
+            [chat.socket, conversation.socket].allSatisfy {
+                $0.queuedSteers.count == 1 && $0.queuedSteers.first?.paused == true
+                    && $0.queuedSteers.first?.content == "later"
+            }
+        }
+        let paused = try XCTUnwrap(chat.socket.queuedSteers.first)
+        XCTAssertEqual(conversation.socket.queuedSteers.first?.id, paused.id)
+        let cancelled = await chat.socket.cancelSteer(steerID: paused.id)
+        XCTAssertTrue(cancelled)
+        try await until("explicit cancellation reaches both devices") {
             [chat.socket, conversation.socket].allSatisfy { $0.queuedSteers.isEmpty }
         }
         let resumed = await conversation.steps.run(.goOn, work: stop)
@@ -58,11 +68,17 @@ extension Journeys {
         let restore = RestoreWork(sessionID: id, messageID: second.id, client: mac.client!)
         await restore.look()
         await restore.goBack()
-        let loaded = await chat.refreshChanges()
-        XCTAssertTrue(loaded)
+        // A socket change can supersede the first fetch while it is in flight.
+        try await until("phone reads restored files") {
+            guard await chat.refreshChanges() else { return false }
+            return chat.changes?.added == 0
+        }
         XCTAssertEqual(chat.changes?.added, 0)
         await restore.undo()
-        _ = await chat.refreshChanges()
+        try await until("phone reads the undone restore") {
+            guard await chat.refreshChanges() else { return false }
+            return chat.changes?.added == 1
+        }
         XCTAssertEqual(chat.changes?.added, 1)
         _ = await conversation.socket.branch(.init(messageID: second.id, lastID: last.id, files: false))
         await chat.socket.refreshHistoryNow()

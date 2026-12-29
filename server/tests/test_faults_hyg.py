@@ -192,7 +192,7 @@ async def test_status_reports_lm_studio_setting_and_loaded_state() -> None:
     desk, out, _ = _desk(offline)
     assert await commands.status(desk) == commands.DONE
     text = out.getvalue()
-    assert "Models on this Mac run in LM Studio, which isn’t responding." in text
+    assert "Models on this computer run in LM Studio, which isn’t responding." in text
     assert "No model loaded." in text
 
     online = FakeMac(
@@ -213,7 +213,7 @@ async def test_status_reports_lm_studio_setting_and_loaded_state() -> None:
     desk2, out2, _ = _desk(online)
     assert await commands.status(desk2) == commands.DONE
     text2 = out2.getvalue()
-    assert "Models on this Mac run in LM Studio." in text2
+    assert "Models on this computer run in LM Studio." in text2
     assert "Qwen 3 loaded." in text2
 
 
@@ -228,7 +228,7 @@ async def test_status_handles_helper_without_model_settings_route() -> None:
     desk, out, _ = _desk(fake)
     assert await commands.status(desk) == commands.DONE
     text = out.getvalue()
-    assert "Models on this Mac run in LM Studio." in text
+    assert "Models on this computer run in LM Studio." in text
     assert "No model loaded." in text
 
 
@@ -251,7 +251,7 @@ async def test_status_checks_usable_engines_and_surfaces_settings_errors() -> No
     assert await commands.status(desk) == commands.DONE
     text = out.getvalue()
     assert "Hypergravity" not in text
-    assert "Models on this Mac run in LM Studio, which isn’t responding." in text
+    assert "Models on this computer run in LM Studio, which isn’t responding." in text
     assert "No model loaded." in text
 
     timed_out = FakeMac(
@@ -313,7 +313,7 @@ async def test_status_reads_run_with_over_real_local_models_routes(tmp_path: Pat
             desk2, out2, _ = _desk(helper)
             assert await commands.status(desk2) == commands.DONE
             offline_text = out2.getvalue()
-            assert "Models on this Mac run in LM Studio, which isn’t responding." in offline_text
+            assert "Models on this computer run in LM Studio, which isn’t responding." in offline_text
             assert "No model loaded." in offline_text
 
             lms_state = tmp_path / "lms.json"
@@ -323,7 +323,7 @@ async def test_status_reads_run_with_over_real_local_models_routes(tmp_path: Pat
                 desk3, out3, _ = _desk(helper)
                 assert await commands.status(desk3) == commands.DONE
                 online_text = out3.getvalue()
-                assert "Models on this Mac run in LM Studio." in online_text
+                assert "Models on this computer run in LM Studio." in online_text
                 assert "No model loaded." in online_text
 
 

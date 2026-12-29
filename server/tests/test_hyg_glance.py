@@ -532,7 +532,7 @@ def test_hyg_link_generation_open_and_security_checks(home: Home, tmp_path: Path
         cwd=folder, text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
     )
     assert fail_open.returncode == 1 and fail_open.stdout == ""
-    assert "isn’t installed on this Mac" in fail_open.stderr
+    assert "isn’t installed on this computer" in fail_open.stderr
 
     # Invalid flags, paths, lines, messages, and symlink escapes exit 1.
     empty_folder = home.folder("no-sessions")

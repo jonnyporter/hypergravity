@@ -38,12 +38,22 @@ struct LearnedTasks: Decodable, Sendable {
 struct ComputerFront: Encodable {
     let app: String?
     let live: Bool
-    enum CodingKeys: String, CodingKey { case app, live }
+    let strict: Bool?
+    enum CodingKeys: String, CodingKey { case app, live, strict }
+
+    init(app: String?, live: Bool, strict: Bool? = nil) {
+        self.app = app
+        self.live = live
+        self.strict = strict
+    }
 
     func encode(to encoder: Encoder) throws {
         var body = encoder.container(keyedBy: CodingKeys.self)
         try body.encode(app, forKey: .app)
-        if app != nil && live { try body.encode(true, forKey: .live) }
+        if app != nil && live {
+            try body.encode(true, forKey: .live)
+            if let strict { try body.encode(strict, forKey: .strict) }
+        }
     }
 }
 
@@ -52,9 +62,18 @@ struct LiveStart: Encodable, Sendable {
     let session: CreateSessionRequest
     let content: String
     let liveTimes: LiveTimes
+    let strict: Bool?
+
+    init(ticket: UUID, session: CreateSessionRequest, content: String, liveTimes: LiveTimes, strict: Bool? = nil) {
+        self.ticket = ticket
+        self.session = session
+        self.content = content
+        self.liveTimes = liveTimes
+        self.strict = strict
+    }
 
     enum CodingKeys: String, CodingKey {
-        case ticket, session, content
+        case ticket, session, content, strict
         case liveTimes = "live_times"
     }
 }
@@ -86,9 +105,9 @@ extension APIClient {
     }
 
     @discardableResult
-    func takeOver(_ session: String, front: String?, live: Bool = false) async throws -> ComputerState {
+    func takeOver(_ session: String, front: String?, live: Bool = false, strict: Bool? = nil) async throws -> ComputerState {
         try await send(method: "POST", path: "/api/sessions/\(session)/computer/front",
-                       body: ComputerFront(app: front, live: live))
+                       body: ComputerFront(app: front, live: live, strict: strict))
     }
 
     func stopComputer() async throws -> ComputerActive {
@@ -143,6 +162,10 @@ extension APIClient {
 
     func setComputer(sessionID: String, isOn: Bool) async throws -> ComputerState {
         try await send(method: "PATCH", path: "/api/sessions/\(sessionID)/computer", body: ["is_on": isOn])
+    }
+
+    func setComputer(sessionID: String, strict: Bool) async throws -> ComputerState {
+        try await send(method: "PATCH", path: "/api/sessions/\(sessionID)/computer", body: ["strict": strict])
     }
 
     /// Allows an app before anybody asks. `until` is "session" or "project".
