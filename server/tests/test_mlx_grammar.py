@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import random
 import re
@@ -191,7 +192,7 @@ def test_frames() -> None:
            "<|start|>assistant to=functions.done<|message|><|call|>")
 
 
-_MODELS = Path(__file__).resolve().parents[3] / "tokenizers"
+_MODELS = Path(os.environ.get("HYPERGRAVITY_TEST_TOKENIZERS", Path(__file__).resolve().parents[3] / "tokenizers"))
 _FAMILIES = {"muse": "muse_glimmer", "qwen": "qwen3_5", "gemma": "gemma4", "glm": "flint", "inkling": "inkling2"}
 _EXAMPLES = {
     "list_dir": {"path": "src"},
@@ -203,9 +204,28 @@ _EXAMPLES = {
     "update_plan": {"steps": [{"title": "Read code", "status": "done"}, {"title": "Test", "status": "pending"}]},
     "update_focus": {"focus": "Reading code"},
     "ask_user": {"question": "Continue?", "options": ["Yes", "No"], "allow_custom": True},
+    "ask_for_key": {"name": "EXAMPLE_TOKEN", "why": "Read the test calendar"},
     "edit_file": {"path": "src/main.py", "old_text": "n = 1", "new_text": "n = 2"},
     "write_file": {"path": "src/main.py", "content": 'print("Über 🍎")\n'},
     "run_command": {"command": "ls -la", "timeout_seconds": 10},
+    "web_search": {"query": "paper sizes"},
+    "web_fetch": {"url": "https://example.org/"},
+    "describe_tool": {"query": "list events"},
+    "call_tool": {"server": "calendar", "tool": "events", "arguments": {"day": "Monday"}},
+    "use_skill": {"name": "notes"},
+    "browser_look": {},
+    "browser_console": {},
+    "browser_network": {},
+    "browser_click": {"target": "Search"},
+    "browser_type": {"target": "Search", "text": "sizes", "submit": True},
+    "browser_screenshot": {},
+    "simulator_look": {},
+    "simulator_tap": {"x": 40, "y": 80},
+    "simulator_type": {"text": "sizes"},
+    "simulator_screenshot": {},
+    "read_document": {"path": "notes.docx"},
+    "write_document": {"path": "notes.docx", "kind": "docx", "spec": {"title": "Notes"}},
+    "suggest_rule": {"sentence": "Run unit tests after edits."},
 }
 
 
@@ -256,6 +276,10 @@ def _render(template: Any, style: str, name: str, args: dict) -> str:
     return answer[answer.index(start.get(style, "<tool_call>")):]
 
 
+def test_schema_examples_cover_current_tools() -> None:
+    assert set(_EXAMPLES) == {t["function"]["name"] for t in TOOL_DEFINITIONS}
+
+
 @pytest.mark.parametrize("style", _FAMILIES)
 def test_templates(style: str) -> None:
     folder = _MODELS / _FAMILIES[style]
@@ -263,7 +287,6 @@ def test_templates(style: str) -> None:
         pytest.skip("No local tokenizer")
     words = ModelWords(folder)
     template = _template(folder, style)
-    assert set(_EXAMPLES) == {t["function"]["name"] for t in TOOL_DEFINITIONS}
     for name, args in _EXAMPLES.items():
         answer = _render(template, style, name, args)
         assert _calls(style, TOOL_DEFINITIONS, answer) == [(name, args)]

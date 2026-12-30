@@ -10,7 +10,7 @@ _GROUP = 64
 def best(x: mx.array, count: int) -> tuple[mx.array, mx.array]:
     """The best words of each row, in order. Of equal ones the first come first."""
     rows, words = x.shape
-    if x.dtype != mx.bfloat16 or words < count * _GROUP or count > 64 or mx.default_device() != mx.gpu:
+    if x.dtype not in (mx.bfloat16, mx.float16) or words < count * _GROUP or count > 64 or mx.default_device() != mx.gpu:
         ids = mx.argsort(-x.astype(mx.float32), axis=-1)[:, :count]
         return ids, mx.take_along_axis(x, ids, axis=-1)
     # Keep whole groups. Each discarded group loses to at least one word in

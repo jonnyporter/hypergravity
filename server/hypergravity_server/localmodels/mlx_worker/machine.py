@@ -200,7 +200,10 @@ class Machine:
             self._quick.last_only = last_only
         elif self._pair_model:
             self._pair_model.last_only = last_only
-        return self.words(tokens, cache=state.caches, **given).logits
+        logits = self.words(tokens, cache=state.caches, **given).logits
+        # Some models accept logits_to_keep but still return every prompt row.
+        # Verification needs all rows. Only a prompt read needs the final one.
+        return logits[:, -1:] if last_only and logits.shape[1] != 1 else logits
 
 
 def _load(folder: Path, progress: Callable[[float], None]) -> Any:

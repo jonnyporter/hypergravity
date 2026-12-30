@@ -1,5 +1,9 @@
 # Bench: engines for MLX models side by side
 
+For nanoattention on Apple silicon, see [the Perigee comparison](../docs/plan/perigee-nanoattention.md).
+It covers checking the Glimmer weight conversion, feeding both engines the same token IDs, and comparing
+prompt time, generation speed and answers separately.
+
 The same tests for LM Studio and for our own engine, with the same model files, the same messages and tools, and temperature 0. All texts are public: they come from Python's own standard library, so everybody who has the same Python measures the same thing. `texts.py` says which one it was.
 
 ## How to run it
