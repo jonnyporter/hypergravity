@@ -99,6 +99,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS session_context (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    first_kept TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS packing_progress (
     id INTEGER PRIMARY KEY CHECK(id=1),
     last_row INTEGER NOT NULL
@@ -729,6 +734,7 @@ RUNNING = "running"
 # A session with what the lists show about it, all in one question to the database.
 _SESSIONS = """
 SELECT sessions.*,
+    (SELECT first_kept FROM session_context WHERE session_id = sessions.id) AS context_cut,
     (SELECT COUNT(*) FROM messages WHERE session_id = sessions.id) AS message_count,
     EXISTS (
         SELECT 1 FROM approvals WHERE session_id = sessions.id AND status = 'pending'
@@ -1701,6 +1707,7 @@ class Database:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             message_count=row["message_count"],
+            context_cut=row["context_cut"],
             has_pending_approval=bool(row["has_approval"]),
             has_pending_question=bool(row["has_question"]),
             last_run=Database._row_to_last_run(row),
@@ -2001,6 +2008,33 @@ class Database:
             conn.row_factory = aiosqlite.Row
             await self._configure_conn(conn)
             return await self._find_session(conn, session_id, include_deleted=include_deleted)
+
+    async def set_context_cut(self, session: SessionSummary, last_id: str, cut: str | None) -> bool:
+        """Keep a pointer only. Recheck both the transcript and previous choice in the write transaction."""
+        async def _op() -> bool:
+            async with self._connect() as conn:
+                conn.row_factory = aiosqlite.Row
+                await self._configure_conn(conn)
+                await conn.execute("BEGIN IMMEDIATE")
+                current = await self._find_session(conn, session.id)
+                if (current is None or current.context_cut != session.context_cut or current.archived_at
+                        or current.model_id != session.model_id or current.agent_id != session.agent_id
+                        or current.message_count != session.message_count):
+                    return False
+                async with conn.execute(
+                    "SELECT id FROM messages WHERE session_id = ? ORDER BY seq DESC LIMIT 1", (session.id,)
+                ) as cursor:
+                    tail = await cursor.fetchone()
+                if not tail or tail[0] != last_id:
+                    return False
+                await conn.execute("DELETE FROM session_context WHERE session_id = ?", (session.id,))
+                if cut is not None:
+                    await conn.execute("INSERT INTO session_context(session_id, first_kept) VALUES (?, ?)",
+                                       (session.id, cut))
+                await conn.commit()
+                return True
+
+        return await self._run_write(_op)
 
     async def get_agent_ref(self, session_id: str, agent_id: str) -> tuple[str | None, str | None]:
         """What another agent calls this conversation, and the last message it knows of."""
@@ -3514,12 +3548,12 @@ class Database:
                 row = await cur.fetchone()
                 return row[0] if row else ""
 
-    async def said_by_person(self, session_id: str, most: int = 50) -> list[str]:
+    async def said_by_person(self, session_id: str, most: int = 50, *, steering: bool = False) -> list[str]:
         """Their last messages here, without those that the app wrote for them."""
         async with self._connect() as conn, conn.execute(
-            "SELECT content FROM messages WHERE session_id = ? AND role = 'user' AND asked_json IS NULL "
-            "ORDER BY seq DESC, rowid DESC LIMIT ?",
-            (session_id, most),
+            "SELECT content FROM messages WHERE session_id = ? AND (role = 'user' OR (? AND role = 'steer')) "
+            "AND asked_json IS NULL ORDER BY seq DESC, rowid DESC LIMIT ?",
+            (session_id, steering, most),
         ) as cur:
             return [str(row[0] or "") for row in await cur.fetchall()]
 

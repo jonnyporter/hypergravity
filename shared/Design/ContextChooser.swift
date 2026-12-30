@@ -1511,3 +1511,178 @@ private struct MacLengthField: NSViewRepresentable {
     }
 }
 #endif
+
+// MARK: - Context in one session
+
+struct ConversationMeter: View {
+    let client: APIClient
+    let session: SessionSummary
+    let working: Bool
+    let messages: Int
+    var mayChange = true
+    @Environment(\.scenePhase) private var phase
+    @State private var value: SessionContext?
+    @State private var open = false
+    @State private var pending = false
+    @State private var failed = false
+    @State private var generation = 0
+
+    private var refreshID: String {
+        "\(session.id) \(session.modelID) \(session.contextLength) \(phase == .active) \(working) \(working ? 0 : messages) \(open)"
+    }
+
+    var body: some View {
+        ZStack {
+            if let value {
+                Button { open.toggle() } label: {
+                    ContextGauge(value: value)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Copy.ContextUse.hint(value.percent))
+                .accessibilityValue(Copy.ContextUse.used(value.used, value.limit))
+                #if os(macOS)
+                .help(Copy.ContextUse.title + "\n" + Copy.ContextUse.used(value.used, value.limit))
+                #endif
+                .popover(isPresented: $open) {
+                    #if os(macOS)
+                    details(value).frame(width: 340).fixedSize(horizontal: false, vertical: true)
+                    #else
+                    ScrollView { details(value) }
+                        .presentationDetents([.medium, .large])
+                        .presentationDragIndicator(.visible)
+                    #endif
+                }
+            }
+        }
+        .task(id: refreshID) {
+            guard phase == .active else { return }
+            repeat {
+                await refresh()
+                if !working && !open { return }
+                do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            } while !Task.isCancelled
+        }
+    }
+
+    private func details(_ reading: SessionContext) -> some View {
+        ContextPanel(value: reading, busy: working || reading.busy, mayChange: mayChange,
+                     pending: pending, failed: failed) { action in
+            guard !pending, !working, mayChange else { return }
+            pending = true
+            generation += 1
+            failed = false
+            Task {
+                defer { pending = false }
+                do {
+                    value = try await client.changeContext(id: session.id, action: action, revision: reading.revision)
+                } catch {
+                    failed = true
+                    pending = false
+                    await refresh()
+                }
+            }
+        }
+    }
+
+    private func refresh() async {
+        guard !pending else { return }
+        generation += 1
+        let request = generation
+        do {
+            let next = try await client.sessionContext(id: session.id)
+            if request == generation, !Task.isCancelled { value = next }
+        } catch {
+            if request == generation, !Task.isCancelled, !open { value = nil }
+        }
+    }
+}
+
+struct ContextGauge: View {
+    let value: SessionContext
+    var body: some View {
+        #if os(macOS)
+        HStack(spacing: 5) {
+            ring.frame(width: 15, height: 15)
+            Text(verbatim: value.percent).type(Sized.note).monospacedDigit().foregroundStyle(HG.muted)
+        }
+        .frame(width: 60, height: 30).contentShape(Rectangle())
+        #else
+        ZStack {
+            ring.frame(width: 34, height: 34)
+            Text(verbatim: value.percent).font(.system(size: 10, weight: .medium)).monospacedDigit()
+                .minimumScaleFactor(0.75).frame(width: 28).foregroundStyle(HG.ink)
+        }
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+        #endif
+    }
+
+    private var ring: some View {
+        ZStack {
+            Circle().stroke(HG.muted.opacity(0.25), lineWidth: 2.5)
+            Circle().trim(from: 0, to: value.fraction)
+                .stroke(value.fraction >= 0.95 ? HG.bad : HG.accentText, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+    }
+}
+
+struct ContextPanel: View {
+    let value: SessionContext
+    var busy = false
+    var mayChange = true
+    var pending = false
+    var failed = false
+    let change: (SessionContext.Action) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(Copy.ContextUse.title).type(Sized.strong)
+                Spacer()
+                Text(verbatim: value.percent).monospacedDigit().type(Sized.strong)
+                    .foregroundStyle(value.fraction >= 0.95 ? HG.bad : HG.accentText)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                ProgressView(value: value.fraction).progressViewStyle(.linear).tint(HG.accent)
+                Text(Copy.ContextUse.used(value.used, value.limit)).type(Sized.row).monospacedDigit()
+                Text(Copy.ContextUse.left(value.remaining) + " · " + (value.estimated ? Copy.ContextUse.estimated : Copy.ContextUse.reported))
+                    .type(Sized.note).foregroundStyle(HG.muted)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                if value.compacted { Text(Copy.ContextUse.done).type(Sized.strong) }
+                Text(Copy.ContextUse.automatic)
+                if value.canCompact || value.compacted { Text(Copy.ContextUse.purpose) }
+                if busy {
+                    Text(Copy.ContextUse.busy)
+                } else if let predicted = value.compactEstimate {
+                    Text(Copy.ContextUse.preview(predicted)).foregroundStyle(HG.accentText)
+                } else if !value.compacted {
+                    Text(Copy.ContextUse.short)
+                }
+                if failed { Text(Copy.ContextUse.failed).foregroundStyle(HG.bad) }
+            }
+            .type(Sized.note).foregroundStyle(HG.muted).fixedSize(horizontal: false, vertical: true)
+            if mayChange {
+                VStack(spacing: 8) {
+                    if value.canCompact || !value.compacted {
+                        Button { change(.compact) } label: {
+                            Text(Copy.ContextUse.compact).type(Sized.strong).foregroundStyle(HG.onAccent)
+                                .frame(maxWidth: .infinity, minHeight: Sized.rowHeight)
+                                .background(Capsule().fill(HG.accent)).contentShape(Capsule())
+                        }
+                        .disabled(!value.canCompact)
+                        .opacity(value.canCompact && !busy ? 1 : 0.45)
+                    }
+                    if value.compacted {
+                        Button(Copy.ContextUse.restore) { change(.restore) }
+                            .type(Sized.strong).foregroundStyle(HG.accentText)
+                            .frame(maxWidth: .infinity, minHeight: Sized.rowHeight)
+                    }
+                }
+                .buttonStyle(.plain).disabled(busy || pending)
+            }
+        }
+        .padding(20).foregroundStyle(HG.ink)
+    }
+}

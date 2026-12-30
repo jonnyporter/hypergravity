@@ -684,6 +684,14 @@ pub enum ApiCall {
     GetSession {
         id: String,
     },
+    GetSessionContext {
+        id: String,
+    },
+    ChangeSessionContext {
+        id: String,
+        action: String,
+        revision: String,
+    },
     UpdateSession {
         id: String,
         patch: serde_json::Value,
@@ -3254,6 +3262,22 @@ fn resolve_api_call(call: ApiCall) -> Result<ResolvedCall, String> {
                 None,
             ))
         }
+        ApiCall::GetSessionContext { id } => {
+            let safe = validate_identifier(&id, "session id")?;
+            Ok(ResolvedCall::auth(
+                Method::GET,
+                format!("/api/sessions/{safe}/context"),
+                None,
+            ))
+        }
+        ApiCall::ChangeSessionContext { id, action, revision } => {
+            let safe = validate_identifier(&id, "session id")?;
+            Ok(ResolvedCall::auth(
+                Method::POST,
+                format!("/api/sessions/{safe}/context"),
+                Some(serde_json::json!({ "action": action, "revision": revision })),
+            ))
+        }
         ApiCall::UpdateSession { id, patch } => {
             let safe = validate_identifier(&id, "session id")?;
             Ok(ResolvedCall::auth(
@@ -4886,9 +4910,9 @@ fn resolve_api_call(call: ApiCall) -> Result<ResolvedCall, String> {
 }
 
 /// None of them needs quotes.
-const HELPER_ARGUMENTS: [&str; 14] = [
+const HELPER_ARGUMENTS: [&str; 15] = [
     "-I", "-B", "-u", "-X", "utf8", "-m", "hypergravity_server.cli", "--host", "127.0.0.1", "--port", "0", "--no-qr",
-    "--no-lms-autostart", "--app-owned",
+    "--no-lms-autostart", "--app-owned", "--paired-lan",
 ];
 
 fn generate_ephemeral_secrets() -> (Zeroizing<String>, Zeroizing<String>, String) {

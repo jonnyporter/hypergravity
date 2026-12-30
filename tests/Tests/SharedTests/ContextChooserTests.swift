@@ -8,6 +8,21 @@ import Testing
 @testable import Shared
 
 @Suite struct ContextChooserTests {
+    @Test func contextReadingsUseWindowInsteadOfLifetimeTotals() throws {
+        let sample = #"{"used":94228,"limit":262144,"estimated":false,"can_compact":true,"compacted":false,"busy":false,"revision":"a","compact_estimate":18000}"#
+        let reading = try JSONDecoder().decode(SessionContext.self, from: Data(sample.utf8))
+        #expect(reading.percent == "36%")
+        #expect(reading.remaining == 167916)
+        #expect(reading.compactEstimate == 18000)
+        #expect(!reading.estimated && reading.canCompact && !reading.busy)
+        for (count, expected) in [(0, "0%"), (1, "<1%"), (9999, "99%"), (10_001, "100%")] {
+            let value = SessionContext(used: count, limit: 10_000, estimated: true, compacted: false,
+                                       canCompact: false, busy: false, revision: "b", compactEstimate: nil)
+            #expect(value.percent == expected)
+            #expect(value.remaining >= 0)
+        }
+    }
+
     /// Made for 1M tokens, on a Mac that fits 745K, with 128K automatic.
     private let capped = ContextScale(
         most: 1_048_576,

@@ -156,6 +156,10 @@ def main(argv: list[str] | None = None) -> int:
         help="Port to listen on (overrides settings and HYPERGRAVITY_PORT).",
     )
     parser.add_argument(
+        "--paired-lan", action="store_true",
+        help="Use a private LAN address for paired devices while the desktop API stays on loopback.",
+    )
+    parser.add_argument(
         "--no-qr",
         action="store_true",
         help="Skip showing the pairing QR code on startup.",
@@ -421,6 +425,7 @@ def _serve(
     app_secret = bootstrap.app_secret if bootstrap is not None else _app_secret(args.app_owned)
     app = create_app(
         config=cfg, network=network, callers=callers,
+        paired_lan=getattr(args, "paired_lan", False) and args.app_owned,
         warm_routes=args.app_owned, mac_app_secret=app_secret,
         app_key=bootstrap.bearer if bootstrap is not None else None, update_committed=committed,
     )

@@ -1541,6 +1541,37 @@ struct ModelProgressLine: View {
 }
 
 /// One line about what the loaded model does now, or why the previous one went out of memory.
+/// The status line stays useful after unloading, but only a loaded model has an action.
+struct CurrentModelLine: View {
+    let line: ModelNowLine
+    let inUse: Bool
+    let enabled: Bool
+    let unload: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ModelNowText(line: line)
+            if line.isLoaded {
+                Button(action: unload) {
+                    Text(Copy.Models.unload)
+                        .type(Sized.strong)
+                        .foregroundStyle(inUse || !enabled ? HG.dim : HG.accentText)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: Sized.rowHeight)
+                        .background(Capsule().fill(HG.accentSoft))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(inUse || !enabled)
+                .accessibilityHint(inUse ? Copy.ContextUse.inUse : "")
+                #if os(macOS)
+                .help(inUse ? Copy.ContextUse.inUse : Copy.Models.unload)
+                #endif
+            }
+        }
+    }
+}
+
 struct ModelNowText: View {
     let line: ModelNowLine
 

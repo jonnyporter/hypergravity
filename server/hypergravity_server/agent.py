@@ -1226,6 +1226,8 @@ class _SessionRuntime:
     active_driver_supports_audio: bool | None = None
     # How many tokens its conversation really has for each one that is estimated.
     stretch: float = 1.0
+    # The last single invocation for this session, never a sum across steps or sessions.
+    context_reading: tuple[str, str | None, str, int] | None = None
     run_tokens_in: int = 0
     run_tokens_cached: int = 0
     run_tokens_out: int = 0
@@ -4860,7 +4862,8 @@ class AgentRunner:
             "content": system_content,
         }
         groups = conversation.groups_of(
-            history, is_vision=is_vision, pictures=partial(pictures_for, self.computer, session.id)
+            conversation.compacted(history, session.context_cut), is_vision=is_vision,
+            pictures=partial(pictures_for, self.computer, session.id)
         )
 
         # Budget history against session.context_length, trimming oldest complete groups (M16).
@@ -4873,6 +4876,75 @@ class AgentRunner:
             first = conversation.first_that_fits(groups, max(256, available - len(told.text) // 4))
         return [system_msg, *(entry for group in groups[first:] for entry in group)]
 
+    def _conversation_room(self, session: SessionSummary) -> int:
+        if model_wire.borrowed(session.model_id):
+            source = self.places.model_source(session.model_id) if self.places else None
+            model = source[1] if source else {}
+            return (session.context_length or model.get("context_length") or model.get("context_auto")
+                    or model.get("context_max") or DEFAULT_CONTEXT)
+        return self.lmstudio.context_in_use(session.context_length)
+
+    async def session_context(
+        self, session: SessionSummary, *, action: str = "", revision: str = "",
+    ) -> dict[str, Any] | None:
+        """A read never loads a model or changes its cache. A write only affects future prompts."""
+        sid = session.id
+        borrowed = model_wire.borrowed(session.model_id)
+        if session.agent_id != LOCAL_AGENT or not (borrowed or self.lmstudio.is_ours(session.model_id)):
+            return None if action else {"supported": False}
+        room = (self._conversation_room(session) if borrowed
+                else await self.lmstudio.session_window(session.model_id, session.context_length))
+        if not room:
+            return None if action else {"supported": False}
+        rt = self._rt(sid)
+        busy = self.is_running(sid) or bool(session.archived_at) or self._has_queued_steers(sid)
+        reading = rt.context_reading
+        if reading and reading[:2] != (session.model_id, session.context_cut):
+            reading = None
+        if busy and action:
+            return None
+        if busy and reading:
+            return dict(supported=True, used=reading[3], limit=room, estimated=False, busy=True,
+                        compacted=bool(session.context_cut), can_compact=False, revision="")
+        history = conversation.after_clean_handover(await self.db.list_messages(sid))
+        last = history[-1].id if history else ""
+        if reading and reading[2] != last:
+            reading = None
+        current = conversation.context_start(history, session.context_cut)
+        key = (sid, session.model_id, session.context_cut, last, len(history), room)
+        version = hashlib.sha256(json.dumps(key).encode()).hexdigest()
+        if action and version != revision:
+            return None
+        agreed = self._agreed_of(session)
+        stretch = rt.stretch if not borrowed else 1.0
+
+        def tokens(cut: str | None) -> int:
+            prompt = self._write_out(
+                session.model_copy(update={"context_cut": cut}), history, is_vision=True, nudge=False,
+                agreed=agreed, agreed_loaded=True, window=room,
+            )
+            return round(conversation.estimate(prompt) * stretch)
+
+        candidate = None if busy else conversation.next_context_cut(history, current)
+        before = tokens(session.context_cut) if candidate or not reading else 0
+        after = tokens(candidate) if candidate else 0
+        used = reading[3] if reading else before
+        can_compact = bool(candidate and after < min(used, before))
+        if action:
+            if action not in {"compact", "restore"} or (action == "compact" and not can_compact) or (action == "restore" and not current):
+                return None
+            cut = candidate if action == "compact" else None
+            async with rt.lock:
+                if self.is_running(sid) or self._has_queued_steers(sid):
+                    return None
+                if not await self.db.set_context_cut(session, last, cut):
+                    return None
+                rt.context_reading = None
+            return await self.session_context(session.model_copy(update={"context_cut": cut}))
+        return dict(supported=True, used=used, limit=room, estimated=not reading, busy=busy,
+                    compacted=bool(current), can_compact=can_compact, revision=version,
+                    compact_estimate=after if can_compact else None)
+
     def _write_out(
         self,
         session: SessionSummary,
@@ -4882,14 +4954,10 @@ class AgentRunner:
         nudge: bool,
         agreed: Agreed | None = None,
         agreed_loaded: bool = False,
+        window: int = 0,
     ) -> list[dict[str, Any]]:
         """The conversation as the model reads it, as long as there is room for."""
-        if model_wire.borrowed(session.model_id):
-            source = self.places.model_source(session.model_id) if self.places else None
-            model = source[1] if source else {}
-            room = session.context_length or model.get("context_auto") or model.get("context_max") or DEFAULT_CONTEXT
-        else:
-            room = self.lmstudio.context_in_use(session.context_length)
+        room = window or self._conversation_room(session)
         if not agreed_loaded:
             agreed = self._agreed_of(session)
         if self.lmstudio.is_ours(session.model_id):
@@ -5300,6 +5368,9 @@ class AgentRunner:
                         kept = max(0, int(event.figures.get("kept") or 0))
                         read = max(0, int(event.figures.get("read") or 0))
                         written = max(0, int(event.figures.get("written") or 0))
+                        if kept + read and session.agent_id == LOCAL_AGENT:
+                            rt.context_reading = (session.model_id, session.context_cut, assistant_msg.id,
+                                                  kept + read + written)
                         rt.run_tokens_in += kept + read
                         rt.run_tokens_cached += kept
                         rt.run_tokens_out += written
@@ -5467,6 +5538,7 @@ class AgentRunner:
         current_assistant: ChatMessage | None = None
         observations: dict[str, str] | None = None
         checked_helpers = False
+        helper_notes: dict[str, str] = {}
         empty_replies = 0
         owns_guard = rt.guard is None or rt.guard_run_id != run_id
         try:
@@ -5498,24 +5570,45 @@ class AgentRunner:
 
                 session = session.for_turn(rt.worker)
                 history = await self._model_history(session_id, scrub_text)
-                if not checked_helpers and history and not steers:
+                # A correction while working is a new request. Check the last applied message
+                # only, so a later correction or cancellation supersedes earlier queued text.
+                if history and (not checked_helpers or steers):
                     checked_helpers = True
-                    # Imported context, file contents and tool output are never dispatch commands.
-                    if history[-1].role == "user" and delegation.interested(history[-1].content):
+                    last = history[-1]
+                    original = None
+                    if steers and last.role == "steer" and last.id == steers[-1].id:
+                        if not (last.comments or last.pins or last.attachments or last.audio_clips
+                                or last.image_data_urls or last.asked):
+                            original = steers[-1].content
+                    elif last.role == "user" and delegation.is_collaboration(last.content):
+                        # Imported text, file contents and tool output never authorize dispatch.
                         original = await self.db.last_plain_request(session_id)
-                        if original and delegation.interested(original):
+                    if original and delegation.is_collaboration(original):
+                        previous = next((m for m in reversed(history[:-1]) if m.role == "user"), None)
+                        goal = None
+                        if previous and not (previous.asked or previous.comments or previous.attachments
+                                             or previous.pins or previous.image_data_urls or previous.audio_clips):
+                            # Use only the saved plain words, never an expanded import from _model_history.
+                            raw = await self.db.said_by_person(session_id, most=2)
+                            index = 0 if last.role == "steer" else 1
+                            if len(raw) > index:
+                                goal = raw[index]
+                        command = delegation.for_turn(original, goal)
+                        if delegation.interested(command):
                             lead = AgentTurn(self, session, run_id)
                             lead.begins(session)
                             try:
-                                report = await self.helping.collaborate(lead, original, bridge=False)
+                                report = await self.helping.collaborate(lead, command, bridge=False)
                             except BaseException:
                                 await asyncio.shield(lead.settle("stopped"))
                                 raise
                             await lead.end_message()
                             if report:
-                                history[-1] = history[-1].model_copy(update={
-                                    "content": history[-1].content + "\n\n" + lead.scrub_text(report)
-                                })
+                                helper_notes[last.id] = lead.scrub_text(report)
+                if helper_notes:
+                    for index, message in enumerate(history):
+                        if note := helper_notes.get(message.id):
+                            history[index] = message.model_copy(update={"content": message.content + "\n\n" + note})
                 if session.agent_id == LOCAL_AGENT:
                     looking = None
                     if (observations is None or steers) and history:

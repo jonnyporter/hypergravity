@@ -15,6 +15,8 @@ DELETE slingshot/{}
 
 # Start a separate conversation without running it or changing files.
 POST sessions/{}/fork
+# Reversible prompt view. Hosted actions are local-only and use the paired computer's existing session checks.
+POST sessions/{}/context places/{}/sessions
 
 # Keep the folder of work without a project as one. Nothing moves and no file changes.
 POST sessions/{}/project

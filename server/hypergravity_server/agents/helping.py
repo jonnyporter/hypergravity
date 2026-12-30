@@ -264,7 +264,10 @@ class Helping:
             return intro + (
                 "\nUse Hypergravity's ask_agent and wait_for_agent tools for explicitly requested helpers. "
                 "If no provider was chosen, offer the available choices before using another plan." if bridge else
-                "\nThe person can begin a request with @model:provider followed by a task."
+                "\nYou are the local lead. Hypergravity routes explicit requests to its agent catalog. "
+                "Do not search apps, MCP tools or API keys for these providers. No helper has started. "
+                "Offer the available choices and ask for a specific task, for example 'Ask Gemini Helium to review the code' "
+                "only if that model is listed."
             )
         targets = [delegation.resolve(name, infos) for name in request.names]
         if not any(targets) and not delegation.is_collaboration(text):
@@ -404,7 +407,9 @@ class Helping:
             await runner.agents.knows(known)
         infos = [info for info in runner.agents.infos() if info.state != "missing"]
         agent = _find(called, infos, session)
-        said = await runner.db.said_by_person(session.id)
+        said = await runner.db.said_by_person(session.id, steering=session.agent_id == LOCAL_AGENT)
+        if said and session.agent_id == LOCAL_AGENT:
+            said[0] = delegation.for_turn(said[0], said[1] if len(said) > 1 else None)
         if session.helper_of or agent is None or not self.definitions(session) or (said and delegation.declined(said[0])):
             raise _No(_NOBODY_NAMED)
         # A direct request narrows the ordinary tool's authority as well. A provider

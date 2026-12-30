@@ -111,6 +111,8 @@ _EXPECTED_SCOPES: dict[str, str] = {
     "GET /api/sessions": "look",
     "POST /api/sessions": "all",
     "GET /api/sessions/{session_id}": "look",
+    "GET /api/sessions/{session_id}/context": "look",
+    "POST /api/sessions/{session_id}/context": "all",
     "PATCH /api/sessions/{session_id}": "all",
     "PATCH /api/sessions/{session_id}/steers/{steer_id}": "all",
     "DELETE /api/sessions/{session_id}": "all",
@@ -288,6 +290,8 @@ _EXPECTED_SCOPES: dict[str, str] = {
     # places/api.py
     "GET /api/places": "look",
     "GET /api/places/{place_id}": "look",
+    "GET /api/places/{place_id}/sessions": "mac_only",
+    "POST /api/places/{place_id}/sessions": "mac_only",
     "POST /api/places/ssh": "mac_only",
     "POST /api/places/{place_id}/install": "mac_only",
     "DELETE /api/places/{place_id}/helper": "mac_only",

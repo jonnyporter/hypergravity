@@ -551,6 +551,19 @@ class LocalModels(LMStudioClient):
             return loaded.engine.context_length >= fit.USEFUL
         return loaded.engine.context_length >= min(wished, entry.found.context or wished)
 
+    async def session_window(self, model_id: str, wished: int) -> int:
+        """A different session may have loaded a model with a very different limit."""
+        loaded = self._loaded
+        if loaded and loaded.entry.id == model_id and loaded.engine.alive:
+            return self.context_in_use(wished)
+        entry = self.library.get(model_id)
+        if not entry:
+            return 0
+        try:
+            return _length_for(entry, wished, await self._room(), preferred=self.default_context_length)
+        except EngineError:
+            return 0
+
     def context_in_use(self, wished: int) -> int:
         there = self._loaded.engine.context_length if self._loaded else 0
         return min(there, wished) if there and wished else there or super().context_in_use(wished)

@@ -4,7 +4,7 @@ import { gigabytes } from "../composer/lengths";
 import { Pill } from "../mac";
 import { computeMemoryShare, isMostlyOnDisk, type MemoryShare } from "../MemoryRing";
 import { HoleOfThisPc } from "../ThisPcSummary";
-import { cancelLoading, store, useLoading } from "./models/store";
+import { cancelLoading, run, store, useLoading } from "./models/store";
 import { memoryNote, nowLine, percent } from "./models/words";
 import type { Hardware, Status } from "./models/wire";
 
@@ -56,6 +56,8 @@ export function Hero() {
   const catalog = useApp((state) => state.models);
   const loading = useLoading();
   const isCancelling = store.use((state) => state.isCancelling);
+  const loaded = status?.model?.state === "loaded" ? status.model : null;
+  const busy = store.use((state) => loaded != null && state.busy.has(loaded.model_id));
   const share = useMemo(() => computeMemoryShare(status as Parameters<typeof computeMemoryShare>[0], catalog?.models ?? []), [catalog, status]);
   const hardware = hardwareLine(status?.hardware);
   const memory = share && memoryLine(status, share);
@@ -91,6 +93,9 @@ export function Hero() {
             </div>
           )}
           <NowLine status={status} />
+          {loaded && (
+            <Pill disabled={busy || !!loaded.doing} onClick={() => void run({ do: "unload", id: loaded.model_id })}>Unload</Pill>
+          )}
         </>
       )}
     </section>

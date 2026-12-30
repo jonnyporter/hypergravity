@@ -339,3 +339,89 @@ async def test_incomplete_call_cannot_reach_the_approval_queue(tmp_path: Path) -
         assert not any(e["type"] == "approval_required" for e in events)
         assert len(model.requests) == 1
         assert not (tmp_path / "cut.txt").exists()
+
+@pytest.mark.parametrize("rights, relay", [("all", False), ("look", False), ("all", True)])
+async def test_session_on_the_host_is_explicit_and_lan_only(
+    tmp_path: Path, rights: str, relay: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+    from hypergravity_server import main
+
+    identity = main.identity
+    monkeypatch.setattr(main, "identity", lambda cfg: {**identity(cfg), "os": "windows", "hostname": "Tower"})
+    model = Thinking("From the host.", "Still here.")
+    async with paired(tmp_path, model, rights=rights, relay=relay) as (local, host, phone, peer):
+        path = f"/api/places/{peer}/sessions"
+        # A phone paired with the first computer cannot use it as a gateway into the second.
+        assert (await phone.get(path)).status == 403
+        transport = httpx.ASGITransport(app=local, client=("127.0.0.1", 50000))
+        async with httpx.AsyncClient(transport=transport, base_url="http://mac",
+                                     headers={"Authorization": f"Bearer {local.state.config.token}"}) as mac:
+            start = {"action": "start", "model": (await choose(phone, peer))["id"]}
+            if relay or rights != "all":
+                assert (await mac.post(path, json=start)).status_code in (403, 409)
+                assert not await host.state.db.list_sessions()
+                return
+            assert (await mac.get(path)).json()["sessions"] == []
+            assert (await mac.post(path, json={**start, "model": "unknown"})).status_code == 409
+            assert (await mac.post(path, json={**start, "auto_approve": True})).status_code == 422
+            created = await mac.post(path, json=start)
+            assert created.status_code == 200, created.text
+            sid = created.json()["id"]
+            send = {"action": "send", "id": sid, "model": start["model"]}
+            assert (await mac.post(path, json={**send, "id": "../other", "content": "no"})).status_code == 422
+            assert (await mac.post(path, json={**send, "model": "other", "content": "no"})).status_code == 409
+            for question in ("What is here?", "And now?"):
+                reply = await mac.post(path, json={**send, "content": question})
+                assert reply.status_code == 200, reply.text
+                await host.state.agent.wait_run_finished(sid)
+            assert not await local.state.db.list_sessions()
+            [thread] = await host.state.db.list_sessions()
+            usage = await host.state.agent.session_context(thread)
+            assert usage and usage["used"] == 33 and not usage["estimated"]
+            assert thread.model_id == MODEL and thread.agent_mode == "ask" and not thread.bypass
+            assert (await mac.get(path)).json()["sessions"][0]["id"] == sid
+            detail = (await mac.get(path, params={"session_id": sid})).json()
+            assert [m["content"] for m in detail["messages"]] == [
+                "What is here?", "From the host.", "And now?", "Still here.",
+            ]
+            assert "reasoning_content" not in str(detail)
+
+
+async def test_host_project_and_stop_do_not_run_on_caller(tmp_path: Path) -> None:
+    import httpx
+
+    folder = tmp_path / "host-folder"
+    folder.mkdir()
+    model = Pausing()
+    async with paired(tmp_path, model) as (local, host, phone, peer):
+        await host.state.db.create_session(title="Old work", workspace_path=str(folder),
+                                           agent_id="local", model_id=MODEL, agent_mode="agent")
+        transport = httpx.ASGITransport(app=local, client=("127.0.0.1", 50000))
+        async with httpx.AsyncClient(transport=transport, base_url="http://mac",
+                                     headers={"Authorization": f"Bearer {local.state.config.token}"}) as mac:
+            path = f"/api/places/{peer}/sessions"
+            catalog = (await mac.get(path)).json()
+            [project] = catalog["projects"]
+            assert Path(project).samefile(folder)
+            current = (await choose(phone, peer))["id"]
+            start = {"action": "start", "model": current}
+            assert (await mac.post(path, json={**start, "project": str(tmp_path)})).status_code == 409
+            made = await mac.post(path, json={**start, "project": project})
+            assert made.status_code == 200, made.text
+            sid = made.json()["id"]
+            thread = await host.state.db.get_session(sid)
+            assert Path(thread.workspace_path).samefile(folder)
+            assert thread.agent_mode == "agent" and not thread.auto_approve
+            ids = {"id": sid, "model": current}
+            send = {**ids, "action": "send", "content": "Look at the project."}
+            assert (await mac.post(path, json=send)).status_code == 200
+            await _until(lambda: model.count == 1)
+            assert (await mac.post(path, json=send)).status_code == 409
+            stopped = await mac.post(path, json={**ids, "action": "stop"})
+            assert stopped.status_code == 200, stopped.text
+            await asyncio.wait_for(model.cancelled.wait(), 3)
+            assert not await local.state.db.list_sessions()
+            assert (await mac.post(path, json=send)).status_code == 200
+            await host.state.agent.wait_run_finished(sid)
+            assert (await host.state.db.list_messages(sid))[-1].content == "New answer"

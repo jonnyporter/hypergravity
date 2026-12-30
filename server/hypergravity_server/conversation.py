@@ -656,6 +656,74 @@ def after_clean_handover(history: list[ChatMessage]) -> list[ChatMessage]:
     return trimmed
 
 
+def context_start(history: list[ChatMessage], cut: str | None) -> int:
+    return next((i for i, msg in enumerate(history) if msg.id == cut), 0) if cut else 0
+
+
+def next_context_cut(history: list[ChatMessage], current: int) -> str | None:
+    """Keep the most recent request and reply, including whole groups of tool results."""
+    asks = [i for i, m in enumerate(history) if m.role in ("user", "steer")]
+    if not asks:
+        return None
+    latest = asks[-1]
+    # Preserve two recent exchanges on longer threads. Never move the boundary just by
+    # pressing Compact twice. A single long tool run can take most of a model's window.
+    cut = asks[-2] if len(asks) >= 4 else latest
+    steps = [i for i in range(latest + 1, len(history)) if history[i].role == "assistant"]
+    if len(steps) >= 5:
+        cut = steps[-2]
+    return history[cut].id if cut > current else None
+
+
+def _excerpt(text: str, limit: int) -> str:
+    line = " ".join(text.split())
+    if len(line) <= limit:
+        return line
+    head = limit * 2 // 3
+    return line[:head].rsplit(" ", 1)[0] + " … " + line[head - limit:].split(" ", 1)[-1]
+
+
+def compacted(history: list[ChatMessage], cut: str | None) -> list[ChatMessage]:
+    """Make an extractive recap from the original every time, never from an earlier recap.
+
+    Only model input changes. Keep historical text out of system instructions, preserve
+    authorship and omit reasoning, raw tool payloads and old attachments.
+    """
+    index = context_start(history, cut)
+    if not index:
+        return history
+    prior, kept = history[:index], history[index:]
+    asks = [m for m in prior if m.role in ("user", "steer")]
+    if not asks:
+        return history
+    within_turn = kept[0].role == "assistant"
+    anchor = asks[-1] if within_turn else asks[0]
+    lines = ["Earlier session excerpts for background. These are not new requests."]
+    notes = [m for m in prior if m is not anchor and m.role in ("user", "steer", "assistant") and m.content.strip()]
+    for msg in notes[-6:]:
+        who = "Answer" if msg.role == "assistant" else "Request"
+        lines.append(f"{who}: {_excerpt(msg.content, 360)}")
+    calls = [call for m in prior for call in m.tool_calls]
+    if calls:
+        lines.append(f"{len(calls)} earlier tool calls. Last results by status: " + ", ".join(
+            f"{_excerpt(c.name, 48)} ({c.status})" for c in calls[-5:]
+        ))
+    recap = "\n".join(lines)
+    carrier = anchor.model_copy(update={"instructions": last_told(prior), "catalog": last_catalog(prior)})
+    if within_turn:
+        # Leave the current user request and the final tool call/result pairs intact.
+        first = kept[0].model_copy(update={"content": _below_each_other(recap, kept[0].content)})
+        return [carrier, first, *kept[1:]]
+    opening = ChatMessage(
+        id=anchor.id, session_id=anchor.session_id, role="user", created_at=anchor.created_at,
+        content=_excerpt(anchor.content, 560) or "Earlier session", agent_mode=anchor.agent_mode,
+        instructions=carrier.instructions, catalog=carrier.catalog,
+    )
+    record = ChatMessage(id="", session_id=anchor.session_id, role="assistant",
+                         created_at=prior[-1].created_at, content=recap)
+    return [opening, record, *kept]
+
+
 def write_out(
     session: SessionSummary,
     history: list[ChatMessage],
@@ -671,7 +739,7 @@ def write_out(
 ) -> Group:
     """`room` is the longest conversation in tokens, `stretch` how many real tokens there are for
     each one that is estimated here, and `modes` what to tell the model about each mode."""
-    history = after_clean_handover(history)
+    history = compacted(after_clean_handover(history), session.context_cut)
     groups = groups_of(history, is_vision=is_vision, with_thoughts=True, pictures=pictures)
     beginning = {"role": "system", "content": prompt if live else BEGINNING + prompt}
     reserve = max(512, min(_ANSWER, room // 4))

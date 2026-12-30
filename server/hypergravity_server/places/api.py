@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .. import __version__, model_wire, words
+from . import hosted
 from .answers import lend
 from ..config import ConfigError
 from ..rights import allow
@@ -93,6 +94,19 @@ def register_places_routes(
         if place is None:
             raise HTTPException(status_code=404, detail=words.PLACE_NOT_FOUND)
         return place
+
+    @app.get("/api/places/{place_id}/sessions", dependencies=mac_guards)
+    async def hosted_sessions(
+        place_id: str, request: Request, session_id: str | None = Query(default=None, pattern=hosted.IDENTIFIER),
+    ) -> JSONResponse:
+        body = await hosted.read(_registry(request), place_id, session_id)
+        return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/places/{place_id}/sessions", dependencies=mac_guards)
+    async def work_there(
+        place_id: str, request: Request, body: hosted.Start | hosted.Send | hosted.Stop,
+    ) -> dict[str, str]:
+        return await hosted.change(_registry(request), place_id, body)
 
     @app.post("/api/places/mac", dependencies=mac_guards)
     async def add_mac(body: AddMacRequest, request: Request) -> dict[str, Any]:

@@ -854,9 +854,17 @@ struct MacScreen: View {
             if currentNow != nil || previousModel != nil {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     if let line = ModelNowLine.make(now: currentNow, lastModel: previousModel, at: context.date) {
-                        ModelNowText(line: line)
-                            .padding(.horizontal, 28)
-                            .padding(.top, 10)
+                        CurrentModelLine(
+                            line: line,
+                            inUse: currentNow?.doing != nil || appState.sessions.contains(where: \.usesLoadedModel),
+                            enabled: appState.isConnected && appState.deviceRights == .all && currentNow.map { work?.isBusy($0.modelID) == false } == true
+                        ) {
+                            guard let model = currentNow, model.doing == nil,
+                                  !appState.sessions.contains(where: \.usesLoadedModel) else { return }
+                            Task { await appState.performModelOffer(.unload(modelID: model.modelID)) }
+                        }
+                        .padding(.horizontal, 28)
+                        .padding(.top, 10)
                     }
                 }
             }

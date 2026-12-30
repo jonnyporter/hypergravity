@@ -28,6 +28,7 @@ import { MessageBox } from "./MessageBox";
 import { ModeChoice } from "./ModeChoice";
 import { useProjectWords } from "./ProjectWords";
 import { ReferenceList, SnippetSheet } from "./ReferenceList";
+import { ContextMeter } from "./ContextMeter";
 import { SendButton } from "./SendButton";
 import { SessionFolder } from "./SessionFolder";
 import { commandsOf, runSlash } from "./slash";
@@ -238,6 +239,10 @@ export function SessionBox({ session, live, state, now, above, isGitRepo, onSide
           }
           actions={
             <>
+              {isConnected && (!session.agent_id || session.agent_id === "local") && (
+                <ContextMeter key={JSON.stringify([id, session.model_id, session.context_length])}
+                  id={id} working={now.isWorking} messages={state.messages.length} />
+              )}
               {isSteering && <Pill disabled={!canSend} onClick={() => void send(true)}>Steer now</Pill>}
               <SendButton
                 label={stops ? "Stop current action" : isSteering ? "Queue" : isTonight(text) ? "Queue for tonight" : "Send"}

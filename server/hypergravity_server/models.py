@@ -822,6 +822,7 @@ class SessionSummary(BaseModel):
     created_at: str
     updated_at: str
     message_count: int = 0
+    context_cut: str | None = Field(default=None, exclude=True)
     has_pending_approval: bool = False
     has_pending_question: bool = False
     is_active: bool = False

@@ -941,6 +941,10 @@ struct ConversationView: View {
                     .layoutPriority(-1)
             }
         } actions: {
+            if session.agentID == Worker.local, let client = app.client, socket.connectionState.isConnected {
+                ConversationMeter(client: client, session: session, working: isWorking, messages: socket.messages.count)
+                    .id(session.id + session.modelID)
+            }
             if isSteering {
                 Button(Copy.Screen.labelSteerNow) { send(now: true) }
                     .buttonStyle(.macPill(isFilled: false))

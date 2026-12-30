@@ -1,6 +1,38 @@
 import Darwin
 import Foundation
 
+struct SessionContext: Decodable, Equatable, Sendable {
+    let used, limit: Int
+    let estimated, compacted, canCompact, busy: Bool
+    let revision: String
+    let compactEstimate: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case used, limit, estimated, compacted, busy, revision
+        case canCompact = "can_compact", compactEstimate = "compact_estimate"
+    }
+
+    var fraction: Double { min(1, max(0, Double(used) / Double(max(1, limit)))) }
+    var remaining: Int { max(0, limit - used) }
+    var percent: String {
+        if fraction > 0, fraction < 0.01 { return "<1%" }
+        return "\(min(fraction < 1 ? 99 : 100, Int((fraction * 100).rounded())))%"
+    }
+
+    enum Action: String { case compact, restore }
+}
+
+private struct ContextReply: Decodable {
+    let value: SessionContext?
+
+    enum Key: String, CodingKey { case supported }
+
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: Key.self)
+        value = try data.decode(Bool.self, forKey: .supported) ? SessionContext(from: decoder) : nil
+    }
+}
+
 protocol BinaryResponse: Decodable {
     init(bytes: Data)
 }
@@ -431,6 +463,16 @@ actor APIClient {
         }
         // The project may prepare several worktrees before the first message.
         return try await send(method: "POST", path: "/api/sessions", body: requestBody, timeout: 300)
+    }
+
+    func sessionContext(id: String) async throws -> SessionContext? {
+        let reply: ContextReply = try await send(method: "GET", path: "/api/sessions/\(id)/context", timeout: 12)
+        return reply.value
+    }
+
+    func changeContext(id: String, action: SessionContext.Action, revision: String) async throws -> SessionContext {
+        try await send(method: "POST", path: "/api/sessions/\(id)/context",
+                       body: ["action": action.rawValue, "revision": revision], timeout: 15)
     }
 
     func fetchSessionDetail(id: String) async throws -> SessionDetail {

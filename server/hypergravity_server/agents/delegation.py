@@ -29,7 +29,8 @@ _DIRECT = re.compile(
 _MENTION = re.compile(r"^@([\w.-]+(?::[\w.-]+)?)(?:\s+|,\s*|$)")
 _CONTEXT = re.compile(
     r"\b(?:collaborate|collaboration|delegate|sub-?agents?|swarm|other agents?|available (?:models|agents)|"
-    r"(?:agents|models) (?:can|are|do)|ask (?:an?|another) agent|hypergravity tools)\b", re.I,
+    r"(?:agents|models) (?:can|are|do)|ask (?:an?|another) agent|hypergravity tools|"
+    r"(?:cloud|installed) (?:agents?|models?)|orchestrat(?:e|ing|ion))\b", re.I,
 )
 _CONDITIONAL = re.compile(
     r"\b(?:unless|only if|if (?:you|it|needed|necessary|possible)|(?:do not|never|don['’]t) (?:ask|call|use|open|delegate|start|spawn)|"
@@ -117,8 +118,44 @@ def request(text: str) -> Request | None:
     return _named(group, matched["task"].strip(), swarm)
 
 
+_ASSIST = re.compile(
+    r"(?:(?:no[,!]|actually,?|i mean,?)\s+|(?P<no>no)\s+)?(?:please |can you |could you )?"
+    r"(?:use|ask|get|have|bring in|work with|collaborate with) (?P<name>[\w.:-]+(?: [\w.:-]+){0,5}?)"
+    r"(?: (?:to )?(?:help|assist)(?: you| us| me)?(?: with (?:this|that|it))?)?"
+    r"(?P<mean>,? i mean)?[.!?]*", re.I,
+)
+_WITH_HELP = re.compile(
+    r"(?P<task>(?:(?:can|could|would) you |please )?(?:build|make|review|test|check|inspect|investigate|improve|"
+    r"implement|fix|add|create|update|refactor|design|write) [^?!;\n]{1,1500}?)"
+    r"(?:,? (?:and )?(?:use|using|with help from|with the help of|ask) )"
+    r"(?P<name>[\w.:-]+(?: [\w.:-]+){0,5}?)(?: to help(?: you| me| us)?)?[.?!]*", re.I,
+)
+
+
+def for_turn(text: str, previous: str | None) -> str:
+    """Only the new message can name a helper. An earlier plain request may supply its task."""
+    text = text.strip()
+    if not text or len(text) > 8000 or _CONDITIONAL.search(text) or "\n" in text:
+        return text
+    if match := _WITH_HELP.fullmatch(text):
+        name = match["name"].rstrip(".")
+        if is_collaboration(name):
+            return f"Ask {name} to {match['task'].rstrip(',')}"
+    if match := _ASSIST.fullmatch(text):
+        name = match["name"].rstrip(".")
+        if (match["no"] and not match["mean"]) or re.search(r"\b(to|with|for|and|review|write|build|fix|check)\b", name, re.I):
+            return text
+        if is_collaboration(name) and previous and not declined(previous):
+            # A follow-up gives the original task, never a transcript or an earlier helper's report.
+            first = request(previous)
+            goal = first.task if first else previous
+            if goal and len(goal) <= 6000 and not _CONDITIONAL.search(goal):
+                return f"Ask {name} to help with this task: {goal}"
+    return text
+
+
 def is_collaboration(text: str) -> bool:
-    return bool(_CONTEXT.search(text) or re.search(r"^@|\b(?:agents?|sonnet|opus|haiku|codex|gemini|claude|astra)\b", text, re.I))
+    return bool(_CONTEXT.search(text) or re.search(r"^@|\b(?:agents?|sonnet|opus|haiku|codex|gemini|claude|astra|antigravity|helium)\b", text, re.I))
 
 
 def unparsed_swarm(text: str) -> bool:

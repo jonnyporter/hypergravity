@@ -8,6 +8,7 @@ struct PlacesView: View {
     @State private var links: [GuestLink] = []
     @State private var query = ""
     @State private var detail: PlaceInfo?
+    @State private var remote: PlaceInfo?
     @State private var expanded = false
     @State private var adding = false
     @State private var host = ""
@@ -45,16 +46,16 @@ struct PlacesView: View {
                 HStack(spacing: 16) {
                     MacLabel(Copy.Places.computersHeading)
                     Spacer()
-                    Button(adding ? Copy.Sure.cancel : Copy.Places.addPlace) {
+                    Button(adding ? Copy.Sure.cancel : Copy.Hosted.connect) {
                         if adding { closeForm() } else { adding = true }
                     }.plainButton(HG.accentText)
                     if devices.isEmpty && !adding { pairButton }
                 }
                 if !adding && places.allSatisfy(\.isLocal) {
-                    Text(Copy.Places.emptyComputers).type(.macNote).foregroundStyle(HG.muted)
+                    Text(Copy.Hosted.tip).type(.macNote).foregroundStyle(HG.muted)
                 }
                 if adding {
-                    Text(Copy.Places.pairComputer).type(.macNote)
+                    Text(Copy.Hosted.instructions).type(.macNote).fixedSize(horizontal: false, vertical: true)
                     HStack {
                         SecureField(Copy.Screen.labelPairingLinkFromAnotherMac, text: $invitation) // words: draft
                         let uri = invitation.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -134,6 +135,12 @@ struct PlacesView: View {
         }
         .type(.macRow)
         .buttonStyle(.macQuiet(HG.muted, .macNote, height: 22))
+        .sheet(item: $remote) { place in
+            if let client = app.client {
+                HostedSessions(place: place, client: client)
+                    .id(place.id)
+            }
+        }
         .disabled(busy || !app.isConnected)
         .task(id: app.isConnected && scenePhase == .active ? app.connectionGeneration : nil) {
             guard scenePhase == .active, app.client != nil else { return }
@@ -169,11 +176,22 @@ struct PlacesView: View {
                     Text(place.routeSummary).type(.macNote).foregroundStyle(HG.muted)
                 }
             }
-            if place.isWindows { Text(Copy.Places.windowsLimits).type(.macNote).foregroundStyle(HG.muted) }
+            if place.kind == .mac, place.isReady, app.isConnected {
+                HostChoices(place: place, useHere: { model in
+                    let window = Desk.shared.openMain()
+                    guard window.new.text.isEmpty, window.new.pictures.isEmpty else {
+                        problem = Copy.Hosted.safeDraft
+                        return
+                    }
+                    window.startNew(mode: .ask)
+                    window.new.worker = Worker(modelID: model.id)
+                    window.new.contextLength = 0
+                }, workThere: { remote = place })
+            }
             if let reason = place.disabledReason, reason != place.routeSummary {
                 Text(verbatim: reason).type(.macNote)
             }
-            if app.isConnected && place.isReady {
+            if app.isConnected && place.isReady && place.kind != .mac {
                 ForEach(place.models.filter(\.isLoaded)) { Text(verbatim: $0.name).type(.macNote) }
             }
             if detail?.id == place.id, let detail {
@@ -242,6 +260,237 @@ struct PlacesView: View {
         } catch {
             guard current(), !error.isCancellation else { return }
             loadProblem = error.localizedDescription
+        }
+    }
+}
+
+extension PlaceInfo {
+    var sharedLocalModels: [ModelInfo] {
+        guard kind == .mac, isReady else { return [] }
+        return [self].borrowedModels.filter { $0.state == .ready || $0.state == .loaded }
+    }
+}
+
+struct HostChoices: View {
+    let place: PlaceInfo
+    let useHere: (ModelInfo) -> Void
+    let workThere: () -> Void
+
+    var body: some View {
+        let models = place.sharedLocalModels
+        if !models.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Menu(Copy.Hosted.choose) {
+                    ForEach(models) { model in
+                        Button { useHere(model) } label: { Text(verbatim: model.displayName) }
+                    }
+                }
+                .menuStyle(.borderlessButton).fixedSize().foregroundStyle(HG.accentText)
+                Text(Copy.Hosted.hereNote).type(.macNote).foregroundStyle(HG.muted)
+                Divider()
+                Button(Copy.Hosted.there(place.name), action: workThere)
+                    .plainButton(HG.accentText).disabled(place.route != "lan")
+                Text(place.route == "lan" ? Copy.Hosted.thereNote : Copy.Hosted.needsLAN)
+                    .type(.macNote).foregroundStyle(HG.muted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(HG.raised, in: RoundedRectangle(cornerRadius: 14))
+        } else if place.models.contains(where: { $0.borrowed?.state == .unsupported }) {
+            Text(Copy.Hosted.hostPermission).type(.macNote).foregroundStyle(HG.muted)
+        }
+    }
+}
+
+/// A session on the host deliberately has its own draft, history and connection.
+private struct HostedSessions: View {
+    struct Row: Decodable, Identifiable {
+        let id, model, title, project, mode: String
+        let active, needs: Bool
+    }
+    struct Line: Decodable, Identifiable { let id, role, content: String }
+    struct Catalog: Decodable { let sessions: [Row]; let projects: [String] }
+    struct Thread: Decodable { let session: Row; let messages: [Line]; let earlier: Int }
+    struct Started: Decodable { let id: String }
+    let place: PlaceInfo
+    let client: APIClient
+    @Environment(\.dismiss) private var dismiss
+    @State private var catalog: Catalog?
+    @State private var thread: Thread?
+    @State private var selection = ""
+    @State private var chosen = ""
+    @State private var project = ""
+    @State private var drafts: [String: String] = [:]
+    @State private var problem: String?
+    @State private var sending = false
+    @State private var revision = 0
+    @State private var refresh = 0
+
+    private var models: [ModelInfo] { place.sharedLocalModels }
+    private var selectedModel: String { chosen.isEmpty ? models.first?.id ?? "" : chosen }
+    private var draft: Binding<String> {
+        let id = selection
+        return Binding(get: { drafts[id] ?? "" }, set: { drafts[id] = $0 })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(Copy.Hosted.there(place.name)).type(.macTitle).lineLimit(1)
+                Spacer()
+                Button(Copy.Screen.labelDone) { dismiss() }
+                    .buttonStyle(.macPill(isFilled: false, height: 30)).keyboardShortcut(.cancelAction)
+                    .disabled(sending)
+            }
+            if let problem {
+                HStack {
+                    Text(problem).type(.macNote).foregroundStyle(HG.bad)
+                    Spacer()
+                    Button(Copy.Hosted.again) { self.problem = nil; refresh += 1 }.plainButton(HG.accentText)
+                }
+            }
+            if let catalog {
+                Picker(Copy.Hosted.recent, selection: $selection) {
+                    Text(Copy.Hosted.start).tag("")
+                    ForEach(catalog.sessions) { row in
+                        Text(verbatim: row.title).tag(row.id)
+                    }
+                }.disabled(sending)
+                Divider()
+                if selection.isEmpty {
+                    newSession(catalog)
+                } else if let thread, thread.session.id == selection {
+                    conversation(thread)
+                } else {
+                    pending
+                }
+            } else {
+                pending
+            }
+        }
+        .type(.macRow).foregroundStyle(HG.ink)
+        .padding(24).frame(width: 580, height: 560, alignment: .topLeading)
+        .background(HG.raised).interactiveDismissDisabled(sending)
+        .task(id: "\(selection) \(refresh)") { await load() }
+    }
+
+    private var pending: some View {
+        VStack { if problem == nil { ProgressView().controlSize(.small) } }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func newSession(_ options: Catalog) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(Copy.Hosted.thereNote).type(.macBody).fixedSize(horizontal: false, vertical: true)
+            Picker(Copy.Hosted.model, selection: Binding(get: { selectedModel }, set: { chosen = $0 })) {
+                ForEach(models) { model in Text(verbatim: model.displayName).tag(model.id) }
+            }
+            Picker(Copy.Hosted.project, selection: $project) {
+                Text(Copy.Hosted.only).tag("")
+                ForEach(options.projects, id: \.self) { path in
+                    Text(verbatim: path).lineLimit(1).truncationMode(.middle).tag(path)
+                }
+            }
+            Text(Copy.Hosted.folderInfo).type(.macNote).foregroundStyle(HG.muted)
+            Spacer()
+            Button(Copy.Hosted.create) { submit(["action": "start", "model": selectedModel, "project": project]) }
+                .buttonStyle(.macPill(height: 34)).frame(maxWidth: .infinity, alignment: .trailing)
+                .disabled(selectedModel.isEmpty || problem != nil)
+        }.disabled(sending)
+    }
+
+    private func conversation(_ view: Thread) -> some View {
+        let row = view.session
+        let name = models.first { $0.id == row.model }?.displayName ?? place.name
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(verbatim: name + " · " + (row.project.isEmpty ? Copy.Hosted.only : row.project))
+                .type(.macNote).foregroundStyle(HG.muted).lineLimit(1).truncationMode(.middle)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if view.earlier > 0 { Text(Copy.Hosted.prior(view.earlier)).type(.macNote).foregroundStyle(HG.muted) }
+                        ForEach(view.messages) { message in
+                            let mine = message.role != "assistant"
+                            Text(verbatim: message.content).type(.macBody).textSelection(.enabled)
+                                .padding(mine ? 12 : 2)
+                                .background(mine ? HG.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 12))
+                                .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+                                .id(message.id)
+                        }
+                        if view.messages.isEmpty && !row.active {
+                            Text(Copy.Hosted.empty).foregroundStyle(HG.muted)
+                        }
+                    }.padding(.vertical, 6)
+                }
+                .onChange(of: view.messages.last?.id, initial: true) {
+                    if let id = view.messages.last?.id { scroll.scrollTo(id, anchor: .bottom) }
+                }
+            }
+            if row.needs || row.active {
+                Text(row.needs ? Copy.Hosted.needs : Copy.Hosted.working).type(.macNote).foregroundStyle(HG.accentText)
+            }
+            HStack(alignment: .bottom, spacing: 12) {
+                TextField(Copy.Hosted.prompt, text: draft, axis: .vertical)
+                    .lineLimit(1...5).textFieldStyle(.plain).padding(10)
+                    .background(HG.rule.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+                    .disabled(sending)
+                    .onSubmit { send(row) }
+                if row.active {
+                    Button(Copy.Hosted.stop) { submit(["action": "stop", "model": row.model, "id": row.id]) }
+                        .buttonStyle(.macPill(isFilled: false, height: 34)).disabled(sending || problem != nil)
+                } else {
+                    Button(Copy.Hosted.send) { send(row) }.buttonStyle(.macPill(height: 34))
+                        .disabled(sending || row.needs || problem != nil || draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func send(_ row: Row) {
+        let text = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !row.active, !row.needs, selection == row.id else { return }
+        submit(["action": "send", "model": row.model, "id": row.id, "content": text])
+    }
+
+    private func submit(_ fields: [String: String]) {
+        guard !sending, problem == nil else { return }
+        sending = true
+        revision += 1
+        Task {
+            defer { sending = false }
+            do {
+                let result: Started = try await client.send(method: "POST", path: try PlacesPath.place(place.id) + "/sessions", body: fields, timeout: 42)
+                if fields["action"] == "send" { drafts.removeValue(forKey: result.id) }
+                if fields["action"] == "start" { catalog = nil; selection = result.id }
+                refresh += 1
+            } catch {
+                problem = Copy.Hosted.check
+            }
+        }
+    }
+
+    private func load() async {
+        let id = selection
+        revision += 1
+        let request = revision
+        do {
+            if catalog == nil || id.isEmpty {
+                let info: Catalog = try await client.send(method: "GET", path: try PlacesPath.place(place.id) + "/sessions", timeout: 35)
+                guard !Task.isCancelled, revision == request else { return }
+                catalog = info
+            }
+            if id.isEmpty { thread = nil; problem = nil; return }
+            while !Task.isCancelled {
+                let info: Thread = try await client.send(method: "GET", path: try PlacesPath.place(place.id) + "/sessions",
+                                                         queryItems: [URLQueryItem(name: "session_id", value: id)], timeout: 20)
+                guard !Task.isCancelled, revision == request, selection == id else { return }
+                thread = info
+                problem = nil
+                try await Task.sleep(for: .seconds(info.session.active ? 2 : 12))
+                guard revision == request else { return }
+            }
+        } catch {
+            if !Task.isCancelled, revision == request { problem = Copy.Hosted.offline }
         }
     }
 }

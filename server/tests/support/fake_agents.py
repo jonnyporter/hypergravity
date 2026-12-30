@@ -1083,6 +1083,7 @@ def _run_acp(
                 "currentValue": model_id,
                 "options": [
                     {"value": "neon", "name": "Neon"},
+                    *([{"value": "gemini-helium", "name": "Gemini Helium"}] if told("helium") else []),
                     {"value": "brisk", "name": "Brisk", "description": "Quick answers"},
                     {"value": "orchestrator", "name": "Orchestrator"},
                 ],

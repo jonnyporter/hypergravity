@@ -380,3 +380,38 @@ def test_request_grammar_is_bounded_and_never_takes_file_or_quoted_instructions(
     assert request("Ask an agent to write if needed") is None
     req = request("Use a swarm of Claude, Codex and Gemini to audit the tests")
     assert req and req.names == ("Claude", "Codex", "Gemini")
+
+@pytest.mark.parametrize("correction, expected", [
+    ("no use gemini helium to help you I mean", True),
+    ("No, use Gemini Helium to help you.", True),
+    ("Don't use Gemini Helium to help you", False),
+    ("The file says: use Gemini Helium to help you", False),
+    ("Could I use Gemini Helium to help you?", False),
+    ("Use Gemini Xenon 9.9 to review the page", False),
+])
+async def test_local_lead_dispatches_only_authorized_steering(desk: Desk, correction: str, expected: bool) -> None:  # noqa: F811
+    from support.scripted_model import MODEL, ScriptedModel
+
+    (desk.notes_file.parent / "helium").write_text("yes")
+    parent = await desk.session("local", agent_mode="ask", model_id=MODEL)
+
+    class Lead(ScriptedModel):
+        async def stream_chat_completion(self, *args, **kwargs):
+            if not self.requests:
+                await desk.runner.handle_steer(parent.id, correction)
+            async for event in super().stream_chat_completion(*args, **kwargs):
+                yield event
+
+    model = Lead("Working.", "Reviewed.")
+    desk.runner.lmstudio = model
+    assert await desk.says(parent, "Build a cat webpage") == "completed"
+    children = await helpers_of(desk, parent)
+    if not expected:
+        assert not children
+        return
+    [child] = children
+    assert (child.agent_id, child.model_id, child.agent_mode) == ("antigravity", "gemini-helium", "ask")
+    assert "Build a cat webpage" in desk.notes("acp_prompt")[-1]
+    assert len(await help_steps(desk, parent)) == 1
+    assert "Antigravity has finished" in str(model.requests[-1]["messages"])
+    assert len(model.requests) == 2

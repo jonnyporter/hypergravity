@@ -375,8 +375,16 @@ private struct MacOverview: View {
                     readingProgress: app.readingProgress(for: current),
                     at: context.date
                 ) {
-                    ModelNowText(line: line)
-                        .frame(maxWidth: 440)
+                    CurrentModelLine(
+                        line: line,
+                        inUse: current?.doing != nil || app.sessions.contains(where: \.usesLoadedModel),
+                        enabled: app.isConnected && current.map { work?.isBusy($0.modelID) != true } == true
+                    ) {
+                        guard let current, currentNow?.modelID == current.modelID, currentNow?.doing == nil,
+                              !app.sessions.contains(where: \.usesLoadedModel) else { return }
+                        Task { await app.unloadModels() }
+                    }
+                    .frame(maxWidth: 440)
                 }
             }
         }

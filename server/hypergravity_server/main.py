@@ -75,6 +75,7 @@ from .db import Database, drop_old_kept_before, utc_now
 from .devices import Devices
 from .docs.tools import attach_doc_diffs
 from .door import Door
+from .paired_lan import PairedLAN
 from .engine import Engine
 from .files import env
 from .files.api import register_file_routes
@@ -377,6 +378,11 @@ class LiveStart(BaseModel):
     content: str
     live_times: dict[str, Any] | None = None
     strict: bool | None = None
+
+
+class ChangeContextRequest(BaseModel, extra="forbid"):
+    action: Literal["compact", "restore"]
+    revision: str
 
 
 class MoveSteerRequest(BaseModel, extra="forbid"):
@@ -1131,6 +1137,7 @@ def create_app(
     update_committed: threading.Event | None = None,
     simulators: SimulatorService | None = None,
     warm_routes: bool = False,
+    paired_lan: bool = False,
 ) -> FastAPI:
     """The helper. What serves it over HTTP must listen on 127.0.0.1 alone. Phones come in through
     `network` and the relay, and only over their own channel (door.py). `callers` sends away
@@ -1502,6 +1509,12 @@ def create_app(
         door = Door(app, devices, before)
         if network is not None:
             await door.open(network)
+        local_devices = PairedLAN(door, lambda: bool(config.devices or devices.has_invitations)) if paired_lan and network is None else None
+        app.state.paired_lan = local_devices
+        lan_task = None
+        if local_devices:
+            await local_devices.refresh()
+            lan_task = asyncio.create_task(local_devices.watch(), name="paired-lan")
 
         mdns = MdnsController(cfg.port, enabled=should_mdns and network is not None)
         app.state.mdns = mdns
@@ -1529,6 +1542,9 @@ def create_app(
             logging.getLogger(__package__).removeHandler(diagnostics)
             sampling.cancel()
             await asyncio.gather(sampling, return_exceptions=True)
+            if lan_task:
+                lan_task.cancel()
+                await asyncio.gather(lan_task, return_exceptions=True)
             door.close()
             pending = list(app.state.pending_purges.values())
             app.state.pending_purges.clear()
@@ -1791,7 +1807,14 @@ def create_app(
 
     async def _places(request: Request) -> dict[str, str | None]:
         cfg: ServerConfig = request.app.state.config
-        lan_url, tailscale_url = await async_get_network_urls(cfg.port)
+        local_devices = getattr(request.app.state, "paired_lan", None)
+        if local_devices:
+            lan_url = await local_devices.refresh(inviting=request.method == "POST")
+            tailscale_url = None
+            if request.method == "POST" and not lan_url and not request.app.state.relay.url:
+                raise HTTPException(409, "Connect to a private network and try pairing again.")  # words: draft
+        else:
+            lan_url, tailscale_url = await async_get_network_urls(cfg.port)
         return pairing_places(
             cfg, lan_url=lan_url, tailscale_url=tailscale_url, relay_url=request.app.state.relay.url
         )
@@ -1820,9 +1843,11 @@ def create_app(
         return {**code, "kind": kind, "rights": rights}
 
     @app.delete("/api/pairing", dependencies=mac_guards)
-    async def forget_pairing_codes() -> dict[str, str]:
+    async def forget_pairing_codes(request: Request) -> dict[str, str]:
         """When the window with the code is closed. Nobody can use a picture of it any more."""
         devices.forget_invitations()
+        if local_devices := getattr(request.app.state, "paired_lan", None):
+            await local_devices.refresh()
         return {"status": "forgotten"}
 
     @app.get("/api/doctor", dependencies=mac_guards)
@@ -1883,6 +1908,8 @@ def create_app(
             async_get_network_urls(cfg.port),
             lm.about_loaded(),
         )
+        if local_devices := getattr(request.app.state, "paired_lan", None):
+            lan_url, tailscale_url = local_devices.url, None
         hw = await asyncio.to_thread(get_hardware_telemetry, mem=mem)
         model_mem = await model_memory.read(cfg.lm_studio_url) if loaded_models else {}
         night_runner: NightRunner | None = getattr(request.app.state, "night_runner", None)
@@ -2218,6 +2245,23 @@ def create_app(
         )
         suggestions = await request.app.state.guests.list_suggestions(session_id)
         return {**detail.model_dump(), "suggestions": suggestions, **history}
+
+    @app.get("/api/sessions/{session_id}/context", dependencies=look_guards)
+    async def session_context(session_id: str, request: Request) -> dict[str, Any]:
+        session = await request.app.state.db.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        return await request.app.state.agent.session_context(session)
+
+    @app.post("/api/sessions/{session_id}/context", dependencies=all_guards)
+    async def change_context(session_id: str, body: ChangeContextRequest, request: Request) -> dict[str, Any]:
+        session = await request.app.state.db.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        result = await request.app.state.agent.session_context(session, action=body.action, revision=body.revision)
+        if result is None:
+            raise HTTPException(status_code=409, detail="The session changed. Check its context again.")  # words: draft
+        return result
 
     @app.post("/api/sessions/{session_id}/fork", dependencies=all_guards)
     async def fork_session(session_id: str, body: branches.Point, request: Request) -> dict[str, Any]:

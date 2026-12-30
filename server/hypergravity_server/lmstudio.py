@@ -630,6 +630,9 @@ class LMStudioClient:
         """The length of a conversation that there is room for. `wished` is 0 for automatic."""
         return wished or DEFAULT_CONTEXT
 
+    async def session_window(self, model_id: str, wished: int) -> int:
+        return self.context_in_use(wished)
+
     async def about_loaded(self) -> dict[str, Any] | None:
         """The model in memory, for `/api/status`."""
         return None

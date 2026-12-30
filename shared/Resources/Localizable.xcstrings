@@ -21021,6 +21021,522 @@
       },
       "comment": "Where: button shown beside Change only after the person chose a custom folder. Longest: 16."
     },
+    "ContextUse.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Context window"
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.used": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} of {2} tokens"
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.left": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} tokens left"
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.estimated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimate"
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.reported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last model reading"
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.automatic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hypergravity leaves out older messages when it needs room for a reply."
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.compact": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compact now"
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.restore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo compaction"
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using a short recap"
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About {1} tokens after compaction"
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.purpose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep recent messages and short excerpts from earlier turns. Your full session stays here."
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can change context once the session is idle."
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.short": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There’s no older text to shorten yet."
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t change context. Check the session and try again."
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Context window, {1} used"
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "ContextUse.inUse": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The model is in use. Wait for the session to finish."
+          }
+        }
+      },
+      "comment": "Where: session context meter, memory and controls on Mac and iPhone. Longest: 108."
+    },
+    "Hosted.connect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect a computer"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a model here"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.there": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Work on {1}"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.instructions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On the host, open Pair a device, choose Pair a computer, then select Everything and copy the private link. Only pair computers you trust."
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.hereNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The other computer runs the model and reads the prompts and tool results. Your files and session stay here."
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.thereNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start or reopen a session on the other computer. The files, tools and session stay there. Both computers must be on the same network."
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.hostPermission": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To share models, grant this computer Everything on the host. This also gives it access to sessions and files."
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.needsLAN": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Join the same network to work directly on this computer."
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.start": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New session"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.create": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start session"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.recent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent sessions"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.project": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Project"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message the model"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.send": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.stop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No folder · Ask only"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.prior": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} earlier messages on the host"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.folderInfo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a project already on the host for file work. Approvals and questions appear on that computer."
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.working": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working on the host"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.needs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Hypergravity on the host to answer a question or review an approval."
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send a message to begin."
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.check": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t confirm the change. Check the session on the host before sending again."
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t reach this session. Check the network and pairing permissions."
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check again"
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.safeDraft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish or clear the current draft before switching its model."
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
+    "Hosted.tip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a model from another computer, or work directly on it over your local network."
+          }
+        }
+      },
+      "comment": "Where: computer pairing and sessions on another computer. Longest: 160."
+    },
     "Models.defaultContext": {
       "extractionState": "manual",
       "localizations": {

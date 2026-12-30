@@ -129,6 +129,51 @@ final class ConfirmationLayoutTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(form.contentView).bounds.height, 510, accuracy: 1)
     }
 
+    func testHostChoicesRespectTheModelStateAndNarrowColumns() async throws {
+        var model = ModelInfo(id: "remote", displayName: "Local model", loaded: true)
+        model.computer = "Tower"
+        let rows = [PlaceModel(id: "local", name: "Writer", loaded: true, borrowed: model)]
+        let place = PlaceInfo(id: "paired", name: "Tower", route: "lan", os: "windows", models: rows)
+        XCTAssertEqual(place.sharedLocalModels.map(\.id), ["remote"])
+        XCTAssertTrue(PlaceInfo(id: "away", name: "Tower", state: .offline, models: rows).sharedLocalModels.isEmpty)
+        XCTAssertTrue(PlaceInfo(id: "ssh", name: "Tower", kind: .ssh, models: rows).sharedLocalModels.isEmpty)
+        for width: CGFloat in [320, 480] {
+            let host = try sheet(
+                HostChoices(place: place, useHere: { _ in }, workThere: {})
+                    .type(.macRow).frame(width: width).background(HG.raised).environment(\.colorScheme, .dark)
+            )
+            defer { host.contentViewController = nil }
+            try await check(host, "host-\(Int(width))", width: width, height: 380)
+        }
+    }
+
+    func testSessionContextAndUnloadAtOverviewWidth() async throws {
+        for (index, tokens) in [0, 94_228, 261_500, 300_000].enumerated() {
+            let sample = SessionContext(used: tokens, limit: 262_144, estimated: index != 1,
+                                        compacted: index == 2, canCompact: index == 1, busy: index == 3,
+                                        revision: "sample", compactEstimate: index == 1 ? 18_000 : nil)
+            XCTAssertEqual(sample.percent, ["0%", "36%", "99%", "100%"][index])
+            XCTAssertEqual(sample.remaining, max(0, sample.limit - tokens))
+            let window = try sheet(
+                ContextPanel(value: sample, busy: sample.busy) { _ in }
+                    .frame(width: 340).background(HG.raised).environment(\.colorScheme, .dark)
+            )
+            defer { window.contentViewController = nil }
+            try await check(window, "context-\(index)", width: 340, height: 440)
+        }
+        let line = ModelNowLine(name: "Local model", detail: "Loaded", isLoaded: true)
+        for before in [true, false] {
+            let overview = try sheet(
+                VStack {
+                    if before { ModelNowText(line: line) }
+                    else { CurrentModelLine(line: line, inUse: false, enabled: true) {} }
+                }.padding(20).frame(width: 340).background(HG.raised).environment(\.colorScheme, .dark)
+            )
+            defer { overview.contentViewController = nil }
+            try await check(overview, before ? "overview-before" : "overview-unload", width: 340, height: 160)
+        }
+    }
+
     func testModelDefaultsKeepTheSameLayoutAndShareTheWebSwitch() async throws {
         let helper = FakeToolsHelper()
         await helper.setSnapshot(ToolsSnapshot(web: ToolsWeb(enabled: true, provider: .duckDuckGo)))

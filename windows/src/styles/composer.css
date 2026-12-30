@@ -308,3 +308,15 @@
 .box-key > p { flex: 1 0 100%; margin: 0; color: var(--hg-bad); font-size: 13px; line-height: 1.4; }
 .start-page { position: relative; flex: 1; min-height: 0; }
 .start-opening { color: var(--hg-dim); font: 13px/1.4 var(--font-sans); }
+
+.context-meter {
+  display: inline-flex; width: 60px; height: 30px; align-items: center; justify-content: center; gap: 5px;
+  color: var(--hg-muted); background: none; border: none; padding: 0; font: 12px var(--font-sans); font-variant-numeric: tabular-nums;
+}
+.context-meter:hover, .context-meter[aria-expanded="true"] { color: var(--hg-ink); }
+.context-panel { display: flex; flex-direction: column; gap: 10px; padding: 14px; color: var(--hg-ink); font: 14px/1.4 var(--font-sans); }
+.context-panel strong { display: flex; justify-content: space-between; }
+.context-panel span { color: var(--hg-accent-text); }
+.context-panel progress { width: 100%; height: 8px; accent-color: var(--hg-accent); }
+.context-panel small { font-size: 13px; color: var(--hg-muted); }
+.context-panel [role="alert"] { color: var(--hg-bad); }

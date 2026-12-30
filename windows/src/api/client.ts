@@ -127,6 +127,18 @@ export function parseIpcError(err: unknown): ApiError {
 }
 
 /** Shows what a change does and makes it with the code for those facts, or fails as `cancelled`. */
+export interface SessionContext {
+  supported: boolean;
+  used: number;
+  limit: number;
+  estimated: boolean;
+  busy: boolean;
+  compacted: boolean;
+  can_compact: boolean;
+  compact_estimate?: number | null;
+  revision: string;
+}
+
 type Ask = (facts: SureFacts, run: (code: string) => Promise<unknown>) => Promise<unknown>;
 let ask: Ask | null = null;
 
@@ -1331,6 +1343,14 @@ export const api = {
     sureCode?: string
   ): Promise<SessionSummary> {
     return callIpc<SessionSummary>({ operation: "create_session", payload }, sureCode);
+  },
+
+  sessionContext(id: string): Promise<SessionContext> {
+    return callIpc<SessionContext>({ operation: "get_session_context", id });
+  },
+
+  changeContext(id: string, action: "compact" | "restore", revision: string): Promise<SessionContext> {
+    return callIpc<SessionContext>({ operation: "change_session_context", id, action, revision });
   },
 
   getSession(sessionId: string): Promise<SessionDetail> {

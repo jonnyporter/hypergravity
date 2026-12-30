@@ -245,6 +245,7 @@ struct ComposerBar: View {
                         field
                         if isResting {
                             HStack(spacing: 4) {
+                                contextMeter
                                 mic
                                 sendButton(isFilled)
                             }
@@ -252,6 +253,7 @@ struct ComposerBar: View {
                         } else {
                             HStack(alignment: .bottom, spacing: 3) {
                                 attach
+                                contextMeter
                                 buttons(isFilled)
                             }
                         }
@@ -667,6 +669,15 @@ struct ComposerBar: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var contextMeter: some View {
+        if chat.session.agentID == Worker.local, chat.socket.connectionState.isConnected {
+            ConversationMeter(client: chat.client, session: chat.session, working: chat.isWorking,
+                              messages: chat.socket.messages.count, mayChange: appState.deviceRights == .all)
+                .id(chat.session.id + chat.session.modelID)
         }
     }
 

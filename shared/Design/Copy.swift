@@ -11,6 +11,57 @@ import Foundation
 /// The sentences and buttons that come from the Mac (`work.line`, `next.title` and so on) have
 /// their own file in the helper.
 enum Copy {
+    /// Where: computer pairing and sessions on another computer. Longest: 160.
+    enum Hosted {
+        static var connect: String { tr("Hosted.connect", "Connect a computer") }
+        static var choose: String { tr("Hosted.choose", "Use a model here") }
+        static func there(_ name: String) -> String { tr("Hosted.there", "Work on {1}", name) }
+        static var instructions: String { tr("Hosted.instructions", "On the host, open Pair a device, choose Pair a computer, then select Everything and copy the private link. Only pair computers you trust.") }
+        static var hereNote: String { tr("Hosted.hereNote", "The other computer runs the model and reads the prompts and tool results. Your files and session stay here.") }
+        static var thereNote: String { tr("Hosted.thereNote", "Start or reopen a session on the other computer. The files, tools and session stay there. Both computers must be on the same network.") }
+        static var hostPermission: String { tr("Hosted.hostPermission", "To share models, grant this computer Everything on the host. This also gives it access to sessions and files.") }
+        static var needsLAN: String { tr("Hosted.needsLAN", "Join the same network to work directly on this computer.") }
+        static var start: String { tr("Hosted.start", "New session") }
+        static var create: String { tr("Hosted.create", "Start session") }
+        static var recent: String { tr("Hosted.recent", "Recent sessions") }
+        static var model: String { tr("Hosted.model", "Model") }
+        static var project: String { tr("Hosted.project", "Project") }
+        static var prompt: String { tr("Hosted.prompt", "Message the model") }
+        static var send: String { tr("Hosted.send", "Send") }
+        static var stop: String { tr("Hosted.stop", "Stop") }
+        static var only: String { tr("Hosted.only", "No folder · Ask only") }
+        static func prior(_ n: Int) -> String { tr("Hosted.prior", "{1} earlier messages on the host", n.formatted()) }
+        static var folderInfo: String { tr("Hosted.folderInfo", "Choose a project already on the host for file work. Approvals and questions appear on that computer.") }
+        static var working: String { tr("Hosted.working", "Working on the host") }
+        static var needs: String { tr("Hosted.needs", "Open Hypergravity on the host to answer a question or review an approval.") }
+        static var empty: String { tr("Hosted.empty", "Send a message to begin.") }
+        static var check: String { tr("Hosted.check", "Couldn’t confirm the change. Check the session on the host before sending again.") }
+        static var offline: String { tr("Hosted.offline", "Couldn’t reach this session. Check the network and pairing permissions.") }
+        static var again: String { tr("Hosted.again", "Check again") }
+        static var safeDraft: String { tr("Hosted.safeDraft", "Finish or clear the current draft before switching its model.") }
+        static var tip: String { tr("Hosted.tip", "Use a model from another computer, or work directly on it over your local network.") }
+    }
+
+    /// Where: session context meter, memory and controls on Mac and iPhone. Longest: 108.
+    enum ContextUse {
+        static var title: String { tr("ContextUse.title", "Context window") }
+        static func used(_ used: Int, _ total: Int) -> String { tr("ContextUse.used", "{1} of {2} tokens", used.formatted(), total.formatted()) }
+        static func left(_ n: Int) -> String { tr("ContextUse.left", "{1} tokens left", n.formatted()) }
+        static var estimated: String { tr("ContextUse.estimated", "Estimate") }
+        static var reported: String { tr("ContextUse.reported", "Last model reading") }
+        static var automatic: String { tr("ContextUse.automatic", "Hypergravity leaves out older messages when it needs room for a reply.") }
+        static var compact: String { tr("ContextUse.compact", "Compact now") }
+        static var restore: String { tr("ContextUse.restore", "Undo compaction") }
+        static var done: String { tr("ContextUse.done", "Using a short recap") }
+        static func preview(_ n: Int) -> String { tr("ContextUse.preview", "About {1} tokens after compaction", n.formatted()) }
+        static var purpose: String { tr("ContextUse.purpose", "Keep recent messages and short excerpts from earlier turns. Your full session stays here.") }
+        static var busy: String { tr("ContextUse.busy", "You can change context once the session is idle.") }
+        static var short: String { tr("ContextUse.short", "There’s no older text to shorten yet.") }
+        static var failed: String { tr("ContextUse.failed", "Couldn’t change context. Check the session and try again.") }
+        static func hint(_ value: String) -> String { tr("ContextUse.hint", "Context window, {1} used", value) }
+        static var inUse: String { tr("ContextUse.inUse", "The model is in use. Wait for the session to finish.") }
+    }
+
     // words: draft
     /// Where: Mac message box, beside the selected helper. Changing a choice only edits the draft.
     enum HelperComposer {
