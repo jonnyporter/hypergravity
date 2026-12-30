@@ -210,6 +210,8 @@ final class SlingshotEar {
     private(set) var error: VoiceControlError?
     @ObservationIgnored var began: () -> Void = {}
     @ObservationIgnored var sent: (String) -> Void = { _ in }
+    /// A visible phrase lost to the microphone or recognizer needs manual review.
+    @ObservationIgnored var interrupted: (String) -> Void = { _ in }
     @ObservationIgnored var recognized: (String) -> Void = { _ in }
     var requiresManualApproval: Bool { (input as? SpeechInput)?.usesDownloadedSpeech == true }
     @ObservationIgnored var stopped: (_ endSession: Bool) -> Void = { _ in }
@@ -234,7 +236,8 @@ final class SlingshotEar {
     @ObservationIgnored private var listening: Task<Void, Never>?
     @ObservationIgnored private var finishing: Task<Void, Never>?
     @ObservationIgnored private var requestedFinalAt: TimeInterval?
-    @ObservationIgnored private var submittedDraft: (firstWord: String, time: TimeInterval)?
+    @ObservationIgnored private var submittedDraft: (words: String, time: TimeInterval)?
+    @ObservationIgnored private var withdrawnAt: TimeInterval?
 
     init(input: SlingshotInput, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.input = input
@@ -286,6 +289,7 @@ final class SlingshotEar {
         finishing = nil
         requestedFinalAt = nil
         submittedDraft = nil
+        withdrawnAt = nil
         isListening = false
         phrase = LivePhrase()
         partial = ""
@@ -363,11 +367,12 @@ final class SlingshotEar {
         let time = now()
         if !input.isListening {
             if requiresManualApproval, let problem = input.error {
+                offerDraft()
                 stop()
                 error = problem
                 return
             }
-            restart(keepWords: input.error == nil)
+            restart(keepWords: input.error == nil && withdrawnAt == nil && isFinal)
         } else if time - lastBuffer > 3 {
             restart()
         } else if !SpeechInput.prefersSpeechAnalyzer, partial.isEmpty, time - started > 45, time - max(lastVoice, lastWords) > 2 {
@@ -377,6 +382,7 @@ final class SlingshotEar {
 
     private func restart(keepWords: Bool = false) {
         guard isOn else { return }
+        if !keepWords { offerDraft() }
         let previous = phrase
         let words = partial
         let wasFinal = isFinal
@@ -393,17 +399,52 @@ final class SlingshotEar {
         listen(after: .milliseconds(150))
     }
 
+    private func offerDraft() {
+        if !partial.isEmpty { interrupted(partial) }
+    }
+
+    /// An empty final retracts the recognition. Display the previous text as an
+    /// unsent draft, but never issue an action based on retracted speech.
+    private func withdraw() {
+        offerDraft()
+        phrase = LivePhrase()
+        partial = ""
+        withdrawnAt = nil
+        requestedFinalAt = nil
+        hasVoice = false
+        isFinal = false
+        finishing?.cancel()
+        finishing = nil
+    }
+
     private func heard(_ segment: String, final: Bool) {
         if final { requestedFinalAt = nil }
         // A forced boundary may produce a longer final after the timeout, or
         // no final at all. Never drop a word count from a fresh utterance.
         if let submittedDraft {
             let next = SlingshotPause.words(segment)
+            let old = submittedDraft.words
+            let parts = next.split(separator: " ")
+            let prior = old.split(separator: " ")
+            // A quiet "open Maps" after "open Notes" may never cross the RMS
+            // threshold. A shared verb alone does not make it a revision.
+            let expanded = prior.count > 1 && parts.count > prior.count
+                && parts.first == prior.first && parts.last == prior.last
             let revision = !hasVoice && now() - submittedDraft.time < 1
-                && next.split(separator: " ").first.map(String.init) == submittedDraft.firstWord
+                && (next == old || next.hasPrefix(old + " ") || expanded)
             if final || !revision { self.submittedDraft = nil }
             if revision { return }
         }
+        // A replacement sometimes goes blank for a moment before the next
+        // revision. Keep the bubble visible, with sending disabled until the
+        // recognizer supplies words again or the phrase becomes a draft.
+        if !partial.isEmpty && !isFinal,
+           SlingshotPause.decide(segment, pause: 0, rms: 0, language: language, final: final) == .ignore {
+            if final { withdraw() }
+            else if withdrawnAt == nil { withdrawnAt = now() }
+            return
+        }
+        withdrawnAt = nil
         phrase.update(segment, final: final, language: language)
         let words = phrase.text
         if phrase.overflow {
@@ -416,6 +457,9 @@ final class SlingshotEar {
         }
         let decision = SlingshotPause.decide(words, pause: 0, rms: 0, language: language, final: final)
         if decision == .ignore || (decision != .stop && isEcho(words)) {
+            // Never submit a suspected echo. If the recognizer replaced a
+            // different visible phrase, keep that phrase available for review.
+            if !partial.isEmpty && !isEcho(partial) { offerDraft() }
             partial = ""
             isFinal = false
             if final { phrase.take(language: language) }
@@ -462,6 +506,10 @@ final class SlingshotEar {
         let activity = hasVoice ? max(lastVoice, lastWords) : lastWords
         if phrase.overflow, max(lastBuffer - activity, lastBuffer - lastWords - 1.1) >= 1.5 { return restart() }
         guard !partial.isEmpty else { return }
+        if let withdrawnAt {
+            if lastBuffer - withdrawnAt >= 0.9 { withdraw() }
+            return
+        }
         let wordsPause = lastBuffer - lastWords
         let voicePause = hasVoice ? (lastBuffer - lastVoice) : wordsPause
         let decision = SlingshotPause.decide(
@@ -503,9 +551,7 @@ final class SlingshotEar {
         let cleaned = decision == .send ? DictationCleaner.clean(raw).cleaned : raw
         let words = cleaned.isEmpty ? raw : cleaned
         if requestedFinalAt != nil {
-            if let first = SlingshotPause.words(raw).split(separator: " ").first {
-                submittedDraft = (String(first), now())
-            }
+            submittedDraft = (SlingshotPause.words(raw), now())
             phrase = LivePhrase()
         } else {
             if !isFinal { requestFinal() }

@@ -19,8 +19,9 @@ final class OfflineDictationTests: XCTestCase {
     func testDownloadHostsAndRedirects() {
         XCTAssertTrue(ModelTransfer.allowed(DictationModel.base.url))
         XCTAssertTrue(ModelTransfer.allowed(URL(string: "https://cas-bridge.xethub.hf.co/files/1")))
+        let credentials = "u:p"
         for url in ["http://huggingface.co/a", "https://huggingface.co.bad.example/a", "https://hf.co@localhost/",
-                    "https://u:p@hf.co/", "https://hf.co:9443/", "file:///tmp/model"] {
+                    "https://\(credentials)@hf.co/", "https://hf.co:9443/", "file:///tmp/model"] {
             XCTAssertFalse(ModelTransfer.allowed(URL(string: url)))
         }
     }
@@ -79,7 +80,15 @@ final class OfflineDictationTests: XCTestCase {
         XCTAssertTrue(DictationModel.turbo.accepts(Locale(identifier: "es-ES")))
         XCTAssertTrue(DictationModel.small.accepts(Locale(identifier: "en-GB")))
         XCTAssertFalse(DictationModel.processing(whenReading: false, defaults: defaults))
+        let affected = OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 1)
+        let other = OperatingSystemVersion(majorVersion: 26, minorVersion: 2, patchVersion: 1)
+        XCTAssertFalse(DictationModel.processing(whenReading: true, defaults: defaults, system: affected, builtIn: true))
+        XCTAssertTrue(DictationModel.processing(whenReading: true, defaults: defaults, system: affected, builtIn: false))
+        XCTAssertTrue(DictationModel.processing(whenReading: true, defaults: defaults, system: other, builtIn: true))
+        defaults.set("off", forKey: DictationModel.processingKey)
+        XCTAssertFalse(DictationModel.processing(whenReading: true, defaults: defaults, system: other, builtIn: false))
         defaults.set("on", forKey: DictationModel.processingKey)
+        XCTAssertTrue(DictationModel.processing(whenReading: true, defaults: defaults, system: affected, builtIn: true))
         XCTAssertTrue(DictationModel.processing(whenReading: false, defaults: defaults))
         defaults.set("en-GB", forKey: DictationModel.languageKey)
         XCTAssertEqual(DictationModel.locale(Locale(identifier: "en-US"), defaults: defaults).identifier, "en-GB")

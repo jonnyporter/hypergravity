@@ -664,6 +664,33 @@ final class SlingshotTests: XCTestCase {
         sling.stop()
     }
 
+    func testVoiceLossDoesNotEraseTypingOrSilentlyResend() async throws {
+        let mic = TestMicrophone()
+        let helper = Helper()
+        let sling = try make(mic, helper)
+        await mic.ready(sling.ear)
+        sling.text = "Typed separately"
+        mic.onSegment?("Open Notes", false)
+        mic.onSegment?("", true)
+        mic.pause(1)
+        XCTAssertEqual(sling.drafts, ["Open Notes"])
+        XCTAssertEqual(sling.text, "Typed separately")
+        XCTAssertTrue(helper.operations.isEmpty)
+        helper.fail = true
+        mic.onSegment?("Open Maps", true)
+        mic.pause(1)
+        await sling.session.settled()
+        XCTAssertEqual(sling.text, "Typed separately")
+        XCTAssertEqual(sling.drafts, ["Open Notes", "Open Maps"])
+        XCTAssertFalse(sling.isWorking)
+        sling.openDraft("Open Notes")
+        XCTAssertEqual(sling.text, "Open Notes")
+        XCTAssertEqual(sling.drafts, ["Typed separately", "Open Maps"])
+        XCTAssertEqual(helper.operations, ["live"])
+        sling.stop()
+        await sling.session.settled()
+    }
+
     func testFailureWhileTypingKeepsBothDraftsUntilStop() async throws {
         for live in [false, true] {
             let helper = Helper()

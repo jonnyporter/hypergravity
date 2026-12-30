@@ -152,7 +152,7 @@ struct GetModelTests {
         #expect(ModelsWork.catalogQuery("https://huggingface.co/Team/Model/tree/main?token=sample#file") == "Team/Model")
         #expect(ModelsWork.catalogQuery("hf.co/Team/Model") == "Team/Model")
         #expect(ModelsWork.catalogQuery("https://huggingface.co.invalid/a/b") == "")
-        #expect(ModelsWork.catalogQuery("file:///Users/example/Secret") == "")
+        #expect(ModelsWork.catalogQuery("file:///Users/Example/Secret") == "")
         #expect(ModelsWork.catalogQuery(String(repeating: "z", count: 300)).count == 200)
     }
 

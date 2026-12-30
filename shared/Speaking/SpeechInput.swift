@@ -7,6 +7,22 @@ import CoreAudio
 
 /// The default microphone can change without a change of sample rate or channel count.
 private final class DefaultMicrophone {
+    /// Inspect the route without changing either device or starting capture.
+    static func builtInRoute() -> Bool {
+        func property(_ device: AudioObjectID, _ key: AudioObjectPropertySelector) -> UInt32? {
+            var address = AudioObjectPropertyAddress(mSelector: key, mScope: kAudioObjectPropertyScopeGlobal,
+                                                     mElement: kAudioObjectPropertyElementMain)
+            var value: UInt32 = 0
+            var size = UInt32(MemoryLayout.size(ofValue: value))
+            guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr else { return nil }
+            return value
+        }
+        return [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice].allSatisfy {
+            guard let device = property(AudioObjectID(kAudioObjectSystemObject), $0) else { return false }
+            return property(device, kAudioDevicePropertyTransportType) == kAudioDeviceTransportTypeBuiltIn
+        }
+    }
+
     private let system = AudioObjectID(kAudioObjectSystemObject)
     private var address = AudioObjectPropertyAddress(
         mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal,
@@ -830,7 +846,8 @@ final class SpeechInput: ObservableObject {
     private func makeEngine(_ origin: ListeningOrigin) -> AVAudioEngine? {
         guard origin == .userSlingshot else { return AVAudioEngine() }
         #if os(macOS)
-        let wantVP = DictationModel.processing(whenReading: prefersVoiceProcessing)
+        let wantVP = DictationModel.processing(whenReading: prefersVoiceProcessing,
+                                                builtIn: DefaultMicrophone.builtInRoute())
         #else
         let wantVP = prefersVoiceProcessing
         #endif

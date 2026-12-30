@@ -213,7 +213,7 @@ struct DictationSettings: View {
                     }
                 }
                 picker(tr("Dictation.processing", "Echo cancellation in Slingshot"), selection: $processing) {
-                    Text(tr("Dictation.auto", "When reading aloud")).tag("")
+                    Text(tr("Dictation.auto", "Automatic")).tag("")
                     Text(tr("Dictation.on", "Always")).tag("on")
                     Text(tr("Dictation.off", "Off")).tag("off")
                 }

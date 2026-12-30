@@ -286,6 +286,7 @@ struct SlingshotView: View {
             if let error = sling.ear.error { microphoneProblem(error) }
             ForEach(sling.drafts, id: \.self) { words in
                 VStack(alignment: .leading, spacing: 4) {
+                    Text(Copy.Given.failed).type(.macRowStrong).foregroundStyle(HG.muted)
                     Text(verbatim: words).type(bodyStyle).foregroundStyle(HG.ink)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     HStack {
