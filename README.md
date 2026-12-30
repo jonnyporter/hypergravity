@@ -28,7 +28,7 @@ The Mac app includes the helper and the terminal command. The Windows and Linux 
 
 The Windows download includes [Perigee for Radeon](engines/perigee-hip/README.md). We tested Muse Glimmer 1.5 30B Q4_K on an RX 7900 XTX. For faster replies with a matching DFlash model, [set up the runtime](windows/README.md#run-muse-with-perigee-on-windows) and turn on **Settings → Models → Use helper models**.
 
-[Compare measured results](docs/benchmarks/0.1.0/README.md) · [Download the data](docs/benchmarks/0.1.0/benchmarks.json) · [Repeat the tests](engines/perigee-hip/bench/PERIGEE-BENCH.md)
+[Radeon comparison](docs/benchmarks/0.1.0/README.md) · [M4 Max single-model comparison](docs/reviews/perigee-single-model.md) · [Download the data](docs/benchmarks/0.1.0/benchmarks.json) · [Repeat the tests](engines/perigee-hip/bench/PERIGEE-BENCH.md)
 
 ## Your first five minutes
 
