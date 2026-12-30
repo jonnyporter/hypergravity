@@ -22,7 +22,7 @@ _STATES: dict[str, ModelState] = {
 def describe(
     entry: Entry, engine: str, room: fit.Room, *, loaded: bool = False,
     helper: Helper | None = None, helps: bool | None = None,
-    helper_enabled: bool = True,
+    helper_enabled: bool = True, default_context_length: int = 0,
 ) -> ModelInfo:
     """`engine` is what runs it, or nothing where nothing can. `helper` is there for it, and `helps`
     says whether it does, where that is known because the model is loaded."""
@@ -31,12 +31,20 @@ def describe(
     active_helper = can_help if helper_enabled else None
     perigee = engine == "perigee_hip"
     if perigee:
-        length = perigee_hip.automatic_length(found, None, room)
-        longest = (perigee_hip.automatic_length(found, active_helper.found, room)
-                   if active_helper and active_helper.found else 0)
+        length = perigee_hip.automatic_length(found, None, room, preferred=default_context_length)
+        longest = 0
+        if active_helper and active_helper.found:
+            if default_context_length:
+                draft = active_helper.found
+                if (fit.fits(perigee_hip.with_helper_at(found, draft, length), length, room) == "yes"
+                        or perigee_hip.use_host_fallback(found, draft, length, room)):
+                    longest = length
+            else:
+                longest = perigee_hip.automatic_length(found, active_helper.found, room)
     else:
-        length = fit.longest(found, room) if engine else 0
-        longest = fit.length_with_helper(found, active_helper.found, 0, room) if active_helper else 0
+        length = fit.longest(found, room, preferred=default_context_length) if engine else 0
+        requested = length if default_context_length else 0
+        longest = fit.length_with_helper(found, active_helper.found, requested, room) if active_helper else 0
     uses_helper = bool(can_help) and (
         helps if helps is not None else (bool(longest) if helper_enabled else False)
     )

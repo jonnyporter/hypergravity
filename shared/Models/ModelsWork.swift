@@ -232,6 +232,7 @@ final class ModelsWork {
         case idleMinutes
         case keepReadGB
         case useHelperModels
+        case defaultContextLength
         case runWith
     }
 
@@ -1669,7 +1670,7 @@ final class ModelsWork {
                 if change.runWith != nil {
                     self.now = nil
                 }
-                if change.runWith != nil || change.folder != nil || change.useHelperModels != nil {
+                if change.runWith != nil || change.folder != nil || change.useHelperModels != nil || change.defaultContextLength != nil {
                     await self.refreshModels(again: change.folder != nil)
                 }
             } catch {
@@ -1718,6 +1719,7 @@ final class ModelsWork {
         }
         if let keep = change.keepReadGB { next.keepReadGB = keep }
         if let runWith = change.runWith { next.runWith = runWith }
+        if let length = change.defaultContextLength { next.defaultContextLength = length }
         if let useHelperModels = change.useHelperModels { next.useHelperModels = useHelperModels }
         return next
     }
@@ -1728,6 +1730,7 @@ final class ModelsWork {
         if change.idleMinutes != nil { result.append(.idleMinutes) }
         if change.keepReadGB != nil { result.append(.keepReadGB) }
         if change.useHelperModels != nil { result.append(.useHelperModels) }
+        if change.defaultContextLength != nil { result.append(.defaultContextLength) }
         if change.runWith != nil { result.append(.runWith) }
         return result
     }

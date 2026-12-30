@@ -620,6 +620,24 @@ async def test_never_means_never(make: Make) -> None:
     assert (await models.about_loaded() or {})["unloads_at"] is None
 
 
+async def test_default_length_reaches_the_engine_and_respects_manual_loads(make: Make) -> None:
+    models = make()
+    await models.change_settings({"default_context_length": 16384})
+    assert (await models.list_models())[0].context_auto == 16384
+    await ask(models)
+    assert models.context_in_use(0) == 16384
+    await models.change_settings({"default_context_length": 262144})
+    assert models.context_in_use(0) == 16384
+    await models.unload_all()
+    await ask(models)
+    assert models.context_in_use(0) == 32768
+    await models.unload_all()
+    await ask(models, context_length=8192)
+    assert models.context_in_use(0) == 8192
+    await models.change_settings({"default_context_length": 0})
+    assert (await models.list_models())[0].context_auto == 32768
+
+
 async def test_the_length_is_what_was_wished_or_what_fits(make: Make) -> None:
     models = make()
     await models.load_model("one", 8192)
@@ -896,6 +914,12 @@ def test_the_routes_for_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         assert changed.json()["idle_minutes"] == 30
         assert changed.json()["folder_for_new"] == str(lm(tmp_path))
         assert here.patch("/api/models/settings", headers=key, json={"idle_minutes": -1}).status_code == 422
+        assert changed.json()["default_context_length"] == 0
+        for length in (0, 1024, 98304, 262144, 1048576):
+            patch = here.patch("/api/models/settings", headers=key, json={"default_context_length": length})
+            assert patch.json()["default_context_length"] == length and patch.json()["idle_minutes"] == 30
+        for length in (-1, 1, 1023, 1048577):
+            assert here.patch("/api/models/settings", headers=key, json={"default_context_length": length}).status_code == 422
         status = here.get("/api/status", headers=key).json()
         assert status["model"] is None and status["lm_studio_online"] is True
     # The key of the Mac counts on the Mac alone. A phone has one of its own.

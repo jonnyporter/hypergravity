@@ -103,7 +103,7 @@ class ToolsError(ValueError):
 
 
 class WebConfig(BaseModel):
-    enabled: bool = False
+    enabled: bool = True
     provider: WebProvider = "duckduckgo"
     custom_url: str | None = None
     allowed_domains: list[str] = Field(default_factory=list)
@@ -539,7 +539,8 @@ class ToolsStore:
             self._corrupt_on_disk = False
         except (OSError, ValueError, ValidationError) as exc:
             logger.warning("Could not read %s: %s", self._path, type(exc).__name__)
-            self._config = ToolsConfig()
+            # Never replace an unreadable opt-out or domain list with open access.
+            self._config = ToolsConfig(web=WebConfig(enabled=False))
             self._corrupt_on_disk = True
 
     def _save(self) -> None:

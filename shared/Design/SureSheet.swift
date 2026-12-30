@@ -119,19 +119,30 @@ final class SurePrompt {
         }
     }
 
+    #if os(macOS)
+    func makeWindow(over base: NSWindow?) -> NSWindow {
+        // AppKit opens at the minimum while the preview is pending. Pin only
+        // this window. The same content also appears in narrower SwiftUI sheets.
+        let controller = NSHostingController(rootView: SureSheet(prompt: self)
+            .frame(width: SureSheet.windowWidth)
+            .environment(\.confirmationPage, ConfirmationPage.find(base)))
+        controller.safeAreaRegions = []
+        let sheet = NSWindow(contentViewController: controller)
+        sheet.styleMask = [.titled, .fullSizeContentView]
+        sheet.titlebarAppearsTransparent = true
+        sheet.titleVisibility = .hidden
+        sheet.isReleasedWhenClosed = false
+        return sheet
+    }
+    #endif
+
     private func present(_ done: @escaping (Result<Sure?, Error>) -> Void) {
         resolve = done
         #if os(macOS)
         let parent = beforeFirstWindow ? nil : (NSApp.keyWindow ?? NSApp.mainWindow)
         var base = parent
         while let previous = base?.sheetParent { base = previous }
-        let controller = NSHostingController(rootView: SureSheet(prompt: self)
-            .environment(\.confirmationPage, ConfirmationPage.find(base)))
-        let sheet = NSWindow(contentViewController: controller)
-        sheet.styleMask = [.titled, .fullSizeContentView]
-        sheet.titlebarAppearsTransparent = true
-        sheet.titleVisibility = .hidden
-        sheet.isReleasedWhenClosed = false
+        let sheet = makeWindow(over: base)
         if beforeFirstWindow {
             resolve = { result in
                 sheet.close()
@@ -183,6 +194,9 @@ final class SurePrompt {
 }
 
 struct SureSheet: View {
+    #if os(macOS)
+    static let windowWidth: CGFloat = 456
+    #endif
     let prompt: SurePrompt
     var editor: AnyView?
     var working = false
@@ -239,7 +253,7 @@ struct SureSheet: View {
         .padding(.vertical, 24)
         #endif
         #if os(macOS)
-        .frame(idealWidth: 456, maxWidth: 456, alignment: .leading)
+        .frame(minWidth: 320, idealWidth: Self.windowWidth, maxWidth: Self.windowWidth, alignment: .leading)
         .frame(maxHeight: 510)
         .fixedSize(horizontal: false, vertical: true)
         #else
@@ -469,6 +483,9 @@ struct SureSheet: View {
                 Button(Copy.Sure.retry) {
                     if let retry { retry() } else { Task { await prompt.load() } }
                 }
+                #if os(macOS)
+                .buttonStyle(.macPill())
+                #endif
             } else {
                 Button(facts.button) {
                     guard prompt.armed else { return }

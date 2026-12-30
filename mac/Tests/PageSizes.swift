@@ -75,3 +75,138 @@ extension PictureBookTests {
         }
     }
 }
+
+/// A fixed screenshot canvas hides the minimum size AppKit picks for a sheet.
+@MainActor
+final class ConfirmationLayoutTests: XCTestCase {
+    func testDeleteSessionKeepsItsWidthWhileDetailsChange() async throws {
+        let prompt = SurePrompt(try XCTUnwrap(Sure.draft(method: "DELETE", path: "/api/sessions/1", body: nil)))
+        prompt.edit()
+        let window = try present(prompt)
+        defer { window.contentViewController = nil }
+        try await check(window, "loading")
+        let question = Sure(title: "Delete session “Open Chrome”?", action: "Delete", facts: [],
+                            undo: "Use “Undo” before the session is deleted.", reversible: true,
+                            destructive: false, tasks: [.init(id: "1", title: "Open Chrome", project: "2026 Samples")])
+        prompt.edit(question)
+        await prompt.arm()
+        try await check(window, "delete")
+        prompt.edit(problem: Copy.Sure.unavailable)
+        try await check(window, "retry")
+        XCTAssertFalse(prompt.armed)
+        XCTAssertFalse(prompt.finished)
+    }
+
+    func testRemovingPhoneShrinksToItsDetails() async throws {
+        let path = "/api/devices/00000000-0000-4000-8000-000000000001"
+        let prompt = SurePrompt(try XCTUnwrap(Sure.draft(method: "DELETE", path: path, body: nil)))
+        prompt.edit()
+        let window = try present(prompt)
+        defer { window.contentViewController = nil }
+        try await check(window, "checking-device")
+        prompt.edit(Sure(title: "Remove device “iPhone”?", action: "Remove device", facts: [],
+                         undo: "You can connect again.", reversible: true, destructive: false))
+        await prompt.arm()
+        try await check(window, "remove-device")
+        let view = try XCTUnwrap(window.contentViewController?.view)
+        XCTAssertLessThanOrEqual(view.bounds.height, view.fittingSize.height + 1)
+        XCTAssertLessThan(view.bounds.height, 250)
+        prompt.cancel()
+    }
+
+    func testNoticeAndLongForm() async throws {
+        let notice = Copy.Updates.newsPrompt("0.1.0", notes: ["Fixed the window size."])
+        let info = try present(notice)
+        defer { info.contentViewController = nil }
+        try await check(info, "notice")
+        let tasks = (1...22).map { Sure.Item(id: "\($0)", title: "Review shipment \($0)", project: "Harbor") }
+        let prompt = SurePrompt(Sure(title: "Merge all 22 sessions into main?", action: "Merge", facts: [],
+                                     undo: "Use Undo before the next change.", reversible: true,
+                                     destructive: false, tasks: tasks))
+        let form = try sheet(SureSheet(prompt: prompt, editor: AnyView(TextField("Message", text: .constant("")))))
+        defer { form.contentViewController = nil }
+        try await check(form, "form", width: 320)
+        XCTAssertEqual(try XCTUnwrap(form.contentView).bounds.height, 510, accuracy: 1)
+    }
+
+    func testModelDefaultsKeepTheSameLayoutAndShareTheWebSwitch() async throws {
+        let helper = FakeToolsHelper()
+        await helper.setSnapshot(ToolsSnapshot(web: ToolsWeb(enabled: true, provider: .duckDuckGo)))
+        let tools = MacToolsStore(helper: helper, isReachable: true)
+        await tools.loadSnapshot()
+        var heights: [CGFloat] = []
+        for length in [0, 1048576] {
+            if length != 0 { await tools.toggleWeb(false) }
+            XCTAssertEqual(tools.snapshot?.web.enabled, length == 0)
+            let window = try sheet(
+                VStack(alignment: .leading, spacing: 0) {
+                    DefaultContextRow(length: .constant(length))
+                    WebAccessSwitch(store: tools)
+                }
+                .padding(20)
+                .frame(width: 456)
+                .background(HG.raised)
+                .environment(\.colorScheme, .dark)
+            )
+            defer { window.contentViewController = nil }
+            try await check(window, length == 0 ? "model-defaults" : "model-fixed", height: 310)
+            heights.append(try XCTUnwrap(window.contentView).bounds.height)
+        }
+        XCTAssertEqual(heights[0], heights[1], accuracy: 1)
+        await tools.loadSnapshot()
+        XCTAssertEqual(tools.snapshot?.web.enabled, false)
+    }
+
+    func testCloudSessionSheet() async throws {
+        let item = CloudReceipt(id: "1", remote: nil, messages: ["Review the shipment"], local: nil)
+        let window = try sheet(CloudPage(client: nil, folder: "Harbor", item: item) { _ in })
+        defer { window.contentViewController = nil }
+        try await check(window, "cloud", width: 590, height: 610)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(window.contentView).bounds.height, 400)
+    }
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        if ProcessInfo.processInfo.environment["HG_NEW_PICTURES"] != nil { try PictureBookTests.registerFonts() }
+    }
+
+    private func present(_ prompt: SurePrompt) throws -> NSWindow {
+        let window = prompt.makeWindow(over: nil)
+        let controller = try XCTUnwrap(window.contentViewController)
+        controller.viewWillAppear()
+        controller.view.layoutSubtreeIfNeeded()
+        controller.viewDidAppear()
+        return window
+    }
+
+    private func sheet(_ content: some View) throws -> NSWindow {
+        let controller = NSHostingController(rootView: content)
+        // Measure the SwiftUI sheet, excluding the host's transient 32-point title bar.
+        controller.safeAreaRegions = []
+        let window = NSWindow(contentViewController: controller)
+        window.styleMask = [.titled, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        controller.viewWillAppear()
+        controller.view.layoutSubtreeIfNeeded()
+        controller.viewDidAppear()
+        return window
+    }
+
+    private func check(_ window: NSWindow, _ name: String, width: CGFloat = 456, height: CGFloat = 510) async throws {
+        let view = try XCTUnwrap(window.contentViewController?.view)
+        try await Task.sleep(for: .milliseconds(100))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(window.isVisible)
+        XCTAssertEqual(window.contentMinSize.width, width, accuracy: 1, name)
+        XCTAssertEqual(view.bounds.width, width, accuracy: 1, name)
+        XCTAssertLessThanOrEqual(view.bounds.height, height, name)
+        if let path = ProcessInfo.processInfo.environment["HG_NEW_PICTURES"] {
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try data.write(to: URL(fileURLWithPath: path).appending(path: "\(name).png"))
+        }
+    }
+}

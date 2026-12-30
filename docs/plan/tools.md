@@ -10,7 +10,7 @@ Today a person cannot let a model on this Mac read or search the web, cannot reg
 
 ## 2. What one sees
 
-No fifth top-level place is added (Rule 1). `Tools` lives inside `This Mac` (`WindowModel.MacPage.tools`, `.toolServer(String)`, `.skill(String)`) on Mac and `Your Mac` (`Route.tools`, `.toolServer(String)`, `.skill(String)`) on iPhone, opened by one row under models showing `Web off, 2 servers, 4 skills`.
+No fifth top-level place is added (Rule 1). `Tools` lives inside `This Mac` (`WindowModel.MacPage.tools`, `.toolServer(String)`, `.skill(String)`) on Mac and `Your Mac` (`Route.tools`, `.toolServer(String)`, `.skill(String)`) on iPhone, opened by one row under models showing `Web on, 2 servers, 4 skills`.
 
 ### Mac (window 1,100 pt wide)
 
@@ -110,7 +110,7 @@ Server and skill rows open detail views reusing `TopBar` / `ScreenHead`, `Rule`,
 
 | State | Shown | Button |
 | --- | --- | --- |
-| Nothing there yet | Web section off, `No MCP servers added yet.` under MCP servers, `No skills found. Add a folder or place a SKILL.md in a project.` under Skills | `Add server` (filled), `Add folder` (quiet, Mac) |
+| Nothing there yet | Web section on by default, `No MCP servers added yet.` under MCP servers, `No skills found. Add a folder or place a SKILL.md in a project.` under Skills | `Add server` (filled), `Add folder` (quiet, Mac) |
 | Still looking | Web section as last known, `Checking servers and skills` with `TurningArc` inline (never blocks UI) | `Add server` (outlined while initial load finishes) |
 | Helper not reachable | `OutOfReach` on iPhone; `PlainPage` with `HelperNotice` on Mac; cached rows dimmed and read-only if previously loaded | `Try again` (filled) |
 | One | Single server row and/or single skill row between thin `Rule` lines, no overflow link | `Add server` (filled) |
@@ -210,6 +210,7 @@ Auth uses `require_auth` (`Bearer <token>` on loopback with `Callers` check, or 
 ### Runtime rules, security, and prompt stability
 
 - **Outbound SSRF and redirect guard:** Shared validator for `web_fetch`, `web.custom_url`, MCP `http` URLs, and OAuth metadata URLs: `http`/`https` only; resolve DNS once before connect and reject loopback, RFC1918, link-local, multicast, and `.local` (loopback `http://` allowed only for `require_this_mac` callers on `custom_url`, MCP `http`, and local OAuth dev servers). Follow at most 5 redirects, re-running DNS/IP checks on each hop, and strip auth headers on any scheme, host, or port change (matching `StrictRedirectDelegate`).
+- **Web access** starts enabled for new configurations. Settings > Models and Tools share one switch. Read a saved off value as an explicit opt-out. Unreadable configuration keeps access off. Ask and Plan restrictions, approval policy and domain rules still apply.
 - **Web search and fetch:** Default provider `duckduckgo` (`POST https://lite.duckduckgo.com/lite/`, zero key, no cookies); optional `custom` JSON endpoint. Only query words or exact URL leave the Mac (`User-Agent: Hypergravity/2.0`, no `Referer`, no repo text). 15 s timeout, 1 MB download cap, stdlib `html.parser` stripping scripts, styles, comments, hidden nodes, and bidi/zero-width Unicode, wrapped in `<external_content source="host">…</external_content>`, capped at `MAX_OUTPUT_CHARS` (16,384). In `ask` and `plan` modes, `web_search` and `web_fetch` are blocked for local models, `PermissionBridge`, and `ClaudeCode` (`disallowed` adds `WebSearch`, `WebFetch`), so `Ask mode stays read-only.` holds.
 - **Outside text taint and `approve_always`:** `WorkRecord` (`session_work`) stores `tainted_by: list[str]` (max 10 unique sources), exposed as `Work.outside_read` (single taint store across `t5` and `s4`; `s4` records issue and PR sources here instead of adding `tainted_by_outside`). Every `web_fetch`, `web_search`, and external MCP `call_tool` result adds its source before the next turn. In Agent, new outside text invalidates pending approvals and calls that can run commands or send data need a fresh decision. Auto keeps using the provider’s automatic review. With [the fallback reviewer](modes.md#4a-our-own-review), a command that sends a file, variable or key to an address now asks. Bypass does not prompt. The source is still recorded.
 - **MCP secrets and `Nets` redaction:** Non-secret config in `~/.hypergravity/tools.json` (0600, `_write_private_file`). `mcp_secrets.py` reuses `files/keeping.py:key_of_this_mac()` (`/usr/bin/security -i` via stdin, zero secrets on argv) and AES-GCM encrypted files under `~/.hypergravity/tools-secrets/` (without 30-day `prune()`), keeping the exact `HYPERGRAVITY_DB`/`HYPERGRAVITY_CONFIG`/`HYPERGRAVITY_KEEP_KEY` isolation guard so tests never touch the real login Keychain. Origin change (scheme/host/port) on `url` or `custom_url` deletes saved secrets and OAuth tokens. A helper-wide `Values` scrubber fed by `mcp_secrets.py` at startup and on every secret/OAuth write teaches session `Nets` before calls and scrubs `tools/call` outputs, `PermissionBridge` replies, `last_error`, `GET /api/tools*`, DB rows, WebSocket events, and MCP logs.
@@ -225,10 +226,10 @@ Follows [voice.md](../voice.md): US English, sentence case, curly apostrophes an
 
 | Place | Draft text |
 | --- | --- |
-| Row on `This Mac` / `Your Mac` | `Tools` (`Web off, 2 servers, 4 skills`) |
+| Row on `This Mac` / `Your Mac` | `Tools` (`Web on, 2 servers, 4 skills`) |
 | Tools heading / Search / Button | `Tools` / `Search servers and skills` / `Add server` |
 | Web heading / switch title | `Web` / `Web search and reading` |
-| Web switch note | `Off until turned on. Models on this Mac send only your search words or exact URL. Ask mode stays read-only.` |
+| Web switch note | `Search terms and page addresses go online. Ask and Plan keep web tools off.` |
 | Web provider / domains / origin warn | `Provider` (`DuckDuckGo, change`) / `Allowed domains` (`None yet, edit`) / `Changing this address deletes the saved key.` |
 | MCP heading / empty / trailing | `MCP servers` / `No MCP servers added yet.` / `3 active`, `1 needs sign-in` |
 | MCP states | `Ready`, `Connecting`, `Waiting for sign-in`, `Sign-in needed`, `Off`, `Stopped`, `Failed`, `Too many tools` |

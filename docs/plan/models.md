@@ -44,7 +44,7 @@ The helper starts one process for the model that is loaded and ends it when the 
 | `uses_tools`, `thinks` | Whether it can work as an agent, whether it thinks before it answers |
 | `efforts` | The thinking levels its template takes, from least to most (`["none", "on"]` for a switch alone). Empty when nobody can choose, or when LM Studio's files can't be read |
 | `context_max` | The longest conversation it was made for, in tokens, or null when the model names none. Also taken from LM Studio's `maxContextLength` |
-| `context_auto` | What it gets by itself on this Mac, up to 128K tokens or `context_max`. Null when it does not fit or nothing is known |
+| `context_auto` | Expected length for the next default load, accounting for the model, helper, computer setting and available memory. Null when it does not fit or nothing is known |
 | `context_possible` | The longest conversation that fits into this Mac at all, in tokens, with its helper model where one is used. Null when it does not fit at all or nothing is known |
 | `context_length` | What it has now, while loaded. Otherwise null |
 | `context_memory` | List of `{"tokens": …, "bytes": …}`: what the model needs in memory with a full conversation of that length, by the same count that decides about loading, with its helper model where one is used. For 8,192 tokens, each doubling below `context_max` (or up to 1,048,576 when no limit is named), and that limit itself. Empty when nothing is known |
@@ -147,7 +147,7 @@ It goes on after a break, after the helper was away and after the Mac was off. T
 
 ### Settings for models
 
-`idle_minutes` (15; 0 is never), `folder` (where new models go, empty for the one that Hypergravity chooses), `folder_for_new` (the folder that is used now, only to show), `keep_read_gb` (8; room on the disk for what models have read), `run_with` (`own` or `lmstudio`).
+`idle_minutes` (15; 0 is never), `folder` (where new models go, empty for the one that Hypergravity chooses), `folder_for_new` (the folder that is used now, only to show), `keep_read_gb` (8; room on the disk for what models have read), `run_with` (`own` or `lmstudio`), `default_context_length` (0 for Automatic, otherwise a token count from 1,024 through 1,048,576).
 
 ## What is going on
 
@@ -191,7 +191,9 @@ A screen without a session asks `GET /api/models/downloads` once a second while 
 
 ## Context
 
-`context_length` of a session may be 0, which means automatic. That is the default for new sessions. The model then gets as much as fits, in steps, up to 128K tokens or what it was made for (up to 128K when it names no limit). A number is a wish: the model gets exactly that, or the call says that it does not fit.
+New sessions have `context_length` 0. A local model loaded with that value uses the computer’s `default_context_length` from Settings > Models. Changing the default does not unload a running model. A specific length requested for the model or session still takes priority.
+
+Automatic starts at the model’s declared limit, up to 1,048,576 tokens. Models without a known limit start at 131,072. The loader considers smaller sizes based on free memory, the cache format, helper costs and working space. A fixed default is capped to the model and falls back to a size that fits when it exceeds the hardware budget. Existing memory checks still apply, including warnings under pressure. Older helpers omit the setting and the desktop hides the control.
 
 `context_possible` is the longest conversation that fits into this Mac at all, up to the model's own limit or 1,048,576 tokens when it names none. `context_memory` gives what the model needs in memory with a full conversation at 8,192 tokens, each doubling below that limit, and the limit itself, using the same count as loading (including its helper model where one is used). Models that come only from LM Studio carry `context_max` from LM Studio's `maxContextLength`, with `context_possible` null and `context_memory` empty.
 

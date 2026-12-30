@@ -246,6 +246,8 @@ final class AppModel {
     private(set) var files: OpenFiles?
     /// Everything about models on this Mac: list, downloads, places, helpers, and Trash.
     private(set) var modelsWork: ModelsWork?
+    /// Settings and Tools share one web preference and any pending save.
+    let toolsStore = MacToolsStore()
     @ObservationIgnored private var connected: HelperSupervisor.Running?
     @ObservationIgnored private var conversations: [String: Conversation] = [:]
     @ObservationIgnored private var projectWorks: [String: ProjectWork] = [:]
@@ -3522,7 +3524,7 @@ final class AppModel {
             statusLoadedContext = nil
             reading = nil
             refresh(all: true)
-        } else if change.useHelperModels != nil {
+        } else if change.useHelperModels != nil || change.defaultContextLength != nil {
             refresh(all: true)
         }
     }

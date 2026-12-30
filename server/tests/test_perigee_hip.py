@@ -138,8 +138,15 @@ def emit_raw(line):
 log_record({"argv": args, "has_draft": has_draft, "kv_q8": kv_q8, "ctx": ctx_len, "has_cache_dir": cache_dir is not None})
 
 if grandchild_pid_file:
-    gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
-    Path(grandchild_pid_file).write_text(str(gc.pid), encoding="utf-8")
+    try:
+        gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        pid = gc.pid
+    except PermissionError:
+        # The Mac engine sandbox prevents the process from being created.
+        if sys.platform != "darwin":
+            raise
+        pid = 0
+    Path(grandchild_pid_file).write_text(str(pid), encoding="utf-8")
 
 if fail_load == "oom":
     sys.stderr.write("Perigee-HIP fatal error: hipErrorOutOfMemory\n")
@@ -368,6 +375,23 @@ while True:
 
 t.join(timeout=1.0)
 '''
+
+
+@pytest.fixture(autouse=True)
+def _mock_engine_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The Windows test double runs Python and writes a protocol log in pytest's folder."""
+    if sys.platform != "darwin":
+        return
+    original = sandbox.profile
+
+    def profile(program: Path, **options: Any) -> str:
+        if any(path.is_relative_to(tmp_path) and (path.parent / "mock_perigee.py").is_file()
+               for path in options["files"]):
+            options["folders"] = [*options["folders"], Path(sys.base_prefix)]
+            options["built"] = [*options.get("built", ()), tmp_path]
+        return original(program, **options)
+
+    monkeypatch.setattr(sandbox, "profile", profile)
 
 
 def _make_mock_engine(
@@ -857,7 +881,7 @@ async def test_perigee_loader_preserves_requested_context_and_optional_draft(
     make = Mock()
     monkeypatch.setattr(lm, "_make", make)
     for requested, free, capacity, uses in (
-        (0, 20000, 131072, True),
+        (0, 20000, 196608, True),
         (524288, 21334, 524288, True),
         (1048576, 21334, 1048576, True),
         (1048576, 20900, 1048576, False),
@@ -882,8 +906,8 @@ async def test_perigee_loader_preserves_requested_context_and_optional_draft(
         make.reset_mock()
     monkeypatch.setattr(fit, "windows_memory_status", lambda: (32 * GIB, 3 * GIB, 91))
     await lm._load_ourselves(entry, 0, AsyncMock())
-    cost = fit.needed(perigee_hip.planning_model(muse, 131072), 131072)
-    make.assert_called_once_with(entry, 131072, room.free-cost, None, False)
+    cost = fit.needed(perigee_hip.planning_model(muse, 786432), 786432)
+    make.assert_called_once_with(entry, 786432, room.free - cost, None, False)
     with pytest.raises(EngineError, match="doesn"):
         lm._load_plan(entry, 1048576, fit.Room(18500 * fit.MIB, 18500 * fit.MIB))
 
@@ -990,7 +1014,8 @@ def test_windows_discovery_and_vram_fit(tmp_path: Path, monkeypatch: pytest.Monk
     assert helper_profile and helper_profile.size == dflash_found.size + live_and_backup * 5 * 8 * 2 * 256
     assert perigee_hip.planning_model(muse_found, 32768).shape["per_token"] == 13312
     assert perigee_hip.planning_model(muse_found, 32769).shape["per_token"] == 7488
-    assert perigee_hip.automatic_length(muse_found, dflash_found, room) == 131072
+    assert perigee_hip.automatic_length(muse_found, dflash_found, room) == 1048576
+    assert perigee_hip.automatic_length(muse_found, None, room, preferred=131072) == 131072
     assert fit.fits(muse_found, 1048576, room) == "no"
     for length, row in ((262144, 144), (524288, 104), (1048576, 72)):
         profile = perigee_hip.planning_model(muse_found, length)
@@ -1005,21 +1030,28 @@ def test_windows_discovery_and_vram_fit(tmp_path: Path, monkeypatch: pytest.Monk
     entry = library.Entry("muse", muse_found, "Muse")
     helper = Helper(dflash_found.path, "draft-dflash", dflash_found.size, 15, dflash_found)
     info = listing.describe(entry, "perigee_hip", room, helper=helper)
-    assert info.context_auto == 131072
+    assert info.context_auto == 1048576
+    fixed = listing.describe(entry, "perigee_hip", room, helper=helper, default_context_length=131072)
+    assert fixed.context_auto == 131072
     assert info.context_possible == 1048576
     points = {point.tokens: point.bytes for point in info.context_memory}
     assert points[131072] < points[262144]
     for t in (32768, 262144, 524288):
         assert points[t + 1] < points[t]
     assert points[1048576] == need
-    assert info.memory_bytes == points[131072]
+    # Larger windows can use less memory when the runner switches cache formats.
+    budget = fit.Room(points[524288] - 1, points[524288] - 1)
+    assert 0 < perigee_hip.automatic_length(muse_found, dflash_found, budget, preferred=524288) < 524288
+    assert info.memory_bytes == points[1048576]
+    assert fixed.memory_bytes == points[131072]
     llama = listing.describe(entry, "llama", room, helper=helper)
     assert llama.context_possible and llama.context_possible < info.context_possible
-    assert llama.context_auto == info.context_auto
+    assert llama.context_auto == 262144
     assert not any(point.tokens == 262145 for point in llama.context_memory)
     assert perigee_hip.context_limit(replace(muse_found, context=0)) == 131072
     tight = fit.Room(20000 * fit.MIB, 20000 * fit.MIB)
-    assert perigee_hip.automatic_length(muse_found, dflash_found, tight) == 131072
+    assert perigee_hip.automatic_length(muse_found, dflash_found, tight) == 196608
+    assert perigee_hip.automatic_length(muse_found, dflash_found, tight, preferred=131072) == 131072
     assert perigee_hip.automatic_length(muse_found, dflash_found, replace(tight, free=GIB)) == 0
     for ceiling in (32768, 131072, 262144, 524288, 1048576):
         actual = perigee_hip.possible_context(muse_found, dflash_found, tight, ceiling=ceiling)
@@ -1036,7 +1068,8 @@ def test_windows_discovery_and_vram_fit(tmp_path: Path, monkeypatch: pytest.Monk
         room = fit.room_now()
         assert room.limit == 24 * GIB
         assert room.free == 23 * GIB
-        assert fit.longest(muse_found, room) == 131072
+        assert fit.longest(muse_found, room) == 393216
+        assert fit.longest(muse_found, room, preferred=131072) == 131072
         assert fit.length_with_helper(muse_found, dflash_found, 131072, room) == 131072
         assert process.own_memory(os.getpid()) > 0
         assert sandbox.built_by_macos(Path("perigee.exe")) == []
@@ -1462,6 +1495,8 @@ async def test_perigee_hip_protocol_limits_and_crash_cleanup(tmp_path: Path) -> 
         await eng_hang.start(noop)
         assert gc_pid_file.is_file()
         grandchild_pid = int(gc_pid_file.read_text(encoding="utf-8").strip())
+        if sys.platform == "darwin":
+            assert grandchild_pid == 0
         if sys.platform == "win32":
             assert mac.windows_is_running(grandchild_pid) is True
         gen = eng_hang.answer(
@@ -1496,6 +1531,8 @@ async def test_perigee_hip_protocol_limits_and_crash_cleanup(tmp_path: Path) -> 
     try:
         await eng_crash.start(noop)
         crash_gc_pid = int(crash_gc_file.read_text(encoding="utf-8").strip())
+        if sys.platform == "darwin":
+            assert crash_gc_pid == 0
         with pytest.raises(EngineStopped):
             async for _ in eng_crash.answer(
                 [{"role": "user", "content": "FAULT_CRASH"}],

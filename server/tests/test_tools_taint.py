@@ -478,6 +478,7 @@ async def test_web_disabled_and_web_approval_and_secret_scrubbing(
         agent_session = await built.session(agent_mode="agent", auto_approve=True)
 
         # Disabled web returns WEB_DISABLED without asking or calling the network.
+        await built.store.update_web(fields_set={"enabled"}, enabled=False, is_mac=True)
         disabled_tc, _ = await built.run_call(agent_session, "web_search", {"query": "tokio"})
         assert disabled_tc.status == "error"
         assert disabled_tc.output == words.WEB_DISABLED

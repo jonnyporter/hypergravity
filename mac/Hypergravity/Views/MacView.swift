@@ -7,7 +7,7 @@ struct MacView: View {
     @Environment(WindowModel.self) private var window
     @Environment(\.scenePhase) private var phase
     @Environment(\.isInFront) private var inFront
-    @State private var tools = MacToolsStore()
+    private var tools: MacToolsStore { app.toolsStore }
     var morningReport: SpeechScript.MorningReport? = nil
 
     var body: some View {

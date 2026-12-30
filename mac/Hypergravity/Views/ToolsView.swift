@@ -1539,6 +1539,24 @@ private struct WebSheetItem: Identifiable {
 
 // MARK: - Overview view
 
+/// Both entry points use the same saved value, availability check and rollback.
+struct WebAccessSwitch: View {
+    let store: MacToolsStore
+
+    var body: some View {
+        SwitchRow(
+            title: Copy.Tools.webTitle,
+            note: Copy.Tools.webNote,
+            isOn: Binding(
+                get: { store.snapshot?.web.enabled == true },
+                set: { enabled in Task { await store.toggleWeb(enabled) } }
+            )
+        )
+        .fixedSize(horizontal: false, vertical: true)
+        .disabled(store.snapshot == nil || store.isSavingWeb || !store.overview().capabilities.canToggleWeb)
+    }
+}
+
 /// Manages web access, shared MCP tool servers, and discovered SKILL.md skills under This Mac.
 struct ToolsView: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -1735,16 +1753,7 @@ struct ToolsView: View {
             MacLabel(Copy.Tools.webHeading)
                 .padding(.bottom, 6)
 
-            SwitchRow(
-                title: Copy.Tools.webTitle,
-                note: Copy.Tools.webNote,
-                hasRule: true,
-                isOn: Binding(
-                    get: { web.enabled },
-                    set: { enabled in Task { await store.toggleWeb(enabled) } }
-                )
-            )
-            .disabled(!webReady || store.isSavingWeb)
+            WebAccessSwitch(store: store)
 
             settingsRow(
                 title: Copy.Tools.provider,

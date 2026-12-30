@@ -347,6 +347,10 @@ class LocalModels(LMStudioClient):
         return int(self.library.settings["keep_read_gb"]) * 10**9
 
     @property
+    def default_context_length(self) -> int:
+        return self.library.settings.get("default_context_length", 0)
+
+    @property
     def use_helper_models(self) -> bool:
         """Whether helper models are opted in to speed up local replies."""
         return bool(self.library.settings.get("use_helper_models", False))
@@ -467,13 +471,14 @@ class LocalModels(LMStudioClient):
         def read() -> list[ModelInfo]:
             rows = []
             helper_enabled = self.use_helper_models
+            default_length = self.default_context_length
             for entry in self.library.entries():
                 is_loaded, loaded = entry.id in there, self._loaded
                 helps = loaded.engine.helper is not None if is_loaded and loaded else None
                 rows.append(describe(
                     entry, self.engine_for(entry), room, loaded=is_loaded, helps=helps,
                     helper=self._available_helper_for(entry.found),
-                    helper_enabled=helper_enabled,
+                    helper_enabled=helper_enabled, default_context_length=default_length,
                 ))
             return rows
 
@@ -685,7 +690,7 @@ class LocalModels(LMStudioClient):
         length = wished
         if entry is not None and not wished:
             room = await self._room()
-            length = _length_for(entry, wished, room)
+            length = _length_for(entry, wished, room, preferred=self.default_context_length)
             await _require_room(entry, length)
         await self._end_engine()
         if not await super().is_online() and not self._closed:
@@ -699,8 +704,8 @@ class LocalModels(LMStudioClient):
 
     def _load_plan(self, entry: Entry, wished: int, room: fit.Room) -> tuple[Entry, int]:
         if self.engine_for(entry) != "perigee_hip":
-            return entry, _length_for(entry, wished, room)
-        capacity = wished or perigee_automatic_length(entry.found, None, room)
+            return entry, _length_for(entry, wished, room, preferred=self.default_context_length)
+        capacity = wished or perigee_automatic_length(entry.found, None, room, preferred=self.default_context_length)
         found = perigee_planning_model(entry.found, capacity or fit.LEAST)
         planning = replace(entry, found=found)
         return planning, _length_for(planning, capacity, room, original=entry)
@@ -733,11 +738,12 @@ class LocalModels(LMStudioClient):
         counted = planning.found
         host_embeddings = False
         if helper is not None:
+            fixed = wished or self.default_context_length
             if planning is entry:
                 profile, draft = entry.found, helper.found
-                longest = fit.length_with_helper(profile, draft, wished, room)
+                longest = fit.length_with_helper(profile, draft, length if fixed else 0, room)
             else:
-                wanted = length if wished else perigee_automatic_length(entry.found, helper.found, room)
+                wanted = length if fixed else perigee_automatic_length(entry.found, helper.found, room)
                 host_embeddings = perigee_use_host_fallback(entry.found, helper.found, wanted, room)
                 draft = perigee_planning_helper(helper.found, wanted, host_embeddings=host_embeddings)
                 profile = perigee_planning_model(entry.found, wanted, host_embeddings=host_embeddings)
@@ -1441,7 +1447,7 @@ async def _require_room(entry: Entry, length: int) -> None:
         raise EngineError(words.need_room(entry.title, length))
 
 
-def _length_for(entry: Entry, wished: int, room: fit.Room, *, original: Entry | None = None) -> int:
+def _length_for(entry: Entry, wished: int, room: fit.Room, *, original: Entry | None = None, preferred: int = 0) -> int:
     found = entry.found
     if wished:
         length = min(wished, found.context or wished)
@@ -1457,7 +1463,7 @@ def _length_for(entry: Entry, wished: int, room: fit.Room, *, original: Entry | 
                 raise EngineError(words.length_does_not_fit(entry.title, wished, fitting))
             if original:
                 raise EngineError(words.does_not_fit(entry.title, fit.needed(perigee_planning_model(original.found, fit.LEAST), fit.LEAST), room.limit))
-    if length := fit.longest(found, room):
+    if length := fit.longest(found, room, preferred=preferred):
         return length
     raise EngineError(words.does_not_fit(entry.title, fit.needed(found, fit.LEAST), room.limit))
 

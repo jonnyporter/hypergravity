@@ -3,7 +3,7 @@
 Mirrors `MlxEngine`'s clean JSON-lines `--stdio` process architecture while enforcing strict
 Windows security and protocol bounds:
 - Explicit CLI arguments (`--stdio --model <path> --ctx <n>` + `--draft <path>` or `--no-draft`),
-  model-bounded contexts (automatic choices through 131072, explicit up to 1048576), and validated regular GGUF files (rejecting
+  model-bounded contexts (up to 1048576 with a declared limit), and validated regular GGUF files (rejecting
   reparse points, symlinks, alternate data streams, path escapes, and non-GGUF headers).
 - Minimal child-only environment (`SystemRoot`, `WINDIR`, scoped ROCm `PATH`, private `TEMP`/`TMP`)
   with zero parent `os.environ` mutation and zero inherited secrets.
@@ -227,18 +227,24 @@ def context_limit(found: Found) -> int:
     return min(found.context or MAX_CONTEXT, MAX_MODEL_CONTEXT)
 
 
-def automatic_length(found: Found, helper: Found | None, room: fit.Room) -> int:
+def automatic_length(found: Found, helper: Found | None, room: fit.Room, *, preferred: int = 0) -> int:
     """Evaluate each normal step with the cache layout it will actually use."""
     limit = context_limit(found)
-    steps = [t for t in fit.STEPS if t <= limit] or [limit]
+    if preferred:
+        # A change in cache precision can make a *larger* size cheaper.
+        # Keep a fixed request as an upper bound even on fallback.
+        limit = min(preferred, limit)
+        if fit.fits(with_helper_at(found, helper, limit), limit, room) != "no":
+            return limit
+    steps = fit.automatic_steps(limit)
     for t in steps:
         if t >= min(limit, fit.USEFUL) and fit.fits(with_helper_at(found, helper, t), t, room) == "yes":
             return t
     if helper:
         # Preserve the usual device-resident choices first. If the helper
         # would be dropped, retry at the minimum useful chat capacity.
-        preferred = min(limit, fit.USEFUL)
-        return preferred if use_host_fallback(found, helper, preferred, room) else 0
+        minimum = min(limit, fit.USEFUL)
+        return minimum if use_host_fallback(found, helper, minimum, room) else 0
     # Below the usual working length all capacities use FP16. Retain
     # the application's normal behavior under temporary memory pressure.
     return fit.longest(replace(planning_model(found, fit.LEAST), context=min(limit, fit.USEFUL)), room)

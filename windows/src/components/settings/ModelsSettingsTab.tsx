@@ -7,6 +7,9 @@ import { confirmed } from "../SureModal";
 import { ChoiceRow, ProblemLine, Quiet, Segments, SwitchRow } from "../mac";
 import { changeSettings, isRouteMissing, useEvery, useSettings } from "./helper";
 import { Heading, Note, Said } from "./parts";
+import { lengthLabel } from "../composer/lengths";
+import { WebAccessSwitch } from "../pc/tools/WebAccessSwitch";
+import { tools, useTools, useToolsPage } from "../pc/tools/store";
 
 interface Folder {
   path: string;
@@ -20,13 +23,41 @@ interface Folder {
 
 type Settings = ModelSettings & { folder_for_new?: string };
 /** Where on the page something went wrong. */
-type Place = "folders" | "folder" | "idle_minutes" | "keep_read_gb" | "use_helper_models" | "run_with";
+type Place = "folders" | "folder" | "idle_minutes" | "keep_read_gb" | "default_context_length" | "use_helper_models" | "run_with";
 
 const IDLE = [5, 15, 30, 60];
 const KEEP = [0, 4, 8, 16, 32];
 const MOST_KEPT = 500;
 
 /** What an older version set holds its place among the choices, so that one is always marked. */
+function DefaultContext({ value, onChange }: { value: number; onChange: (tokens: number) => void }) {
+  const sizes = [1, 2, 4, 8, 16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024];
+  const choices = Array.from(new Set([0, value, ...sizes.map((k) => k * 1024)])).sort((a, b) => a - b);
+  return (
+    <div className="set-context">
+      <label>
+        Default context window
+        <select value={value} onChange={(event) => onChange(Number(event.currentTarget.value))}>
+          {choices.map((tokens) => <option value={tokens} key={tokens}>{tokens ? lengthLabel(tokens) : "Automatic"}</option>)}
+        </select>
+      </label>
+      <Note>Automatic uses the model’s limit and available memory. A fixed size may be reduced to fit. Changes apply on the next load.</Note>
+    </div>
+  );
+}
+
+function WebSettings() {
+  useToolsPage();
+  const ready = useTools((state) => state.isSupported && state.snapshot !== null);
+  const problem = useTools((state) => state.problem);
+  return (
+    <>
+      {ready && <WebAccessSwitch />}
+      {problem && <ProblemLine text={problem} onClose={() => tools.set({ problem: null })} />}
+    </>
+  );
+}
+
 function idleChoices(minutes: number) {
   const all = minutes > 0 && !IDLE.includes(minutes) ? [...IDLE, minutes].sort((a, b) => a - b) : IDLE;
   return [...all.map((value) => ({ value, title: `${value} min` })), { value: 0, title: "Never" }];
@@ -215,7 +246,17 @@ export function ModelsSettingsTab() {
   return (
     <>
       {loadProblem && <div style={{ paddingBottom: 16 }}><ProblemLine text={loadProblem} onClose={() => setLoadProblem(null)} /></div>}
-      <Heading isFirst>Folders</Heading>
+      {settings?.default_context_length != null && (
+        <>
+          <DefaultContext
+            value={settings.default_context_length}
+            onChange={(default_context_length) => void change("default_context_length", { default_context_length })}
+          />
+          {problemAt("default_context_length")}
+        </>
+      )}
+      <WebSettings />
+      <Heading>Folders</Heading>
       {!folders?.length && <div className="set-ruled is-empty">{isLooking || !folders ? "Looking for models" : "No model folders found yet."}</div>}
       {folders?.map((folder) => (
         <div key={folder.path} className="set-folder">

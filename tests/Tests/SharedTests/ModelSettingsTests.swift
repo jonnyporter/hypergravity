@@ -80,6 +80,7 @@ private actor SettingsTestHelper: ModelsHelper {
             settings.folderForNew = folder.isEmpty ? defaultFolder : folder
         }
         if let keep = change.keepReadGB { settings.keepReadGB = keep }
+        if let length = change.defaultContextLength { settings.defaultContextLength = length }
         if let runWith = change.runWith { settings.runWith = runWith }
         return settings
     }
@@ -1099,6 +1100,39 @@ struct ModelSettingsTests {
         // Perigee appears only as the runner option name in model settings.
         let perigeeOccurrences = samples.filter { $0.localizedCaseInsensitiveContains("perigee") }
         #expect(perigeeOccurrences == ["Perigee"])
+    }
+
+    @Test func contextSettingDistinguishesOlderHelpersFromAutomatic() throws {
+        let decoder = JSONDecoder()
+        let older = try decoder.decode(ModelSettings.self, from: Data("{}".utf8))
+        #expect(older.defaultContextLength == nil)
+        for length in [0, 8192, 262144, 1048576] {
+            let patch = try JSONEncoder().encode(ModelSettingsChange(defaultContextLength: length))
+            #expect(try decoder.decode([String: Int].self, from: patch) == ["default_context_length": length])
+            #expect(try decoder.decode(ModelSettings.self, from: patch).defaultContextLength == length)
+        }
+    }
+
+    @Test @MainActor func defaultContextCanResetAndRollsBackOnFailure() async {
+        let helper = SettingsTestHelper()
+        let work = ModelsWork(helper)
+        await work.loadSettings()
+        await work.changeSettings(ModelSettingsChange(defaultContextLength: 524288))
+        #expect(work.settings?.defaultContextLength == 524288)
+        let saveGate = SettingsGate<ModelSettings>()
+        await helper.setChangeSettingsHandler { _ in try await saveGate.wait() }
+        let reset = Task { await work.changeSettings(ModelSettingsChange(defaultContextLength: 0)) }
+        await waitFor { await saveGate.isWaiting }
+        #expect(work.settings?.defaultContextLength == 0)
+        await saveGate.resume(throwing: APIError.serverError(statusCode: 500, message: "Unable to save."))
+        await reset.value
+        #expect(work.settings?.defaultContextLength == 524288)
+        #expect(work.settingsProblem(for: .defaultContextLength) == "Unable to save.")
+        #expect(work.settingsProblem(for: .idleMinutes) == nil)
+        await helper.setChangeSettingsHandler(nil)
+        await work.changeSettings(ModelSettingsChange(defaultContextLength: 0))
+        #expect(work.settings?.defaultContextLength == 0)
+        #expect(work.settingsProblem(for: .defaultContextLength) == nil)
     }
 
     @Test func useHelperModelsDefaultsOffAndRoundTrips() throws {

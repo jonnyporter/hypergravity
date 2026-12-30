@@ -741,6 +741,8 @@ struct ModelSettings: Codable, Equatable, Sendable {
     var keepReadGB: Int
     var runWith: RunWith
     var useHelperModels: Bool
+    /// Missing on older helpers. Zero chooses a size for each load.
+    var defaultContextLength: Int?
 
     enum CodingKeys: String, CodingKey {
         case folder
@@ -749,6 +751,7 @@ struct ModelSettings: Codable, Equatable, Sendable {
         case keepReadGB = "keep_read_gb"
         case runWith = "run_with"
         case useHelperModels = "use_helper_models"
+        case defaultContextLength = "default_context_length"
     }
 
     init(
@@ -757,7 +760,8 @@ struct ModelSettings: Codable, Equatable, Sendable {
         folderForNew: String = "",
         keepReadGB: Int = 8,
         runWith: RunWith = .own,
-        useHelperModels: Bool = false
+        useHelperModels: Bool = false,
+        defaultContextLength: Int? = 0
     ) {
         self.idleMinutes = idleMinutes
         self.folder = folder
@@ -765,6 +769,7 @@ struct ModelSettings: Codable, Equatable, Sendable {
         self.keepReadGB = keepReadGB
         self.runWith = runWith
         self.useHelperModels = useHelperModels
+        self.defaultContextLength = defaultContextLength
     }
 
     init(from decoder: Decoder) throws {
@@ -775,6 +780,7 @@ struct ModelSettings: Codable, Equatable, Sendable {
         keepReadGB = c.kindly(.keepReadGB) ?? 8
         runWith = c.kindly(.runWith) ?? .own
         useHelperModels = c.kindly(.useHelperModels) ?? false
+        defaultContextLength = c.kindly(.defaultContextLength)
     }
 }
 
@@ -785,6 +791,7 @@ struct ModelSettingsChange: Encodable, Equatable, Sendable {
     var keepReadGB: Int?
     var runWith: ModelSettings.RunWith?
     var useHelperModels: Bool?
+    var defaultContextLength: Int?
 
     enum CodingKeys: String, CodingKey {
         case folder
@@ -792,6 +799,7 @@ struct ModelSettingsChange: Encodable, Equatable, Sendable {
         case keepReadGB = "keep_read_gb"
         case runWith = "run_with"
         case useHelperModels = "use_helper_models"
+        case defaultContextLength = "default_context_length"
     }
 }
 

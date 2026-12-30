@@ -68,7 +68,9 @@ struct CloudPage: View {
         }
         .padding(20)
         #if os(macOS)
-        .frame(idealWidth: 590, maxWidth: 590, idealHeight: 610, maxHeight: 610)
+        // The scroll view otherwise lets AppKit collapse the sheet to its toolbar.
+        .frame(width: 590)
+        .frame(minHeight: 400, idealHeight: 610, maxHeight: 610)
         #endif
         .background(HG.background)
         .interactiveDismissDisabled(busy)

@@ -878,6 +878,8 @@ export interface ModelSettings {
   keep_read_gb?: number | null;
   run_with?: "own" | "lmstudio" | null;
   use_helper_models?: boolean | null;
+  /** Zero chooses the length on load. Older helpers omit this setting. */
+  default_context_length?: number | null;
   [key: string]: unknown;
 }
 

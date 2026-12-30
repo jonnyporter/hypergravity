@@ -4,6 +4,8 @@ The Windows and Linux desktop uses Tauri, React and WebGPU. It runs the shared [
 
 ## Install
 
+The 0.1.0 source archive contains the [build instructions](#build-it). The package examples below apply after you build the desktop app. The unsigned test packages stay out of the public release.
+
 Use Git 2.38 or newer to merge changes and check for clashes. Check `git --version` before opening a project. Older Git versions, including 2.34 on Ubuntu 22.04, lack [the merge mode Hypergravity uses](https://git-scm.com/docs/git-merge-tree/2.38.0).
 
 ### Windows

@@ -14,19 +14,20 @@ Hypergravity runs coding agents on your computer and lets you direct the same wo
 
 ## Get Hypergravity 0.1.0
 
-[Visit Hypergravity](https://hypergravity.oovra.net/) for availability, the project tour and [measurements on an M4 Max MacBook Pro](https://hypergravity.oovra.net/#perigee). See the [Windows and Linux file list and checksums](docs/releases/0.1.0/README.md) for desktop packages.
+Hypergravity 0.1.0 is available as [Apache 2.0](LICENSE) source code. Start with the build instructions for your computer. The source archive has no prebuilt installers. See [Hypergravity](https://hypergravity.oovra.net/) for the tour and benchmarks.
 
-| Computer | Choose |
+| Platform | Where to start |
 | --- | --- |
-| Windows x64 | The setup program for a normal install, MSI for managed installation or the portable ZIP to run from a folder. |
-| Linux x86-64 | The Debian package, RPM or AppImage. See [Linux setup](windows/README.md#linux). |
-| Mac or iPhone | [Build from source](#build). Apple signing and distribution are separate. |
+| Apple silicon Mac | [Build the Mac app](#build) with Xcode. A local build works without a paid Apple membership. |
+| Windows x64 | [Build the desktop app](windows/README.md#build-it) and optionally [add Radeon support](windows/README.md#run-muse-with-perigee-on-windows). |
+| Linux x86-64 | [Build the desktop app](windows/README.md#build-it) with WebKitGTK 4.1. |
+| iPhone or iPad | [Run the iOS project in Xcode](#build) with your signing team. |
 
-The Mac app includes the helper and the terminal command. The Windows and Linux downloads include the local service, Python, Git tools for sessions and `hyg`. For project merges, install Git 2.38 or newer. Install any external agents you want to use. Model weights and GPU drivers are separate.
+The desktop app includes the local service and the `hyg` terminal command. For project merges, install Git 2.38 or newer. Install any external agents you want to use. Model weights and GPU drivers are separate.
 
 ### Local inference with Perigee
 
-The Windows download includes [Perigee for Radeon](engines/perigee-hip/README.md). We tested Muse Glimmer 1.5 30B Q4_K on an RX 7900 XTX. For faster replies with a matching DFlash model, [set up the runtime](windows/README.md#run-muse-with-perigee-on-windows) and turn on **Settings → Models → Use helper models**.
+Windows supports [Perigee for Radeon](engines/perigee-hip/README.md). We tested Muse Glimmer 1.5 30B Q4_K on an RX 7900 XTX. For faster replies with a matching DFlash model, [set up the runtime](windows/README.md#run-muse-with-perigee-on-windows) and turn on **Settings → Models → Use helper models**.
 
 [Radeon comparison](docs/benchmarks/0.1.0/README.md) · [M4 Max single-model comparison](docs/reviews/perigee-single-model.md) · [Download the data](docs/benchmarks/0.1.0/benchmarks.json) · [Repeat the tests](engines/perigee-hip/bench/PERIGEE-BENCH.md)
 
@@ -46,6 +47,11 @@ The helper on your computer keeps the sessions and runs commands. A separate cop
 The desktop app, phone and terminal talk to the same helper. The phone can connect directly on your network or through a configured relay.
 
 Use the built-in engines for local models or connect a local model server.
+
+In **Settings > Models**, **Default context window** starts on **Automatic**. Hypergravity checks the model’s limit and available memory each time it loads a local model. Choose a fixed size to set a different target. A size picked for one model or session takes priority. Reload a running model to apply the new default.
+
+**Web search and reading** starts on for local models. Search words go to the selected search provider and page requests go to the sites you open. Turn it off in **Settings > Models** or change providers and domain rules in **Tools**. Ask and Plan keep these tools off. External agents manage their own web access.
+
 External agents include Claude Code, Codex, Antigravity, OpenCode, Kiro, GitHub Copilot, Pi, Muse Code, fx and Grok Build.
 Hypergravity can install the ones that are missing and start their own sign-in. It never sees the login.
 
@@ -77,7 +83,7 @@ To control your Mac from a paired iPhone with full access, open **Remote desktop
 
 ## Build
 
-Use an Apple silicon Mac with Xcode, XcodeGen, uv and CMake. The first setup needs network access.
+On an Apple silicon Mac, install Xcode, XcodeGen, uv and CMake. Open Xcode once to finish setup. From the top folder of a fresh source copy, run the following commands with an internet connection.
 
 ```sh
 uv python install 3.13
@@ -86,6 +92,8 @@ uv python install 3.13
 ./mac/engines/build.sh
 ./mac/make-app.sh
 ```
+
+Open `mac/build/Hypergravity.app`. By default the build script signs the app locally for your own Mac. Keep that copy for personal use. Distribution from a website requires separate Developer ID signing and notarization for a verified Mac download.
 
 If you previously built only the reply engines, run `./mac/engines/build.sh whisper` once. Packaging uses this verified build offline. Speech models download separately.
 

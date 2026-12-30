@@ -28,6 +28,12 @@ struct ModelSettingsView: View {
                 loadingRow
             }
         }
+        .task(id: "\(app.connectionGeneration)|\(app.isConnected)") {
+            await app.toolsStore.syncAndLoad(
+                helper: app.client, isConnected: app.isConnected,
+                connectionGeneration: app.connectionGeneration
+            )
+        }
         .onAppear {
             refreshInstalledState()
             app.refresh(all: true)
@@ -87,6 +93,30 @@ struct ModelSettingsView: View {
                 loadingRow
             }
         } else {
+            if let length = work.settings?.defaultContextLength {
+                DefaultContextRow(length: Binding(
+                    get: { work.settings?.defaultContextLength ?? length },
+                    set: { value in
+                        guard value != work.settings?.defaultContextLength else { return }
+                        Task { await app.changeModelSettings(ModelSettingsChange(defaultContextLength: value)) }
+                    }
+                ))
+                if let problem = work.settingsProblem(for: .defaultContextLength) {
+                    ProblemLine(text: problem) { work.dismissSettingsProblem(for: .defaultContextLength) }
+                        .padding(.vertical, 8)
+                }
+            }
+
+            if app.toolsStore.isSupported {
+                if app.toolsStore.snapshot != nil {
+                    WebAccessSwitch(store: app.toolsStore)
+                }
+                if let problem = app.toolsStore.problem {
+                    ProblemLine(text: problem) { app.toolsStore.dismissProblem() }
+                        .padding(.top, 8)
+                }
+            }
+
             foldersSection(work)
 
             if let modelSettings = work.settings {
@@ -133,6 +163,7 @@ struct ModelSettingsView: View {
         let rows = places.map { ModelSettingsModel.placeRow(for: $0, customDestination: customDestination) }
 
         MacLabel(Copy.Models.foldersHeading)
+            .padding(.top, 16)
             .padding(.bottom, 6)
 
         if rows.isEmpty {
@@ -721,5 +752,50 @@ struct ModelSettingsView: View {
         }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         onChoose(url.path)
+    }
+}
+
+struct DefaultContextRow: View {
+    @Binding var length: Int
+
+    private var choices: [Int] {
+        let sizes = [1, 2, 4, 8, 16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024]
+        return Set(sizes.map { $0 * 1024 } + [0, length]).sorted()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    title.fixedSize()
+                    Spacer(minLength: 0)
+                    picker.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    title
+                    picker
+                }
+            }
+
+            Text(Copy.Models.defaultContextNote)
+                .type(.macNote)
+                .foregroundStyle(HG.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 12)
+    }
+
+    private var title: some View {
+        Text(Copy.Models.defaultContext).type(.macRow).foregroundStyle(HG.ink)
+    }
+
+    private var picker: some View {
+        Picker(Copy.Models.defaultContext, selection: $length) {
+            ForEach(choices, id: \.self) { size in
+                Text(size == 0 ? Copy.Length.automatic : ContextScale.label(size)).tag(size)
+            }
+        }
+        .labelsHidden()
+        .frame(minWidth: 128)
     }
 }

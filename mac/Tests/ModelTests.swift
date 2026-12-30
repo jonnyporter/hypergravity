@@ -5252,7 +5252,7 @@ private actor FakeWhyLineHelper: WhyLineHelper {
     }
 }
 
-private actor FakeToolsHelper: ToolsHelper {
+actor FakeToolsHelper: ToolsHelper {
     var snapshot = ToolsSnapshot()
     var serverDetailOverride: ToolServer?
     var skillDetailOverride: ToolSkill?

@@ -18,8 +18,9 @@ from .find import Found
 from .mac import windows_gpu_memory, windows_is_plugged_in, windows_memory_status
 
 MIB = 1024 * 1024
-# Lengths a model gets by itself. Longer ones cost memory that is seldom used.
-STEPS = (131072, 98304, 65536, 49152, 32768, 24576, 16384, 8192)
+# A missing model limit is not permission to reserve a million tokens.
+UNKNOWN_LIMIT = 131072
+STEPS = (1048576, 786432, 524288, 393216, 262144, 196608, 131072, 98304, 65536, 49152, 32768, 24576, 16384, 8192)
 # An agent needs this much to work. Below it a model is only good for short questions.
 USEFUL = 32768
 LEAST = 8192
@@ -140,10 +141,18 @@ def can_make_room(found: Found, tokens: int, room: Room) -> bool:
     return needed(found, tokens) <= min(room.limit, room.free + room.from_others)
 
 
-def longest(found: Found, room: Room) -> int:
+def automatic_steps(limit: int) -> list[int]:
+    top = min(limit or UNKNOWN_LIMIT, MOST)
+    return [top, *(s for s in STEPS if s < top)]
+
+
+def longest(found: Found, room: Room, *, preferred: int = 0) -> int:
     """Automatic length. Check current pressure separately before loading."""
-    most = found.context or STEPS[0]
-    steps = [s for s in STEPS if s <= most] or [most]
+    steps = automatic_steps(found.context)
+    if preferred:
+        fixed = min(preferred, steps[0])
+        if fits(found, fixed, room) != "no":
+            return fixed
     for step in steps:
         # Two sessions at work need more than one very long conversation.
         both = Room(room.limit, room.free - _another(found)) if step > PLENTY else room

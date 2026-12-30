@@ -43,6 +43,7 @@ _FORM = 10
 # So many drives may hang at once before a look gives up.
 _MOST_SILENT = 5
 DEFAULTS: dict[str, Any] = {
+    "default_context_length": 0,
     "idle_minutes": 15,
     "folder": "",
     "keep_read_gb": 8,
@@ -180,6 +181,9 @@ class Library:
         settings = data.get("settings")
         chosen = settings if isinstance(settings, dict) else {}
         self._settings = {**DEFAULTS, **{k: v for k, v in chosen.items() if k in DEFAULTS}}
+        length = self._settings["default_context_length"]
+        if type(length) is not int or not (length == 0 or 1024 <= length <= 1048576):
+            self._settings["default_context_length"] = 0
         added = data.get("places")
         self._added = [p for p in added if isinstance(p, str)] if isinstance(added, list) else []
         self._notes = Notes()

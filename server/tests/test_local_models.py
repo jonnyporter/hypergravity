@@ -84,6 +84,14 @@ def look(tmp_path: Path, **more: Any) -> library.Library:
     return lib
 
 
+def test_context_setting_survives_restart_and_recovers_from_bad_values(tmp_path: Path) -> None:
+    for value, expected in [(262144, 262144), (0, 0), (1048577, 0), (-1, 0), ("8192", 0), (True, 0)]:
+        look(tmp_path).change_settings({"default_context_length": value, "idle_minutes": 30})
+        restored = look(tmp_path).settings
+        assert restored["default_context_length"] == expected
+        assert restored["idle_minutes"] == 30
+
+
 def lm(tmp_path: Path) -> Path:
     return tmp_path / "home/.lmstudio/models"
 
@@ -423,7 +431,14 @@ def test_the_length_of_a_conversation_follows_the_free_memory() -> None:
     much = fit.Room(limit=60 * GB, free=60 * GB)
     some = fit.Room(limit=30 * GB, free=24 * GB)
     little = fit.Room(limit=30 * GB, free=12 * GB)
-    assert fit.longest(model, much) == 131072
+    assert fit.longest(model, much) == 262144
+    assert fit.longest(replace(model, context=0), much) == 131072
+    assert fit.longest(model, much, preferred=96000) == 96000
+    assert fit.longest(model, some, preferred=1048576) == 65536
+    glimmer = replace(model, family="muse_glimmer", context=1048576, shape={"per_token": 12000})
+    assert fit.longest(glimmer, much) == 1048576
+    assert 0 < fit.longest(glimmer, some) < 1048576
+    assert fit.longest(replace(glimmer, context=200000), much) == 200000
     assert fit.longest(model, some) == 65536
     # Other apps have to give memory back, so it is no longer than what an agent needs.
     given = fit.Room(limit=30 * GB, free=12 * GB, from_others=10 * GB)

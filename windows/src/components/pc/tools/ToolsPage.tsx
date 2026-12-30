@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { onCommand } from "../../../state/keymap";
 import { showThisPc } from "../../../state/window";
 import { HGIconButton, StatusMark } from "../../Icons";
-import { Chevron, MacLabel, Pill, ProblemLine, Quiet, Rule, SwitchRow } from "../../mac";
+import { Chevron, MacLabel, Pill, ProblemLine, Quiet, Rule } from "../../mac";
 import { TopBar } from "../../TopBar";
 import { BackLink, PcColumn } from "../parts";
 import { AddServerSheet } from "./AddServerSheet";
@@ -12,8 +12,9 @@ import {
 } from "./model";
 import { LOOKING, PageMessage, PathLine, TurningArc, chooseFolder, useKeys } from "./parts";
 import {
-  AWAY, UPDATE, addFolder, list, removeFolder, retryServer, serverOf, skillOf, toggleWeb, tools, tryAgain, updateServer, updateSkill, useTools, useToolsPage, type Item,
+  AWAY, UPDATE, addFolder, list, removeFolder, retryServer, serverOf, skillOf, tools, tryAgain, updateServer, updateSkill, useTools, useToolsPage, type Item,
 } from "./store";
+import { WebAccessSwitch } from "./WebAccessSwitch";
 import { WebSheet } from "./WebSheet";
 
 const rowId = (item: Item): string => `pt-${item}`;
@@ -192,13 +193,7 @@ function WebSection({ web, onOpen }: { web: Web | null; onOpen: (web: Web) => vo
   return (
     <section className="pt-section">
       <MacLabel style={{ paddingBottom: 6 }}>Web</MacLabel>
-      <SwitchRow
-        title="Web search and reading"
-        note="Off until turned on. Models on this computer send only your search words or exact URLs. Ask mode stays read-only."
-        isOn={shown.enabled}
-        disabled={isDisabled}
-        onChange={(isOn) => void toggleWeb(isOn)}
-      />
+      <WebAccessSwitch />
       {row("Provider", providerWords(shown), "Change")}
       {row("Allowed domains", domainsLine(shown), "Edit")}
       <Rule />

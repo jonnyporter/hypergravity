@@ -21021,6 +21021,30 @@
       },
       "comment": "Where: button shown beside Change only after the person chose a custom folder. Longest: 16."
     },
+    "Models.defaultContext": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default context window"
+          }
+        }
+      },
+      "comment": "Where: heading for the context size in model settings. Longest: 30."
+    },
+    "Models.defaultContextNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic uses the model’s limit and available memory. A fixed size may be reduced to fit. Changes apply on the next load."
+          }
+        }
+      },
+      "comment": "Where: note below the default context window. Longest: 135."
+    },
     "Models.useHelperModel": {
       "extractionState": "manual",
       "localizations": {
@@ -55281,7 +55305,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Off until turned on. Models on this computer send only your search words or exact URLs. Ask mode stays read-only."
+            "value": "Search terms and page addresses go online. Ask and Plan keep web tools off."
           }
         }
       },
@@ -55293,7 +55317,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Off until turned on. Only search words or exact URLs leave your computer."
+            "value": "Search terms and page addresses go online. Ask and Plan keep web tools off."
           }
         }
       }

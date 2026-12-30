@@ -1,6 +1,6 @@
 # Hypergravity 0.1.0 for Windows and Linux
 
-The six unsigned desktop candidates share the same version. Use one package for your system. The table lists the exact asset names reserved for publication.
+These six unsigned files were built for testing. They are absent from the source release. The names and checksums below document the tests. For an installable local copy, [build the app](../../../windows/README.md#build-it).
 
 | System | File | Use |
 |---|---|---|

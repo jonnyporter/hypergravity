@@ -2493,6 +2493,12 @@ enum Copy {
         /// Where: one sentence under the heading explaining what a helper model does. Longest: 120.
         static var helperNote: String { tr("Models.helperNote", "A small second model guesses the next words ahead so replies arrive faster. Answers stay the same.") }
         // words: draft
+        /// Where: heading for the context size in model settings. Longest: 30.
+        static var defaultContext: String { tr("Models.defaultContext", "Default context window") }
+        // words: draft
+        /// Where: note below the default context window. Longest: 135.
+        static var defaultContextNote: String { tr("Models.defaultContextNote", "Automatic uses the model’s limit and available memory. A fixed size may be reduced to fit. Changes apply on the next load.") }
+        // words: draft
         /// Where: switch label inside the helper model section on a model's page. Longest: 24.
         static var useHelperModel: String { tr("Models.useHelperModel", "Use helper model") }
         // words: draft
@@ -3806,9 +3812,9 @@ enum Copy {
         static var webTitle: String { tr("Tools.webTitle", "Web search and reading") }
         // words: draft
         /// Where: explanation below the Web switch on Mac and iPhone. Longest: 120.
-        static var webNote: String { tr("Tools.webNote", "Off until turned on. Models on this computer send only your search words or exact URLs. Ask mode stays read-only.") }
+        static var webNote: String { tr("Tools.webNote", "Search terms and page addresses go online. Ask and Plan keep web tools off.") }
         // words: draft
-        static var webNotePhone: String { tr("Tools.webNotePhone", "Off until turned on. Only search words or exact URLs leave your computer.") }
+        static var webNotePhone: String { tr("Tools.webNotePhone", "Search terms and page addresses go online. Ask and Plan keep web tools off.") }
         // words: draft
         /// Where: Web provider and domain configuration rows. Longest: 24 each.
         static var provider: String { tr("Tools.provider", "Provider") }

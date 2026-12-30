@@ -154,13 +154,28 @@ async def _wait_tasks(store: ToolsStore) -> None:
         await asyncio.gather(*pending, return_exceptions=True)
 
 
+async def test_web_default_preserves_opt_out_and_fails_closed(tmp_path: Path) -> None:
+    path = tmp_path / "tools.json"
+    store = ToolsStore(path)
+    store._load_sync()
+    assert store.config.web.enabled
+    assert store.config.web.provider == "duckduckgo"
+    await store.update_web(fields_set={"enabled"}, enabled=False, is_mac=True)
+    reopened = ToolsStore(path)
+    reopened._load_sync()
+    assert not reopened.config.web.enabled
+    path.write_text("{invalid")
+    reopened._load_sync()
+    assert not reopened.config.web.enabled
+
+
 async def test_web_settings_ssrf_loopback_and_origin_wipe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     secret = "web_api_MARKED_SECRET_998877"
     async with _running_app(tmp_path, monkeypatch) as (_, store, mac, phone):
         assert phone is not None
         snap = (await mac.get("/api/tools")).json()
         assert snap["web"] == {
-            "enabled": False,
+            "enabled": True,
             "provider": "duckduckgo",
             "custom_url": None,
             "has_secret": False,
