@@ -14,6 +14,7 @@ import mlx.nn as nn
 
 from . import pair
 from .long import Long
+from .verification import Tree
 from .window import Window, causal
 
 # Threads that share one token.
@@ -74,7 +75,7 @@ _HEADS = r"""
         T one = T(a[n] * by), other = T(b[n] * by);
         if (SCALED) { one = T(float(one) * scale); other = T(float(other) * scale); }
         if (TURNED) {
-            const float angle = (float(row) + position) * turns[i];
+            const float angle = TOKEN_POSITION * turns[i];
             const T c = T(precise::cos(angle)), s = T(precise::sin(angle));
             // Each product is rounded by itself, as the library does it.
             const float ac = float(T(float(one) * float(c))), bs = float(T(float(other) * float(s)));
@@ -92,7 +93,12 @@ _add_and_norm = mx.fast.metal_kernel(
     output_names=["hidden", "next"], source=_ADD_AND_NORM,
 )
 _heads = mx.fast.metal_kernel(
-    name="hypergravity_muse_heads", input_names=["x", "turns", "position", "scale", "eps"], output_names=["out"], source=_HEADS,
+    name="hypergravity_muse_heads", input_names=["x", "turns", "position", "scale", "eps"],
+    output_names=["out"], source=_HEADS.replace("TOKEN_POSITION", "(float(row) + position)"),
+)
+_tree_heads = mx.fast.metal_kernel(
+    name="perigee_tree_heads", input_names=["x", "turns", "positions", "scale", "eps"],
+    output_names=["out"], source=_HEADS.replace("TOKEN_POSITION", "positions[row]"),
 )
 
 
@@ -109,11 +115,15 @@ def add_and_norm(before: mx.array, found: mx.array, norm: Any, then: Any) -> tup
     return hidden, following
 
 
-def heads(x: mx.array, count: int, *, eps: float, turns: mx.array | None, position: int, scale: float = 1.0) -> mx.array:
+def heads(
+    x: mx.array, count: int, *, eps: float, turns: mx.array | None, position: int | mx.array, scale: float = 1.0,
+) -> mx.array:
     """From (1, tokens, all heads) to (1, heads, tokens, size)."""
     tokens, size = x.shape[1], x.shape[2] // count
-    return _heads(
-        inputs=[x, mx.zeros((1,)) if turns is None else turns, float(position), scale, eps],
+    kernel = _tree_heads if isinstance(position, mx.array) else _heads
+    pos = position if isinstance(position, mx.array) else float(position)
+    return kernel(
+        inputs=[x, mx.zeros((1,)) if turns is None else turns, pos, scale, eps],
         template=[("T", x.dtype), ("HEADS", count), ("SIZE", size), ("TURNED", turns is not None), ("SCALED", scale != 1)],
         grid=(32 * count, tokens, 1), threadgroup=(32, 1, 1),
         output_shapes=[(1, count, tokens, size)], output_dtypes=[x.dtype],
@@ -133,6 +143,7 @@ class QuickMuse:
         self.layers = model.layers
         # While it reads, only what comes after the last token is wanted.
         self.last_only = False
+        self.tree: Tree | None = None
         # Reads long texts with the Neural Engine beside the graphics chip.
         self.pair = pair.Pair(self.layers) if pair.fits(self.layers) else None
 
@@ -177,6 +188,9 @@ class QuickMuse:
         turns = how.rope._frequencies if how.use_rope else None
         eps, position = how.qk_norm.eps, kept.offset
         window = self._model.sliding_window if layer.is_sliding else 0
+        tree = self.tree
+        if tree is not None:
+            position = tree.positions(position)
         keys = heads(how.k_proj(x), how.n_kv_heads, eps=eps, turns=turns, position=position)
         values = how.v_proj(x).reshape(1, tokens, how.n_kv_heads, -1).transpose(0, 2, 1, 3)
         if isinstance(kept, Long):
@@ -191,7 +205,12 @@ class QuickMuse:
                 x, position, tokens = x[:, -1:], position + tokens - 1, 1
                 keys, values = (a[..., -window:, :] for a in (keys, values))
             queries = heads(how.q_proj(x), how.n_heads, eps=eps, turns=turns, position=position, scale=how.qk_scale_factor)
-            found = causal(queries, keys, values, scale=how.scale, window=window)
+            if tree is not None:
+                found = mx.fast.scaled_dot_product_attention(
+                    queries, keys, values, scale=how.scale, mask=tree.mask(keys.shape[2], window),
+                )
+            else:
+                found = causal(queries, keys, values, scale=how.scale, window=window)
         gate = how.gate_proj(x).reshape(1, tokens, how.n_heads, -1)
         return how.o_proj(_gated(found.transpose(0, 2, 1, 3), gate).reshape(1, tokens, -1))
 

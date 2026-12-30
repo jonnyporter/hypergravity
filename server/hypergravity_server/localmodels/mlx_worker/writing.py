@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import mlx.core as mx
 import numpy as np
 
+from . import verification
 from .best import best
 from .drafts import MOST, NOTHING, Plan
 from .prompt import Refused
@@ -92,6 +93,14 @@ class Writer:
         self.written = 0
         self.guessed = 0
         self.steps = 0
+        self.metal_steps = self.tree_steps = self.compactions = 0
+        mode = getattr(machine, "verification", "reference")
+        self._metal = (
+            mode != "reference" and self._rules is None and not machine.mixture and mx.default_device() == mx.gpu
+            and (how.temperature <= 0 or how.top_p <= 0)
+        )
+        self._tree = self._metal and mode in ("auto", "tree") and machine.can_branch(state)
+        self._adaptive = self._tree and mode == "auto"
 
     def run(self) -> Generator[list[int], None, None]:
         """New tokens as they come. Of the last one given the model has not read anything yet."""
@@ -108,6 +117,8 @@ class Writer:
             room = self._most - self.written - 1
             sure = self._rules.certain(min(room, MOST)) if self._rules and room else []
             plan = self._guesser.plan(room, sure)
+            if self._adaptive:
+                plan = self._guesser.widen(plan, room)
             if plan is NOTHING:
                 token, coming = self._one(token, coming)
                 yield self._new([token])
@@ -197,24 +208,65 @@ class Writer:
         state, machine = self._state, self._machine
         began = time.perf_counter()
         first = mx.array([token])
+        if self._tree and plan.source == "helper" and plan.count == verification.ROWS - 1:
+            return self._branches(first, plan, began)
         if plan.source == "helper":
             guesses = self._ask_helper(first, plan.count)
         else:
             guesses = mx.array(plan.tokens)
         rows = plan.count + 1
         state.try_rows(rows)
-        logits = machine.step(state, mx.concatenate([first, guesses]))
+        inputs = mx.concatenate([first, guesses])
+        logits = machine.step(state, inputs)
         seen = machine.watch.taken()
-        chosen = self._taste(logits, self.written)
-        mx.async_eval(chosen, guesses)
-        new = self._agreed(guesses.tolist(), chosen.tolist(), logits, sure)
-        right = sum(a == b for a, b in zip(plan.tokens or guesses.tolist(), new, strict=False))
+        if self._metal and rows <= 32 and logits.dtype in (mx.float16, mx.bfloat16, mx.float32):
+            _, new = verification.accept(logits, inputs, self._ends)
+            if new[-1] < 0:
+                state.keep_rows(0, rows)
+                raise Refused("The model gave no usable score for the next word.")  # words: draft
+            self.metal_steps += 1
+            right = len(new) - 1
+            if new[-1] in self._ends and right < plan.count and guesses[right].item() == new[-1]:
+                right += 1
+        else:
+            chosen = self._taste(logits, self.written)
+            mx.async_eval(chosen, guesses)
+            proposed = guesses.tolist()
+            new = self._agreed(proposed, chosen.tolist(), logits, sure)
+            right = sum(a == b for a, b in zip(plan.tokens or proposed, new, strict=False))
         state.keep_rows(len(new), rows)
         if seen:
             self._unseen.append([layer[:, : len(new)] for layer in seen])
         self.steps += 1
         self.guessed += len(new) - 1
         self._guesser.learn(plan, right, time.perf_counter() - began)
+        return new
+
+    def _branches(self, token: mx.array, plan: Plan, began: float) -> list[int]:
+        state, machine = self._state, self._machine
+        assert machine.helper is not None
+        self._settle()
+        tree = machine.helper.tree(state, token)
+        mx.async_eval(tree.tokens, tree.parents, tree.depth, tree.bits)
+        before = state.place()
+        try:
+            logits = machine.step_tree(state, tree)
+            seen = machine.watch.taken()
+            path, new = verification.accept(logits, tree.tokens, self._ends, tree.parents)
+            if new[-1] < 0:
+                raise Refused("The model gave no usable score for the next word.")  # words: draft
+            kept = state.keep_path(path, verification.ROWS, seen)
+        except BaseException:
+            state.return_to(before)
+            raise
+        if kept:
+            self._unseen.append(kept)
+        self.steps += 1
+        self.metal_steps += 1
+        self.tree_steps += 1
+        self.compactions += int(path[-1] != len(path) - 1)
+        self.guessed += len(new) - 1
+        self._guesser.learn(plan, len(new) - 1, time.perf_counter() - began)
         return new
 
     def _agreed(self, guesses: Sequence[int], chosen: Sequence[int], logits: mx.array, sure: int) -> list[int]:

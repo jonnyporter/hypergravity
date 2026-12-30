@@ -1,5 +1,6 @@
 import AVFAudio
 import Foundation
+import Speech
 import XCTest
 
 @MainActor
@@ -113,6 +114,119 @@ final class SlingshotEarTests: XCTestCase {
         mic.onSegment?("Close it", true)
         mic.pause(0.65)
         XCTAssertEqual(sent, ["Open Duet", "Open Google Chrome", "Close it"])
+        ear.stop()
+    }
+
+    func testWithdrawnWordsAreRecoverableButNeverBecomeCommands() async {
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var sent: [String] = [], drafts: [String] = []
+        ear.sent = { sent.append($0) }
+        ear.interrupted = { drafts.append($0) }
+        await mic.ready(ear)
+        mic.onSegment?("Open Chrome", false)
+        mic.onSegment?("", false)
+        XCTAssertEqual(ear.partial, "Open Chrome")
+        mic.onSegment?("Open Calendar", true)
+        mic.pause(1)
+        XCTAssertEqual(sent, ["Open Calendar"])
+        XCTAssertEqual(drafts, [])
+
+        mic.onSegment?("Send the draft", false)
+        mic.onSegment?(" ", true)
+        mic.pause(2)
+        mic.onSegment?("Read the message", false)
+        mic.onSegment?("[noise]", false)
+        mic.pause(2)
+        mic.onSegment?("", true)
+        XCTAssertEqual(drafts, ["Send the draft", "Read the message"])
+        XCTAssertTrue(ear.partial.isEmpty)
+        XCTAssertEqual(sent, ["Open Calendar"])
+        mic.onSegment?("Show Downloads", true)
+        mic.pause(1)
+        XCTAssertEqual(sent, ["Open Calendar", "Show Downloads"])
+        ear.stop()
+    }
+
+    /// Feed the actual on-device progressive revisions into the ear without
+    /// opening a microphone, connecting an agent or controlling the desktop.
+    func testOnDeviceSpeechRevisionsWithSyntheticAudio() async throws {
+        guard #available(macOS 26, *),
+              let root = ProcessInfo.processInfo.environment["HG_SPEECH_FIXTURES"] else {
+            throw XCTSkip("Requires macOS 26 and the synthetic speech fixtures.")
+        }
+        let url = URL(fileURLWithPath: root).appendingPathComponent("holdout/Daniel-1.aiff")
+        guard FileManager.default.fileExists(atPath: url.path) else { throw XCTSkip("No synthetic return command") }
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var requests: [String] = []
+        ear.sent = { requests.append($0) }
+        await mic.ready(ear)
+        defer { ear.stop() }
+        let module = DictationTranscriber(locale: Locale(identifier: "en-US"), preset: .progressiveLongDictation)
+        let analyzer = SpeechAnalyzer(modules: [module])
+        let context = AnalysisContext()
+        context.contextualStrings = [.general: ["Hypergravity", "Slingshot", "Google Chrome", "Claude Duet"]]
+        try await analyzer.setContext(context)
+        let results = Task {
+            for try await result in module.results {
+                mic.pause(0.04, rms: 0.1)
+                mic.onSegment?(String(result.text.characters), result.isFinal)
+            }
+        }
+        defer { results.cancel() }
+        let file = try AVAudioFile(forReading: url)
+        if let end = try await analyzer.analyzeSequence(from: file) {
+            try await analyzer.finalizeAndFinish(through: end)
+        } else {
+            await analyzer.cancelAndFinishNow()
+        }
+        try await results.value
+        mic.pause(1)
+        XCTAssertEqual(requests.map(SlingshotPause.words), ["go back to hypergravity"])
+    }
+
+    func testMicrophoneInterruptionsOfferDraftsWithoutReplayingOldInput() async {
+        let mic = TestMicrophone()
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var drafts: [String] = []
+        ear.interrupted = { drafts.append($0) }
+        ear.sent = { XCTFail("Unexpected request \($0)") }
+        await mic.ready(ear)
+        let stale = mic.onSegment
+        mic.onSegment?("Look at", false)
+        mic.onConfigurationChange?()
+        await mic.ready(ear)
+        stale?("Look at my email", true)
+        mic.onSegment?("Open the file", false)
+        mic.time += 4
+        ear.checkInput()
+        await mic.ready(ear)
+        mic.pause(2)
+        mic.onSegment?("Final command", false)
+        mic.onSegment?(" ", false)
+        mic.onConfigurationChange?()
+        await mic.ready(ear)
+        mic.pause(2)
+        XCTAssertEqual(drafts, ["Look at", "Open the file", "Final command"])
+        mic.onSegment?("Do not keep", false)
+        ear.stop()
+        XCTAssertEqual(drafts.count, 3)
+    }
+
+    func testTwoQuietCommandsWithTheSameFirstWordAfterFinalTimeout() async {
+        let mic = TestMicrophone()
+        mic.canFinalizeSegment = true
+        let ear = SlingshotEar(input: mic, now: { mic.time })
+        var sent: [String] = []
+        ear.sent = { sent.append($0) }
+        await mic.ready(ear)
+        mic.onSegment?("Open Notes", false)
+        mic.pause(0.67)
+        mic.pause(0.21)
+        mic.onSegment?("Open Calendar", true)
+        mic.pause(1)
+        XCTAssertEqual(sent, ["Open Notes", "Open Calendar"])
         ear.stop()
     }
 

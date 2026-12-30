@@ -53,11 +53,20 @@ enum DictationModel: String, CaseIterable, Identifiable, Sendable {
         return Locale(identifier: id)
     }
 
-    static func processing(whenReading reading: Bool, defaults: UserDefaults = .standard) -> Bool {
+    static func processing(
+        whenReading reading: Bool, defaults: UserDefaults = .standard,
+        system: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        builtIn: @autoclosure () -> Bool = false
+    ) -> Bool {
         switch defaults.string(forKey: processingKey) {
-        case "on": true
-        case "off": false
-        default: reading
+        case "on": return true
+        case "off": return false
+        default:
+            // On the built-in route on macOS 27.2.1 the voice processor can
+            // start but then fault on every downlink buffer. Automatic uses
+            // direct input there. The transcript echo filter remains active.
+            let affected = system.majorVersion == 27 && system.minorVersion == 2 && system.patchVersion == 1
+            return reading && !(affected && builtIn())
         }
     }
 

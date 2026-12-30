@@ -14,7 +14,7 @@ Hypergravity runs coding agents on your computer and lets you direct the same wo
 
 ## Get Hypergravity 0.1.0
 
-The [release page](https://github.com/jonnyporter/hypergravity/releases/tag/0.1.0) lists downloads once published. See the [file list and checksums](docs/releases/0.1.0/README.md) before installing.
+[Visit Hypergravity](https://hypergravity.oovra.net/) for availability, the project tour and [measurements on an M4 Max MacBook Pro](https://hypergravity.oovra.net/#perigee). See the [Windows and Linux file list and checksums](docs/releases/0.1.0/README.md) for desktop packages.
 
 | Computer | Choose |
 | --- | --- |
@@ -22,7 +22,7 @@ The [release page](https://github.com/jonnyporter/hypergravity/releases/tag/0.1.
 | Linux x86-64 | The Debian package, RPM or AppImage. See [Linux setup](windows/README.md#linux). |
 | Mac or iPhone | [Build from source](#build). Apple signing and distribution are separate. |
 
-The Windows and Linux downloads include the local service, Python, Git tools for sessions and `hyg`. Install Git and any external agents you want to use. Model weights and GPU drivers are separate.
+The Mac app includes the helper and the terminal command. The Windows and Linux downloads include the local service, Python, Git tools for sessions and `hyg`. Install Git and any external agents you want to use. Model weights and GPU drivers are separate.
 
 ### Local inference with Perigee
 

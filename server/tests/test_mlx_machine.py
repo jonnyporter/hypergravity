@@ -112,6 +112,23 @@ def read(tiny: Any, state: State, tokens: list[int]) -> Any:
     return tiny.read(state, tokens, lambda done: None)[-1]
 
 
+def test_read_keeps_last_score_when_model_ignores_logits_to_keep(tiny: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    tokens = words(6)
+    expected = plain(tiny, tokens)
+    state = tiny.fresh()
+    original = tiny.words
+
+    def all_rows(ids: Any, **kwargs: Any) -> Any:
+        kwargs.pop("logits_to_keep", None)
+        return original(ids, **kwargs)
+
+    monkeypatch.setattr(tiny, "words", all_rows)
+    scores = tiny.read(state, tokens, lambda _: None)
+    assert scores.shape == (1, WORDS)
+    assert same(scores, expected[-1:])
+    assert tiny.step(state, mx.array([4, 5])).shape == (2, WORDS)
+
+
 def test_reading_in_pieces_is_the_same(tiny: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(machines, "AT_ONCE", 100)
     tokens, state = words(730), tiny.fresh()

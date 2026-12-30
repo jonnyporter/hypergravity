@@ -88,10 +88,11 @@ final class Slingshot {
             if end { self?.stop() } else { self?.stopTask() }
         }
         session.attached = { [weak self] id in self?.attach(id) }
-        session.unsent = { [weak self] words, typed in
+        ear.interrupted = { [weak self] words in self?.keepDraft(words) }
+        session.unsent = { [weak self] words, _ in
             guard let self, active else { return }
             if text.isEmpty { text = words }
-            else if typed && text != words && !drafts.contains(words) { drafts.append(words) }
+            else { keepDraft(words) }
         }
         session.willSend = { [weak self] in
             guard let self else { return }
@@ -257,6 +258,7 @@ final class Slingshot {
         forgetFocus()
         preparation.close()
         reader.forget()
+        if !locked && !asleep { keepDraft(ear.partial) }
         ear.stop()
         confirmed = false
         approval = nil
@@ -449,11 +451,17 @@ final class Slingshot {
         preparation.tell(coming, text: text, speaking: speaking, client: readyClient ?? app.client)
     }
 
+    private func keepDraft(_ words: String) {
+        guard active, !words.isEmpty, words != text, !drafts.contains(words) else { return }
+        drafts.append(words)
+    }
+
     private func heard(_ words: String) {
-        guard ready else { return }
+        guard ready else { keepDraft(words); return }
         if approval != nil || spokenApproval != nil || hasQuestion {
             guard !ear.requiresManualApproval, let shown = approval, shown == spokenApproval, let question = ComputerQuestion(shown),
                   let choice = Self.spokenDecision(words, question: question, language: AppLanguage.current) else {
+                keepDraft(words)
                 notice = Copy.Slingshot.choose
                 return
             }
