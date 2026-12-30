@@ -1,5 +1,7 @@
 # Bench: engines for MLX models side by side
 
+For the four prompt comparisons with MLX LM, llama.cpp, LM Studio and Ollama, see [the local trials](local/README.md).
+
 For nanoattention on Apple silicon, see [the Perigee comparison](../docs/plan/perigee-nanoattention.md).
 It covers checking the Glimmer weight conversion, feeding both engines the same token IDs, and comparing
 prompt time, generation speed and answers separately.
