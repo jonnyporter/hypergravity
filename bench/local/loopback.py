@@ -6,6 +6,7 @@ same client, tasks, text prompts and output cap as the app server tests.
 import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,7 @@ from services import TASKS
 
 
 @contextmanager
-def perigee(helper, folder, secret):
+def perigee(helper, folder, secret, assistant=None, *, lookup_text=False):
     sys.path.insert(0, str(helper / 'engines/mlx'))
     import mlx.core as mx
     from hypergravity_server.localmodels.mlx_worker.networks import open_networks
@@ -36,6 +37,8 @@ def perigee(helper, folder, secret):
 
     tokenizer = Tokenizer.from_file(str(folder / 'tokenizer.json'))
     model = Machine(folder, lambda _: None, 2048)
+    if assistant:
+        model.add_helper(assistant)
     eos = json.loads((folder / 'generation_config.json').read_text())['eos_token_id']
     stop = frozenset(eos if isinstance(eos, list) else [eos])
 
@@ -53,10 +56,15 @@ def perigee(helper, folder, secret):
                 return self.send_error(400)
             ids = tokenizer.encode(prompt, add_special_tokens=False).ids
             state = model.fresh()
-            guesser = Guesser(Lookup(), Costs(mixture=model.mixture), model.helper_most, on=False)
+            lookup = Lookup()
+            if lookup_text or assistant:
+                lookup.add(ids)
+                lookup.begin(ids[-32:])
+            guesser = Guesser(lookup, Costs(mixture=model.mixture), model.helper_most, on=lookup_text or bool(assistant))
             how = How(guesser, stop, 128, lambda: False, temperature=0)
             logits = model.read(state, ids, lambda _: None)
-            stream = model.write(state, logits, how).run()
+            writer = model.write(state, logits, how)
+            stream = writer.run()
             tokens = list(next(stream))
             mx.synchronize()
             start = time.perf_counter()
@@ -68,6 +76,8 @@ def perigee(helper, folder, secret):
                           stats=dict(tokens_per_second=(len(tokens)-1)/elapsed,
                                      stop_reason='length' if len(tokens) == 128 else 'stop'),
                           choices=[dict(text=tokenizer.decode(tokens))])
+            digest = hashlib.sha256(json.dumps(tokens, separators=(',', ':')).encode()).hexdigest()
+            print('verified', writer.metal_steps, writer.tree_steps, digest, file=sys.stderr, flush=True)
             body = json.dumps(result).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
@@ -121,9 +131,20 @@ if __name__ == '__main__':
     parser.add_argument('service', choices=['Perigee', 'Bundled'])
     parser.add_argument('helper', type=Path)
     parser.add_argument('model', type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--assistant', type=Path, help='Perigee only. Load DFlash2 and enable text lookup.')
+    mode.add_argument('--lookup', action='store_true', help='Perigee only. Look up repeated text with no assistant.')
+    parser.add_argument('--pause', type=int, default=0, help='Untimed seconds between requests for cooling')
     args = parser.parse_args()
+    if args.pause < 0:
+        parser.error('Pause must be nonnegative')
+    if (args.assistant or args.lookup) and args.service != 'Perigee':
+        parser.error('These decoding modes require Perigee')
     token = secrets.token_hex(24)
-    start_service = perigee if args.service == 'Perigee' else bundled
-    with start_service(args.helper, args.model, token) as port:
-        subprocess.run([sys.executable, Path(__file__).with_name('services.py'), args.service, 'raw', str(port)],
+    service = (perigee(args.helper, args.model, token, args.assistant, lookup_text=args.lookup) if args.service == 'Perigee'
+               else bundled(args.helper, args.model, token))
+    with service as port:
+        label = 'Perigee DFlash2' if args.assistant else 'Perigee lookup' if args.lookup else args.service
+        subprocess.run([sys.executable, Path(__file__).with_name('services.py'), label, 'raw', str(port),
+                        '--pause', str(args.pause)],
                        env=dict(os.environ, BENCHMARK_KEY=token), check=True)
